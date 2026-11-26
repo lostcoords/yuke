@@ -43,6 +43,10 @@ impl TestScreen {
         self.screen.borrow_mut().clear();
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a JavaScript call gives its arguments one by one"
+    )]
     fn text<'js>(
         &self,
         ctx: Ctx<'js>,
@@ -50,10 +54,19 @@ impl TestScreen {
         y: f64,
         text: String,
         style: Opt<Value<'js>>,
+        left: f64,
         right: f64,
     ) -> rquickjs::Result<f64> {
         let style = style_of(&ctx, style.0)?;
-        Ok(write_text(&mut self.screen.borrow_mut(), x, y, &text, style, right))
+        Ok(write_text(
+            &mut self.screen.borrow_mut(),
+            x,
+            y,
+            &text,
+            style,
+            left,
+            right,
+        ))
     }
 
     fn fill<'js>(

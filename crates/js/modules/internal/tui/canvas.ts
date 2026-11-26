@@ -3,13 +3,12 @@
  * A view uses a canvas during its draw call.
  */
 import type { TermStyle } from "yuke:internal/native";
-import { termGraphemes, termMeasure } from "yuke:internal/native";
 import type { Canvas, CanvasStyle, Rect } from "yuke:tui";
 
 /** What a canvas writes to: the screen in absolute cells. */
 export interface Screen {
-  /** Write the part of `text` that ends at or before the column `right`, and return the column after the whole text. */
-  readonly text: (column: number, row: number, text: string, style: TermStyle, right: number) => number;
+  /** Write `text` cut to the columns from `left` to before `right`, and return the column after the whole text. */
+  readonly text: (column: number, row: number, text: string, style: TermStyle, left: number, right: number) => number;
   readonly fill: (column: number, row: number, width: number, height: number, style: TermStyle) => void;
   /** The cell style of a style or of a list of styles: a later style wins per field. See `Styles.cell`. */
   readonly resolve: (style: CanvasStyle | undefined) => TermStyle;
@@ -21,9 +20,11 @@ export function createCanvas(screen: Screen, rect: Rect, clip: Rect, base?: Canv
     width: rect.width,
     height: rect.height,
     text(column: number, row: number, text: string, style?: CanvasStyle): number {
-      const value = text.toWellFormed();
+      const line = rect.row + row;
+      // A row outside the clip shows no cell, so its cut is empty.
+      const right = line >= clip.row && line < clip.row + clip.height ? clip.column + clip.width : clip.column;
       const cell = screen.resolve(layered(base, style));
-      return writeText(screen, clip, rect.column + column, rect.row + row, value, cell) - rect.column;
+      return screen.text(rect.column + column, line, text, cell, clip.column, right) - rect.column;
     },
     fill(column: number, row: number, width: number, height: number, style?: CanvasStyle): void {
       const cut = intersect(clip, { column: rect.column + column, row: rect.row + row, width, height });
@@ -56,28 +57,4 @@ export function intersect(a: Rect, b: Rect): Rect {
   const right = Math.min(a.column + a.width, b.column + b.width);
   const bottom = Math.min(a.row + a.height, b.row + b.height);
   return { column, row, width: Math.max(0, right - column), height: Math.max(0, bottom - row) };
-}
-
-/**
- * Write `text` from the screen cell (`column`, `row`), cut to `clip`, and return the screen column after the whole text.
- * A wide grapheme cut at the left gives spaces.
- */
-function writeText(screen: Screen, clip: Rect, column: number, row: number, text: string, style: TermStyle): number {
-  const right = clip.column + clip.width;
-  if (row < clip.row || row >= clip.row + clip.height || column >= right) return column + termMeasure(text);
-  if (column >= clip.column) return screen.text(column, row, text, style, right);
-  const triples = termGraphemes(text);
-  let cells = 0;
-  let offset = text.length;
-  for (let at = 0; at < triples.length; at += 3) {
-    if (column + cells >= clip.column) {
-      offset = triples[at] ?? text.length;
-      break;
-    }
-    cells += triples[at + 2] ?? 0;
-  }
-  if (column + cells < clip.column) return column + cells;
-  // A wide grapheme across the left edge leaves its visible cells blank.
-  const shown = " ".repeat(column + cells - clip.column) + text.slice(offset);
-  return screen.text(clip.column, row, shown, style, right);
 }

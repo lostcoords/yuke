@@ -125,11 +125,12 @@ fn add_drawing<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -
                   y: f64,
                   text: String,
                   style: Opt<Value<'js>>,
+                  left: f64,
                   right: f64|
                   -> rquickjs::Result<_> {
                 let style = style_of(&ctx, style.0)?;
                 let display = held.display(&ctx)?;
-                Ok(write_text(&mut display.frame().screen, x, y, &text, style, right))
+                Ok(write_text(&mut display.frame().screen, x, y, &text, style, left, right))
             },
         )?,
     )?;
@@ -721,14 +722,18 @@ fn copy_bytes(text: &str, tmux: bool) -> Vec<u8> {
     bytes
 }
 
-/// Write `text` from the cell (`x`, `y`) of `screen`, cut at the column `right`, and give the column after the whole
-/// text. A cell outside the grid draws nothing.
-pub(super) fn write_text(screen: &mut Screen, x: f64, y: f64, text: &str, style: Style, right: f64) -> f64 {
-    // A place that is no cell becomes the last cell, which lies past each grid, so the screen only counts the text.
-    let column = cell(x).unwrap_or(u16::MAX);
+/// Write `text` from the cell (`x`, `y`) of `screen`, cut to the columns from `left` to before `right`, and give the
+/// column after the whole text. `x` can lie left of the grid.
+pub(super) fn write_text(screen: &mut Screen, x: f64, y: f64, text: &str, style: Style, left: f64, right: f64) -> f64 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a float cast saturates at the ends of i32, and NaN goes past each grid"
+    )]
+    let column = if x.is_nan() { i32::MAX } else { x.floor() as i32 };
+    // A row that is no cell becomes the last row, which lies past each grid, so the screen only counts the text.
     let row = cell(y).unwrap_or(u16::MAX);
-    let right = whole(right).map_or(0, |right| u16::try_from(right).unwrap_or(u16::MAX));
-    x + f64::from(small(screen.text(column, row, text, style, right)))
+    let edge = |value: f64| whole(value).map_or(0, |value| u16::try_from(value).unwrap_or(u16::MAX));
+    x + f64::from(small(screen.text(column, row, text, style, edge(left), edge(right))))
 }
 
 /// The UTF-16 length of the longest grapheme prefix of `text` that fits in `cells`.

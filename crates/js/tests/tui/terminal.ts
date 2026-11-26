@@ -41,10 +41,10 @@ export function fakeTerminal(): Terminal {
     height: () => HEIGHT,
     background: () => "dark",
     truecolor: () => true,
-    text: (column, row, text, _style, right) => {
+    text: (column, row, text, _style, left, right) => {
       const characters = [...text];
       characters.forEach((character, at) => {
-        if (column + at < right) put(column + at, row, character);
+        if (column + at >= left && column + at < right) put(column + at, row, character);
       });
       return column + characters.length;
     },

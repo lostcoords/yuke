@@ -23,7 +23,7 @@ test("a placed child draws in its rect and is cut to it", () => {
       canvas.fill(0, 0, canvas.width, canvas.height);
       canvas.text(-2, 0, "ABCDE");
       canvas.region(1, 1, 2, 1).text(0, 0, "QRS");
-      canvas.text(-1, 2, "中Z");
+      canvas.text(-1, 2, "yZ");
     },
   };
   core.scene.wrapRoot("test", () => ({
@@ -35,9 +35,9 @@ test("a placed child draws in its rect and is cut to it", () => {
       canvas.text(0, 3, "parent");
     },
   }));
-  // `abcdefgh` stops at the width 4 of its rect. `ABCDE` at column -2 loses `AB`. The region keeps `QR`.
-  // The wide `中` crosses the left edge, so its visible cell stays blank before `Z`.
-  assertEquals(terminal.screen(core).slice(0, 4), ["abcd CDE", " xyz  QR", "      Z", "parent"]);
+  // `abcdefgh` stops at the width 4 of its rect. `ABCDE` at column -2 loses `AB`, and `yZ` at column -1 loses `y`. The
+  // region keeps `QR`. A wide grapheme across an edge is the rule of the grid: frame.test.ts draws it on the real one.
+  assertEquals(terminal.screen(core).slice(0, 4), ["abcd CDE", " xyz  QR", "     Z", "parent"]);
 });
 
 test("a stack gives sized children their cells and fill the rest", () => {

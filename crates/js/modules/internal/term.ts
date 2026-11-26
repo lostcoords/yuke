@@ -74,11 +74,11 @@ export const term = {
     termFill(x, y, width, height, style);
   },
   /**
-   * Write the part of `text` that ends at or before the column `right` on one row, and return the column after the whole
-   * text.
+   * Write `text` on one row from the column `x`, cut to the columns from `left` to before `right`, and return the column
+   * after the whole text.
    */
-  text(x: number, y: number, text: string, style: Style | undefined, right: number): number {
-    return termText(x, y, text.toWellFormed(), style, right);
+  text(x: number, y: number, text: string, style: Style | undefined, left: number, right: number): number {
+    return termText(x, y, text.toWellFormed(), style, left, right);
   },
   /** Show the cursor, or hide it with `undefined`. A frame starts with the cursor hidden. */
   cursor(cursor: Cursor | undefined): void {

@@ -257,33 +257,41 @@ impl Screen {
         }
     }
 
-    /// Write `text` on `row` from `column`, cut at the column `right` and at the right edge, and return the cells of the
-    /// whole text, also of the part after the cut. A tab gives blank cells. The grid drops other control characters. A
-    /// grapheme that the cut splits leaves blank cells.
-    pub fn text(&mut self, mut column: u16, row: u16, text: &str, style: Style, right: u16) -> usize {
+    /// Write `text` on `row` from `column`, which can lie left of the grid, and return the cells of the whole text. Only
+    /// the cells from the column `left` to before the column `right` show, and the grid clips the right edge. A tab gives
+    /// blank cells, and the grid drops other control characters. A grapheme that a cut splits leaves its shown cells blank.
+    pub fn text(&mut self, column: i32, row: u16, text: &str, style: Style, left: u16, right: u16) -> usize {
         let right = if row < self.size.rows {
             right.min(self.size.columns)
         } else {
             0
         };
-        let mut total = 0;
+        let (mut at, mut total) = (column, 0);
         for (grapheme, cells) in graphemes(text) {
+            let start = at;
+            // A grapheme takes at most 4 cells.
+            at = at.saturating_add(i32::try_from(cells).unwrap_or(i32::MAX));
             total += cells;
-            if column >= right || cells == 0 {
+            // A start or an end outside the cells of a grid is outside the cut too.
+            let (Ok(from), Ok(to)) = (
+                u16::try_from(start.max(i32::from(left))),
+                u16::try_from(at.min(i32::from(right))),
+            ) else {
+                continue;
+            };
+            if from >= to {
                 continue;
             }
-            let room = usize::from(right - column);
-            if grapheme == "\t" || cells > room {
+            if grapheme == "\t" || usize::from(to - from) < cells {
                 // A tab and a cut grapheme fill their cells with blanks, so the grid stores no control character.
-                for _ in 0..cells.min(room) {
-                    self.put(column, row, Cell::blank(style));
-                    column += 1;
+                for blank in from..to {
+                    self.put(blank, row, Cell::blank(style));
                 }
                 continue;
             }
             let width = if cells == 1 { 1 } else { 2 };
             self.put(
-                column,
+                from,
                 row,
                 Cell {
                     glyph: Glyph::new(grapheme),
@@ -291,7 +299,6 @@ impl Screen {
                     style,
                 },
             );
-            column += u16::from(width);
         }
         total
     }

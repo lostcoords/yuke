@@ -62,8 +62,8 @@ export interface Driver {
   readonly height: () => number;
   readonly background: () => "dark" | "light";
   readonly truecolor: () => boolean;
-  /** Write the part of `text` that ends at or before the column `right`, and return the column after the whole text. */
-  readonly text: (column: number, row: number, text: string, style: TermStyle, right: number) => number;
+  /** Write `text` cut to the columns from `left` to before `right`, and return the column after the whole text. */
+  readonly text: (column: number, row: number, text: string, style: TermStyle, left: number, right: number) => number;
   readonly fill: (column: number, row: number, width: number, height: number, style: TermStyle) => void;
   readonly cursor: (cursor: Cursor | undefined) => void;
   /** Show `title` as the window title, or the title of the shell with `undefined`. The core calls it at each draw. */
