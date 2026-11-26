@@ -104,7 +104,8 @@ fn display() -> (Arc<Display>, Output) {
         None,
         true,
         false,
-    );
+    )
+    .unwrap();
     (display, output)
 }
 

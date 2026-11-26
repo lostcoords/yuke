@@ -2,7 +2,8 @@
 
 use std::io::Write;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use rquickjs::{Ctx, Module, Object, Value};
@@ -14,15 +15,23 @@ use super::{NAMES, evaluate, folder, next_fault, options, start};
 use crate::error::caught;
 use crate::{Display, DisplayInput, DisplayRequest, Interface, Processes, Report, Runtime, Startup};
 
-/// An output that keeps what the frames write, and wakes a waiter at each flush.
+/// An output that keeps what the frames write, and wakes a waiter at each flush. A closed gate holds each write, as a
+/// slow terminal does, and a planned failure fails the next write.
 #[derive(Clone, Default)]
 struct Output {
     bytes: Arc<Mutex<Vec<u8>>>,
     flushed: Arc<tokio::sync::Notify>,
+    gate: Arc<(Mutex<bool>, Condvar)>,
+    fail: Arc<AtomicBool>,
 }
 
 impl Write for Output {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let (closed, opened) = &*self.gate;
+        drop(opened.wait_while(closed.lock().unwrap(), |closed| *closed).unwrap());
+        if self.fail.swap(false, Ordering::SeqCst) {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
         self.bytes.lock().unwrap().extend_from_slice(bytes);
         Ok(bytes.len())
     }
@@ -34,12 +43,30 @@ impl Write for Output {
 }
 
 impl Output {
-    fn text(&self) -> String {
+    /// The text that reached the output, after `display` wrote each frame.
+    fn text(&self, display: &Display) -> String {
+        display.hold(|| String::from_utf8_lossy(&self.bytes.lock().unwrap()).into_owned())
+    }
+
+    /// Forget the text that reached the output, after `display` wrote each frame.
+    fn clear(&self, display: &Display) {
+        display.hold(|| self.bytes.lock().unwrap().clear());
+    }
+
+    /// The text that reached the output so far, with no wait for the display.
+    fn written(&self) -> String {
         String::from_utf8_lossy(&self.bytes.lock().unwrap()).into_owned()
     }
 
-    fn clear(&self) {
-        self.bytes.lock().unwrap().clear();
+    /// Hold each later write until [`Output::open`].
+    fn close(&self) {
+        *self.gate.0.lock().unwrap() = true;
+    }
+
+    /// Let the writes go on.
+    fn open(&self) {
+        *self.gate.0.lock().unwrap() = false;
+        self.gate.1.notify_all();
     }
 
     /// Wait until the runtime of `runtime` drew `count` frames. A requested frame waits for the frame interval, so the
@@ -103,7 +130,7 @@ async fn hidden(name: &str) -> Started {
     let folder = folder(name);
     let output = Output::default();
     let size = Size { columns: 20, rows: 3 };
-    let (display, requests) = Display::new(size, Box::new(output.clone()), None, true, false);
+    let (display, requests) = Display::new(size, Box::new(output.clone()), None, true, false).unwrap();
     let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
     options.interface = Some(interface(Arc::clone(&display)));
     let (runtime, reports) = Runtime::start(options).await.unwrap();
@@ -158,8 +185,8 @@ fn wheel(button: Button, column: u16) -> DisplayInput {
 
 #[tokio::test(flavor = "local")]
 async fn a_cursor_shape_reaches_the_terminal_and_an_unknown_shape_throws() {
-    let (runtime, _reports, _display, output, _requests) = started("a_cursor_shape_reaches_the_terminal").await;
-    output.clear();
+    let (runtime, _reports, display, output, _requests) = started("a_cursor_shape_reaches_the_terminal").await;
+    output.clear(&display);
     evaluate::<()>(
         &runtime,
         "globalThis.cursor = { column: 2, row: 1, shape: 'bar' }; term.requestFrame();",
@@ -170,9 +197,9 @@ async fn a_cursor_shape_reaches_the_terminal_and_an_unknown_shape_throws() {
     crate::wait_for_settled().await;
     assert_eq!(evaluate::<i32>(&runtime, "return frames;").await.unwrap(), 2);
     assert!(
-        output.text().contains("\x1b[2;3H\x1b[6 q\x1b[?25h"),
+        output.text(&display).contains("\x1b[2;3H\x1b[6 q\x1b[?25h"),
         "{:?}",
-        output.text()
+        output.text(&display)
     );
 }
 
@@ -188,7 +215,7 @@ async fn a_runtime_draws_and_takes_input_only_after_the_show() {
             .unwrap(),
         "0 0"
     );
-    assert_eq!(output.text(), "");
+    assert_eq!(output.text(&display), "");
 
     runtime.show(Some(r#"{"main":2}"#.to_owned()));
     crate::wait_for_settled().await;
@@ -204,7 +231,7 @@ async fn a_runtime_draws_and_takes_input_only_after_the_show() {
     .await
     .unwrap();
     assert_eq!(text, r#"{"type":"start","snapshot":"{\"main\":2}"} key:a"#);
-    assert!(output.text().contains("frame 1"), "{:?}", output.text());
+    assert!(output.text(&display).contains("frame 1"), "{:?}", output.text(&display));
 }
 
 #[tokio::test(flavor = "local")]
@@ -248,7 +275,8 @@ async fn take_notices_gives_the_waiting_notices_and_drops_the_other_inputs() {
         None,
         true,
         false,
-    );
+    )
+    .unwrap();
     display.send(key('a'));
     display.send(notice(NoticeLevel::Error, "host:yuke", "first"));
     display.send(DisplayInput::Resize(Size { columns: 30, rows: 4 }));
@@ -286,6 +314,76 @@ async fn a_redraw_draws_a_frame_at_once_and_gives_the_handler_no_event() {
         .await
         .unwrap();
     assert_eq!(text, "2 1");
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_slow_output_skips_frames_but_not_events_and_its_end_draws_the_last_state() {
+    let (runtime, _reports, display, output, _requests) = started("a_slow_output_skips_frames").await;
+    display.hold(|| ());
+    output.close();
+    display.send(key('a'));
+    crate::wait_for_settled().await;
+    // The frame of `a` waits in the writer, so the key after it draws no frame, but its event comes.
+    display.send(key('b'));
+    crate::wait_for_settled().await;
+    let text = evaluate::<String>(
+        &runtime,
+        "return `${seen.slice(1).map((event) => event.character).join('')} ${frames}`;",
+    )
+    .await
+    .unwrap();
+    assert_eq!(text, "ab 2");
+
+    output.open();
+    display.hold(|| ());
+    crate::wait_for_settled().await;
+    assert_eq!(evaluate::<i32>(&runtime, "return frames;").await.unwrap(), 3);
+    // The frame changes only the digit of its count.
+    let written = output.text(&display);
+    assert!(written.ends_with("\x1b[1;7H3\x1b[0m\x1b[?2026l"), "{written:?}");
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_frame_after_a_failed_write_writes_every_cell() {
+    let (runtime, _reports, display, output, _requests) = started("the_frame_after_a_failed_write").await;
+    output.fail.store(true, Ordering::SeqCst);
+    display.send(key('a'));
+    crate::wait_for_settled().await;
+    output.clear(&display);
+    display.send(key('b'));
+    crate::wait_for_settled().await;
+    assert_eq!(evaluate::<i32>(&runtime, "return frames;").await.unwrap(), 3);
+    // A frame that changes only its text would not move to the blank last row.
+    let written = output.text(&display);
+    assert!(
+        written.contains("frame 3") && written.contains("\x1b[3;1H"),
+        "{written:?}"
+    );
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_copy_reaches_the_terminal() {
+    let (runtime, _reports, display, output, _requests) = started("a_copy_reaches_the_terminal").await;
+    output.clear(&display);
+    evaluate::<()>(&runtime, "term.copy('hi');").await.unwrap();
+    assert_eq!(output.text(&display), "\x1b]52;c;aGk=\x07");
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_hold_runs_after_the_waiting_frames_reach_the_output() {
+    let (_runtime, _reports, display, output, _requests) = started("a_hold_runs_after_the_waiting_frames").await;
+    display.hold(|| ());
+    output.close();
+    display.send(key('a'));
+    crate::wait_for_settled().await;
+    assert!(!output.written().contains("\x1b[1;7H2"), "{:?}", output.written());
+    let opener = output.clone();
+    let opened = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        opener.open();
+    });
+    assert!(display.hold(|| output.written().contains("\x1b[1;7H2")));
+    opened.join().unwrap();
 }
 
 #[tokio::test(flavor = "local")]
@@ -442,7 +540,8 @@ async fn each_event_of_a_batch_comes_alone_with_the_state_of_its_time() {
         None,
         true,
         false,
-    );
+    )
+    .unwrap();
     let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
     options.interface = Some(interface(Arc::clone(&display)));
     let (mut runtime, _reports) = Runtime::start(options).await.unwrap();
@@ -476,7 +575,7 @@ async fn a_resize_sets_the_size_before_its_event_and_writes_every_cell() {
     evaluate::<()>(&runtime, "globalThis.widths = []; const keep = seen.push.bind(seen); seen.push = (event) => { widths.push(term.width); return keep(event); };")
         .await
         .unwrap();
-    output.clear();
+    output.clear(&display);
     display.send(DisplayInput::Resize(Size { columns: 30, rows: 4 }));
     crate::wait_for_settled().await;
     assert!(
@@ -492,7 +591,7 @@ async fn a_resize_sets_the_size_before_its_event_and_writes_every_cell() {
     .unwrap();
     assert_eq!(text, "30x4 30 4");
     // The resize writes every cell of the new size: the frame text, and also row 4.
-    let written = output.text();
+    let written = output.text(&display);
     assert!(written.contains("frame 2"), "{written:?}");
     assert!(written.contains("\x1b[4;1H"), "{written:?}");
 }
@@ -516,13 +615,17 @@ async fn quit_suspend_and_reload_reach_the_host_and_a_scheme_change_asks_for_the
         requests.recv().await,
         Some(DisplayRequest::Reload(r#"{"main":2}"#.to_owned()))
     );
-    output.clear();
+    output.clear(&display);
     display.send(DisplayInput::Event(Event::SchemeChanged));
     // The scheme change gives the handler no event, so the key is the next event.
     display.send(key('x'));
     crate::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return seen.length === 2;").await.unwrap());
-    assert!(output.text().starts_with("\x1b]11;?\x1b\\"), "{:?}", output.text());
+    assert!(
+        output.text(&display).starts_with("\x1b]11;?\x1b\\"),
+        "{:?}",
+        output.text(&display)
+    );
     assert_eq!(
         evaluate::<String>(&runtime, "return seen[1].type;").await.unwrap(),
         "key"
@@ -567,7 +670,8 @@ async fn a_frame_asked_before_the_run_waits_for_it() {
         None,
         true,
         false,
-    );
+    )
+    .unwrap();
     let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
     options.interface = Some(interface(display));
     let (mut runtime, _reports) = Runtime::start(options).await.unwrap();

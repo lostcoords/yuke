@@ -19,7 +19,7 @@ use yuke_term::{
     Style, graphemes,
 };
 
-use crate::display::{Display, DisplayInput, DisplayRequest, Frame, Interface, Scheme, scheme_of};
+use crate::display::{Display, DisplayInput, DisplayRequest, Interface, Scheme, scheme_of};
 use crate::error::{Error, ErrorClass, Report, caught, throw};
 
 /// The shortest time between two asked frames: at most 60 frames each second. A frame after input does not wait.
@@ -164,15 +164,7 @@ fn add_drawing<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -
         "termCopy",
         Function::new(ctx.clone(), move |ctx: Ctx<'js>, text: String| -> rquickjs::Result<_> {
             let display = held.display(&ctx)?;
-            let mut frame = display.frame();
-            let bytes = copy_bytes(&text, frame.tmux);
-            if let Err(error) = frame.output.write_all(&bytes).and_then(|()| frame.output.flush()) {
-                return Err(throw(
-                    &ctx,
-                    ErrorClass::Error,
-                    &format!("the copy did not reach the terminal: {error}"),
-                ));
-            }
+            display.write(&copy_bytes(&text, display.frame().tmux));
             Ok(())
         })?,
     )
@@ -432,21 +424,16 @@ fn dispatch<'js>(
     while ctx.execute_pending_job() {}
 }
 
-/// Clear the grid, call `draw`, and write the changed cells. A failed write repaints the whole next frame.
+/// Clear the grid, call `draw`, and give the changed cells to the writer. While the output writes, the frame waits for
+/// the redraw at the end of the write.
 fn paint<'js>(ctx: &Ctx<'js>, display: &Display, draw: &Function<'js>, faults: &mpsc::UnboundedSender<Report>) {
+    if !display.start_frame() {
+        return;
+    }
     display.frame().screen.clear();
     report(ctx, draw.call::<_, ()>(()), faults);
     while ctx.execute_pending_job() {}
-    let mut frame = display.frame();
-    let Frame {
-        screen, output, bytes, ..
-    } = &mut *frame;
-    bytes.clear();
-    screen.render(bytes);
-    if output.write_all(bytes).and_then(|()| output.flush()).is_err() {
-        // The output holds an unknown part of the frame, so the next frame writes every cell.
-        screen.repaint();
-    }
+    display.render(&mut display.frame().screen);
 }
 
 /// Send the throw of a handler as a fault. The loop goes on, so one broken handler does not stop the interface.
@@ -512,12 +499,7 @@ fn event_object<'js>(ctx: &Ctx<'js>, display: &Display, input: DisplayInput) -> 
         }
         DisplayInput::Redraw => return None,
         DisplayInput::Event(Event::SchemeChanged) => {
-            let mut frame = display.frame();
-            // The background stays as it is, and the next frame meets the same broken output.
-            _ = frame
-                .output
-                .write_all(BACKGROUND_QUERY)
-                .and_then(|()| frame.output.flush());
+            display.write(BACKGROUND_QUERY);
             return None;
         }
     };

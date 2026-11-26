@@ -69,7 +69,8 @@ pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: Cance
         terminal.background(),
         truecolor,
         tmux,
-    );
+    )
+    .map_err(failed("the display writer"))?;
     let mut host = Host {
         terminal,
         display: Arc::clone(&display),
@@ -83,7 +84,8 @@ pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: Cance
         version: env!("YUKE_VERSION").to_owned(),
     };
     let ended = serve(&mut host, machine, store, startup, &shutdown).await;
-    drop(host);
+    // The last frames reach the terminal before the drop leaves the alternate screen.
+    display.hold(|| drop(host));
     for notice in display.take_notices() {
         warn(&format!("{}: {}", notice.source, notice.text));
     }

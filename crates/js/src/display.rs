@@ -3,8 +3,9 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::io::Write;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::io::{self, Write};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::thread;
 
 use serde::Serialize;
 use tokio::sync::{Notify, mpsc};
@@ -60,8 +61,12 @@ pub enum DisplayRequest {
 
 /// The cell grid of the terminal interface, its output, the queue of [`DisplayInput`], and the sender of [`DisplayRequest`]. Give it
 /// to the runtimes in [`Options::interface`](crate::Options::interface).
+///
+/// A thread of the display writes the output, so a slow terminal does not stop the JavaScript. While a write runs, the
+/// frame loop draws no frame. The end of the write then asks for one frame, which holds each change.
 pub struct Display {
     frame: Mutex<Frame>,
+    output: Arc<Output>,
     inputs: Mutex<VecDeque<DisplayInput>>,
     /// A new input wakes the frame loop of the runtime.
     pub(crate) arrived: Notify,
@@ -80,12 +85,39 @@ pub(crate) enum Scheme {
 /// The state that each frame reads and draws.
 pub(crate) struct Frame {
     pub(crate) screen: Screen,
-    pub(crate) output: Box<dyn Write + Send>,
-    /// The buffer of a render, kept from frame to frame.
-    pub(crate) bytes: Vec<u8>,
     pub(crate) scheme: Scheme,
     pub(crate) truecolor: bool,
     pub(crate) tmux: bool,
+}
+
+/// The output of a display and the state of its writer thread.
+struct Output {
+    state: Mutex<OutputState>,
+    /// The state changed: bytes wait for the writer, a write ended, or the display dropped.
+    changed: Condvar,
+}
+
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact of the writer"
+)]
+struct OutputState {
+    /// A write runs.
+    busy: bool,
+    /// The bytes that wait for the writer.
+    waiting: Vec<u8>,
+    /// The frame loop skipped a frame for a busy output. The end of the write asks for a redraw.
+    skipped: bool,
+    /// A write failed, so the terminal shows an unknown part of a frame.
+    failed: bool,
+    /// The display dropped. The writer writes the bytes that wait, then ends.
+    closed: bool,
+}
+
+impl OutputState {
+    fn idle(&self) -> bool {
+        !self.busy && self.waiting.is_empty()
+    }
 }
 
 impl fmt::Debug for Display {
@@ -98,28 +130,46 @@ impl Display {
     /// A display of `size` that writes its frames to `output`, and the one receiver of the requests of the
     /// JavaScript. `background` is the color of the probe; without one, the scheme is dark.
     /// `truecolor` says that the terminal draws 24-bit color, and `tmux` that a copy also needs the tmux passthrough.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the system when the writer thread does not start.
     pub fn new(
         size: Size,
         output: Box<dyn Write + Send>,
         background: Option<Rgb>,
         truecolor: bool,
         tmux: bool,
-    ) -> (Arc<Self>, mpsc::UnboundedReceiver<DisplayRequest>) {
+    ) -> io::Result<(Arc<Self>, mpsc::UnboundedReceiver<DisplayRequest>)> {
+        let device = output;
         let (requests, received) = mpsc::unbounded_channel();
+        let output = Arc::new(Output {
+            state: Mutex::new(OutputState {
+                busy: false,
+                waiting: Vec::new(),
+                skipped: false,
+                failed: false,
+                closed: false,
+            }),
+            changed: Condvar::new(),
+        });
         let display = Arc::new(Self {
             frame: Mutex::new(Frame {
                 screen: Screen::new(size),
-                output,
-                bytes: Vec::new(),
                 scheme: background.map_or(Scheme::Dark, scheme_of),
                 truecolor,
                 tmux,
             }),
+            output: Arc::clone(&output),
             inputs: Mutex::default(),
             arrived: Notify::new(),
             requests,
         });
-        (display, received)
+        let weak = Arc::downgrade(&display);
+        thread::Builder::new()
+            .name("yuke-display".to_owned())
+            .spawn(move || write_output(&output, &weak, device))?;
+        Ok((display, received))
     }
 
     /// Give `input` to the frame loop. A call from any thread works.
@@ -128,10 +178,13 @@ impl Display {
         self.arrived.notify_one();
     }
 
-    /// Run `f` while no frame and no copy writes, such as a write of the host to the terminal. A frame waits for `f`,
-    /// so its escape sequences do not mix with those of `f`.
+    /// Wait until the output wrote each frame, then run `f`, such as a write of the host to the terminal. A frame waits
+    /// for `f`, so its escape sequences do not mix with those of `f`.
     pub fn hold<R>(&self, f: impl FnOnce() -> R) -> R {
-        let _frame = self.frame();
+        let mut state = lock(&self.output.state);
+        while !state.idle() {
+            state = self.output.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
         f()
     }
 
@@ -157,6 +210,74 @@ impl Display {
 
     pub(crate) fn frame(&self) -> MutexGuard<'_, Frame> {
         lock(&self.frame)
+    }
+
+    /// Whether a frame can draw now. While the output writes, the frame waits for the end of the write, which asks for
+    /// a redraw.
+    pub(crate) fn start_frame(&self) -> bool {
+        let mut state = lock(&self.output.state);
+        if state.idle() {
+            return true;
+        }
+        state.skipped = true;
+        false
+    }
+
+    /// Render the next frame of `screen` for the writer. After a failed write the frame writes every cell.
+    pub(crate) fn render(&self, screen: &mut Screen) {
+        let mut state = lock(&self.output.state);
+        if std::mem::take(&mut state.failed) {
+            screen.repaint();
+        }
+        screen.render(&mut state.waiting);
+        self.output.changed.notify_all();
+    }
+
+    /// Give `bytes` to the writer after the bytes that wait, such as a copy. A failed write repaints the next frame.
+    pub(crate) fn write(&self, bytes: &[u8]) {
+        lock(&self.output.state).waiting.extend_from_slice(bytes);
+        self.output.changed.notify_all();
+    }
+}
+
+impl Drop for Display {
+    fn drop(&mut self) {
+        lock(&self.output.state).closed = true;
+        self.output.changed.notify_all();
+    }
+}
+
+/// The writer thread of a display: write each batch of waiting bytes to the device, until the display drops. A frame
+/// that a write held back gets a redraw.
+fn write_output(output: &Output, display: &Weak<Display>, mut device: Box<dyn Write + Send>) {
+    let mut bytes = Vec::new();
+    loop {
+        let mut state = lock(&output.state);
+        while state.waiting.is_empty() && !state.closed {
+            state = output.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+        if state.waiting.is_empty() {
+            return;
+        }
+        state.busy = true;
+        // A swap keeps both buffers, so the frames reuse their memory.
+        std::mem::swap(&mut bytes, &mut state.waiting);
+        drop(state);
+        let written = device.write_all(&bytes).and_then(|()| device.flush());
+        bytes.clear();
+        // The upgrade comes before the lock: the drop of the last display locks the state too.
+        let display = display.upgrade();
+        let mut state = lock(&output.state);
+        state.busy = false;
+        state.failed |= written.is_err();
+        // The redraw goes in before the output is idle, so a `hold` that ends finds it in the queue.
+        if std::mem::take(&mut state.skipped)
+            && let Some(display) = &display
+        {
+            display.send(DisplayInput::Redraw);
+        }
+        drop(state);
+        output.changed.notify_all();
     }
 }
 
