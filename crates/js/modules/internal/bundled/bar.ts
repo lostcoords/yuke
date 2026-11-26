@@ -6,7 +6,7 @@
 
 import type { PluginContext } from "yuke:plugins";
 import type { Infer } from "yuke:tools";
-import { type Canvas, fit, measure, type StatusItem, stack, type View } from "yuke:tui";
+import { type Canvas, clip, measure, type StatusItem, stack, type View } from "yuke:tui";
 
 export const optionsSchema = {
   type: "object",
@@ -90,7 +90,7 @@ function draw(canvas: Canvas, items: readonly StatusItem[]): void {
       if (at > 0) column = canvas.text(column, 0, SEPARATOR, STYLE);
       const room = end - column;
       // Only the last item that still does not fit gets a cut.
-      const text = measure(item.text) <= room ? item.text : `${item.text.slice(0, fit(item.text, room - 1))}…`;
+      const text = clip(item.text, room);
       const style = item.style === undefined ? [] : Array.isArray(item.style) ? item.style : [item.style];
       column = canvas.text(column, 0, text, [STYLE, ...style]);
     });

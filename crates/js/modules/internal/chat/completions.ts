@@ -8,9 +8,9 @@ import type {
   CompletionProvider,
 } from "yuke:chat";
 import { EMPTY } from "yuke:internal/chat/composer";
-import { clipped, STYLE } from "yuke:internal/chat/rows";
+import { STYLE } from "yuke:internal/chat/rows";
 import { Listeners } from "yuke:internal/listeners";
-import { type Canvas, measure, strokeOf, type TextEditor, type View } from "yuke:tui";
+import { type Canvas, clip, measure, strokeOf, type TextEditor, type View } from "yuke:tui";
 
 /** The most rows of the list. */
 const ROWS = 6;
@@ -77,7 +77,7 @@ export class ChatCompletions {
         const style = first + at === selected ? STYLE.selected : undefined;
         if (style !== undefined) canvas.fill(0, at, canvas.width, 1, style);
         const label = item.label.padEnd(width);
-        const cut = clipped(item.detail === undefined ? label : `${label}  ${item.detail}`, canvas.width - 1);
+        const cut = clip(item.detail === undefined ? label : `${label}  ${item.detail}`, canvas.width - 1);
         const shown = cut.slice(0, label.length);
         canvas.text(1, at, shown, style);
         for (const range of item.ranges ?? []) {

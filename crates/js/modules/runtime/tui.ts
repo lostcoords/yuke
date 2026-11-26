@@ -8,11 +8,12 @@ import { Markdown } from "yuke:internal/tui/markdown";
 import { Picker } from "yuke:internal/tui/picker";
 import { ScrollList } from "yuke:internal/tui/scroll";
 import { SPINNER_INTERVAL, spinner } from "yuke:internal/tui/spinner";
-import { fit, graphemes, measure, wrap as wrapPacked } from "yuke:internal/tui/text";
+import { clip, fit, graphemes, measure, wrap as wrapPacked } from "yuke:internal/tui/text";
 import { TextView } from "yuke:internal/tui/text-view";
 import type { WrappedRow } from "yuke:tui";
 
 export {
+  clip,
   fit,
   fuzzyMatch,
   graphemes,
@@ -44,6 +45,7 @@ const declared = {
   measure,
   graphemes,
   fit,
+  clip,
   wrap,
   parseKeys,
   strokeOf,

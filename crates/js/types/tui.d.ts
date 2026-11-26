@@ -1215,6 +1215,8 @@ declare module "yuke:tui" {
   export function graphemes(text: string): Int32Array;
   /** The UTF-16 length of the longest grapheme prefix of `text` that fits in `cells`. */
   export function fit(text: string, cells: number): number;
+  /** `text` in at most `width` cells. A cut text ends with `…`, inside `width`. A `width` of 0 or less gives `""`. */
+  export function clip(text: string, width: number): string;
   /** One row of `wrap`: the UTF-16 range of the row in the text, and `soft` when a wrap ends it, not a line end. */
   export interface WrappedRow {
     readonly start: number;

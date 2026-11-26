@@ -8,10 +8,10 @@
  */
 
 import { diffRows, diffSource } from "yuke:internal/chat/diff";
-import { bandedRows, clipped, indented, item, STYLE, shifted, styledRows } from "yuke:internal/chat/rows";
+import { bandedRows, indented, item, STYLE, shifted, styledRows } from "yuke:internal/chat/rows";
 import { elapsed } from "yuke:internal/chat/working";
 import type { Entry } from "yuke:transcript";
-import { Markdown, measure, type Segment, type TextItem, type TextRow, type TextSection } from "yuke:tui";
+import { clip, Markdown, measure, type Segment, type TextItem, type TextRow, type TextSection } from "yuke:tui";
 
 type ToolEntry = Extract<Entry, { kind: "tool" }>;
 
@@ -87,7 +87,7 @@ function heading(entry: ToolEntry, open: boolean, duration: string | undefined):
   // Each line end unit becomes one space, so the shown text keeps the offsets of its source.
   const head = source.replaceAll(/[\r\n]/g, " ");
   // The room excludes the indent and the right margin of each row.
-  const shownAt = (width: number) => clipped(head, Math.max(1, width - 2 - measure(end)));
+  const shownAt = (width: number) => clip(head, Math.max(1, width - 2 - measure(end)));
   const title: TextSection = {
     id: "title",
     kind: "label",

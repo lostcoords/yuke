@@ -5,7 +5,7 @@
 
 import type { ComposerRow, ComposerView } from "yuke:chat";
 import { wrap } from "yuke:internal/tui/text";
-import { fit, measure, type OffsetRange, type Segment, type TextItem, type TextRow, type TextSection } from "yuke:tui";
+import { clip, measure, type OffsetRange, type Segment, type TextItem, type TextRow, type TextSection } from "yuke:tui";
 
 /** The style groups of the chat. The default theme gives their look. */
 export const STYLE = {
@@ -45,11 +45,6 @@ const GAP: TextSection = Object.freeze({
 interface StyledRange extends OffsetRange {
   readonly style?: string | undefined;
   readonly link?: string | undefined;
-}
-
-/** `text` cut to `width` cells, with `…` at the end of a cut text. */
-export function clipped(text: string, width: number): string {
-  return fit(text, width) === text.length ? text : `${text.slice(0, fit(text, width - 1))}…`;
 }
 
 /** An item of `sections` after the gap row. */
@@ -141,7 +136,7 @@ export function composerRows(source: (width: number) => readonly ComposerRow[]):
     heightFor: (width) => source(width).length,
     draw: (canvas) => {
       for (const [row, entry] of source(canvas.width).entries()) {
-        canvas.text(0, row, clipped(entry.text, canvas.width), entry.style);
+        canvas.text(0, row, clip(entry.text, canvas.width), entry.style);
       }
     },
   };

@@ -4,11 +4,10 @@
  */
 
 import type { ChatWorkingOptions, ChatWorkingTextOptions } from "yuke:chat";
-import { clipped } from "yuke:internal/chat/rows";
 import type { ChatSession } from "yuke:internal/chat/session";
 import { Listeners } from "yuke:internal/listeners";
 import type { Transcript, TurnFailure } from "yuke:transcript";
-import { measure, spinner } from "yuke:tui";
+import { clip, measure, spinner } from "yuke:tui";
 
 /** How long a tool call waits before the row offers to move it, so a quick call does not flash the hint. */
 const BACKGROUND_HINT_MS = 2000;
@@ -102,7 +101,7 @@ export class ChatWorking {
     const width = options.width;
     if (width === undefined) return { spinner: mark, text: `${head} ${tail()}` };
     while (hints.length > 0 && measure(tail()) + 1 + SMALLEST_PHASE > width) hints.pop();
-    return { spinner: mark, text: `${clipped(head, Math.max(0, width - measure(tail()) - 1))} ${tail()}` };
+    return { spinner: mark, text: `${clip(head, Math.max(0, width - measure(tail()) - 1))} ${tail()}` };
   }
 
   /** Call `listener` after each change of `active`. */
