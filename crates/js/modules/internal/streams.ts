@@ -402,7 +402,7 @@ Object.defineProperty(ReadableStream.prototype, Symbol.asyncIterator, {
 });
 
 /** Read `stream` to its end, and join its chunks. A chunk that is no `Uint8Array` rejects with a `TypeError`. */
-export async function readAll(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+export async function readAll(stream: ReadableStream<Uint8Array>): Promise<Uint8Array<ArrayBuffer>> {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;

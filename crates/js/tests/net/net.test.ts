@@ -1,7 +1,7 @@
 // The public module `yuke:net` against the test server of `yuke:test`: the bytes both ways, the end, the order of the
 // writes, the close, the aborts, and a missing socket.
 
-import { ConnectionError, connect, type UnixConnection } from "yuke:net";
+import { ConnectionError, connect, type UnixConn } from "yuke:net";
 import { assert, assertEquals, assertRejects, listenOnTemporarySocket, test } from "yuke:test";
 
 /** The bytes of `text` as UTF-8. */
@@ -10,7 +10,7 @@ function bytes(text: string): Uint8Array {
 }
 
 /** Each chunk of `connection` until the end, as UTF-8 text. */
-async function readAll(connection: UnixConnection): Promise<string> {
+async function readAll(connection: UnixConn): Promise<string> {
   const decoder = new TextDecoder();
   let text = "";
   for await (const chunk of connection.readable) text += decoder.decode(chunk, { stream: true });
@@ -19,9 +19,9 @@ async function readAll(connection: UnixConnection): Promise<string> {
 
 test("a request and its reply cross the socket, the writes keep their order, and the end of the peer ends the stream", async () => {
   using server = listenOnTemporarySocket();
-  const path = server.path;
+  const path = server.addr.path;
   const accepted = server.accept();
-  using client = await connect({ path });
+  using client = await connect({ transport: "unix", path });
   using peer = await accepted;
   await client.write(bytes("ping\n"));
   const reader = peer.readable.getReader();
@@ -42,9 +42,9 @@ test("a request and its reply cross the socket, the writes keep their order, and
 
 test("a close ends the stream, rejects each later write, breaks the pipe of the peer, and a second close does nothing", async () => {
   using server = listenOnTemporarySocket();
-  const path = server.path;
+  const path = server.addr.path;
   const accepted = server.accept();
-  const client = await connect({ path });
+  const client = await connect({ transport: "unix", path });
   using peer = await accepted;
   const reader = client.readable.getReader();
   const read = reader.read();
@@ -63,10 +63,10 @@ test("a close ends the stream, rejects each later write, breaks the pipe of the 
 
 test("an abort stops an open read and an open write with its reason, and closes the connection", async () => {
   using server = listenOnTemporarySocket();
-  const path = server.path;
+  const path = server.addr.path;
   const accepted = server.accept();
   const controller = new AbortController();
-  using client = await connect({ path, signal: controller.signal });
+  using client = await connect({ transport: "unix", path, signal: controller.signal });
   using peer = await accepted;
   const read = client.readable.getReader().read();
   // The peer reads one chunk only, so the write of 16 MiB runs and waits for room in the socket.
@@ -83,18 +83,50 @@ test("an abort stops an open read and an open write with its reason, and closes 
 
 test("an aborted signal stops the connect, and an option that is not valid throws a TypeError", async () => {
   using server = listenOnTemporarySocket();
-  const path = server.path;
+  const path = server.addr.path;
   const reason = new Error("before");
-  assertEquals(await assertRejects(() => connect({ path, signal: AbortSignal.abort(reason) })), reason);
-  const error = await assertRejects(() => connect({ path: "relative.sock" }));
+  assertEquals(
+    await assertRejects(() => connect({ transport: "unix", path, signal: AbortSignal.abort(reason) })),
+    reason,
+  );
+  const error = await assertRejects(() => connect({ transport: "unix", path: "relative.sock" }));
   assert(error instanceof TypeError);
 });
 
 test("a connect to a removed socket fails with ENOENT and names its path", async () => {
   const server = listenOnTemporarySocket();
   server.close();
-  const error = await assertRejects(() => connect({ path: server.path }));
+  const error = await assertRejects(() => connect({ transport: "unix", path: server.addr.path }));
   assert(error instanceof ConnectionError);
   assertEquals(error.code, "ENOENT");
-  assert(error.message.startsWith(`connect ${server.path}: `), error.message);
+  assert(error.message.startsWith(`connect ${server.addr.path}: `), error.message);
+});
+
+test("code in the shape of Deno reads the address of a listener and gets the count of a write", async () => {
+  using server = listenOnTemporarySocket();
+  const accepted = server.accept();
+  using client = await connect({ transport: "unix", path: server.addr.path });
+  using peer = await accepted;
+  const written = await client.write(bytes("ping\n"));
+  const reader = peer.readable.getReader();
+  assertEquals(
+    [server.addr.transport, written, new TextDecoder().decode((await reader.read()).value)],
+    ["unix", 5, "ping\n"],
+  );
+});
+
+test("a cancel during a read ends the stream and leaves the connection open for a write", async () => {
+  using server = listenOnTemporarySocket();
+  const accepted = server.accept();
+  using client = await connect({ transport: "unix", path: server.addr.path });
+  using peer = await accepted;
+  const reader = client.readable.getReader();
+  const pending = reader.read();
+  await reader.cancel();
+  await client.write(bytes("after\n"));
+  const peerReader = peer.readable.getReader();
+  assertEquals(
+    [await pending, new TextDecoder().decode((await peerReader.read()).value)],
+    [{ done: true, value: undefined }, "after\n"],
+  );
 });

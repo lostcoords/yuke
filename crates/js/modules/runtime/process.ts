@@ -57,11 +57,11 @@ function piped<T>(name: "stdout" | "stderr", value: T | undefined): T {
 function outputStream(
   child: ProcessChild,
   name: "stdout" | "stderr",
-): { readonly stream: ReadableStream<Uint8Array>; readonly ended: Promise<void> } {
+): { readonly stream: ReadableStream<Uint8Array<ArrayBuffer>>; readonly ended: Promise<void> } {
   const ended = Promise.withResolvers<void>();
-  const stream = new ReadableStream<Uint8Array>(
+  const stream = new ReadableStream<Uint8Array<ArrayBuffer>>(
     {
-      pull: async (controller: ReadableStreamDefaultController<Uint8Array>) => {
+      pull: async (controller: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>>) => {
         // After a cancel, `enqueue` and `close` throw, and the stream ignores that failure.
         const chunk = await processRead(child, name).catch((error: unknown) => {
           ended.resolve();
@@ -86,8 +86,8 @@ class Child implements ChildProcess {
   readonly pid: number;
   readonly status: Promise<CommandStatus>;
   readonly #native: ProcessChild;
-  readonly #stdout: ReadableStream<Uint8Array> | undefined;
-  readonly #stderr: ReadableStream<Uint8Array> | undefined;
+  readonly #stdout: ReadableStream<Uint8Array<ArrayBuffer>> | undefined;
+  readonly #stderr: ReadableStream<Uint8Array<ArrayBuffer>> | undefined;
 
   constructor(native: ProcessChild, pid: number, request: ProcessRequest, signal: AbortSignal | undefined) {
     this.#native = native;
@@ -110,11 +110,11 @@ class Child implements ChildProcess {
     }
   }
 
-  get stdout(): ReadableStream<Uint8Array> {
+  get stdout(): ReadableStream<Uint8Array<ArrayBuffer>> {
     return piped("stdout", this.#stdout);
   }
 
-  get stderr(): ReadableStream<Uint8Array> {
+  get stderr(): ReadableStream<Uint8Array<ArrayBuffer>> {
     return piped("stderr", this.#stderr);
   }
 

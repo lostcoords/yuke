@@ -7,10 +7,13 @@ Each release has one section. The release job publishes the section of each tag 
 ### Breaking changes
 
 - `yuke:process`: the `stdout` and `stderr` of an output throw for a `"null"` stream, as in Deno.
+- `yuke:net` follows Deno: `transport: "unix"` is required, `write` gives a count, a listener has `addr`, and the
+  types are `UnixConn`, `UnixConnectOptions`, and `UnixListenOptions`.
 
 ### Plugin API
 
 - `yuke:process`: `Command.spawn()` streams the output of a running program, as in Deno.
+- `yuke:tui`: `clip` cuts a text to a width with `…`.
 
 ### Features
 

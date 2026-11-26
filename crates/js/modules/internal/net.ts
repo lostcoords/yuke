@@ -12,7 +12,7 @@ import {
   netWrite,
 } from "yuke:internal/native";
 import { ReadableStream } from "yuke:internal/streams";
-import type { UnixConnection, UnixListener } from "yuke:net";
+import type { UnixAddr, UnixConn, UnixListener } from "yuke:net";
 
 export class ConnectionError extends Error {
   readonly code: string | undefined;
@@ -42,41 +42,35 @@ export function connectionFailure(
   });
 }
 
-export class Connection implements UnixConnection {
-  readonly readable: ReadableStream<Uint8Array>;
+export class Connection implements UnixConn {
+  readonly readable: ReadableStream<Uint8Array<ArrayBuffer>>;
   readonly #native: NetConnection;
   readonly #signal: AbortSignal | undefined;
   readonly #removeStep: (() => void) | undefined;
   /** The last write in the order of the calls. */
-  #writing: Promise<void> = Promise.resolve();
-  #controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  #writing: Promise<unknown> = Promise.resolve();
+  #controller: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>> | undefined;
   /** The stream closed or errored, so the controller takes no more calls. */
   #ended = false;
 
   constructor(native: NetConnection, signal: AbortSignal | undefined) {
     this.#native = native;
     this.#signal = signal;
-    this.readable = new ReadableStream<Uint8Array>(
+    this.readable = new ReadableStream<Uint8Array<ArrayBuffer>>(
       {
-        start: (controller: ReadableStreamDefaultController<Uint8Array>) => {
+        start: (controller: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>>) => {
           this.#controller = controller;
         },
-        pull: async (controller: ReadableStreamDefaultController<Uint8Array>) => {
-          let chunk: Uint8Array | undefined;
+        // After a close, a cancel, or an abort, `enqueue` and `close` throw, and the stream ignores that failure.
+        pull: async (controller: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>>) => {
           try {
-            chunk = await this.#run(() => netRead(this.#native));
-          } catch (error) {
-            // A close or an abort ends the stream itself.
-            if (this.#ended) return;
-            this.#ended = true;
-            throw error;
-          }
-          // A cancel during the read leaves no stream for the chunk.
-          if (this.#ended) return;
-          if (chunk !== undefined) controller.enqueue(chunk);
-          else {
+            const chunk = await this.#run(() => netRead(this.#native));
+            if (chunk !== undefined) return controller.enqueue(chunk);
             this.#ended = true;
             controller.close();
+          } catch (error) {
+            this.#ended = true;
+            throw error;
           }
         },
         cancel: () => {
@@ -89,10 +83,10 @@ export class Connection implements UnixConnection {
     this.#removeStep = signal === undefined ? undefined : addAbortStep(signal, () => this.#end(signal.reason));
   }
 
-  write(bytes: Uint8Array): Promise<void> {
+  write(bytes: Uint8Array): Promise<number> {
     // The write waits for the writes before it, so it keeps its own copy of the bytes.
     const copy = bytes.slice();
-    const written = this.#writing.then(() => this.#run(() => netWrite(this.#native, copy)));
+    const written = this.#writing.then(() => this.#run(() => netWrite(this.#native, copy))).then(() => copy.length);
     this.#writing = written.catch(() => undefined);
     return written;
   }
@@ -126,14 +120,14 @@ export class Connection implements UnixConnection {
 }
 
 export class Listener implements UnixListener {
-  readonly path: string;
+  readonly addr: UnixAddr;
   readonly #native: NetListener;
   readonly #signal: AbortSignal | undefined;
   readonly #removeStep: (() => void) | undefined;
   #closed = false;
 
   constructor(path: string, signal: AbortSignal | undefined) {
-    this.path = path;
+    this.addr = { transport: "unix", path };
     this.#signal = signal;
     try {
       this.#native = netListen(path);
@@ -152,7 +146,7 @@ export class Listener implements UnixListener {
           });
   }
 
-  async accept(): Promise<UnixConnection> {
+  async accept(): Promise<UnixConn> {
     let native: NetConnection;
     try {
       native = await netAccept(this.#native);

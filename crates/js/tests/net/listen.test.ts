@@ -2,7 +2,7 @@
 // file, and the failures. src/tests/network.rs holds the shutdown of the runtime and the failed removal.
 
 import * as fs from "yuke:fs";
-import { ConnectionError, connect, listen, type UnixConnection } from "yuke:net";
+import { ConnectionError, connect, listen, type UnixConn } from "yuke:net";
 import {
   assert,
   assertEquals,
@@ -16,11 +16,11 @@ import {
 /** A new short socket path with no file. The scratch folder of a test can be too long for a socket. */
 function freePath(): string {
   using server = testServer();
-  return server.path;
+  return server.addr.path;
 }
 
 /** The next chunk of `connection`, as UTF-8 text. */
-async function readChunk(connection: UnixConnection): Promise<string> {
+async function readChunk(connection: UnixConn): Promise<string> {
   const reader = connection.readable.getReader();
   const { value } = await reader.read();
   reader.releaseLock();
@@ -28,7 +28,7 @@ async function readChunk(connection: UnixConnection): Promise<string> {
 }
 
 /** Write `text` to `connection`. */
-function send(connection: UnixConnection, text: string): Promise<void> {
+function send(connection: UnixConn, text: string): Promise<number> {
   return connection.write(new TextEncoder().encode(text));
 }
 
@@ -42,9 +42,9 @@ function fileAt(path: string): Promise<string | undefined> {
 
 test("a connection of a listener exchanges bytes both ways, also after the listener closes", async () => {
   const path = freePath();
-  const listener = listen({ path });
+  const listener = listen({ transport: "unix", path });
   const accepted = listener.accept();
-  using client = await connect({ path });
+  using client = await connect({ transport: "unix", path });
   using peer = await accepted;
   const exchange = async () => {
     await send(client, "ping");
@@ -59,12 +59,12 @@ test("a connection of a listener exchanges bytes both ways, also after the liste
 
 test("two pending accepts each get a client", async () => {
   const path = freePath();
-  using listener = listen({ path });
+  using listener = listen({ transport: "unix", path });
   const pending = [listener.accept(), listener.accept()] as const;
   // Both native accepts wait before the first client comes, so each one must wake.
   await waitForSettled();
-  using one = await connect({ path });
-  using two = await connect({ path });
+  using one = await connect({ transport: "unix", path });
+  using two = await connect({ transport: "unix", path });
   using left = await pending[0];
   using right = await pending[1];
   await send(one, "one");
@@ -74,7 +74,7 @@ test("two pending accepts each get a client", async () => {
 
 test("a close rejects each pending and later accept and removes the file, and a second close does nothing", async () => {
   const path = freePath();
-  const listener = listen({ path });
+  const listener = listen({ transport: "unix", path });
   assertEquals(await fileAt(path), "found");
   const pending = [listener.accept(), listener.accept()];
   // The native accepts start to wait, so the close must stop them.
@@ -92,9 +92,9 @@ test("a close rejects each pending and later accept and removes the file, and a 
 test("an abort rejects each accept, closes an accepted connection with its reason, and removes the file", async () => {
   const path = freePath();
   const controller = new AbortController();
-  using listener = listen({ path, signal: controller.signal });
+  using listener = listen({ transport: "unix", path, signal: controller.signal });
   const accepted = listener.accept();
-  using client = await connect({ path });
+  using client = await connect({ transport: "unix", path });
   using peer = await accepted;
   const pending = listener.accept();
   const read = peer.readable.getReader().read();
@@ -110,14 +110,14 @@ test("an abort rejects each accept, closes an accepted connection with its reaso
 test("an aborted signal throws its reason and creates no file", async () => {
   const path = freePath();
   const reason = new Error("before");
-  assert(assertThrows(() => listen({ path, signal: AbortSignal.abort(reason) })) === reason);
+  assert(assertThrows(() => listen({ transport: "unix", path, signal: AbortSignal.abort(reason) })) === reason);
   assertEquals(await fileAt(path), "ENOENT");
 });
 
 test("a listen at an occupied path fails with EADDRINUSE and leaves the path as it is", async () => {
   const path = freePath();
   await fs.writeTextFile(path, "kept");
-  const error = assertThrows(() => listen({ path }));
+  const error = assertThrows(() => listen({ transport: "unix", path }));
   assert(error instanceof ConnectionError);
   assertEquals(error.code, "EADDRINUSE");
   assertEquals(await fs.readTextFile(path), "kept");
@@ -126,16 +126,16 @@ test("a listen at an occupied path fails with EADDRINUSE and leaves the path as 
 
 test("a close succeeds when another owner already removed the socket file", async () => {
   const path = freePath();
-  const listener = listen({ path });
+  const listener = listen({ transport: "unix", path });
   await fs.remove(path);
   listener.close();
 });
 
 test("a relative path throws a TypeError, and a failed bind throws a ConnectionError", () => {
   const path = freePath();
-  assert(assertThrows(() => listen({ path: "relative.sock" })) instanceof TypeError);
+  assert(assertThrows(() => listen({ transport: "unix", path: "relative.sock" })) instanceof TypeError);
   const missing = `${path}/a`;
-  const noFolder = assertThrows(() => listen({ path: missing }));
+  const noFolder = assertThrows(() => listen({ transport: "unix", path: missing }));
   assert(noFolder instanceof ConnectionError);
   assertEquals(noFolder.code, "ENOENT");
   assert(noFolder.message.startsWith(`listen ${missing}: `), noFolder.message);

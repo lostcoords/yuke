@@ -3,11 +3,11 @@
 import { underSignal } from "yuke:internal/events";
 import { type NetConnection, netClose, netConnect } from "yuke:internal/native";
 import { Connection, ConnectionError, connectionFailure, Listener } from "yuke:internal/net";
-import type { ConnectOptions, ListenOptions, UnixConnection, UnixListener } from "yuke:net";
+import type { UnixConn, UnixConnectOptions, UnixListener, UnixListenOptions } from "yuke:net";
 
 export { ConnectionError };
 
-export async function connect(options: ConnectOptions): Promise<UnixConnection> {
+export async function connect(options: UnixConnectOptions): Promise<UnixConn> {
   if (!options.path.startsWith("/")) throw new TypeError("the option path is not an absolute path");
   const signal = options.signal;
   let native: NetConnection;
@@ -24,7 +24,7 @@ export async function connect(options: ConnectOptions): Promise<UnixConnection> 
   return new Connection(native, signal);
 }
 
-export function listen(options: ListenOptions): UnixListener {
+export function listen(options: UnixListenOptions): UnixListener {
   if (!options.path.startsWith("/")) throw new TypeError("the option path is not an absolute path");
   options.signal?.throwIfAborted();
   return new Listener(options.path, options.signal);

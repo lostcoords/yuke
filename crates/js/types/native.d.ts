@@ -228,7 +228,7 @@ declare module "yuke:internal/native" {
    */
   export function netConnect(path: string): Operation<NetConnection>;
   /** The next chunk from the peer, or `undefined` at the end. It rejects as `netConnect` does, and a closed connection as a stop. */
-  export function netRead(connection: NetConnection): Promise<Uint8Array | undefined>;
+  export function netRead(connection: NetConnection): Promise<Uint8Array<ArrayBuffer> | undefined>;
   /** Write each byte of `bytes`. A closed connection rejects as a stop does. */
   export function netWrite(connection: NetConnection, bytes: Uint8Array): Promise<void>;
   /** Close `connection`. Each pending read and write then rejects as a stop does. */
@@ -297,7 +297,10 @@ declare module "yuke:internal/native" {
   /** The status of the leader of the group at its exit. A failed wait rejects with an `Error`. */
   export function processStatus(child: ProcessChild): Promise<ProcessStatus>;
   /** The next chunk of the stream, or `undefined` at its end, after a close, or without a pipe. */
-  export function processRead(child: ProcessChild, stream: "stdout" | "stderr"): Promise<Uint8Array | undefined>;
+  export function processRead(
+    child: ProcessChild,
+    stream: "stdout" | "stderr",
+  ): Promise<Uint8Array<ArrayBuffer> | undefined>;
   /** Close the pipe of the stream. A pending read of it gives `undefined`. */
   export function processClose(child: ProcessChild, stream: "stdout" | "stderr"): void;
   /** Send the signal `name` to the group. An unknown name, or a call after the exit of the leader, throws a `TypeError`. */

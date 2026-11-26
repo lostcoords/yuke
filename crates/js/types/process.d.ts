@@ -80,9 +80,9 @@ declare module "yuke:process" {
   /** How a program ended, and its output. */
   export interface CommandOutput extends CommandStatus {
     /** The bytes of stdout. The getter throws a `TypeError` for `"null"`, as in Deno. */
-    readonly stdout: Uint8Array;
+    readonly stdout: Uint8Array<ArrayBuffer>;
     /** The bytes of stderr. The getter throws a `TypeError` for `"null"`, as in Deno. */
-    readonly stderr: Uint8Array;
+    readonly stderr: Uint8Array<ArrayBuffer>;
   }
 
   /** The environment of the yuke process. A plugin reads it, and a program gets it unless `clearEnv` is set. */
@@ -96,9 +96,9 @@ declare module "yuke:process" {
     /** The process id of the program. Its process group has the same id. */
     readonly pid: number;
     /** The bytes of stdout, in chunks. A cancel closes the pipe, so a later write of the program fails. */
-    readonly stdout: ReadableStream<Uint8Array>;
+    readonly stdout: ReadableStream<Uint8Array<ArrayBuffer>>;
     /** As `stdout`. */
-    readonly stderr: ReadableStream<Uint8Array>;
+    readonly stderr: ReadableStream<Uint8Array<ArrayBuffer>>;
     /** How the program ended. It fulfills at the exit of the program, before the end of its streams. */
     readonly status: Promise<CommandStatus>;
     /** Wait for the exit of the program and the end of its streams, and give its output. A locked stream throws a `TypeError`. */
