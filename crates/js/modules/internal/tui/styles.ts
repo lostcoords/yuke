@@ -18,6 +18,7 @@ const DEFAULT = "default";
 
 /** The default theme and the active theme for the color depth and the background now. */
 interface Look {
+  readonly truecolor: boolean;
   readonly palette: Palette;
   readonly base: ReadonlyMap<string, StylePatch>;
   readonly groups: ReadonlyMap<string, StylePatch>;
@@ -41,13 +42,13 @@ export class Styles {
   /** The cell of each group name and of no style, and of each style list or style object by identity. */
   readonly #cells = new Map<string | undefined, TermStyle>();
   #objectCells = new WeakMap<object, TermStyle>();
-  /** The look of the cached styles, and the palette of the default theme that it starts from. */
+  /** The look of the cached styles. */
   #look: Look | undefined;
-  #base: Palette | undefined;
 
   /**
-   * `truecolor` and `background` give the state of the terminal, which picks the default palette. `changed` asks for a
-   * frame after each change. `themeChanged` tells each change of the active theme or of its look.
+   * `truecolor` and `background` give the state of the terminal, which picks the default palette. The styles read them
+   * at the first use and at each `refresh`. `changed` asks for a frame after each change. `themeChanged` tells each
+   * change of the active theme or of its look.
    */
   constructor(
     truecolor: () => boolean,
@@ -101,6 +102,13 @@ export class Styles {
     };
   }
 
+  /** Read the color depth and the background of the terminal again, after one of them changed. */
+  refresh(): void {
+    this.#look = undefined;
+    this.#clear();
+    this.#changed();
+  }
+
   /** Drop each cached style. */
   #clear(): void {
     this.#cache.clear();
@@ -109,9 +117,7 @@ export class Styles {
   }
 
   #lookChanged(): void {
-    this.#look = undefined;
-    this.#clear();
-    this.#changed();
+    this.refresh();
     this.#themeChanged();
   }
 
@@ -129,12 +135,12 @@ export class Styles {
     return chain;
   }
 
-  /** The look for the color depth and the background now. A new base palette drops the cached styles. */
+  /** The look for the color depth and the background of the last read. */
   #lookNow(): Look {
+    if (this.#look !== undefined) return this.#look;
     const background = this.#background();
     const truecolor = this.#truecolor();
     const base = truecolor ? DEFAULT_THEME[background].palette : DEFAULT_THEME[background].palette256;
-    if (this.#look !== undefined && base === this.#base) return this.#look;
     const palette: Record<string, TermColor> = { ...base };
     const groups = new Map<string, StylePatch>();
     for (const { theme } of this.#chain()) {
@@ -144,13 +150,12 @@ export class Styles {
       for (const [name, patch] of Object.entries(look?.groups ?? {}))
         groups.set(name, { ...groups.get(name), ...patch });
     }
-    this.#base = base;
     this.#look = {
+      truecolor,
       palette: palette as Palette,
       base: new Map(Object.entries(DEFAULT_THEME[background].groups)),
       groups,
     };
-    this.#clear();
     return this.#look;
   }
 
@@ -190,16 +195,15 @@ export class Styles {
    * then takes its palette color, unless that color is `reset`. It comes last, so a band keeps the color of its text.
    */
   cell(style: CanvasStyle | undefined): TermStyle {
-    // The look comes first, so a new base palette drops the cached cells before the lookup.
-    const palette = this.#lookNow().palette;
     const known = typeof style === "object" ? this.#objectCells.get(style) : this.#cells.get(style);
     if (known !== undefined) return known;
+    const look = this.#lookNow();
     let merged: TermStyle = NO_STYLE;
     if (Array.isArray(style)) merged = Object.freeze(Object.assign({}, ...style.map((item) => this.resolve(item))));
     else if (style !== undefined) merged = this.resolve(style as string | Style);
-    const fg = merged.fg === undefined ? palette.fg : "reset";
-    const bg = merged.bg === undefined ? palette.bg : "reset";
-    const shown = (color: TermColor): TermColor => (this.#truecolor() ? color : indexed(color));
+    const fg = merged.fg === undefined ? look.palette.fg : "reset";
+    const bg = merged.bg === undefined ? look.palette.bg : "reset";
+    const shown = (color: TermColor): TermColor => (look.truecolor ? color : indexed(color));
     const cell =
       fg === "reset" && bg === "reset"
         ? merged
@@ -235,7 +239,7 @@ export class Styles {
       const color = style[field];
       if (color === undefined) continue;
       const value = isPaletteColor(color) ? look.palette[color] : color;
-      cell[CELL_FIELD[field]] = this.#truecolor() ? value : indexed(value);
+      cell[CELL_FIELD[field]] = look.truecolor ? value : indexed(value);
     }
     for (const field of FLAGS) {
       const flag = style[field];

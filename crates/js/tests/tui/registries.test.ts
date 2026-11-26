@@ -372,8 +372,10 @@ test("a palette color follows the depth and the background", () => {
   styles.add({ accent: { fg: "accent", bg: "reset" } });
   const dark = styles.resolve("accent").fg;
   background = "light";
+  styles.refresh();
   const light = styles.resolve("accent").fg;
   truecolor = false;
+  styles.refresh();
   const indexed = styles.resolve("accent").fg;
   const background256 = styles.resolve({ bg: "danger" }).bg;
   assertEquals(
@@ -533,10 +535,12 @@ test("a theme gives the look of the background, and one look serves both", () =>
   styles.setTheme("two");
   const dark = styles.resolve("title").fg;
   state.background = "light";
+  styles.refresh();
   const light = styles.resolve("title").fg;
   styles.setTheme("one");
   const onlyLight = styles.resolve("title").fg;
   state.background = "dark";
+  styles.refresh();
   assertEquals([dark, light, onlyLight, styles.resolve("title").fg], [1, 2, 3, 3]);
 });
 
@@ -623,6 +627,7 @@ test("the palette color fg reaches each cell without a color, and it wins over n
     styles.cell([]),
   ];
   state.truecolor = false;
+  styles.refresh();
   assertEquals(
     [onDefault, themedCells, styles.cell(undefined)],
     [
@@ -736,6 +741,7 @@ test("a theme with a 256-color palette uses it only without 24-bit color, and in
   const colors = () => [styles.resolve("a").fg, styles.resolve("d").fg, styles.resolve("w").fg];
   const truecolor = colors();
   state.truecolor = false;
+  styles.refresh();
   assertEquals(
     [truecolor, colors()],
     [

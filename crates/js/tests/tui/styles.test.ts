@@ -2,8 +2,9 @@
 
 import { addListener } from "yuke:internal/facts";
 import { Core } from "yuke:internal/tui/core";
+import { Styles } from "yuke:internal/tui/styles";
 import { createSurface } from "yuke:internal/tui/surface";
-import { assertEquals, createFrame, test } from "yuke:test";
+import { assert, assertEquals, createFrame, test } from "yuke:test";
 import { Markdown } from "yuke:tui";
 import { fakeTerminal } from "./terminal.ts";
 
@@ -22,6 +23,25 @@ test("theme.changed tells each new theme and each new background", () => {
     ["nord", "dark"],
     ["nord", "light"],
   ]);
+});
+
+test("a background event gives the cells the palette of the new background", () => {
+  let background: "dark" | "light" = "dark";
+  const core = new Core({ ...fakeTerminal().driver, background: () => background });
+  core.styles.add({ title: { fg: "accent" } });
+  const dark = core.styles.cell("title");
+  background = "light";
+  core.event({ type: "background", background });
+  const styles = new Styles(
+    () => true,
+    () => "light",
+    () => {},
+  );
+  styles.add({ title: { fg: "accent" } });
+  const light = styles.cell("title");
+  assertEquals(core.styles.cell("title"), light);
+  // The accents of the two palettes differ, so a cell of the old look cannot pass for the new one.
+  assert(dark.fg !== light.fg);
 });
 
 test("the abort of a plugin that owns the active theme and listens gives that plugin no call", () => {

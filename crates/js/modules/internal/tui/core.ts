@@ -287,6 +287,7 @@ export class Core {
         this.#showMain();
         return;
       case "background":
+        this.styles.refresh();
         announce("theme.changed", { name: this.styles.theme, background: event.background });
         return;
       case "resize":
