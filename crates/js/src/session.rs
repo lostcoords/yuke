@@ -24,7 +24,7 @@ use crate::error::{Error, ErrorClass, caught, throw};
 use crate::models::{Models, merge_settings};
 use crate::native::ai::{Round, context_tokens, side_request, tokens};
 use crate::native::delivery::Queue;
-use crate::native::{Cancelled, Operation};
+use crate::native::{Operation, cancelled, reject};
 use crate::plugins::hooks;
 use crate::runtime::{EngineAccess, Handle};
 use crate::tools::{
@@ -602,7 +602,7 @@ fn request_function<'js>(ctx: &Ctx<'js>, host: Rc<dyn SessionHost>) -> rquickjs:
                     |ctx, result| {
                         let answer = result.map_err(|error| throw(ctx, ErrorClass::Error, &error.to_string()))?;
                         let Some(answer) = answer else {
-                            return Err(ctx.throw(Cancelled { cancelled: true }.into_js(ctx)?));
+                            return Err(cancelled(ctx));
                         };
                         let failure = match answer {
                             Ok(value) => return Json(value).into_js(ctx),
@@ -617,7 +617,7 @@ fn request_function<'js>(ctx: &Ctx<'js>, host: Rc<dyn SessionHost>) -> rquickjs:
                                 data: None,
                             },
                         };
-                        Err(ctx.throw(failure.into_js(ctx)?))
+                        Err(reject(ctx, failure))
                     },
                 )?;
                 promise.into_future::<Value>().await

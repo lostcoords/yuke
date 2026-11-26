@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::rc::Rc;
 
-use rquickjs::{Ctx, Function, IntoJs, Object, Promise, TypedArray};
+use rquickjs::{Ctx, Function, Object, Promise, TypedArray};
 use serde::de::DeserializeOwned;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
@@ -21,7 +21,7 @@ use yuke_protocol::{
 };
 
 use super::delivery::{Delivery, Queue};
-use super::{Cancelled, Operation};
+use super::{Operation, cancelled};
 use crate::error::{ErrorClass, throw};
 use crate::sessions::{FactSink, Sessions, SessionsError, ViewEvent};
 
@@ -439,9 +439,7 @@ impl Requests {
                     let (promise, abort) =
                         Queue::of(&ctx).request(&ctx, run(Rc::clone(&sessions), arguments.0), |ctx, result| {
                             match result {
-                                Err(error) if error.is_cancelled() => {
-                                    Err(ctx.throw(Cancelled { cancelled: true }.into_js(ctx)?))
-                                }
+                                Err(error) if error.is_cancelled() => Err(cancelled(ctx)),
                                 result => joined(ctx, result).map(Json),
                             }
                         })?;

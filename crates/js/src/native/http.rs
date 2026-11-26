@@ -11,7 +11,7 @@ use rquickjs::convert::List;
 use rquickjs::{Class, Ctx, Function, IntoJs, JsLifetime, Object, TypedArray};
 use yuke_http::http::{HeaderMap, HeaderName, HeaderValue, Method};
 
-use super::{Cancelled, Operation};
+use super::{Operation, cancelled, reject};
 
 /// The body of a response. When QuickJS frees the object, the body drops. Its connection closes, unless the whole body
 /// already arrived.
@@ -158,17 +158,15 @@ enum Failure {
 impl Failure {
     /// Throw the record that the promise rejects with.
     fn throw(self, ctx: &Ctx<'_>) -> rquickjs::Error {
-        let record = match self {
-            Failure::Http(error) => HttpError {
-                code: code(error),
-                message: error.to_string(),
-            }
-            .into_js(ctx),
-            Failure::Cancelled => Cancelled { cancelled: true }.into_js(ctx),
-        };
-        match record {
-            Ok(value) => ctx.throw(value),
-            Err(error) => error,
+        match self {
+            Failure::Http(error) => reject(
+                ctx,
+                HttpError {
+                    code: code(error),
+                    message: error.to_string(),
+                },
+            ),
+            Failure::Cancelled => cancelled(ctx),
         }
     }
 }

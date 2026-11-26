@@ -11,7 +11,7 @@ use yuke_ai::{Block, FinishReason, RequestSettings, ToolDefinition, Usage};
 use yuke_engine::{CancellationToken, ModelAccess, chain_text};
 use yuke_protocol::{ModelReference, SessionId};
 
-use super::{Cancelled, Operation};
+use super::{Operation, cancelled};
 use crate::error::{ErrorClass, throw};
 use crate::models::{CompleteAnswer, CompleteRequest, Models, SideRequest, merge_settings};
 use crate::tools::{Json, MediaFile, read_media};
@@ -52,7 +52,7 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, models: &Rc<dyn Mod
                     // Each path is absolute, so the join keeps it. A read can block, as on a FIFO, so a stop ends the wait.
                     let read = tokio::select! {
                         read = read_media(files, Path::new("/")) => read,
-                        () = stop.cancelled() => return Err(ctx.throw(Cancelled { cancelled: true }.into_js(&ctx)?)),
+                        () = stop.cancelled() => return Err(cancelled(&ctx)),
                     };
                     request.attachments = read.map_err(|error| throw(&ctx, ErrorClass::Error, &error))?;
                     // The guard cancels the request token when a shutdown drops this future.
@@ -78,7 +78,7 @@ fn completion(
             finish_reason: Json(answer.finish_reason),
             usage: Json(answer.usage),
         }),
-        Err(_) if stop.is_cancelled() => Err(ctx.throw(Cancelled { cancelled: true }.into_js(ctx)?)),
+        Err(_) if stop.is_cancelled() => Err(cancelled(ctx)),
         Err(error) => Err(throw(ctx, ErrorClass::Error, &chain_text(&*error))),
     }
 }

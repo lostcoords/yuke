@@ -392,7 +392,7 @@ function networkError(message: string, code: string): TypeError {
 }
 
 /** The error of a native that rejects: the reason of an aborted signal, or the `TypeError` of the failure record. */
-function failureOf(signal: AbortSignal, error: unknown): unknown {
+function requestFailure(signal: AbortSignal, error: unknown): unknown {
   if (signal.aborted) return signal.reason;
   if (typeof error === "object" && error !== null && "code" in error && "message" in error) {
     return networkError(String(error.message), String(error.code));
@@ -453,7 +453,7 @@ function bodyStream(native: HttpBody, signal: AbortSignal): ReadableStream<Uint8
           chunk = await promise;
         } catch (error) {
           end();
-          throw failureOf(signal, error);
+          throw requestFailure(signal, error);
         } finally {
           work.stopRead = undefined;
         }
@@ -502,7 +502,6 @@ function fetchedResponse(
 export async function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const state = requestState(new Request(input, init));
   const signal = state.signal;
-  signal.throwIfAborted();
   let { method, url } = state;
   let headers = headerList(state.headers).map(([name, value]): [string, string] => [name, value]);
   let body = state.body.bytes ?? new Uint8Array(0);
@@ -516,7 +515,7 @@ export async function fetch(input: RequestInfo | URL, init?: RequestInit): Promi
       // The client sends the path and the query, so the fragment never leaves.
       head = await underSignal(signal, () => httpSend(method, url, headers, body));
     } catch (error) {
-      throw failureOf(signal, error);
+      throw requestFailure(signal, error);
     }
     if (!REDIRECT_STATUSES.includes(head.status) || state.redirect === "manual") {
       return fetchedResponse(head, method, url, redirected, signal);

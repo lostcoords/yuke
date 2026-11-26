@@ -20,7 +20,7 @@ use rustix::net::{Shutdown, shutdown};
 use tokio::net::{UnixListener, UnixStream};
 use yuke_engine::CancellationToken;
 
-use super::{Cancelled, Operation};
+use super::{Operation, cancelled, reject};
 
 /// The most bytes of one read.
 const CHUNK: usize = 64 * 1024;
@@ -272,16 +272,5 @@ fn failure(ctx: &Ctx<'_>, operation: &str, error: &io::Error) -> rquickjs::Error
             .map(|(_, code)| *code),
         message: format!("{operation}: {error}"),
     };
-    match record.into_js(ctx) {
-        Ok(value) => ctx.throw(value),
-        Err(error) => error,
-    }
-}
-
-/// Throw the record of a stop.
-fn cancelled(ctx: &Ctx<'_>) -> rquickjs::Error {
-    match (Cancelled { cancelled: true }).into_js(ctx) {
-        Ok(value) => ctx.throw(value),
-        Err(error) => error,
-    }
+    reject(ctx, record)
 }

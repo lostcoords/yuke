@@ -14,7 +14,7 @@ use rquickjs::{Ctx, Function, IntoJs, Object, TypedArray, Value};
 use rustix::io::Errno;
 use yuke_engine::CancellationToken;
 
-use super::{Cancelled, Operation};
+use super::{Operation, cancelled, reject};
 use crate::error::{ErrorClass, throw};
 
 /// The bytes of one chunk of a read or a write. A stop takes effect between two chunks.
@@ -306,25 +306,25 @@ impl Failure {
         }
     }
 
-    /// The record that the promise rejects with.
-    fn record<'js>(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+    /// Throw the record that the promise rejects with.
+    fn throw(self, ctx: &Ctx<'_>) -> rquickjs::Error {
         let Failure::Io {
             error,
             path,
             destination,
         } = self
         else {
-            return Cancelled { cancelled: true }.into_js(ctx);
+            return cancelled(ctx);
         };
         let (code, description) = describe(&error);
         let path = path.to_string_lossy().into_owned();
-        FileError {
+        let record = FileError {
             code,
             message: format!("{description}: {path}"),
             path,
             destination: destination.map(|destination| destination.to_string_lossy().into_owned()),
-        }
-        .into_js(ctx)
+        };
+        reject(ctx, record)
     }
 }
 
@@ -391,7 +391,7 @@ fn operation<'js, T: IntoJs<'js> + Send + 'static>(
         // Each throw comes last, after the await, so no exception waits across it.
         match done {
             Ok(Ok(value)) => Ok(value),
-            Ok(Err(failure)) => Err(ctx.throw(failure.record(&ctx)?)),
+            Ok(Err(failure)) => Err(failure.throw(&ctx)),
             Err(error) => Err(throw(
                 &ctx,
                 ErrorClass::Error,

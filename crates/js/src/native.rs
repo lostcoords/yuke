@@ -31,10 +31,21 @@ use crate::error::{ErrorClass, Report, throw};
 use crate::runtime::Options;
 use crate::tools::Registry;
 
-/// The record that the promise of a native rejects with after a call of `cancel`.
-#[derive(rquickjs::IntoJs)]
-pub(crate) struct Cancelled {
-    pub(crate) cancelled: bool,
+/// Throw `record`, the value that the promise of a native rejects with.
+pub(crate) fn reject<'js>(ctx: &Ctx<'js>, record: impl IntoJs<'js>) -> rquickjs::Error {
+    match record.into_js(ctx) {
+        Ok(value) => ctx.throw(value),
+        Err(error) => error,
+    }
+}
+
+/// Throw the record `{ cancelled: true }`, which the promise of a native rejects with after a call of `cancel`.
+pub(crate) fn cancelled(ctx: &Ctx<'_>) -> rquickjs::Error {
+    #[derive(IntoJs)]
+    struct Cancelled {
+        cancelled: bool,
+    }
+    reject(ctx, Cancelled { cancelled: true })
 }
 
 /// A started operation: the promise of its value, and the function that stops it. Rust gives one to JavaScript for a

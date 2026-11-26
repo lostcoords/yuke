@@ -28,7 +28,7 @@ ConnectionError.prototype.name = "ConnectionError";
  * The value that a failed native rejects with: the reason of an aborted signal, a `ConnectionError` of the failure
  * record, or the `ConnectionError` of a closed connection or listener for a stop.
  */
-export function failureOf(
+export function connectionFailure(
   signal: AbortSignal | undefined,
   error: unknown,
   subject: "connection" | "listener" = "connection",
@@ -120,7 +120,7 @@ export class Connection implements UnixConnection {
     try {
       return await start();
     } catch (error) {
-      throw failureOf(this.#signal, error);
+      throw connectionFailure(this.#signal, error);
     }
   }
 }
@@ -138,7 +138,7 @@ export class Listener implements UnixListener {
     try {
       this.#native = netListen(path);
     } catch (error) {
-      throw failureOf(undefined, error);
+      throw connectionFailure(undefined, error);
     }
     this.#removeStep =
       signal === undefined
@@ -157,12 +157,12 @@ export class Listener implements UnixListener {
     try {
       native = await netAccept(this.#native);
     } catch (error) {
-      throw failureOf(this.#signal, error, "listener");
+      throw connectionFailure(this.#signal, error, "listener");
     }
     // A close can come after the native accept and before this check.
     if (this.#closed) {
       netClose(native);
-      throw failureOf(this.#signal, { cancelled: true }, "listener");
+      throw connectionFailure(this.#signal, { cancelled: true }, "listener");
     }
     return new Connection(native, this.#signal);
   }
@@ -171,7 +171,7 @@ export class Listener implements UnixListener {
     try {
       this.#end();
     } catch (error) {
-      throw failureOf(undefined, error);
+      throw connectionFailure(undefined, error);
     }
   }
 

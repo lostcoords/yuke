@@ -750,7 +750,6 @@ function start(opened: OpenRequest, entry: (typeof sessionExports)[number]): Sco
     },
     async sendClientRequest(request: string, data?: unknown, options?: ClientRequestOptions): Promise<unknown> {
       const ended = endedBy(options?.signal);
-      ended.throwIfAborted();
       const start = (): Operation<unknown> =>
         responder === undefined
           ? send(plugin, request, data ?? null)

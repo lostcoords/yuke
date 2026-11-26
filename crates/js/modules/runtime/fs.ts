@@ -45,20 +45,18 @@ FileSystemError.prototype.name = "FileSystemError";
  * operation stops it at its next check. A failure record becomes a `FileSystemError`.
  */
 async function run<T>(signal: AbortSignal | undefined, start: () => Operation<T>): Promise<T> {
-  // The reason of an abort before the start is no failure record, so it stays out of `failureOf`.
-  signal?.throwIfAborted();
   try {
     return await underSignal(signal, start);
   } catch (error) {
-    throw failureOf(error, signal);
+    throw fileFailure(error, signal);
   }
 }
 
 /** The value that a failed operation rejects with, from the record of the native, or `error` as it is. */
-function failureOf(error: unknown, signal: AbortSignal | undefined): unknown {
+function fileFailure(error: unknown, signal: AbortSignal | undefined): unknown {
+  if (signal?.aborted === true) return signal.reason;
   if (typeof error !== "object" || error === null || error instanceof Error) return error;
   const record = error as Readonly<Record<string, unknown>>;
-  if (record.cancelled === true && signal !== undefined) return signal.reason;
   return new FileSystemError(String(record.message), {
     code: String(record.code),
     path: String(record.path),
