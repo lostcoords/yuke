@@ -289,28 +289,25 @@ export class TextView implements TextWidget<TextPosition, TextViewChange> {
       if (found === undefined) break;
       const view = found.text as ViewRow;
       const marks = this.#marksOf(view, top + line, ranges);
-      const cuts = new Set([0]);
-      let length = 0;
-      for (const segment of view.segments) {
-        length += segment.text.length;
-        cuts.add(length);
-      }
-      for (const mark of marks) {
-        if (mark.from > 0 && mark.from < length) cuts.add(mark.from);
-        if (mark.to > 0 && mark.to < length) cuts.add(mark.to);
-      }
-      const edges = [...cuts].sort((a, b) => a - b);
-      const text = view.segments.map((segment) => segment.text).join("");
+      const edges = marks.flatMap((mark) => [mark.from, mark.to]).sort((a, b) => a - b);
       let column = 0;
-      for (let at = 0; at + 1 < edges.length; at += 1) {
-        const from = edges[at] as number;
-        const to = edges[at + 1] as number;
-        // A piece without a mark passes the style of its segment as it is, so the style cache knows it.
-        let style = segmentAt(view.segments, from)?.style;
-        for (const mark of marks) {
-          if (mark.wholeRows || (mark.from <= from && mark.to >= to)) style = layered(style, mark.style);
+      let start = 0;
+      // A segment breaks only where a mark starts or ends, so a row without marks draws each segment whole.
+      for (const segment of view.segments) {
+        const end = start + segment.text.length;
+        let from = start;
+        for (const to of [...edges.filter((edge) => edge > start && edge < end), end]) {
+          // An empty segment or an edge that two marks share gives a piece with no text.
+          if (to === from) continue;
+          // A piece without a mark passes the style of its segment as it is, so the style cache knows it.
+          let style = segment.style;
+          for (const mark of marks) {
+            if (mark.wholeRows || (mark.from <= from && mark.to >= to)) style = layered(style, mark.style);
+          }
+          column = canvas.text(column, line, segment.text.slice(from - start, to - start), style);
+          from = to;
         }
-        column = canvas.text(column, line, text.slice(from, to), style);
+        start = end;
       }
       const whole = marks.filter((mark) => mark.wholeRows).map((mark) => mark.style);
       if (whole.length > 0) canvas.fill(column, line, canvas.width - column, 1, whole.flat() as CanvasStyle);
@@ -642,16 +639,6 @@ function plainRows(text: string, width: number): TextRow[] {
     rows.push({ segments: [segment], join: triples[at + 2] === 1 ? "" : "\n" });
   }
   return rows;
-}
-
-/** The segment of `segments` that holds the display offset `offset`. */
-function segmentAt(segments: readonly Segment[], offset: number): Segment | undefined {
-  let at = 0;
-  for (const segment of segments) {
-    if (offset < at + segment.text.length) return segment;
-    at += segment.text.length;
-  }
-  return undefined;
 }
 
 function samePosition(first: TextPosition | undefined, second: TextPosition | undefined): boolean {

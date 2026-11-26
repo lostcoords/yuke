@@ -211,6 +211,44 @@ test("a widget watcher gets the view, and an extension draws its decoration and 
   );
 });
 
+test("a decoration across two segments styles each cell under it, and a whole-row one reaches the edge", () => {
+  const styled: TextRow = {
+    segments: [
+      { text: "ab", style: { fg: 1 }, source: { kind: "text", from: 0, to: 2 } },
+      { text: "cd", style: { fg: 3 }, source: { kind: "text", from: 2, to: 4 } },
+    ],
+    join: "\n",
+  };
+  const view = new TextView({
+    document: document("d", { id: "i", sections: [{ id: "s", kind: "text", text: "abcd", render: () => [styled] }] }),
+  });
+  using frame = createFrame({ width: 6, height: 1 }, () => view);
+  const surface = frame.surface("marks");
+  let decorate: ((wholeRows: boolean) => void) | undefined;
+  surface.tui.widgets.addWatcher((mount) => {
+    if (mount.widget.kind !== "textView") return undefined;
+    const extension = mount.widget.extend(mount.signal);
+    decorate = (wholeRows) =>
+      extension.setDecorations([
+        { range: { anchor: at("i", "s", 1), head: at("i", "s", 3) }, style: { bg: 2 }, wholeRows },
+      ]);
+    return () => extension.close();
+  });
+  const styles = (): unknown[] => (frame.draw().cells[0] ?? []).map((cell) => cell.style);
+  decorate?.(false);
+  assertEquals(frame.rows(), ["abcd"]);
+  assertEquals(styles(), [{ fg: 1 }, { fg: 1, bg: 2 }, { fg: 3, bg: 2 }, { fg: 3 }, {}, {}]);
+  decorate?.(true);
+  assertEquals(styles(), [
+    { fg: 1, bg: 2 },
+    { fg: 1, bg: 2 },
+    { fg: 3, bg: 2 },
+    { fg: 3, bg: 2 },
+    { bg: 2 },
+    { bg: 2 },
+  ]);
+});
+
 test("a plugin sees a motion with no button and marks the row under the mouse, and the view keeps its selection", () => {
   const view = new TextView({ document: document("d", item("i", ["s", "abcdef"])) });
   using frame = createFrame({ width: 10, height: 1 }, () => view);
