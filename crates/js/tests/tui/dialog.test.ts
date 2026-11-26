@@ -18,7 +18,7 @@ function body(text: string, taken: string): View {
   };
 }
 
-const shows = (frame: FrameTest, text: string) => frame.rows().some((line) => line.includes(text));
+const shows = (frame: FrameTest, text: string) => frame.find(text) !== undefined;
 
 test("a dialog shows its title, its body, and the keys that work now", () => {
   using frame = createFrame({ width: 60, height: 10 });
@@ -323,9 +323,9 @@ test("the title and the keys of a dialog have a default look that a plugin chang
   const tui = frame.surface("test").tui;
   tui.dialog({ title: () => "Plugins", body: body("the body", "x"), rows: 4 });
   const looks = () => {
-    const cells = frame.draw().cells;
-    const title = frame.rows().findIndex((line) => line.includes("Plugins"));
-    const keys = frame.rows().findIndex((line) => line.includes("esc: close"));
+    const title = frame.at("Plugins").row;
+    const keys = frame.at("esc: close").row;
+    const cells = frame.frame.cells;
     return [cells[title]?.[1]?.style, cells[keys]?.[1]?.style];
   };
   const before = looks();

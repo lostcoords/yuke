@@ -2,7 +2,7 @@
 
 import { apply } from "yuke:internal/bundled/sessions";
 import type { SessionRow, SessionState } from "yuke:protocol";
-import { assertEquals, createFrame, type FrameTest, test, waitForSettled } from "yuke:test";
+import { assert, assertEquals, createFrame, type FrameTest, test, waitForSettled } from "yuke:test";
 import { fakeSessions, loadChat, replies } from "./chat.ts";
 import { fakeContext } from "./context.ts";
 
@@ -118,7 +118,7 @@ test("enter shows the chosen session in the chat and closes the list", async () 
   await waitForSettled();
   frame.draw();
   assertEquals(
-    [loaded.chat.opened.map((open) => open.id), frame.rows().some((line) => line.includes("tab: every folder"))],
+    [loaded.chat.opened.map((open) => open.id), frame.find("tab: every folder") !== undefined],
     [["s1", "s2"], false],
   );
 });
@@ -146,10 +146,7 @@ test("a match of the first prompt comes before a match of the folder of a newer 
   frame.key("tab");
   await waitForSettled();
   frame.paste("bar");
-  frame.draw();
-  const drawn = frame.rows();
-  const at = (text: string) => drawn.findIndex((line) => line.includes(text));
-  assertEquals([at("add the bar") >= 0, at("add the bar") < at("deploy notes")], [true, true]);
+  assert(frame.at("add the bar").row < frame.at("deploy notes").row, "the new title is not above the older session");
 });
 
 test("the list of a chat whose session is gone starts with the start folder", async () => {

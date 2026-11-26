@@ -66,7 +66,7 @@ test("adjacent empty reasoning blocks keep one working phase without drawing tho
     transcriptRows(frame).filter((row) => row !== "" && !row.includes("to interrupt")),
     [],
   );
-  assert(frame.rows().some((row) => row.includes("Thinking…")));
+  assert(frame.find("Thinking…") !== undefined);
   sessions.push({ kind: "model", draftId: "d", event: { kind: "reasoningDelta", blockId: 0, text: "first" } });
   sessions.push({
     kind: "model",

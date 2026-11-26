@@ -579,10 +579,7 @@ test("a question in the place of the composer hides the commands", async () => {
   chat.tui.commands.add({ name: "alpha", slash: "alpha", run: () => {} });
   frame.start();
   await waitForSettled();
-  const listed = (): boolean => {
-    frame.draw();
-    return frame.rows().some((line) => line.includes("/alpha"));
-  };
+  const listed = (): boolean => frame.find("/alpha") !== undefined;
   frame.key("/ a l p");
   const before = listed();
   sessions.push({
@@ -603,10 +600,7 @@ test("esc hides the commands until the draft changes, and a draft with no comman
   const chat = await loadChat(frame, sessions);
   frame.start();
   await waitForSettled();
-  const listed = (): boolean => {
-    frame.draw();
-    return frame.rows().some((line) => line.includes("/model"));
-  };
+  const listed = (): boolean => frame.find("/model") !== undefined;
   frame.key("/ m o");
   frame.key("esc");
   const hidden = [listed(), composerOf(chat).state.text];
@@ -696,7 +690,7 @@ test("up recalls the newest waiting message with its images, the next up puts th
   await waitForSettled();
   frame.draw();
   assertEquals(
-    [sessions.removals, frame.rows().some((row) => row.includes("CI failed")), frame.rows().at(-5)],
+    [sessions.removals, frame.find("CI failed") !== undefined, frame.rows().at(-5)],
     [[9, 5], false, `${" zero".padEnd(23)} ↑ edit`],
   );
   // A caret move ends a recall too.

@@ -94,10 +94,7 @@ test("a request of several questions shows one page each, with ticks and typed a
   sessions.push(asked(2, request));
   sessions.push(asked(3, DELETE));
   /** Whether a row of the drawn frame holds `text`. */
-  const shows = (text: string) => {
-    frame.draw();
-    return frame.rows().some((row) => row.includes(text));
-  };
+  const shows = (text: string) => frame.find(text) !== undefined;
   const first = shows("· 1/3");
   // Enter without a tick or a text keeps the page.
   frame.key("enter space down down");

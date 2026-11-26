@@ -24,7 +24,7 @@ test("a show of another root ends the old handle, closes the old root, clears th
       chat.opened.map((open) => [open.id, open.signal.aborted]),
       sessions.closes,
       moves,
-      frame.rows().some((text) => text.includes("only in s2")),
+      frame.find("only in s2") !== undefined,
       composerOf(chat).state.text,
     ],
     [

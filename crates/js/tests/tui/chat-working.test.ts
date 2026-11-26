@@ -49,7 +49,7 @@ test("a running turn shows its phase and time above an empty row before the rule
   const retry = phase();
   sessions.push({ kind: "state", state: "idle" });
   frame.draw();
-  const ended = frame.rows().some((text) => text.includes("to interrupt"));
+  const ended = frame.find("to interrupt") !== undefined;
   // The retry status stays in the transcript until the next draft, and the next turn shows no old countdown.
   sessions.push({ kind: "state", state: "running" });
   const next = phase();
@@ -78,10 +78,7 @@ test("the elapsed time of a long turn shows minutes", async () => {
   await waitForSettled();
   sessions.push({ kind: "state", state: "running" });
   frame.advance(185_000);
-  assertEquals(
-    frame.rows().some((text) => text.includes("(3m 05s · esc to interrupt)")),
-    true,
-  );
+  assertEquals(frame.find("(3m 05s · esc to interrupt)") !== undefined, true);
 });
 
 test("reasoning and response drafts have phase labels, and tool input has a generic label", async () => {
@@ -169,10 +166,10 @@ test("a close of the session by another client takes the working row away", asyn
   await waitForSettled();
   sessions.push({ kind: "state", state: "running" });
   frame.draw();
-  const running = frame.rows().some((text) => text.includes("to interrupt"));
+  const running = frame.find("to interrupt") !== undefined;
   sessions.close("s1");
   frame.draw();
-  assertEquals([running, frame.rows().some((text) => text.includes("to interrupt"))], [true, false]);
+  assertEquals([running, frame.find("to interrupt") !== undefined], [true, false]);
 });
 
 test("the working row shows no cancel key while the command list takes esc", async () => {

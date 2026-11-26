@@ -47,7 +47,7 @@ test("Enter renames the fetched title, keeps the draft, and does not cancel", as
       sessions.rows[0]?.title,
       composer.state.text,
       sessions.state.cancels,
-      frame.rows().some((line) => line.includes("Rename session")),
+      frame.find("Rename session") !== undefined,
     ],
     [[["s1", "new title"]], "new title", "draft", 0, false],
   );
@@ -61,7 +61,7 @@ test("Enter renames the fetched title, keeps the draft, and does not cancel", as
   await waitForSettled();
   frame.draw();
   // The empty search shows each row, so only the row of the session holds the title.
-  assertEquals([frame.rows().some((line) => line.includes("new title")), notices], [true, []]);
+  assertEquals([frame.find("new title") !== undefined, notices], [true, []]);
 });
 
 test("a rename failure shows an error and retains the editor", async () => {
@@ -82,15 +82,12 @@ test("a rename failure shows an error and retains the editor", async () => {
   frame.draw();
 
   assertEquals(
-    [editor.state.text, frame.rows().some((line) => line.includes("rename failed")), sessions.renames],
+    [editor.state.text, frame.find("rename failed") !== undefined, sessions.renames],
     ["new title", true, []],
   );
   frame.key("esc");
   frame.draw();
-  assertEquals(
-    frame.rows().some((line) => line.includes("Rename session")),
-    false,
-  );
+  assertEquals(frame.find("Rename session") !== undefined, false);
 });
 
 test("Esc cancels rename, and an chat without a session does not expose the command", async () => {
@@ -109,5 +106,5 @@ test("Esc cancels rename, and an chat without a session does not expose the comm
   bound.key("esc");
   await waitForSettled();
   bound.draw();
-  assertEquals([sessions.renames, bound.rows().some((line) => line.includes("Rename session"))], [[], false]);
+  assertEquals([sessions.renames, bound.find("Rename session") !== undefined], [[], false]);
 });
