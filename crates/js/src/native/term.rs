@@ -164,7 +164,7 @@ fn add_drawing<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -
         "termCopy",
         Function::new(ctx.clone(), move |ctx: Ctx<'js>, text: String| -> rquickjs::Result<_> {
             let display = held.display(&ctx)?;
-            display.write(&copy_bytes(&text, display.frame().tmux));
+            display.write(&copy_bytes(&text, display.tmux));
             Ok(())
         })?,
     )
@@ -267,7 +267,7 @@ fn add_loop<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -> r
     set(
         "termTruecolor",
         Function::new(ctx.clone(), move |ctx: Ctx<'js>| -> rquickjs::Result<_> {
-            Ok(held.display(&ctx)?.frame().truecolor)
+            Ok(held.display(&ctx)?.truecolor)
         })?,
     )?;
 
@@ -721,24 +721,14 @@ fn copy_bytes(text: &str, tmux: bool) -> Vec<u8> {
     bytes
 }
 
-/// Write the graphemes of `text` that end at or before the column `right` from the cell (`x`, `y`) of `screen`, and
-/// give the column after the whole text. One pass measures and cuts the text, so a draw needs no other call.
+/// Write `text` from the cell (`x`, `y`) of `screen`, cut at the column `right`, and give the column after the whole
+/// text. A cell outside the grid draws nothing.
 pub(super) fn write_text(screen: &mut Screen, x: f64, y: f64, text: &str, style: Style, right: f64) -> f64 {
-    let room = whole(right - x).unwrap_or(0);
-    let mut cells = 0;
-    let mut fits = true;
-    let mut shown = 0;
-    for (grapheme, width) in graphemes(text) {
-        cells += width;
-        fits = fits && cells <= room;
-        if fits {
-            shown += grapheme.len();
-        }
-    }
-    if let (Some(column), Some(row)) = (cell(x), cell(y)) {
-        screen.text(column, row, &text[..shown], style);
-    }
-    x + f64::from(small(cells))
+    // A place that is no cell becomes the last cell, which lies past each grid, so the screen only counts the text.
+    let column = cell(x).unwrap_or(u16::MAX);
+    let row = cell(y).unwrap_or(u16::MAX);
+    let right = whole(right).map_or(0, |right| u16::try_from(right).unwrap_or(u16::MAX));
+    x + f64::from(small(screen.text(column, row, text, style, right)))
 }
 
 /// The UTF-16 length of the longest grapheme prefix of `text` that fits in `cells`.

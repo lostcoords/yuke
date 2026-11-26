@@ -67,6 +67,10 @@ pub enum DisplayRequest {
 pub struct Display {
     frame: Mutex<Frame>,
     output: Arc<Output>,
+    /// The terminal draws 24-bit color.
+    pub(crate) truecolor: bool,
+    /// A copy also needs the tmux passthrough.
+    pub(crate) tmux: bool,
     inputs: Mutex<VecDeque<DisplayInput>>,
     /// A new input wakes the frame loop of the runtime.
     pub(crate) arrived: Notify,
@@ -86,8 +90,6 @@ pub(crate) enum Scheme {
 pub(crate) struct Frame {
     pub(crate) screen: Screen,
     pub(crate) scheme: Scheme,
-    pub(crate) truecolor: bool,
-    pub(crate) tmux: bool,
 }
 
 /// The output of a display and the state of its writer thread.
@@ -157,10 +159,10 @@ impl Display {
             frame: Mutex::new(Frame {
                 screen: Screen::new(size),
                 scheme: background.map_or(Scheme::Dark, scheme_of),
-                truecolor,
-                tmux,
             }),
             output: Arc::clone(&output),
+            truecolor,
+            tmux,
             inputs: Mutex::default(),
             arrived: Notify::new(),
             requests,

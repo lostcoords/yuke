@@ -177,10 +177,10 @@ fn red() -> Style {
 #[test]
 fn an_unchanged_frame_writes_nothing() {
     let mut screen = Screen::new(size(8, 2));
-    screen.text(0, 0, "hello", Style::default());
+    screen.text(0, 0, "hello", Style::default(), u16::MAX);
     render(&mut screen);
     screen.clear();
-    screen.text(0, 0, "hello", Style::default());
+    screen.text(0, 0, "hello", Style::default(), u16::MAX);
     assert_eq!(render(&mut screen), b"");
 }
 
@@ -188,14 +188,14 @@ fn an_unchanged_frame_writes_nothing() {
 fn a_written_space_on_a_blank_cell_writes_nothing() {
     let mut screen = Screen::new(size(3, 1));
     render(&mut screen);
-    screen.text(0, 0, " ", Style::default());
+    screen.text(0, 0, " ", Style::default(), u16::MAX);
     assert_eq!(render(&mut screen), b"");
 }
 
 #[test]
 fn the_first_render_writes_every_cell() {
     let mut screen = Screen::new(size(4, 2));
-    screen.text(1, 1, "ab", red());
+    screen.text(1, 1, "ab", red(), u16::MAX);
     let mut model = Model::new(size(4, 2), "#");
     model.replay(&render(&mut screen));
     model.assert_shows(&screen);
@@ -204,14 +204,14 @@ fn the_first_render_writes_every_cell() {
 #[test]
 fn a_changed_cell_writes_only_that_cell() {
     let mut screen = Screen::new(size(10, 3));
-    screen.text(0, 0, "abcdefghij", Style::default());
+    screen.text(0, 0, "abcdefghij", Style::default(), u16::MAX);
     let mut model = Model::new(size(10, 3), "#");
     model.replay(&render(&mut screen));
     model.drawn.clear();
 
     screen.clear();
-    screen.text(0, 0, "abcdefghij", Style::default());
-    screen.text(4, 0, "X", red());
+    screen.text(0, 0, "abcdefghij", Style::default(), u16::MAX);
+    screen.text(4, 0, "X", red(), u16::MAX);
     model.replay(&render(&mut screen));
     assert_eq!(model.drawn, "X");
     model.assert_shows(&screen);
@@ -238,21 +238,21 @@ fn frames_on_the_terminal_match_the_grid() {
     // Each frame draws the steps up to its own, so a step draws over the cells of the steps before it.
     let steps: [&dyn Fn(&mut Screen); 7] = [
         &|screen| {
-            screen.text(0, 0, "中文字", Style::default());
-            screen.text(0, 1, "abcdef", bold);
+            screen.text(0, 0, "中文字", Style::default(), u16::MAX);
+            screen.text(0, 1, "abcdef", bold, u16::MAX);
         },
         // Narrow text over the second half of a wide grapheme.
         &|screen| {
-            screen.text(1, 0, "x", colors);
+            screen.text(1, 0, "x", colors, u16::MAX);
         },
         // A wide grapheme over the tail of one wide grapheme and the head of the next one.
         &|screen| {
-            screen.text(3, 0, "本", red());
+            screen.text(3, 0, "本", red(), u16::MAX);
         },
         // Wide graphemes over narrow ones.
         &|screen| {
-            screen.text(1, 1, "日本", red());
-            screen.text(3, 0, "y", Style::default());
+            screen.text(1, 1, "日本", red(), u16::MAX);
+            screen.text(3, 0, "y", Style::default(), u16::MAX);
         },
         &|screen| {
             screen.fill(1, 0, 2, 3, colors);
@@ -260,10 +260,10 @@ fn frames_on_the_terminal_match_the_grid() {
         },
         &|screen| {
             screen.clear();
-            screen.text(0, 2, "👩\u{200d}🚀🇺🇸z", bold);
+            screen.text(0, 2, "👩\u{200d}🚀🇺🇸z", bold, u16::MAX);
         },
         &|screen| {
-            screen.text(5, 2, "中", red());
+            screen.text(5, 2, "中", red(), u16::MAX);
             screen.cursor(None);
         },
     ];
@@ -280,7 +280,7 @@ fn frames_on_the_terminal_match_the_grid() {
 #[test]
 fn a_wide_grapheme_past_the_right_edge_leaves_a_blank() {
     let mut screen = Screen::new(size(3, 1));
-    assert_eq!(screen.text(0, 0, "ab中", red()), 3);
+    assert_eq!(screen.text(0, 0, "ab中", red(), u16::MAX), 4);
     let mut model = Model::new(size(3, 1), "#");
     model.replay(&render(&mut screen));
     assert_eq!(model.glyphs(), ["a", "b", " "]);
@@ -288,9 +288,29 @@ fn a_wide_grapheme_past_the_right_edge_leaves_a_blank() {
 }
 
 #[test]
-fn text_drops_control_characters_and_returns_the_column_after_it() {
+fn a_cut_inside_the_grid_blanks_a_split_grapheme_and_counts_the_cells_after_it() {
+    let mut screen = Screen::new(size(8, 1));
+    assert_eq!(screen.text(1, 0, "ab中cd", red(), 4), 6);
+    let mut model = Model::new(size(8, 1), "#");
+    model.replay(&render(&mut screen));
+    assert_eq!(model.glyphs(), [" ", "a", "b", " ", " ", " ", " ", " "]);
+    assert_eq!(model.cells[3].1, red());
+    assert_eq!(model.cells[4].1, Style::default());
+}
+
+#[test]
+fn a_row_below_the_grid_draws_nothing_and_counts_the_cells() {
+    let mut screen = Screen::new(size(3, 1));
+    assert_eq!(screen.text(0, 1, "ab中", red(), u16::MAX), 4);
+    let mut model = Model::new(size(3, 1), "#");
+    model.replay(&render(&mut screen));
+    assert_eq!(model.glyphs(), [" ", " ", " "]);
+}
+
+#[test]
+fn text_drops_control_characters_and_returns_the_cells_of_the_text() {
     let mut screen = Screen::new(size(6, 1));
-    assert_eq!(screen.text(1, 0, "ab\u{1b}中", Style::default()), 5);
+    assert_eq!(screen.text(1, 0, "ab\u{1b}中", Style::default(), u16::MAX), 4);
     let mut model = Model::new(size(6, 1), "#");
     model.replay(&render(&mut screen));
     assert_eq!(model.glyphs(), [" ", "a", "b", "中", "", " "]);
@@ -299,8 +319,8 @@ fn text_drops_control_characters_and_returns_the_column_after_it() {
 #[test]
 fn a_tab_takes_four_blank_cells_and_clips_at_the_right_edge() {
     let mut screen = Screen::new(size(8, 2));
-    assert_eq!(screen.text(1, 0, "a\tb", red()), 7);
-    assert_eq!(screen.text(5, 1, "\tz", red()), 8);
+    assert_eq!(screen.text(1, 0, "a\tb", red(), u16::MAX), 6);
+    assert_eq!(screen.text(5, 1, "\tz", red(), u16::MAX), 5);
     let mut model = Model::new(size(8, 2), "#");
     model.replay(&render(&mut screen));
     assert_eq!(
@@ -315,10 +335,10 @@ fn a_tab_takes_four_blank_cells_and_clips_at_the_right_edge() {
 #[test]
 fn a_resize_writes_every_cell() {
     let mut screen = Screen::new(size(4, 1));
-    screen.text(0, 0, "abcd", Style::default());
+    screen.text(0, 0, "abcd", Style::default(), u16::MAX);
     render(&mut screen);
     screen.resize(size(5, 2));
-    screen.text(0, 1, "e", Style::default());
+    screen.text(0, 1, "e", Style::default(), u16::MAX);
     let mut model = Model::new(size(5, 2), "#");
     model.replay(&render(&mut screen));
     model.assert_shows(&screen);
@@ -327,10 +347,10 @@ fn a_resize_writes_every_cell() {
 #[test]
 fn a_repaint_writes_every_cell_of_the_same_frame() {
     let mut screen = Screen::new(size(3, 1));
-    screen.text(0, 0, "abc", Style::default());
+    screen.text(0, 0, "abc", Style::default(), u16::MAX);
     render(&mut screen);
     screen.clear();
-    screen.text(0, 0, "abc", Style::default());
+    screen.text(0, 0, "abc", Style::default(), u16::MAX);
     screen.repaint();
     let mut model = Model::new(size(3, 1), "#");
     model.replay(&render(&mut screen));
@@ -359,12 +379,12 @@ fn a_title_is_written_when_it_changes_and_again_after_a_repaint_or_a_resize() {
 #[test]
 fn a_moved_cursor_writes_no_cell() {
     let mut screen = Screen::new(size(4, 2));
-    screen.text(0, 0, "ab", Style::default());
+    screen.text(0, 0, "ab", Style::default(), u16::MAX);
     let mut model = Model::new(size(4, 2), "#");
     model.replay(&render(&mut screen));
     model.drawn.clear();
     screen.clear();
-    screen.text(0, 0, "ab", Style::default());
+    screen.text(0, 0, "ab", Style::default(), u16::MAX);
     screen.cursor(Some(at(3, 1, CursorShape::Default)));
     model.replay(&render(&mut screen));
     assert_eq!(model.drawn, "");
@@ -421,7 +441,7 @@ fn a_shape_change_writes_the_shape_and_a_repaint_writes_it_again() {
 fn a_long_grapheme_renders_whole() {
     let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦";
     let mut screen = Screen::new(size(4, 1));
-    screen.text(0, 0, family, Style::default());
+    screen.text(0, 0, family, Style::default(), u16::MAX);
     let mut model = Model::new(size(4, 1), "#");
     model.replay(&render(&mut screen));
     assert_eq!(model.drawn, format!("{family}  "));

@@ -257,34 +257,31 @@ impl Screen {
         }
     }
 
-    /// Write `text` on `row` from `column`, and return the column after it. A tab gives blank cells. The grid drops other
-    /// control characters and clips at the right edge; a wide grapheme that does not fit leaves a blank cell.
-    pub fn text(&mut self, mut column: u16, row: u16, text: &str, style: Style) -> u16 {
-        if row >= self.size.rows {
-            return column;
-        }
+    /// Write `text` on `row` from `column`, cut at the column `right` and at the right edge, and return the cells of the
+    /// whole text, also of the part after the cut. A tab gives blank cells. The grid drops other control characters. A
+    /// grapheme that the cut splits leaves blank cells.
+    pub fn text(&mut self, mut column: u16, row: u16, text: &str, style: Style, right: u16) -> usize {
+        let right = if row < self.size.rows {
+            right.min(self.size.columns)
+        } else {
+            0
+        };
+        let mut total = 0;
         for (grapheme, cells) in graphemes(text) {
-            if column >= self.size.columns {
-                break;
+            total += cells;
+            if column >= right || cells == 0 {
+                continue;
             }
-            if grapheme == "\t" {
-                // A tab fills its cells with blanks, so the grid stores no control character.
-                for _ in 0..cells.min(usize::from(self.size.columns - column)) {
+            let room = usize::from(right - column);
+            if grapheme == "\t" || cells > room {
+                // A tab and a cut grapheme fill their cells with blanks, so the grid stores no control character.
+                for _ in 0..cells.min(room) {
                     self.put(column, row, Cell::blank(style));
                     column += 1;
                 }
                 continue;
             }
-            let width: u8 = match cells {
-                0 => continue,
-                1 => 1,
-                _ => 2,
-            };
-            if u32::from(column) + u32::from(width) > u32::from(self.size.columns) {
-                self.put(column, row, Cell::blank(style));
-                column = self.size.columns;
-                break;
-            }
+            let width = if cells == 1 { 1 } else { 2 };
             self.put(
                 column,
                 row,
@@ -296,7 +293,7 @@ impl Screen {
             );
             column += u16::from(width);
         }
-        column
+        total
     }
 
     /// Show the cursor of the next frame, or hide it with `None`. A cursor outside the grid is hidden.

@@ -32,9 +32,15 @@ fn main() -> io::Result<()> {
             screen.resize(size);
         }
         screen.clear();
-        screen.text(0, 0, &format!("background {background:?}  (ctrl+c quits)"), bold);
+        screen.text(
+            0,
+            0,
+            &format!("background {background:?}  (ctrl+c quits)"),
+            bold,
+            size.columns,
+        );
         for (row, line) in (1..size.rows).zip(lines.iter().rev()) {
-            screen.text(0, row, line, Style::default());
+            screen.text(0, row, line, Style::default(), size.columns);
         }
         out.clear();
         screen.render(&mut out);
