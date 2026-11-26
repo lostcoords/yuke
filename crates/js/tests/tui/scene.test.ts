@@ -780,3 +780,48 @@ test("a reload gives the saved value of the main view back to a factory of the s
     ["note 1", "note 2", "note 2"],
   );
 });
+
+test("an event lays out the scene again only after a frame request or a resize", () => {
+  const terminal = fakeTerminal();
+  const core = new Core(terminal.driver);
+  let layouts = 0;
+  core.scene.wrapRoot("test", () => ({
+    layout: () => {
+      layouts += 1;
+      return [];
+    },
+    draw: () => {},
+  }));
+  terminal.screen(core);
+  const move: MouseEvent = { ...click(3, 2), button: "none", action: "motion" };
+  const counted = (run: () => void): number => {
+    const before = layouts;
+    run();
+    return layouts - before;
+  };
+  // A pointer move that changes nothing meets the layout of the last frame.
+  assertEquals(
+    counted(() => core.event(move)),
+    0,
+  );
+  assertEquals(
+    counted(() => {
+      core.driver.requestFrame();
+      core.event(move);
+      core.event(move);
+    }),
+    1,
+  );
+  assertEquals(
+    counted(() => {
+      core.event({ type: "resize", w: 30, h: 8 });
+      core.event(move);
+    }),
+    1,
+  );
+  // A frame lays out each time.
+  assertEquals(
+    counted(() => terminal.screen(core)),
+    1,
+  );
+});

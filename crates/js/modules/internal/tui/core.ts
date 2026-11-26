@@ -110,11 +110,20 @@ export class Core {
   readonly #quitGuards = new Set<{ readonly guard: QuitGuard }>();
   readonly #focusListeners = new Listeners<[FocusChange]>();
   readonly #inputHandlers = new Set<{ readonly handler: (event: InputEvent) => boolean }>();
+  /** A frame request or a resize came after the last layout, so the next event needs a new layout. */
+  #stale = true;
 
   constructor(driver: Driver) {
-    this.driver = driver;
+    // Each change that a frame shows asks for the frame, so the request also tells that the layout is old.
+    this.driver = {
+      ...driver,
+      requestFrame: (delay) => {
+        this.#stale = true;
+        driver.requestFrame(delay);
+      },
+    };
     this.startup = frozen(driver.startup());
-    const frame = (): void => driver.requestFrame();
+    const frame = (): void => this.driver.requestFrame();
     const report = (source: string, text: string): void => this.notices.add("error", source, text);
     const themeChanged = (): void =>
       announce("theme.changed", { name: this.styles.theme, background: driver.background() });
@@ -242,7 +251,7 @@ export class Core {
   event(event: TermEvent): void {
     switch (event.type) {
       case "key": {
-        this.scene.layout();
+        this.#layout();
         if (this.#takenByHandler(event) || this.scene.beforeKeymap(event)) {
           this.keymap.cancel();
           return;
@@ -253,11 +262,11 @@ export class Core {
         return;
       }
       case "mouse":
-        this.scene.layout();
+        this.#layout();
         if (!this.#takenByHandler(event)) this.scene.mouse(event);
         return;
       case "paste":
-        this.scene.layout();
+        this.#layout();
         if (!this.#takenByHandler(event)) this.scene.paste(event);
         return;
       case "focus":
@@ -281,8 +290,17 @@ export class Core {
         announce("theme.changed", { name: this.styles.theme, background: event.background });
         return;
       case "resize":
+        this.#stale = true;
         return;
     }
+  }
+
+  /** Lay out for an event only when a frame request or a resize came since the last layout. */
+  #layout(): void {
+    if (!this.#stale) return;
+    // A request during the layout comes after the reset, so the next event lays out again.
+    this.#stale = false;
+    this.scene.layout();
   }
 
   /** What a reload keeps: the plugin of the main view and the value of its `snapshot`. */
@@ -294,6 +312,7 @@ export class Core {
 
   /** Lay out and draw each view, and give the terminal the window title. */
   draw(): void {
+    this.#stale = false;
     this.scene.layout();
     this.scene.draw();
     this.driver.title(this.#titles.top()?.());
