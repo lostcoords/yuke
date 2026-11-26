@@ -1,6 +1,6 @@
-// The frame test of `yuke:test`: the real core on a grid of cells, with key specs, surfaces, and resizes.
+// The frame test of `yuke:test`: the real core on a grid of cells, with key specs, surfaces, resizes, and text lookups.
 
-import { assertEquals, createFrame, test } from "yuke:test";
+import { assertEquals, assertThrows, createFrame, test } from "yuke:test";
 import { TextEditor, type View } from "yuke:tui";
 
 const NO_MODIFIERS = { shift: false, alt: false, ctrl: false, super: false, hyper: false, meta: false };
@@ -200,5 +200,27 @@ test("an input handler sees each event before the focused editor, the newest fir
   assertEquals(
     [editor.state.text, seen],
     ["ad", ["newer key", "older key", "newer key", "newer paste", "newer mouse", "older paste"]],
+  );
+});
+
+test("find and at give the cell column of a text after wide and astral graphemes", () => {
+  using frame = createFrame({ width: 12, height: 2 }, () => {
+    const view: View = {
+      draw: (canvas) => {
+        canvas.text(0, 0, "\u4e2d\ud83d\ude00 ok");
+        canvas.text(1, 1, "two");
+      },
+    };
+    return { draw() {}, layout: () => [{ view, rect: { column: 0, row: 0, width: 12, height: 2 } }] };
+  });
+  assertEquals(
+    [frame.find("ok"), frame.at("two"), frame.find("none"), frame.text(), assertThrows(() => frame.at("none"))],
+    [
+      { column: 5, row: 0 },
+      { column: 1, row: 1 },
+      undefined,
+      "\u4e2d\ud83d\ude00 ok\n two",
+      new Error('"none" is not on the screen:\n\u4e2d\ud83d\ude00 ok\n two'),
+    ],
   );
 });

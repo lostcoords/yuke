@@ -111,7 +111,7 @@ test("a chosen key provider opens a masked field that stores the key and shows n
   frame.key("e n v enter");
   await waitForSettled();
   frame.paste("  sk-secret\n");
-  const typed = frame.rows().join("\n");
+  const typed = frame.text();
   const title = rowWith(frame, "API key · ENV");
   // The second enter of a double press stores nothing more.
   frame.key("enter");

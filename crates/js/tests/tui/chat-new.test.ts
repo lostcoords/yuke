@@ -39,7 +39,7 @@ test("/new empties the chat, ends the old handle, and shows the header with the 
   frame.key("/ n e w enter");
   await waitForSettled();
   frame.draw();
-  const shown = frame.rows().join("\n");
+  const shown = frame.text();
 
   assertEquals(
     [

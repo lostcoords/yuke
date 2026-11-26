@@ -83,7 +83,7 @@ test("a question of the root takes the input row while a child shows, and its an
   sessions.push(asked(1), "p1");
   await waitForSettled();
   frame.draw();
-  const shown = frame.rows().join("\n");
+  const shown = frame.text();
   frame.key("enter");
   await waitForSettled();
   frame.draw();
@@ -105,7 +105,7 @@ test("a question of a child shows no question", async () => {
   frame.draw();
 
   assertEquals(frame.rows().at(-2), "A subagent · esc back");
-  assertEquals(frame.rows().join("\n").includes("Delete?"), false);
+  assertEquals(frame.text().includes("Delete?"), false);
 });
 
 test("the key back shows the root again and ends the handle of the child, and the composer gets the focus", async () => {

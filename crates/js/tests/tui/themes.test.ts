@@ -35,7 +35,7 @@ test("the picker shows a theme at once, esc gives the old one back, and enter sa
   };
 
   open();
-  const listed = frame.rows().join("\n");
+  const listed = frame.text();
   frame.key("down");
   const preview = tui.styles.theme;
   frame.key("esc");

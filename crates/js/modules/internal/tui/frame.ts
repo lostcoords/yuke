@@ -75,6 +75,24 @@ export function createFrame(
     core.event(event);
     draw();
   };
+  const lines = (cells: Frame["cells"]): string[] => cells.map((row) => row.map((cell) => cell.text).join(""));
+  const rows = (): string[] => lines(draw().cells).map((line) => line.trimEnd());
+  const text = (): string => rows().join("\n");
+  const find = (search: string): Point | undefined => {
+    const cells = draw().cells;
+    for (const [row, line] of lines(cells).entries()) {
+      const offset = line.indexOf(search);
+      if (offset < 0) continue;
+      // A grapheme can hold more UTF-16 units than one, and the second cell of a wide grapheme holds none.
+      let end = 0;
+      const column = cells[row]?.findIndex((cell) => {
+        end += cell.text.length;
+        return end > offset;
+      });
+      return { column: column as number, row };
+    }
+    return undefined;
+  };
   return {
     quits,
     get frame(): Frame {
@@ -104,13 +122,14 @@ export function createFrame(
         draw();
       }
     },
-    rows: () =>
-      draw().cells.map((row) =>
-        row
-          .map((cell) => cell.text)
-          .join("")
-          .trimEnd(),
-      ),
+    rows,
+    text,
+    find,
+    at(search: string): Point {
+      const point = find(search);
+      if (point === undefined) throw new Error(`${JSON.stringify(search)} is not on the screen:\n${text()}`);
+      return point;
+    },
     mouse,
     click(column: number, row: number): void {
       mouse({ type: "mouse", column, row, button: "left", action: "press", modifiers: NONE });

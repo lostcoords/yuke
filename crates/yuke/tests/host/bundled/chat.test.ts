@@ -55,7 +55,7 @@ function probe(probed: Partial<Probed>): PluginUnderTest {
 /** Let the host work, then give the text of the rows of the frame. */
 async function shown(frame: FrameTest): Promise<string> {
   await waitForSettled();
-  return frame.rows().join("\n");
+  return frame.text();
 }
 
 test("the chat draws the same transcript live and after a reopen", async () => {

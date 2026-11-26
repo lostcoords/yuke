@@ -123,7 +123,7 @@ test("a server that needs a login opens the dialog with its page, and its keys c
   frame.key("l i n enter");
   await waitForSettled();
   frame.draw();
-  const shown = frame.rows().join("\n");
+  const shown = frame.text();
   frame.key("u");
 
   assertEquals(mcp.calls, ["login s1 linear"]);

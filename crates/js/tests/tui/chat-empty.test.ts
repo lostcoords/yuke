@@ -55,13 +55,13 @@ test("the first send hides the header at once, and the waiting message keeps it 
   await waitForSettled();
   frame.key("h i enter");
   frame.draw();
-  const sending = frame.rows().join("\n").includes("Type / for commands");
+  const sending = frame.text().includes("Type / for commands");
   await waitForSettled();
   sessions.push(accepted(1, [{ kind: "userText", text: "hi" }]), "s-new");
   await waitForSettled();
   frame.draw();
 
-  assertEquals([sending, frame.rows().join("\n").includes("Type / for commands")], [false, false]);
+  assertEquals([sending, frame.text().includes("Type / for commands")], [false, false]);
 });
 
 test("a session with history shows no header", async () => {
@@ -71,7 +71,7 @@ test("a session with history shows no header", async () => {
   await waitForSettled();
   frame.draw();
 
-  assertEquals(frame.rows().join("\n").includes("yuke 0.0.0"), false);
+  assertEquals(frame.text().includes("yuke 0.0.0"), false);
 });
 
 test("a narrow chat puts the lines below the icon and cuts a long line", async () => {

@@ -110,6 +110,12 @@ declare module "yuke:test" {
     draw: () => Frame;
     /** Draw a frame, and give the text of each row without its trailing spaces. */
     rows: () => string[];
+    /** Draw a frame, and give the text of `rows`, one row on each line. */
+    text: () => string;
+    /** Draw a frame, and give the first cell of the first match of `text`, or `undefined`. */
+    find: (text: string) => Point | undefined;
+    /** As `find`, but fail the test with the screen when `text` is not on it. */
+    at: (text: string) => Point;
     /** Press a key event, or the keys of a key spec such as `ctrl+k v`, one after the other. */
     key: (event: KeyEvent | string) => void;
     /** A mouse event in screen cells. */
