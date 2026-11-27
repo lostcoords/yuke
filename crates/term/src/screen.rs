@@ -349,7 +349,21 @@ impl Screen {
                     continue;
                 }
                 if at != Some((column, row)) {
-                    move_to(out, column, row);
+                    // A short gap of unchanged cells in the current style costs fewer bytes than a cursor move.
+                    let row_start = index - usize::from(column);
+                    let gap = at
+                        .filter(|&(from, on)| on == row && from < column && column - from <= SHORT_GAP)
+                        .map(|(from, _)| &self.next[row_start + usize::from(from)..index])
+                        .filter(|gap| gap.iter().all(|skipped| skipped.style == style));
+                    match gap {
+                        // The tail of a wide grapheme has no bytes, so its head writes both cells.
+                        Some(gap) => {
+                            for skipped in gap {
+                                out.extend_from_slice(skipped.glyph.as_bytes());
+                            }
+                        }
+                        None => move_to(out, column, row),
+                    }
                 }
                 if cell.style != style {
                     write_style(out, cell.style);
@@ -404,6 +418,9 @@ impl Screen {
         self.next[index] = cell;
     }
 }
+
+/// The longest gap of unchanged cells that a render writes again instead of a cursor move. A move takes 6 to 10 bytes.
+const SHORT_GAP: u16 = 3;
 
 fn move_to(out: &mut Vec<u8>, column: u16, row: u16) {
     write_bytes(

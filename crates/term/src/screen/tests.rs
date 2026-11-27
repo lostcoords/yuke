@@ -223,6 +223,42 @@ fn a_changed_cell_writes_only_that_cell() {
 }
 
 #[test]
+fn a_short_gap_in_the_same_style_writes_its_cells_instead_of_a_move() {
+    let mut screen = Screen::new(size(12, 1));
+    write(&mut screen, 0, 0, "ab中cdefghij", Style::default());
+    let mut model = Model::new(size(12, 1), "#");
+    model.replay(&render(&mut screen));
+    model.drawn.clear();
+
+    screen.clear();
+    write(&mut screen, 0, 0, "Ab中Cdefghij", Style::default());
+    write(&mut screen, 9, 0, "red", red());
+    let out = render(&mut screen);
+    model.replay(&out);
+    // The gap "b中" goes again in the current style. The gap before "red" is long, so a move skips it.
+    assert_eq!(model.drawn, "Ab中Cred");
+    assert_eq!(String::from_utf8(out).unwrap().matches('H').count(), 2);
+    model.assert_shows(&screen);
+}
+
+#[test]
+fn a_short_gap_in_another_style_takes_a_move() {
+    let mut screen = Screen::new(size(6, 1));
+    write(&mut screen, 0, 0, "abcdef", Style::default());
+    write(&mut screen, 1, 0, "b", red());
+    let mut model = Model::new(size(6, 1), "#");
+    model.replay(&render(&mut screen));
+    model.drawn.clear();
+
+    screen.clear();
+    write(&mut screen, 0, 0, "AbCdef", Style::default());
+    write(&mut screen, 1, 0, "b", red());
+    model.replay(&render(&mut screen));
+    assert_eq!(model.drawn, "AC");
+    model.assert_shows(&screen);
+}
+
+#[test]
 fn frames_on_the_terminal_match_the_grid() {
     let mut screen = Screen::new(size(6, 3));
     let mut model = Model::new(size(6, 3), "#");
