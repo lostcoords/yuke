@@ -1,33 +1,15 @@
 # yuke-term
 
 The terminal layer of the yuke coding agent. It puts the terminal in raw mode, reads input as events, and draws a
-cell grid that writes only its changes. It uses no terminal library. It runs on Unix only.
+cell grid that diffs frames. It uses no terminal library. It runs on Unix only.
 
 ## How it works
 
-The life of a terminal:
-
 ```text
-open() ──► start_reader() ──► event loop ──► stop_reader() ──► drop
-  │                                                             │
-  raw mode, alternate screen,                    modes off, settings back
-  probe (100 ms max)
+terminal ──► reader thread ──► Event ──► your code ──► Screen ──► render() ──► bytes ──► write_all() ──► terminal
 ```
 
-The path of the bytes:
-
-```text
-            keys, mouse, paste                    escape bytes
-terminal ─────────────────────► reader thread    ┌──────────────► terminal
-                                     │           │
-                                  Parser         │ writer()
-                                     │           │
-                                   Event         │
-                                     ▼           │
-                                 your code ──► Screen ──► render()
-```
-
-1. `Terminal::open` sets raw mode, turns on the modes, and probes the terminal.
+1. `Terminal::open` sets raw mode, turns on the modes, and probes the terminal for about 100 ms.
 2. `Terminal::start_reader` starts a thread. The thread parses the input and calls your callback with each `Event`.
 3. Your code draws the next frame into a `Screen`.
 4. `Screen::render` gives the bytes that change the shown frame into the next frame.
@@ -50,7 +32,7 @@ screen.text(0, 0, "Press a key", Style::default(), 0, u16::MAX);
 screen.render(&mut out);
 terminal.write_all(&out)?;
 
-let event = events.recv()?;
+events.recv()?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 

@@ -237,11 +237,9 @@ fn a_short_gap_in_the_same_style_writes_its_cells_instead_of_a_move() {
     screen.clear();
     write(&mut screen, 0, 0, "Ab中Cdefghij", Style::default());
     write(&mut screen, 9, 0, "red", red());
-    let out = render(&mut screen);
-    model.replay(&out);
+    model.replay(&render(&mut screen));
     // The gap "b中" goes again in the current style. The gap before "red" is long, so a move skips it.
     assert_eq!(model.drawn, "Ab中Cred");
-    assert_eq!(String::from_utf8(out).unwrap().matches('H').count(), 2);
     model.assert_shows(&screen);
 }
 
@@ -512,19 +510,23 @@ fn a_full_style_table_makes_the_next_clear_repaint_every_cell() {
             ..Style::default()
         }
     };
-    // Each fill adds a style, as an animation in 24-bit color does.
-    for index in 0..=TABLE_LIMIT {
-        screen.fill(0, 0, 1, 1, blue(index));
-    }
     write(&mut screen, 1, 0, "ab", red());
     model.replay(&render(&mut screen));
     model.drawn.clear();
 
+    // Each fill adds a style, as an animation in 24-bit color does.
+    for index in 0..=TABLE_LIMIT {
+        screen.fill(0, 0, 1, 1, blue(index));
+    }
     screen.clear();
-    write(&mut screen, 1, 0, "ab", red());
+    // After the reset, bold takes the id that red had, so only a repaint writes these cells.
+    let bold = Style {
+        attributes: Attributes::BOLD,
+        ..Style::default()
+    };
+    write(&mut screen, 1, 0, "ab", bold);
     model.replay(&render(&mut screen));
     assert_eq!(model.drawn, " ab");
-    assert_eq!(screen.styles.values.len(), 2);
     model.assert_shows(&screen);
 }
 

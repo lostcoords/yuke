@@ -1,4 +1,4 @@
-//! A cell grid that writes only its changes. The caller clears the next frame, draws it, and [`Screen::render`] writes
+//! A cell grid that diffs frames. The caller clears the next frame, draws it, and [`Screen::render`] writes
 //! the escape bytes that turn the last frame into it.
 
 use std::borrow::Borrow;
@@ -163,25 +163,18 @@ impl Cell {
 /// The id of the default style, the first value of each style table.
 const DEFAULT_STYLE: u32 = 0;
 
-/// The values of a table that make a clear empty the table and repaint. Without a limit, a stream of new styles, such
-/// as an animation in 24-bit color, would grow the table for ever.
+/// The styles that make a clear empty the style table and repaint. Without a limit, a stream of new styles, such as an
+/// animation in 24-bit color, would grow the table for ever.
 const TABLE_LIMIT: usize = 1 << 16;
 
 /// Each value once, with an id. The ids stay the same from frame to frame, so the cells of two frames compare by id.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Table<T> {
     values: Vec<T>,
     ids: HashMap<T, u32>,
 }
 
 impl<T: Clone + Eq + Hash> Table<T> {
-    fn new() -> Self {
-        Self {
-            values: Vec::new(),
-            ids: HashMap::new(),
-        }
-    }
-
     fn id<Q>(&mut self, value: &Q) -> u32
     where
         T: Borrow<Q>,
@@ -192,7 +185,7 @@ impl<T: Clone + Eq + Hash> Table<T> {
         }
         #[expect(
             clippy::cast_possible_truncation,
-            reason = "a clear empties the table at TABLE_LIMIT values, far below u32::MAX"
+            reason = "a table holds far fewer than u32::MAX values"
         )]
         let id = self.values.len() as u32;
         self.values.push(value.to_owned());
@@ -206,7 +199,7 @@ impl<T: Clone + Eq + Hash> Table<T> {
 }
 
 fn style_table() -> Table<Style> {
-    let mut styles = Table::new();
+    let mut styles = Table::default();
     styles.id(&Style::default());
     styles
 }
@@ -242,7 +235,7 @@ impl Screen {
             next: vec![Cell::blank(DEFAULT_STYLE); cells],
             shown: vec![Cell::blank(DEFAULT_STYLE); cells],
             styles: style_table(),
-            graphemes: Table::new(),
+            graphemes: Table::default(),
             cursor: None,
             shown_cursor: None,
             // A new terminal shows the shape of its settings.
@@ -283,11 +276,10 @@ impl Screen {
 
     /// Blank the next frame with the default style and hide its cursor.
     pub fn clear(&mut self) {
-        if self.styles.values.len() > TABLE_LIMIT || self.graphemes.values.len() > TABLE_LIMIT {
+        if self.styles.values.len() > TABLE_LIMIT {
             // The cells of the shown frame lose their ids, so the next render writes every cell.
             self.styles = style_table();
-            self.graphemes = Table::new();
-            self.repaint();
+            self.repaint = true;
         }
         self.next.fill(Cell::blank(DEFAULT_STYLE));
         self.cursor = None;
@@ -394,19 +386,18 @@ impl Screen {
                 }
                 if at != Some((column, row)) {
                     // A short gap of unchanged cells in the current style costs fewer bytes than a cursor move.
-                    let row_start = index - usize::from(column);
-                    let gap = at
-                        .filter(|&(from, on)| on == row && from < column && column - from <= SHORT_GAP)
-                        .map(|(from, _)| &self.next[row_start + usize::from(from)..index])
-                        .filter(|gap| gap.iter().all(|skipped| skipped.style == style));
-                    match gap {
+                    if let Some((from, on)) = at
+                        && on == row
+                        && column - from <= SHORT_GAP
+                        && let gap = &self.next[index - usize::from(column - from)..index]
+                        && gap.iter().all(|skipped| skipped.style == style)
+                    {
                         // The tail of a wide grapheme has no bytes, so its head writes both cells.
-                        Some(gap) => {
-                            for skipped in gap {
-                                out.extend_from_slice(self.bytes(&skipped.glyph));
-                            }
+                        for skipped in gap {
+                            out.extend_from_slice(self.bytes(&skipped.glyph));
                         }
-                        None => move_to(out, column, row),
+                    } else {
+                        move_to(out, column, row);
                     }
                 }
                 if cell.style != style {
@@ -464,14 +455,14 @@ impl Screen {
 
     /// The glyph of `grapheme`. A grapheme of more than 4 bytes goes in the grapheme table.
     fn glyph(&mut self, grapheme: &str) -> Glyph {
-        let mut bytes = [0; 4];
-        match (bytes.get_mut(..grapheme.len()), u8::try_from(grapheme.len())) {
-            (Some(inline), Ok(length)) => {
-                inline.copy_from_slice(grapheme.as_bytes());
-                Glyph::Inline { length, bytes }
-            }
-            _ => Glyph::Long(self.graphemes.id(grapheme).to_le_bytes()),
+        if grapheme.len() > 4 {
+            return Glyph::Long(self.graphemes.id(grapheme).to_le_bytes());
         }
+        let mut bytes = [0; 4];
+        bytes[..grapheme.len()].copy_from_slice(grapheme.as_bytes());
+        #[expect(clippy::cast_possible_truncation, reason = "the length is at most 4")]
+        let length = grapheme.len() as u8;
+        Glyph::Inline { length, bytes }
     }
 
     /// The UTF-8 bytes of `glyph`.
@@ -483,7 +474,7 @@ impl Screen {
     }
 }
 
-/// The longest gap of unchanged cells that a render writes again instead of a cursor move. A move takes 6 to 10 bytes.
+/// The longest gap of unchanged cells that a render writes again instead of a cursor move. A move takes about 8 bytes.
 const SHORT_GAP: u16 = 3;
 
 fn move_to(out: &mut Vec<u8>, column: u16, row: u16) {
