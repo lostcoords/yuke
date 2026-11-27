@@ -1,20 +1,61 @@
-# term
+# yuke-term
 
-The terminal of the yuke coding agent, with no terminal library. Unix only.
+The terminal layer of the yuke coding agent. It puts the terminal in raw mode, reads input as events, and draws a
+cell grid that writes only its changes. It uses no terminal library. It runs on Unix only.
 
-- `Terminal` puts the device in raw mode on the alternate screen. It probes the terminal, and the wait for the
-  answers ends after 100 ms. Then it turns on xterm modifyOtherKeys unless the terminal reports kitty flags. `Terminal::background` gives the startup background color. Its drop
-  tries to restore the device.
-- `Terminal::start_reader` starts the input thread. The thread parses the bytes into `Event`s: legacy keys, kitty
-  keys, xterm modifyOtherKeys, SGR mouse, bracketed paste, focus, scheme changes, and later background answers. The
-  first reader gets the input that came during the probe.
-- The terminal has one reader at a time. A second start fails, also after the thread ended by itself.
-  The thread calls the `ended` callback of `start_reader` when the input ends or a read fails.
-  `Terminal::stop_reader` stops the thread, waits for it, and gives the error that ended it. Then a new reader can
-  start.
-- The drop stops the reader before it restores the device. A callback that blocks for ever blocks `stop_reader` and
-  the drop.
-- `Screen` is a cell grid. `Screen::render` writes only the changed cells, inside a synchronized update. The first
-  render, a resize, and a repaint write every cell.
+## How it works
 
-`mise exec -- cargo run -p yuke-term --example events` shows the background color and each event.
+The life of a terminal:
+
+```text
+open() ──► start_reader() ──► event loop ──► stop_reader() ──► drop
+  │                                                             │
+  raw mode, alternate screen,                    modes off, settings back
+  probe (100 ms max)
+```
+
+The path of the bytes:
+
+```text
+            keys, mouse, paste                    escape bytes
+terminal ─────────────────────► reader thread    ┌──────────────► terminal
+                                     │           │
+                                  Parser         │ writer()
+                                     │           │
+                                   Event         │
+                                     ▼           │
+                                 your code ──► Screen ──► render()
+```
+
+1. `Terminal::open` sets raw mode, turns on the modes, and probes the terminal.
+2. `Terminal::start_reader` starts a thread. The thread parses the input and calls your callback with each `Event`.
+3. Your code draws the next frame into a `Screen`.
+4. `Screen::render` gives the bytes that change the shown frame into the next frame.
+5. You write the bytes to the terminal, with `Terminal::write_all` or with the handle of `Terminal::writer`.
+6. The drop of the `Terminal` stops the reader and gives the device back to the shell.
+
+## Usage
+
+```rust,no_run
+use std::sync::mpsc;
+use yuke_term::{Screen, Style, Terminal};
+
+let mut terminal = Terminal::open()?;
+let (send, events) = mpsc::channel();
+terminal.start_reader(move |event| _ = send.send(event), || {})?;
+
+let mut screen = Screen::new(terminal.size()?);
+let mut out = Vec::new();
+screen.text(0, 0, "Press a key", Style::default(), 0, u16::MAX);
+screen.render(&mut out);
+terminal.write_all(&out)?;
+
+let event = events.recv()?;
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+For a full program, see `examples/events.rs`:
+
+```sh
+mise exec -- cargo run -p yuke-term --example events
+```
