@@ -531,6 +531,10 @@ test("a word wider than the row breaks at the width, also with wide characters",
   );
 });
 
+test("a lone surrogate in a wide word does not throw and takes one cell", () => {
+  assertEquals(lines(rowsOf("\ud800日本", 3)), ["\ud800日", "本"]);
+});
+
 test("the words of a wrapped row form one segment with one source range", () => {
   const rows = rowsOf("one two three four five", 13);
   assertEquals(

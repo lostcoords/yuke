@@ -4,7 +4,7 @@
  * continuation indent of a list item, has none. A link keeps its brackets and its target, so a copy keeps the target.
  * The style groups are `markdown.*`. The default theme gives most of them a look, and a plugin can change each one.
  */
-import { termGraphemes, termMeasure } from "yuke:internal/native";
+import { graphemes, measure } from "yuke:internal/tui/text";
 import type { MarkdownBlock, SourceMapping, TextRow } from "yuke:tui";
 
 /** Printable ASCII: each character is one cell and one grapheme, so its width needs no native call. */
@@ -12,7 +12,7 @@ const ASCII = /^[\x20-\x7e]*$/;
 
 /** The width of `text` in cells. */
 function widthOf(text: string): number {
-  return ASCII.test(text) ? text.length : termMeasure(text);
+  return ASCII.test(text) ? text.length : measure(text);
 }
 
 /** A segment before the renderer returns it, with a style group name. */
@@ -964,7 +964,7 @@ function hardBreak(pieces: readonly Part[], width: number, limit: number): Row[]
       }
       continue;
     }
-    const clusters = termGraphemes(piece.text);
+    const clusters = graphemes(piece.text);
     for (let k = 0; k < clusters.length; k += 3) {
       if (out.length >= limit) break;
       const from = clusters[k] as number;
