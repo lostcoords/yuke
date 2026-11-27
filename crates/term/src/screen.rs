@@ -1,6 +1,9 @@
 //! A cell grid that writes only its changes. The caller clears the next frame, draws it, and [`Screen::render`] writes
 //! the escape bytes that turn the last frame into it.
 
+use std::borrow::Borrow;
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::io::Write as _;
 use std::ops::{BitOr, BitOrAssign};
 
@@ -104,62 +107,43 @@ pub struct Cursor {
     pub shape: CursorShape,
 }
 
-/// The grapheme of a cell. Most graphemes fit inline, so they need no allocation of their own.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The grapheme of a cell. Any one code point fits inline. A longer grapheme lives once in the grapheme table of the
+/// screen, and the cell holds its id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Glyph {
-    Inline { length: u8, bytes: [u8; 14] },
-    Heap(Box<str>),
+    Inline {
+        length: u8,
+        bytes: [u8; 4],
+    },
+    /// The id as bytes, not as a `u32`, so the glyph needs no alignment and the cell stays at 12 bytes.
+    Long([u8; 4]),
 }
 
 impl Glyph {
-    // The unused bytes are zero, as in `Glyph::new`, so a written space equals a blank cell.
+    // The unused bytes are zero, as in `Screen::glyph`, so a written space equals a blank cell.
     const SPACE: Self = Self::Inline {
         length: 1,
-        bytes: [b' ', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        bytes: [b' ', 0, 0, 0],
     };
     /// The second cell of a wide grapheme. The terminal draws it with the first cell.
     const TAIL: Self = Self::Inline {
         length: 0,
-        bytes: [0; 14],
+        bytes: [0; 4],
     };
-
-    fn new(grapheme: &str) -> Self {
-        let mut bytes = [0; 14];
-        match (bytes.get_mut(..grapheme.len()), u8::try_from(grapheme.len())) {
-            (Some(inline), Ok(length)) => {
-                inline.copy_from_slice(grapheme.as_bytes());
-                Self::Inline { length, bytes }
-            }
-            _ => Self::Heap(grapheme.into()),
-        }
-    }
-
-    fn as_str(&self) -> &str {
-        match self {
-            // The bytes come from a `str` in `Glyph::new`, so they stay UTF-8.
-            Self::Inline { length, bytes } => std::str::from_utf8(&bytes[..usize::from(*length)]).unwrap_or_default(),
-            Self::Heap(text) => text,
-        }
-    }
-
-    fn as_bytes(&self) -> &[u8] {
-        match self {
-            Self::Inline { length, bytes } => &bytes[..usize::from(*length)],
-            Self::Heap(text) => text.as_bytes(),
-        }
-    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A cell of a grid. It owns no memory, so a clear, a copy, and a compare of a grid stay cheap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Cell {
     glyph: Glyph,
     /// 1 or 2 for a grapheme, 0 for the tail of a wide grapheme.
     width: u8,
-    style: Style,
+    /// The id of the style in the style table of the screen.
+    style: u32,
 }
 
 impl Cell {
-    fn blank(style: Style) -> Self {
+    fn blank(style: u32) -> Self {
         Self {
             glyph: Glyph::SPACE,
             width: 1,
@@ -167,7 +151,7 @@ impl Cell {
         }
     }
 
-    fn tail(style: Style) -> Self {
+    fn tail(style: u32) -> Self {
         Self {
             glyph: Glyph::TAIL,
             width: 0,
@@ -176,12 +160,67 @@ impl Cell {
     }
 }
 
+/// The id of the default style, the first value of each style table.
+const DEFAULT_STYLE: u32 = 0;
+
+/// The values of a table that make a clear empty the table and repaint. Without a limit, a stream of new styles, such
+/// as an animation in 24-bit color, would grow the table for ever.
+const TABLE_LIMIT: usize = 1 << 16;
+
+/// Each value once, with an id. The ids stay the same from frame to frame, so the cells of two frames compare by id.
+#[derive(Debug)]
+struct Table<T> {
+    values: Vec<T>,
+    ids: HashMap<T, u32>,
+}
+
+impl<T: Clone + Eq + Hash> Table<T> {
+    fn new() -> Self {
+        Self {
+            values: Vec::new(),
+            ids: HashMap::new(),
+        }
+    }
+
+    fn id<Q>(&mut self, value: &Q) -> u32
+    where
+        T: Borrow<Q>,
+        Q: Hash + Eq + ToOwned<Owned = T> + ?Sized,
+    {
+        if let Some(&id) = self.ids.get(value) {
+            return id;
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a clear empties the table at TABLE_LIMIT values, far below u32::MAX"
+        )]
+        let id = self.values.len() as u32;
+        self.values.push(value.to_owned());
+        self.ids.insert(value.to_owned(), id);
+        id
+    }
+
+    fn get(&self, id: u32) -> &T {
+        &self.values[id as usize]
+    }
+}
+
+fn style_table() -> Table<Style> {
+    let mut styles = Table::new();
+    styles.id(&Style::default());
+    styles
+}
+
 /// The next frame and the frame on the terminal.
 #[derive(Debug)]
 pub struct Screen {
     size: Size,
     next: Vec<Cell>,
     shown: Vec<Cell>,
+    /// The styles of the cells of both frames.
+    styles: Table<Style>,
+    /// The graphemes of more than 4 bytes in the cells of both frames.
+    graphemes: Table<String>,
     cursor: Option<Cursor>,
     shown_cursor: Option<Cursor>,
     /// The cursor shape on the terminal, or `None` when it is unknown. A hidden cursor keeps its shape.
@@ -200,8 +239,10 @@ impl Screen {
         let cells = usize::from(size.columns) * usize::from(size.rows);
         Self {
             size,
-            next: vec![Cell::blank(Style::default()); cells],
-            shown: vec![Cell::blank(Style::default()); cells],
+            next: vec![Cell::blank(DEFAULT_STYLE); cells],
+            shown: vec![Cell::blank(DEFAULT_STYLE); cells],
+            styles: style_table(),
+            graphemes: Table::new(),
             cursor: None,
             shown_cursor: None,
             // A new terminal shows the shape of its settings.
@@ -242,7 +283,13 @@ impl Screen {
 
     /// Blank the next frame with the default style and hide its cursor.
     pub fn clear(&mut self) {
-        self.next.fill(Cell::blank(Style::default()));
+        if self.styles.values.len() > TABLE_LIMIT || self.graphemes.values.len() > TABLE_LIMIT {
+            // The cells of the shown frame lose their ids, so the next render writes every cell.
+            self.styles = style_table();
+            self.graphemes = Table::new();
+            self.repaint();
+        }
+        self.next.fill(Cell::blank(DEFAULT_STYLE));
         self.cursor = None;
     }
 
@@ -250,6 +297,7 @@ impl Screen {
     pub fn fill(&mut self, column: u16, row: u16, width: u16, height: u16, style: Style) {
         let right = column.saturating_add(width).min(self.size.columns);
         let bottom = row.saturating_add(height).min(self.size.rows);
+        let style = self.styles.id(&style);
         for line in row..bottom {
             for at in column..right {
                 self.put(at, line, Cell::blank(style));
@@ -266,6 +314,7 @@ impl Screen {
         } else {
             0
         };
+        let style = self.styles.id(&style);
         let (mut at, mut total) = (column, 0);
         for (grapheme, cells) in graphemes(text) {
             let start = at;
@@ -290,15 +339,8 @@ impl Screen {
                 continue;
             }
             let width = if cells == 1 { 1 } else { 2 };
-            self.put(
-                from,
-                row,
-                Cell {
-                    glyph: Glyph::new(grapheme),
-                    width,
-                    style,
-                },
-            );
+            let glyph = self.glyph(grapheme);
+            self.put(from, row, Cell { glyph, width, style });
         }
         total
     }
@@ -315,7 +357,9 @@ impl Screen {
             return None;
         }
         let cell = &self.next[usize::from(row) * usize::from(self.size.columns) + usize::from(column)];
-        Some((cell.glyph.as_str(), cell.width, cell.style))
+        // The bytes come from a `str` in `Screen::glyph`, so they stay UTF-8.
+        let text = std::str::from_utf8(self.bytes(&cell.glyph)).unwrap_or_default();
+        Some((text, cell.width, *self.styles.get(cell.style)))
     }
 
     /// The cursor of the next frame.
@@ -339,7 +383,7 @@ impl Screen {
             return;
         }
         out.extend_from_slice(b"\x1b[?2026h\x1b[?25l\x1b[0m");
-        let mut style = Style::default();
+        let mut style = DEFAULT_STYLE;
         let mut at: Option<(u16, u16)> = None;
         for row in 0..self.size.rows {
             for column in 0..self.size.columns {
@@ -359,17 +403,17 @@ impl Screen {
                         // The tail of a wide grapheme has no bytes, so its head writes both cells.
                         Some(gap) => {
                             for skipped in gap {
-                                out.extend_from_slice(skipped.glyph.as_bytes());
+                                out.extend_from_slice(self.bytes(&skipped.glyph));
                             }
                         }
                         None => move_to(out, column, row),
                     }
                 }
                 if cell.style != style {
-                    write_style(out, cell.style);
+                    write_style(out, *self.styles.get(cell.style));
                     style = cell.style;
                 }
-                out.extend_from_slice(cell.glyph.as_bytes());
+                out.extend_from_slice(self.bytes(&cell.glyph));
                 at = Some((column.saturating_add(u16::from(cell.width)), row));
             }
         }
@@ -416,6 +460,26 @@ impl Screen {
             self.next[index + 1] = Cell::tail(cell.style);
         }
         self.next[index] = cell;
+    }
+
+    /// The glyph of `grapheme`. A grapheme of more than 4 bytes goes in the grapheme table.
+    fn glyph(&mut self, grapheme: &str) -> Glyph {
+        let mut bytes = [0; 4];
+        match (bytes.get_mut(..grapheme.len()), u8::try_from(grapheme.len())) {
+            (Some(inline), Ok(length)) => {
+                inline.copy_from_slice(grapheme.as_bytes());
+                Glyph::Inline { length, bytes }
+            }
+            _ => Glyph::Long(self.graphemes.id(grapheme).to_le_bytes()),
+        }
+    }
+
+    /// The UTF-8 bytes of `glyph`.
+    fn bytes<'a>(&'a self, glyph: &'a Glyph) -> &'a [u8] {
+        match glyph {
+            Glyph::Inline { length, bytes } => &bytes[..usize::from(*length)],
+            Glyph::Long(id) => self.graphemes.get(u32::from_le_bytes(*id)).as_bytes(),
+        }
     }
 }
 

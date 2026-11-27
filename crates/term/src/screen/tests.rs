@@ -143,8 +143,12 @@ impl Model {
     /// Check that the model cells equal the shown cells of `screen`, with its cursor.
     fn assert_shows(&self, screen: &Screen) {
         for (index, (cell, (text, style))) in screen.shown.iter().zip(&self.cells).enumerate() {
-            let expected = std::str::from_utf8(cell.glyph.as_bytes()).unwrap();
-            assert_eq!((text.as_str(), *style), (expected, cell.style), "cell {index}");
+            let expected = std::str::from_utf8(screen.bytes(&cell.glyph)).unwrap();
+            assert_eq!(
+                (text.as_str(), *style),
+                (expected, *screen.styles.get(cell.style)),
+                "cell {index}"
+            );
         }
         assert_eq!(self.cursor_visible, screen.shown_cursor.is_some());
         if let Some(cursor) = screen.shown_cursor {
@@ -494,6 +498,33 @@ fn a_shape_change_writes_the_shape_and_a_repaint_writes_it_again() {
     screen.cursor(Some(at(2, 1, CursorShape::Block)));
     model.replay(&render(&mut screen));
     assert_eq!(model.shape, Some(2));
+    model.assert_shows(&screen);
+}
+
+#[test]
+fn a_full_style_table_makes_the_next_clear_repaint_every_cell() {
+    let mut screen = Screen::new(size(3, 1));
+    let mut model = Model::new(size(3, 1), "#");
+    let blue = |index: usize| {
+        let [blue, green, red, ..] = index.to_le_bytes();
+        Style {
+            bg: Color::Rgb(Rgb { red, green, blue }),
+            ..Style::default()
+        }
+    };
+    // Each fill adds a style, as an animation in 24-bit color does.
+    for index in 0..=TABLE_LIMIT {
+        screen.fill(0, 0, 1, 1, blue(index));
+    }
+    write(&mut screen, 1, 0, "ab", red());
+    model.replay(&render(&mut screen));
+    model.drawn.clear();
+
+    screen.clear();
+    write(&mut screen, 1, 0, "ab", red());
+    model.replay(&render(&mut screen));
+    assert_eq!(model.drawn, " ab");
+    assert_eq!(screen.styles.values.len(), 2);
     model.assert_shows(&screen);
 }
 
