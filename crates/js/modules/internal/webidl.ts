@@ -17,17 +17,8 @@ export function dictionary(value: unknown, name: string): Readonly<Record<string
   return value as Record<string, unknown>;
 }
 
-/** The own keys of each class that are not static members. */
-const FUNCTION_KEYS: readonly PropertyKey[] = ["length", "name", "prototype"];
-
-/** Give `type` the class string `name`, and make its members and static members enumerable, as Web IDL does. */
+/** Give `type` the class string `name`, as Web IDL does. */
 export function webClass(type: { readonly prototype: object }, name: string): void {
-  for (const key of Reflect.ownKeys(type.prototype)) {
-    if (key !== "constructor") Object.defineProperty(type.prototype, key, { enumerable: true });
-  }
-  for (const key of Reflect.ownKeys(type)) {
-    if (!FUNCTION_KEYS.includes(key)) Object.defineProperty(type, key, { enumerable: true });
-  }
   Object.defineProperty(type.prototype, Symbol.toStringTag, { value: name, configurable: true });
 }
 
@@ -61,12 +52,9 @@ export function byteString(value: unknown, name: string): string {
   return text;
 }
 
-/** The iterator method of `value` bound to `value`, or `undefined` when it has none, as the Web IDL `GetMethod`. */
-function iteratorOf(value: object): (() => Iterator<unknown>) | undefined {
-  const method: unknown = (value as { [Symbol.iterator]?: unknown })[Symbol.iterator];
-  if (method === undefined || method === null) return undefined;
-  if (typeof method !== "function") throw new TypeError("the iterator method is not a function");
-  return () => method.call(value) as Iterator<unknown>;
+/** Whether `value` is an object with an iterator method. */
+function isIterable(value: unknown): value is Iterable<unknown> {
+  return (typeof value === "object" || typeof value === "function") && value !== null && Symbol.iterator in value;
 }
 
 /**
@@ -74,13 +62,10 @@ function iteratorOf(value: object): (() => Iterator<unknown>) | undefined {
  * each name and value. A pair that does not have exactly two values throws a `TypeError`.
  */
 export function pairsOf(init: object, convert: (value: unknown) => string): [string, string][] {
-  const iterator = iteratorOf(init);
-  if (iterator !== undefined) {
-    return Array.from({ [Symbol.iterator]: iterator }, (item: unknown): [string, string] => {
-      const inner =
-        (typeof item === "object" || typeof item === "function") && item !== null ? iteratorOf(item) : undefined;
-      if (inner === undefined) throw new TypeError("a pair of the init is not an iterable object");
-      const values = Array.from({ [Symbol.iterator]: inner }, (value) => convert(value));
+  if (isIterable(init)) {
+    return Array.from(init, (item: unknown): [string, string] => {
+      if (!isIterable(item)) throw new TypeError("a pair of the init is not an iterable object");
+      const values = Array.from(item, (value) => convert(value));
       if (values.length !== 2) throw new TypeError(`a pair of the init has ${values.length} values, not 2`);
       return values as [string, string];
     });
@@ -94,8 +79,6 @@ export function pairsOf(init: object, convert: (value: unknown) => string): [str
   return [...record];
 }
 
-type PairKind = "entries" | "keys" | "values";
-
 /**
  * Give `type` the members of a Web IDL pair iterable: `entries`, `keys`, `values`, `forEach`, and the iterator.
  * `pairs` gives the pairs of an object, and it throws a `TypeError` for an object of another class. Each step of an
@@ -103,66 +86,40 @@ type PairKind = "entries" | "keys" | "values";
  */
 export function pairIterable(
   type: { readonly prototype: object },
-  name: string,
   pairs: (target: unknown) => readonly (readonly [string, string])[],
 ): void {
-  const iterators = new WeakMap<object, { readonly target: unknown; readonly kind: PairKind; index: number }>();
-  const prototype = Object.create(Iterator.prototype, {
-    next: {
-      value: {
-        next(): IteratorResult<unknown, undefined> {
-          const state = iterators.get(this);
-          if (state === undefined) throw new TypeError(`the value is not a ${name} iterator`);
-          const pair = pairs(state.target)[state.index];
-          if (pair === undefined) return { done: true, value: undefined };
-          state.index++;
-          switch (state.kind) {
-            case "entries":
-              return { done: false, value: [pair[0], pair[1]] };
-            case "keys":
-              return { done: false, value: pair[0] };
-            case "values":
-              return { done: false, value: pair[1] };
-          }
-        },
-      }.next,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    },
-    [Symbol.toStringTag]: { value: `${name} Iterator`, configurable: true },
-  }) as object;
-  const iterate = (target: unknown, kind: PairKind): object => {
+  /** The brand check runs at the call, and the steps run at each `next`. */
+  const iterate = <T>(target: unknown, pick: (pair: readonly [string, string]) => T): Generator<T, void> => {
     pairs(target);
-    const iterator = Object.create(prototype) as object;
-    iterators.set(iterator, { target, kind, index: 0 });
-    return iterator;
+    return (function* () {
+      for (let index = 0; ; index++) {
+        const pair = pairs(target)[index];
+        if (pair === undefined) return;
+        yield pick(pair);
+      }
+    })();
   };
   const members = {
-    entries(): object {
-      return iterate(this, "entries");
+    entries(this: unknown) {
+      return iterate(this, (pair) => [pair[0], pair[1]]);
     },
-    keys(): object {
-      return iterate(this, "keys");
+    keys(this: unknown) {
+      return iterate(this, (pair) => pair[0]);
     },
-    values(): object {
-      return iterate(this, "values");
+    values(this: unknown) {
+      return iterate(this, (pair) => pair[1]);
     },
-    forEach(callback: (value: string, key: string, parent: unknown) => void, thisArg?: unknown): void {
-      pairs(this);
+    forEach(this: unknown, callback: (value: string, key: string, parent: unknown) => void, thisArg?: unknown): void {
+      const steps = iterate(this, (pair) => pair);
       if (typeof callback !== "function") throw new TypeError("the callback is not a function");
       // The callback can change the pairs, so each step reads them again, as Web IDL does.
-      for (let index = 0; ; index++) {
-        const pair = pairs(this)[index];
-        if (pair === undefined) return;
-        callback.call(thisArg, pair[1], pair[0], this);
-      }
+      for (const pair of steps) callback.call(thisArg, pair[1], pair[0], this);
     },
   };
   for (const [key, value] of Object.entries(members)) {
-    Object.defineProperty(type.prototype, key, { value, writable: true, enumerable: true, configurable: true });
+    Object.defineProperty(type.prototype, key, { value, writable: true, configurable: true });
   }
-  // Web IDL gives the iterator the function of `entries`, and the property is not enumerable.
+  // Web IDL gives the iterator the function of `entries`.
   Object.defineProperty(type.prototype, Symbol.iterator, {
     value: members.entries,
     writable: true,

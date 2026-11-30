@@ -170,4 +170,4 @@ export function headerList(headers: Headers): readonly (readonly [string, string
 }
 
 webClass(Headers, "Headers");
-pairIterable(Headers, "Headers", (target) => sortAndCombine(headersState(target).list));
+pairIterable(Headers, (target) => sortAndCombine(headersState(target).list));

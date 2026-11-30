@@ -308,4 +308,4 @@ export function queryOf(value: unknown): string | undefined {
 
 webClass(URL, "URL");
 webClass(URLSearchParams, "URLSearchParams");
-pairIterable(URLSearchParams, "URLSearchParams", (target) => queryState(target).list);
+pairIterable(URLSearchParams, (target) => queryState(target).list);
