@@ -108,6 +108,8 @@ pub(crate) enum Parsed {
 pub(crate) enum Answer {
     /// The kitty keyboard flags that are on: the answer to `CSI ? u`.
     KittyKeyboard(u8),
+    /// The terminal shows kitty graphics: the OK of the query of image 31.
+    KittyGraphics,
     /// The primary device attributes. A terminal answers the queries in order, so this answer ends a probe.
     DeviceAttributes,
 }
@@ -255,7 +257,10 @@ fn parse_string(input: &[u8]) -> Step {
         }
     };
     if !osc {
-        return Step::Skip(end);
+        return match &input[1..payload_end] {
+            b"_Gi=31;OK" => Step::Answer(Answer::KittyGraphics, end),
+            _ => Step::Skip(end),
+        };
     }
     match input[2..payload_end].strip_prefix(b"11;").and_then(parse_color) {
         Some(color) => Step::Event(Event::Background(color), end),

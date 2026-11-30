@@ -1,4 +1,4 @@
-doc-valid-idents = ["OpenAI", "OpenCode", "OpenRouter", "DeepSeek", "MiniMax", "ChatGPT", "QuickJS", ".."]
+doc-valid-idents = ["OpenAI", "OpenCode", "OpenRouter", "DeepSeek", "MiniMax", "ChatGPT", "QuickJS", "WezTerm", ".."]
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true

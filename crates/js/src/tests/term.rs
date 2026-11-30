@@ -11,11 +11,12 @@ use tokio::sync::mpsc;
 use yuke_protocol::{NoticeLevel, NoticeParams, SessionId};
 use yuke_term::{Button, Capabilities, Code, Direction, Event, Key, Modifiers, Mouse, MouseKind, Rgb, Size};
 
-/// A terminal with 24-bit color, outside tmux, that gave no background.
+/// A terminal with 24-bit color and no kitty images, outside tmux, that gave no background.
 const TRUECOLOR: Capabilities = Capabilities {
     background: None,
     truecolor: true,
     tmux: false,
+    images: false,
 };
 
 use super::{NAMES, evaluate, folder, next_fault, options, start};

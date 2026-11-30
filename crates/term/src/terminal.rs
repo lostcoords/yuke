@@ -27,9 +27,10 @@ const ENTER: &[u8] = b"\x1b[?1049h\x1b[?2004h\x1b[?1002;1003;1004;1006h\x1b[?203
 /// The OSC 11 query of the background color. The answer is an [`Event::Background`].
 pub const BACKGROUND_QUERY: &[u8] = b"\x1b]11;?\x1b\\";
 
-/// After the background query: the kitty keyboard flags and the primary device attributes. A terminal answers in
-/// order, so the device attributes end the probe.
-const PROBE: &[u8] = b"\x1b[?u\x1b[c";
+/// After the background query: the kitty keyboard flags, the kitty graphics query of a 1×1 image (id 31), and the
+/// primary device attributes. A terminal answers in order, so the device attributes end the probe. A terminal without
+/// kitty graphics gives no answer to its query.
+const PROBE: &[u8] = b"\x1b[?u\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c";
 
 /// The longest wait for the probe answers. The answer of the device attributes ends the wait, so only a terminal that
 /// does not answer waits this long. Over ssh or in tmux the answers can be slow.
@@ -45,6 +46,32 @@ pub struct Capabilities {
     pub truecolor: bool,
     /// The terminal is a pane of tmux: `TMUX` is set.
     pub tmux: bool,
+    /// The terminal shows kitty images with Unicode placeholders: it answered the kitty graphics query, and it is not
+    /// tmux, WezTerm, or Konsole. WezTerm and Konsole answer the query but draw placeholders wrong.
+    pub images: bool,
+}
+
+/// What the environment variables say about the terminal. [`Terminal::open`] reads them once, so a test can give its
+/// own.
+#[derive(Debug, Clone, Copy, Default)]
+struct Environment {
+    /// `COLORTERM` is `truecolor` or `24bit`.
+    truecolor: bool,
+    /// `TMUX` is set.
+    tmux: bool,
+    /// The terminal is WezTerm (`TERM_PROGRAM`) or Konsole (`KONSOLE_VERSION`).
+    broken_placeholders: bool,
+}
+
+impl Environment {
+    fn read() -> Self {
+        Self {
+            truecolor: matches!(std::env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")),
+            tmux: std::env::var_os("TMUX").is_some(),
+            broken_placeholders: std::env::var("TERM_PROGRAM").as_deref() == Ok("WezTerm")
+                || std::env::var_os("KONSOLE_VERSION").is_some(),
+        }
+    }
 }
 
 /// The terminal device in raw mode. A drop tries to turn off each mode that the terminal turned on and to restore the
@@ -73,19 +100,20 @@ impl Terminal {
     ///
     /// Returns the error of the system when no terminal device opens, a setting fails, or a write fails.
     pub fn open() -> io::Result<Self> {
-        Self::from_file(device()?)
+        Self::from_file(device()?, Environment::read())
     }
 
-    /// [`Terminal::open`] on `file`, a terminal device.
-    fn from_file(file: File) -> io::Result<Self> {
+    /// [`Terminal::open`] on `file`, a terminal device, in `environment`.
+    fn from_file(file: File, environment: Environment) -> io::Result<Self> {
         let saved = termios::tcgetattr(&file)?;
         let mut terminal = Self {
             file,
             saved,
             capabilities: Capabilities {
                 background: None,
-                truecolor: matches!(std::env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")),
-                tmux: std::env::var_os("TMUX").is_some(),
+                truecolor: environment.truecolor,
+                tmux: environment.tmux,
+                images: false,
             },
             modify_other_keys: false,
             for_reader: None,
@@ -102,6 +130,7 @@ impl Terminal {
         terminal.write_all(BACKGROUND_QUERY)?;
         terminal.write_all(PROBE)?;
         let (parser, early) = terminal.probe()?;
+        terminal.capabilities.images &= !environment.tmux && !environment.broken_placeholders;
         terminal.for_reader = Some((parser, early, signals));
         Ok(terminal)
     }
@@ -157,6 +186,7 @@ impl Terminal {
                     Parsed::Event(Event::Background(color)) => self.capabilities.background = Some(color),
                     Parsed::Event(event) => early.push(event),
                     Parsed::Answer(Answer::KittyKeyboard(flags)) => kitty_keyboard = flags != 0,
+                    Parsed::Answer(Answer::KittyGraphics) => self.capabilities.images = true,
                     Parsed::Answer(Answer::DeviceAttributes) => complete = true,
                 }
             }

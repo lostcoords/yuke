@@ -118,9 +118,10 @@ fn sequences() -> Vec<(&'static [u8], Vec<Event>)> {
 
 #[test]
 fn probe_answers_read_as_answers_also_when_a_read_cuts_them() {
-    let cases: [(&[u8], Answer); 2] = [
+    let cases: [(&[u8], Answer); 3] = [
         (b"\x1b[?5u", Answer::KittyKeyboard(5)),
         (b"\x1b[?62;22c", Answer::DeviceAttributes),
+        (b"\x1b_Gi=31;OK\x1b\\", Answer::KittyGraphics),
     ];
     for (bytes, answer) in cases {
         for cut in 1..=bytes.len() {
@@ -295,8 +296,10 @@ fn keypad_keys_read_as_the_keys_that_they_type() {
 
 #[test]
 fn sequences_with_no_event_read_as_no_key() {
-    // A DCS answer, an OSC 52 answer, an unknown CSI, a DECRPM, and an APC.
-    let answers = b"\x1bP>|kitty\x1b\\\x1b]52;c;eA==\x07\x1b[?1;2;3X\x1b[?2031;0$y\x1b_Gi=1;OK\x1b\\x";
+    // A DCS answer, an OSC 52 answer, an unknown CSI, a DECRPM, a graphics answer for another image, and a graphics
+    // error.
+    let answers =
+        b"\x1bP>|kitty\x1b\\\x1b]52;c;eA==\x07\x1b[?1;2;3X\x1b[?2031;0$y\x1b_Gi=1;OK\x1b\\\x1b_Gi=31;EINVAL:bad\x1b\\x";
     assert_eq!(parse_all(answers), [char_key('x')]);
     // A DCS with a BEL inside, and a DCS with the payload of a background answer. Only an OSC ends at BEL or
     // gives a color.

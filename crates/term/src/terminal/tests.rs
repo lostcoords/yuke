@@ -62,9 +62,14 @@ fn canonical(device: &File) -> bool {
         .contains(LocalModes::ICANON | LocalModes::ECHO)
 }
 
-/// Open a terminal on `device`, and answer its probe with `answers` from the controller.
+/// Open a terminal on `device` outside tmux, and answer its probe with `answers` from the controller.
 fn open(controller: &mut File, device: File, answers: &[u8]) -> Terminal {
-    let opening = thread::spawn(move || Terminal::from_file(device).unwrap());
+    open_in(Environment::default(), controller, device, answers)
+}
+
+/// [`open`] in `environment`.
+fn open_in(environment: Environment, controller: &mut File, device: File, answers: &[u8]) -> Terminal {
+    let opening = thread::spawn(move || Terminal::from_file(device, environment).unwrap());
     read_until(controller, b"\x1b[c");
     controller.write_all(answers).unwrap();
     opening.join().unwrap()
@@ -107,7 +112,7 @@ fn the_drop_turns_off_each_mode_that_the_open_turned_on_and_restores_the_device(
     let probe = device.try_clone().unwrap();
     assert!(canonical(&probe));
 
-    let opening = thread::spawn(move || Terminal::from_file(device).unwrap());
+    let opening = thread::spawn(move || Terminal::from_file(device, Environment::default()).unwrap());
     let entry = read_until(&mut controller, b"\x1b[c");
     controller.write_all(b"\x1b[?5u\x1b[?62c").unwrap();
     let terminal = opening.join().unwrap();
@@ -152,10 +157,29 @@ fn the_probe_turns_on_the_modes_that_the_answers_allow_and_the_drop_turns_them_o
 }
 
 #[test]
-fn a_silent_terminal_gives_no_background_and_modify_other_keys() {
+fn a_graphics_answer_gives_images_except_in_tmux() {
+    let graphics = b"\x1b_Gi=31;OK\x1b\\\x1b[?62c";
+    let (mut controller, device) = pty();
+    assert!(open(&mut controller, device, graphics).capabilities().images);
+
+    let tmux = Environment {
+        tmux: true,
+        ..Environment::default()
+    };
+    let (mut controller, device) = pty();
+    let terminal = open_in(tmux, &mut controller, device, graphics);
+    assert_eq!(
+        (terminal.capabilities().tmux, terminal.capabilities().images),
+        (true, false)
+    );
+}
+
+#[test]
+fn a_silent_terminal_gives_no_background_no_images_and_modify_other_keys() {
     let (mut controller, device) = pty();
     let terminal = open(&mut controller, device, b"");
     assert_eq!(terminal.capabilities().background, None);
+    assert!(!terminal.capabilities().images);
     terminal.write_all(b"|").unwrap();
     assert_eq!(read_until(&mut controller, b"|"), b"\x1b[>4;2m|");
 }
@@ -376,9 +400,8 @@ fn the_device_stays_canonical_while_a_suspend_stops_the_process() {
     if std::env::var_os(SUSPEND_CHILD).is_some() {
         let device = File::from(io::stdin().as_fd().try_clone_to_owned().unwrap());
         // The main thread waits for this thread, as the main thread of yuke waits for the thread of its runtime.
-        thread::spawn(move || Terminal::from_file(device).unwrap().suspend().unwrap())
-            .join()
-            .unwrap();
+        let suspend = move || Terminal::from_file(device, Environment::default())?.suspend();
+        thread::spawn(suspend).join().unwrap().unwrap();
         return;
     }
     // One run catches the race only sometimes.
