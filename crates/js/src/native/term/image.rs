@@ -55,18 +55,16 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>
                 let display = held.interface.as_ref().map(|interface| Arc::clone(&interface.display));
                 let error_ctx = ctx.clone();
                 Promise::wrap_future(&ctx, async move {
-                    let (bytes, width, height) =
-                        tokio::task::spawn_blocking(move || size(&bytes).map(|(width, height)| (bytes, width, height)))
-                            .await
-                            .map_err(|error| error.to_string())
-                            .and_then(|read| read.map_err(|error| error.to_string()))
-                            .map_err(|error| {
-                                throw(
-                                    &error_ctx,
-                                    ErrorClass::Error,
-                                    &format!("the image does not decode: {error}"),
-                                )
-                            })?;
+                    let read = tokio::task::spawn_blocking(move || match size(&bytes) {
+                        Ok((width, height)) => Ok((bytes, width, height)),
+                        Err(error) => Err(error.to_string()),
+                    })
+                    .await;
+                    let text = |error| format!("the image does not decode: {error}");
+                    let (bytes, width, height) = read
+                        .map_err(|error| error.to_string())
+                        .and_then(|read| read)
+                        .map_err(|error| throw(&error_ctx, ErrorClass::Error, &text(error)))?;
                     if let Some(display) = display.filter(|display| display.image_mode != ImageMode::None) {
                         lock(&display.images).insert(id, Image::Waiting(bytes));
                     }
@@ -146,10 +144,9 @@ fn draw(display: &Arc<Display>, id: u32, area: &Area) {
         return;
     };
     match image {
-        Image::Waiting(_) => {
-            let Image::Waiting(bytes) = std::mem::replace(image, Image::Decoding) else {
-                return;
-            };
+        Image::Waiting(bytes) => {
+            let bytes = std::mem::take(bytes);
+            *image = Image::Decoding;
             let (display, mode) = (Arc::clone(display), display.image_mode);
             tokio::task::spawn_blocking(move || decoded(&display, id, &bytes, mode));
         }
@@ -185,7 +182,14 @@ fn decoded(display: &Display, id: u32, bytes: &[u8], mode: ImageMode) {
         kitty::upload(&mut out, id, png);
         display.write(&out);
     }
-    let kept = lock(&display.images).get_mut(&id).map(|entry| *entry = image).is_some();
+    // The lock ends with the statement, so no write waits for it.
+    let kept = match lock(&display.images).get_mut(&id) {
+        Some(entry) => {
+            *entry = image;
+            true
+        }
+        None => false,
+    };
     if kept {
         display.send(DisplayInput::Redraw);
     } else if kitty {
@@ -320,3 +324,6 @@ fn decode(bytes: &[u8], mode: ImageMode) -> ImageResult<Image> {
         }
     })
 }
+
+#[cfg(test)]
+mod tests;

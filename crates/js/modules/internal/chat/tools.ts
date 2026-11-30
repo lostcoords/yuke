@@ -187,7 +187,7 @@ function plainBlock(text: string): Block {
 
 /**
  * The body of `entry`: the live output before a result. After a result, the display, or the text without a display.
- * The media come last. A call without output, display, text, or media has no body.
+ * The labels of the media come last. A call without output, display, text, or media has no body.
  */
 function bodyOf(entry: ToolEntry): Body | undefined {
   const result = entry.result;

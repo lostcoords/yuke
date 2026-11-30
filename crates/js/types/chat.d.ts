@@ -338,7 +338,7 @@ declare module "yuke:chat" {
   export class ChatDocument implements ChatPresentation {
     /**
      * The document `id` with the fold choices `folds`: `true` is open. With `images`, a message shows the images of
-     * its attachments, and an open tool the images of its result. Without them, their labels show.
+     * its attachments, and a tool the images of its result. Without them, their labels show.
      */
     constructor(id: string, folds?: Iterable<readonly [string, boolean]>, images?: ChatImageSource);
     /** The fold choices, for a saved state. */
