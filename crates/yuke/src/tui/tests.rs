@@ -8,7 +8,7 @@ use std::time::Duration;
 use yuke_ai::scripted::ScriptedTransport;
 use yuke_js::{Display, DisplayInput, Interface, Startup};
 use yuke_protocol::{ModelReference, SessionId, SessionSettings, SessionState, SessionTitle};
-use yuke_term::{Code, Event, Key, Size};
+use yuke_term::{Capabilities, Code, Event, Key, Size};
 
 use super::{Notices, reload};
 use crate::app::{App, RunMode};
@@ -101,9 +101,10 @@ fn display() -> (Arc<Display>, Output) {
             rows: u16::try_from(ROWS).unwrap(),
         },
         Box::new(output.clone()),
-        None,
-        true,
-        false,
+        Capabilities {
+            truecolor: true,
+            ..Capabilities::default()
+        },
     )
     .unwrap();
     (display, output)

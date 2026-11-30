@@ -22,7 +22,7 @@ fn main() -> io::Result<()> {
     })?;
 
     let mut screen = Screen::new(terminal.size()?);
-    let mut background = terminal.background();
+    let mut background = terminal.capabilities().background;
     let mut log = VecDeque::new();
     let mut out = Vec::new();
 

@@ -135,7 +135,7 @@ fn the_probe_turns_on_the_modes_that_the_answers_allow_and_the_drop_turns_them_o
     let answers = b"\x1b]11;rgb:1e1e/1e1e/2e2e\x07\x1b[?0u\x1b[?62c\x1b[?5u";
     let terminal = open(&mut controller, device, answers);
     assert_eq!(
-        terminal.background(),
+        terminal.capabilities().background,
         Some(Rgb {
             red: 0x1e,
             green: 0x1e,
@@ -155,7 +155,7 @@ fn the_probe_turns_on_the_modes_that_the_answers_allow_and_the_drop_turns_them_o
 fn a_silent_terminal_gives_no_background_and_modify_other_keys() {
     let (mut controller, device) = pty();
     let terminal = open(&mut controller, device, b"");
-    assert_eq!(terminal.background(), None);
+    assert_eq!(terminal.capabilities().background, None);
     terminal.write_all(b"|").unwrap();
     assert_eq!(read_until(&mut controller, b"|"), b"\x1b[>4;2m|");
 }

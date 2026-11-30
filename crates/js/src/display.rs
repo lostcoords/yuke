@@ -10,7 +10,7 @@ use std::thread;
 use serde::Serialize;
 use tokio::sync::{Notify, mpsc};
 use yuke_protocol::{NoticeParams, SessionId};
-use yuke_term::{Event, Rgb, Screen, Size};
+use yuke_term::{Capabilities, Event, Rgb, Screen, Size};
 
 /// The terminal interface of a runtime: the display, and how yuke started. Give each runtime of a reload the same
 /// display.
@@ -128,8 +128,8 @@ impl fmt::Debug for Display {
 
 impl Display {
     /// A display of `size` that writes its frames to `output`, and the one receiver of the requests of the
-    /// JavaScript. `background` is the color of the probe; without one, the scheme is dark.
-    /// `truecolor` says that the terminal draws 24-bit color, and `tmux` that a copy also needs the tmux passthrough.
+    /// JavaScript. Without a background in `capabilities`, the scheme is dark. A copy in tmux also needs the tmux
+    /// passthrough.
     ///
     /// # Errors
     ///
@@ -137,9 +137,7 @@ impl Display {
     pub fn new(
         size: Size,
         output: Box<dyn Write + Send>,
-        background: Option<Rgb>,
-        truecolor: bool,
-        tmux: bool,
+        capabilities: Capabilities,
     ) -> io::Result<(Arc<Self>, mpsc::UnboundedReceiver<DisplayRequest>)> {
         let device = output;
         let (requests, received) = mpsc::unbounded_channel();
@@ -156,11 +154,11 @@ impl Display {
         let display = Arc::new(Self {
             frame: Mutex::new(Frame {
                 screen: Screen::new(size),
-                scheme: background.map_or(Scheme::Dark, scheme_of),
+                scheme: capabilities.background.map_or(Scheme::Dark, scheme_of),
             }),
             output: Arc::clone(&output),
-            truecolor,
-            tmux,
+            truecolor: capabilities.truecolor,
+            tmux: capabilities.tmux,
             inputs: Mutex::default(),
             arrived: Notify::new(),
             requests,

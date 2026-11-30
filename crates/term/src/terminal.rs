@@ -34,6 +34,18 @@ const PROBE: &[u8] = b"\x1b[?u\x1b[c";
 /// The longest wait for the probe answers. A real terminal answers in a few milliseconds.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(100);
 
+/// What the probe and the environment say about a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Capabilities {
+    /// The background color that the probe found, or `None` when the terminal did not answer in time. A later answer
+    /// to [`BACKGROUND_QUERY`] comes as an [`Event::Background`] and does not change this value.
+    pub background: Option<Rgb>,
+    /// The terminal draws 24-bit color: `COLORTERM` is `truecolor` or `24bit`.
+    pub truecolor: bool,
+    /// The terminal is a pane of tmux: `TMUX` is set.
+    pub tmux: bool,
+}
+
 /// The terminal device in raw mode. A drop tries to turn off each mode that the terminal turned on and to restore the
 /// saved settings.
 #[derive(Debug)]
@@ -41,7 +53,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(100);
 pub struct Terminal {
     file: File,
     saved: Termios,
-    background: Option<Rgb>,
+    capabilities: Capabilities,
     modify_other_keys: bool,
     /// What the reader gets: the parser of the probe, the input that came during the probe, and the read end of the
     /// pipe of the signals.
@@ -69,7 +81,11 @@ impl Terminal {
         let mut terminal = Self {
             file,
             saved,
-            background: None,
+            capabilities: Capabilities {
+                background: None,
+                truecolor: matches!(std::env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")),
+                tmux: std::env::var_os("TMUX").is_some(),
+            },
             modify_other_keys: false,
             for_reader: None,
             reader: None,
@@ -89,10 +105,9 @@ impl Terminal {
         Ok(terminal)
     }
 
-    /// The background color that the probe found. It is `None` when the terminal did not answer in time. A later
-    /// answer to [`BACKGROUND_QUERY`] comes as an [`Event::Background`] and does not change this value.
-    pub fn background(&self) -> Option<Rgb> {
-        self.background
+    /// What the probe and the environment say about the terminal.
+    pub fn capabilities(&self) -> Capabilities {
+        self.capabilities
     }
 
     /// The size of the terminal.
@@ -138,7 +153,7 @@ impl Terminal {
                 match parsed {
                     // An answer after the last one is late and changes nothing.
                     Parsed::Answer(_) if complete => {}
-                    Parsed::Event(Event::Background(color)) => self.background = Some(color),
+                    Parsed::Event(Event::Background(color)) => self.capabilities.background = Some(color),
                     Parsed::Event(event) => early.push(event),
                     Parsed::Answer(Answer::KittyKeyboard(flags)) => kitty_keyboard = flags != 0,
                     Parsed::Answer(Answer::DeviceAttributes) => complete = true,

@@ -58,14 +58,10 @@ pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: Cance
         .into_string()
         .map_err(|folder| format!("the current folder {} is not UTF-8", folder.display()))?;
     let mut terminal = Terminal::open().map_err(failed("the terminal did not open"))?;
-    let truecolor = matches!(std::env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit"));
-    let tmux = std::env::var_os("TMUX").is_some();
     let (display, requests) = Display::new(
         terminal.size().map_err(failed("the terminal size"))?,
         Box::new(terminal.writer().map_err(failed("the terminal output"))?),
-        terminal.background(),
-        truecolor,
-        tmux,
+        terminal.capabilities(),
     )
     .map_err(failed("the display writer"))?;
     let (end, input_end) = mpsc::unbounded_channel();
