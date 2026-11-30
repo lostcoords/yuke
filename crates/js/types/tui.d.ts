@@ -486,7 +486,6 @@ declare module "yuke:tui" {
     readonly changes: readonly TextEdit[];
   }
 
-  /** The options of a `TextEditor`. */
   export interface EditorOptions {
     /** The default role is `field`. The role is a context atom of the keymap while the editor has the focus. */
     readonly role?: "composer" | "field" | undefined;
@@ -613,7 +612,6 @@ declare module "yuke:tui" {
     readonly addChangeListener: (listener: (state: ScrollState) => void) => () => void;
   }
 
-  /** The options of a `TextView`. */
   export interface TextViewOptions {
     /** The items to show. `setDocument` replaces them later. */
     readonly document: TextDocument;
@@ -764,7 +762,6 @@ declare module "yuke:tui" {
     readonly anchor: { readonly id: string; readonly row: number } | undefined;
   }
 
-  /** The options of a `ScrollList`. */
   export interface ScrollListOptions<T extends object> {
     /** The first items. `setItems` replaces them later. */
     readonly items?: readonly T[] | undefined;
@@ -838,7 +835,6 @@ declare module "yuke:tui" {
     readonly ranges?: readonly OffsetRange[] | undefined;
   }
 
-  /** The options of a `Picker`. */
   export interface PickerOptions<T> {
     /** The items to choose from. `setItems` replaces them later. */
     readonly items: readonly T[];
@@ -959,17 +955,12 @@ declare module "yuke:tui" {
    * What `tui.select` shows: a picker in a dialog. Equal items are one choice. For more control, use `Picker` and
    * `tui.dialog`.
    */
-  export interface SelectOptions<T> extends Pick<PickerOptions<T>, "items" | "label" | "detail" | "rank" | "render"> {
-    /** The text of the head row, as in `DialogOptions`. */
-    readonly title?: string | (() => string) | undefined;
-    /** The dialog closes when this signal aborts, for example at the close of its view. */
-    readonly signal?: AbortSignal | undefined;
-  }
+  export interface SelectOptions<T>
+    extends Pick<PickerOptions<T>, "items" | "label" | "detail" | "rank" | "render">,
+      Pick<DialogOptions, "title" | "signal"> {}
 
   /** What `tui.prompt` shows: a text field in a dialog. */
-  export interface PromptOptions {
-    /** The text of the head row, as in `DialogOptions`. */
-    readonly title?: string | (() => string) | undefined;
+  export interface PromptOptions extends Pick<DialogOptions, "title" | "signal"> {
     /** The dim text of an empty field. */
     readonly placeholder?: string | undefined;
     /** The first text of the field. The default is empty. */
@@ -981,14 +972,10 @@ declare module "yuke:tui" {
      * The dialog waits for a promise and takes no second Enter until then.
      */
     readonly onSubmit?: ((text: string) => void | Promise<void>) | undefined;
-    /** The dialog closes when this signal aborts, for example at the close of its view. */
-    readonly signal?: AbortSignal | undefined;
   }
 
   /** What `tui.confirm` shows: a question in a dialog. Enter confirms, and Esc does not. */
-  export interface ConfirmOptions {
-    /** The text of the head row, as in `DialogOptions`. */
-    readonly title?: string | (() => string) | undefined;
+  export interface ConfirmOptions extends Pick<DialogOptions, "title"> {
     /** The question. A long text wraps and scrolls. */
     readonly text: string;
     /** The label of Enter in the footer. The default is `yes`. */
@@ -1018,7 +1005,6 @@ declare module "yuke:tui" {
     readonly size: StackSize;
   }
 
-  /** A JSON value. */
   export type JsonValue =
     | null
     | boolean
