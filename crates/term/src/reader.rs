@@ -1,4 +1,5 @@
-//! The thread that reads the terminal and parses its bytes, and the poll and read steps that the probe shares.
+//! The thread that reads the terminal and parses its bytes, and the poll, read, and size steps that the terminal
+//! shares.
 
 use std::fs::File;
 use std::io::{self, PipeReader, PipeWriter, Read as _};
@@ -7,9 +8,11 @@ use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
+use rustix::termios;
 
 use crate::event::{Event, Input};
 use crate::parser::{Parsed, Parser};
+use crate::screen::Size;
 
 /// The longest wait for the rest of a cut sequence, from its first byte, as the default `ttimeoutlen` of Neovim. Kitty
 /// sends the escape key as a whole sequence, so a kitty escape key does not wait, and a legacy one waits this long.
@@ -25,11 +28,13 @@ pub(crate) struct Reader {
 }
 
 impl Reader {
-    /// Start a thread that reads `input` with `parser`, and calls `callback` first with `early` and then with each
-    /// event. The thread polls the read end of `pipe`, and a close of its write end stops the thread. An end of the
-    /// input or a read error gives a last call with [`Input::Ended`]. A stop gives none.
+    /// Start a thread that reads `input` with `parser`, and calls `callback` first with the size of `input`, then with
+    /// `early`, and then with each event. A byte on `signals` gives the size again. The thread polls the read end of
+    /// `pipe`, and a close of its write end stops the thread. An end of the input or a read error gives a last call
+    /// with [`Input::Ended`]. A stop gives none.
     pub(crate) fn spawn(
         input: File,
+        signals: PipeReader,
         (stopped, stop): (PipeReader, PipeWriter),
         parser: Parser,
         early: Vec<Event>,
@@ -38,10 +43,14 @@ impl Reader {
         let thread = thread::Builder::new()
             .name("yuke-term input".to_owned())
             .spawn(move || {
-                for event in early {
-                    callback(Input::Event(event));
-                }
-                if let Err(error) = read_events(&input, &stopped, parser, &mut callback) {
+                let read = window_size(&input).and_then(|size| {
+                    callback(Input::Event(Event::Resize(size)));
+                    for event in early {
+                        callback(Input::Event(event));
+                    }
+                    read_events(&input, &signals, &stopped, parser, &mut callback)
+                });
+                if let Err(error) = read {
                     callback(Input::Ended(error));
                 }
             })?;
@@ -60,6 +69,7 @@ impl Reader {
 /// [`io::ErrorKind::UnexpectedEof`].
 fn read_events(
     input: &File,
+    signals: &PipeReader,
     stopped: &PipeReader,
     mut parser: Parser,
     callback: &mut impl FnMut(Input),
@@ -90,7 +100,11 @@ fn read_events(
                 callback(Input::Event(event));
             }
         }
-        let mut fds = [PollFd::new(&input, PollFlags::IN), PollFd::new(stopped, PollFlags::IN)];
+        let mut fds = [
+            PollFd::new(&input, PollFlags::IN),
+            PollFd::new(stopped, PollFlags::IN),
+            PollFd::new(signals, PollFlags::IN),
+        ];
         wait(
             &mut fds,
             deadline.map(|deadline| deadline.saturating_duration_since(Instant::now())),
@@ -98,6 +112,11 @@ fn read_events(
         // The close of the write end wakes the poll with a hang-up.
         if !fds[1].revents().is_empty() {
             return Ok(());
+        }
+        if !fds[2].revents().is_empty() {
+            // One read takes the bytes of all signals so far, and one size answers them all, so the count is of no use.
+            let _count = (&*signals).read(&mut [0; 64])?;
+            callback(Input::Event(Event::Resize(window_size(input)?)));
         }
         if fds[0].revents().is_empty() {
             continue;
@@ -129,6 +148,15 @@ pub(crate) fn wait(fds: &mut [PollFd<'_>], timeout: Option<Duration>) -> io::Res
         return Err(io::Error::other("the terminal device refuses poll"));
     }
     Ok(())
+}
+
+/// The size of the terminal device `device` in cells.
+pub(crate) fn window_size(device: &File) -> io::Result<Size> {
+    let size = termios::tcgetwinsize(device)?;
+    Ok(Size {
+        columns: size.ws_col,
+        rows: size.ws_row,
+    })
 }
 
 /// Read once from the ready `input`. `None` is the end of the input.

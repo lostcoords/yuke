@@ -2,6 +2,8 @@
 
 use std::ops::{BitOr, BitOrAssign};
 
+use crate::screen::Size;
+
 /// What the reader of a [`Terminal`](crate::Terminal) gives its callback.
 #[derive(Debug)]
 pub enum Input {
@@ -29,6 +31,9 @@ pub enum Event {
     Background(Rgb),
     /// The color scheme of the terminal changed (a mode 2031 report). Ask for the background again.
     SchemeChanged,
+    /// The size of the terminal, at the start of a reader, after a resize, and after a resume from a suspend. The
+    /// size can be the same as before; after a resume the shell drew on the screen, so draw every cell again.
+    Resize(Size),
 }
 
 /// A key and the modifiers that the terminal reports with it.

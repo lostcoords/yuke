@@ -2,17 +2,20 @@
 
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Write as _};
+use std::io::{self, PipeReader, Write as _};
 use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt as _;
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags};
 use rustix::termios::{self, OptionalActions, QueueSelector, Termios};
+use signal_hook::SigId;
+use signal_hook::consts::{SIGCONT, SIGWINCH};
+use signal_hook::low_level::pipe;
 
 use crate::event::{Event, Input, Rgb};
 use crate::parser::{Answer, Parsed, Parser};
-use crate::reader::{Reader, read_input, wait};
+use crate::reader::{Reader, read_input, wait, window_size};
 use crate::screen::Size;
 
 /// The alternate screen, bracketed paste, mouse reports in SGR form, focus reports, color scheme reports, kitty keys
@@ -40,9 +43,12 @@ pub struct Terminal {
     saved: Termios,
     background: Option<Rgb>,
     modify_other_keys: bool,
-    /// The parser of the probe and the input that came during the probe, for the first reader.
-    early: Option<(Parser, Vec<Event>)>,
+    /// What the reader gets: the parser of the probe, the input that came during the probe, and the read end of the
+    /// pipe of the signals.
+    for_reader: Option<(Parser, Vec<Event>, PipeReader)>,
     reader: Option<Reader>,
+    /// The handlers of SIGWINCH and SIGCONT, which the drop removes.
+    handlers: Vec<SigId>,
 }
 
 impl Terminal {
@@ -65,13 +71,21 @@ impl Terminal {
             saved,
             background: None,
             modify_other_keys: false,
-            early: None,
+            for_reader: None,
             reader: None,
+            handlers: Vec::new(),
         };
+        // The handlers come before the probe, so the reader sees a resize during the probe. A stopped process gets
+        // no SIGWINCH, because the shell is in the foreground then, so SIGCONT gives the size after a resume.
+        let (signals, signal) = io::pipe()?;
+        for number in [SIGWINCH, SIGCONT] {
+            terminal.handlers.push(pipe::register(number, signal.try_clone()?)?);
+        }
         terminal.enter()?;
         terminal.write_all(BACKGROUND_QUERY)?;
         terminal.write_all(PROBE)?;
-        terminal.probe()?;
+        let (parser, early) = terminal.probe()?;
+        terminal.for_reader = Some((parser, early, signals));
         Ok(terminal)
     }
 
@@ -87,11 +101,7 @@ impl Terminal {
     ///
     /// Returns the error of the system when the device does not report its size.
     pub fn size(&self) -> io::Result<Size> {
-        let size = termios::tcgetwinsize(&self.file)?;
-        Ok(Size {
-            columns: size.ws_col,
-            rows: size.ws_row,
-        })
+        window_size(&self.file)
     }
 
     /// Write `bytes` to the terminal, such as the output of [`Screen::render`](crate::Screen::render).
@@ -104,8 +114,8 @@ impl Terminal {
     }
 
     /// Read the answers until the device attributes come or the timeout ends, and turn on the modes that they allow.
-    /// The parser and the other input stay for the first reader, so no typed key gets lost.
-    fn probe(&mut self) -> io::Result<()> {
+    /// Give the parser and the other input, for the reader, so no typed key gets lost.
+    fn probe(&mut self) -> io::Result<(Parser, Vec<Event>)> {
         let deadline = Instant::now() + PROBE_TIMEOUT;
         let mut parser = Parser::new();
         let mut early = Vec::new();
@@ -139,8 +149,7 @@ impl Terminal {
             self.write_all(b"\x1b[>4;2m")?;
             self.modify_other_keys = true;
         }
-        self.early = Some((parser, early));
-        Ok(())
+        Ok((parser, early))
     }
 
     /// A second handle of the device, for writes that do not go through this terminal, such as the frames of a
@@ -196,28 +205,27 @@ impl Terminal {
         written.and(restored)
     }
 
-    /// Start a thread that reads the terminal and calls `callback` with each event. The first events are the input
-    /// that came during the probe. When the input ends or a read fails, the last call gives [`Input::Ended`]. The drop
-    /// of the terminal stops the thread and gives no such call. The thread sees the stop only between two calls, so a
-    /// call that blocks for ever blocks the drop too.
+    /// Start a thread that reads the terminal and calls `callback` with each event. The first event is an
+    /// [`Event::Resize`], and the input that came during the probe follows it. When the input ends or a read fails, the
+    /// last call gives [`Input::Ended`]. The drop of the terminal stops the thread and gives no such call. The thread
+    /// sees the stop only between two calls, so a call that blocks for ever blocks the drop too.
     ///
     /// # Errors
     ///
     /// Returns an error of kind [`io::ErrorKind::AlreadyExists`] for a second reader, also when the first one ended.
     /// Other errors come from the system.
     pub fn start_reader(&mut self, callback: impl FnMut(Input) + Send + 'static) -> io::Result<()> {
+        let input = self.file.try_clone()?;
+        // The pipe of the standard library closes on exec, so a child process does not keep the stop open.
+        let pipe = io::pipe()?;
         // Two readers would split the bytes of one key between them.
-        if self.reader.is_some() {
+        let Some((parser, early, signals)) = self.for_reader.take() else {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "the terminal has a reader",
             ));
-        }
-        let input = self.file.try_clone()?;
-        // The pipe of the standard library closes on exec, so a child process does not keep the stop open.
-        let pipe = io::pipe()?;
-        let (parser, early) = self.early.take().unwrap_or_default();
-        self.reader = Some(Reader::spawn(input, pipe, parser, early, callback)?);
+        };
+        self.reader = Some(Reader::spawn(input, signals, pipe, parser, early, callback)?);
         Ok(())
     }
 }
@@ -227,6 +235,9 @@ impl Drop for Terminal {
         // The reader stops first, so it reads nothing after the settings come back.
         if let Some(reader) = self.reader.take() {
             reader.stop();
+        }
+        for handler in self.handlers.drain(..) {
+            signal_hook::low_level::unregister(handler);
         }
         // The drop cannot report the failure, and a terminal that refuses the write or the settings stays raw.
         _ = self.leave();

@@ -5,7 +5,6 @@ use std::io::{self, Write};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::mpsc;
 use yuke_agent::Store;
 use yuke_engine::{CancellationToken, chain_text};
@@ -58,8 +57,6 @@ pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: Cance
         .into_os_string()
         .into_string()
         .map_err(|folder| format!("the current folder {} is not UTF-8", folder.display()))?;
-    // The stream registers before the app starts, so a resize while the app starts wakes the loop later.
-    let resizes = signal(SignalKind::window_change()).map_err(failed("SIGWINCH"))?;
     let mut terminal = Terminal::open().map_err(failed("the terminal did not open"))?;
     let truecolor = matches!(std::env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit"));
     let tmux = std::env::var_os("TMUX").is_some();
@@ -84,7 +81,6 @@ pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: Cance
         terminal,
         display: Arc::clone(&display),
         requests,
-        resizes,
         input_end,
     };
     let startup = Startup {
@@ -142,13 +138,12 @@ struct Host {
     terminal: Terminal,
     display: Arc<Display>,
     requests: mpsc::UnboundedReceiver<DisplayRequest>,
-    resizes: Signal,
     /// The reader sends the error that ends the input.
     input_end: mpsc::UnboundedReceiver<io::Error>,
 }
 
 impl Host {
-    /// Answer the requests of the JavaScript and pass each resize, until a quit, the end of the input, or `shutdown`.
+    /// Answer the requests of the JavaScript, until a quit, the end of the input, or `shutdown`.
     /// Returns the quit text, if any. Without `app`, while the first plugins load, a reload gives a notice.
     async fn serve(
         &mut self,
@@ -176,18 +171,15 @@ impl Host {
                     io::ErrorKind::UnexpectedEof => "the terminal input ended".to_owned(),
                     _ => format!("the terminal input: {}", chain_text(&error)),
                 }),
-                _ = self.resizes.recv() => self.terminal.size().map(|size| self.display.send(DisplayInput::Resize(size))),
             };
             answered.map_err(|error| format!("the terminal: {}", chain_text(&error)))?;
         }
     }
 
-    /// Give the terminal to the shell. When the shell resumes yuke, redraw every cell: the size can be new, because a
-    /// stopped process gets no SIGWINCH.
+    /// Give the terminal to the shell until the shell resumes yuke. The reader then sends a resize, which redraws every
+    /// cell.
     fn suspend(&mut self) -> io::Result<()> {
-        self.display.hold(|| self.terminal.suspend())?;
-        self.display.send(DisplayInput::Resize(self.terminal.size()?));
-        Ok(())
+        self.display.hold(|| self.terminal.suspend())
     }
 }
 

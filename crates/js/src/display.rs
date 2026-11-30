@@ -38,10 +38,8 @@ pub struct Startup {
 /// What the host gives the display.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DisplayInput {
-    /// An event of the terminal.
+    /// An event of the terminal. After an [`Event::Resize`] the next frame writes every cell.
     Event(Event),
-    /// The terminal has this size, or its content is unknown, as after a suspend. The next frame writes every cell.
-    Resize(Size),
     /// A notice of the host or of a plugin, for the user.
     Notice(NoticeParams),
     /// Draw a frame at once, with no wait for the frame limit.
@@ -196,7 +194,7 @@ impl Display {
             .into_iter()
             .filter_map(|input| match input {
                 DisplayInput::Notice(notice) => Some(notice),
-                DisplayInput::Event(_) | DisplayInput::Resize(_) | DisplayInput::Redraw => None,
+                DisplayInput::Event(_) | DisplayInput::Redraw => None,
             })
             .collect()
     }

@@ -72,14 +72,14 @@ fn open(controller: &mut File, device: File, answers: &[u8]) -> Terminal {
 
 const DEVICE_ATTRIBUTES: &[u8] = b"\x1b[?62c";
 
-/// Start the reader of `terminal`, and give its events. An end of the input ends the events.
+/// Start the reader of `terminal`, and give its events but the resizes. An end of the input ends the events. A
+/// signal goes to the readers of all tests, so a test of other events skips the resizes.
 fn events(terminal: &mut Terminal) -> mpsc::Receiver<Event> {
     let (send, events) = mpsc::channel();
     terminal
-        .start_reader(move |input| {
-            if let Input::Event(event) = input {
-                _ = send.send(event);
-            }
+        .start_reader(move |input| match input {
+            Input::Event(Event::Resize(_)) | Input::Ended(_) => {}
+            Input::Event(event) => _ = send.send(event),
         })
         .unwrap();
     events
@@ -175,21 +175,39 @@ fn input_during_the_probe_reaches_the_first_reader() {
     assert_eq!(events.recv_timeout(second).unwrap(), Event::Key(Key::new(Code::Up)));
 }
 
+/// Give the device of `controller` the size `columns` × `rows`.
+fn set_size(controller: &File, columns: u16, rows: u16) {
+    let size = Winsize {
+        ws_row: rows,
+        ws_col: columns,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    tcsetwinsize(controller, size).unwrap();
+}
+
 #[test]
-fn the_size_is_the_size_of_the_device() {
+fn the_reader_gives_the_size_at_its_start_and_after_a_resize_or_a_resume() {
     let (mut controller, device) = pty();
-    tcsetwinsize(
-        &controller,
-        Winsize {
-            ws_row: 24,
-            ws_col: 80,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        },
-    )
-    .unwrap();
-    let terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
-    assert_eq!(terminal.size().unwrap(), Size { columns: 80, rows: 24 });
+    set_size(&controller, 80, 24);
+    let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
+    let (send, sizes) = mpsc::channel();
+    terminal
+        .start_reader(move |input| {
+            if let Input::Event(Event::Resize(size)) = input {
+                _ = send.send(size);
+            }
+        })
+        .unwrap();
+    let second = Duration::from_secs(1);
+    assert_eq!(sizes.recv_timeout(second), Ok(Size { columns: 80, rows: 24 }));
+
+    // The process is no member of the session of the device, so the test sends the signals itself.
+    for (signal, columns, rows) in [(Signal::WINCH, 100, 30), (Signal::CONT, 120, 40)] {
+        set_size(&controller, columns, rows);
+        kill_process(rustix::process::getpid(), signal).unwrap();
+        assert_eq!(sizes.recv_timeout(second), Ok(Size { columns, rows }), "{signal:?}");
+    }
 }
 
 #[test]
@@ -313,10 +331,9 @@ fn more_bytes_of_a_cut_sequence_do_not_hold_back_its_flush() {
     let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
     let (send, events) = mpsc::channel();
     terminal
-        .start_reader(move |input| {
-            if let Input::Event(event) = input {
-                _ = send.send((event, Instant::now()));
-            }
+        .start_reader(move |input| match input {
+            Input::Event(Event::Resize(_)) | Input::Ended(_) => {}
+            Input::Event(event) => _ = send.send((event, Instant::now())),
         })
         .unwrap();
     // A CSI that never ends: a byte each 20 ms for 400 ms. A busy wait, because a macOS sleep overshoots.

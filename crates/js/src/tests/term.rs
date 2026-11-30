@@ -278,7 +278,7 @@ async fn take_notices_gives_the_waiting_notices_and_drops_the_other_inputs() {
     .unwrap();
     display.send(key('a'));
     display.send(notice(NoticeLevel::Error, "host:yuke", "first"));
-    display.send(DisplayInput::Resize(Size { columns: 30, rows: 4 }));
+    display.send(DisplayInput::Event(Event::Resize(Size { columns: 30, rows: 4 })));
     display.send(notice(NoticeLevel::Debug, "console", "second"));
 
     let messages: Vec<String> = display.take_notices().into_iter().map(|notice| notice.text).collect();
@@ -548,8 +548,8 @@ async fn each_event_of_a_batch_comes_alone_with_the_state_of_its_time() {
     for input in [
         wheel(Direction::Up, 1),
         wheel(Direction::Up, 1),
-        DisplayInput::Resize(Size { columns: 30, rows: 4 }),
-        DisplayInput::Resize(Size { columns: 40, rows: 5 }),
+        DisplayInput::Event(Event::Resize(Size { columns: 30, rows: 4 })),
+        DisplayInput::Event(Event::Resize(Size { columns: 40, rows: 5 })),
     ] {
         display.send(input);
     }
@@ -573,7 +573,7 @@ async fn a_resize_sets_the_size_before_its_event_and_writes_every_cell() {
         .await
         .unwrap();
     output.clear(&display);
-    display.send(DisplayInput::Resize(Size { columns: 30, rows: 4 }));
+    display.send(DisplayInput::Event(Event::Resize(Size { columns: 30, rows: 4 })));
     crate::wait_for_settled().await;
     assert!(
         evaluate::<bool>(&runtime, "return seen.length === 2 && frames === 2;")

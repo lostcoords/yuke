@@ -4,8 +4,7 @@
 
 use std::collections::VecDeque;
 use std::io;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::sync::mpsc::{self, RecvError};
 
 use yuke_term::{Attributes, BACKGROUND_QUERY, Code, Color, Event, Input, Modifiers, Rgb, Screen, Style, Terminal};
 
@@ -28,23 +27,15 @@ fn main() -> io::Result<()> {
     let mut out = Vec::new();
 
     loop {
-        // The crate sends no resize event yet, so each frame reads the size.
-        let size = terminal.size()?;
-        if size != screen.size() {
-            screen.resize(size);
-        }
-
         draw(&mut screen, background, &log);
         out.clear();
         screen.render(&mut out);
         terminal.write_all(&out)?;
 
-        // The timeout gives a frame at least each 100 ms, so a resize shows soon.
-        let event = match inputs.recv_timeout(Duration::from_millis(100)) {
+        let event = match inputs.recv() {
             Ok(Input::Event(event)) => event,
             Ok(Input::Ended(error)) => return Err(error),
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvError) => break,
         };
 
         match &event {
@@ -52,6 +43,7 @@ fn main() -> io::Result<()> {
             // The colors of the terminal changed, so ask for the new background.
             Event::SchemeChanged => terminal.write_all(BACKGROUND_QUERY)?,
             Event::Background(color) => background = Some(*color),
+            Event::Resize(size) => screen.resize(*size),
             _ => {}
         }
 
