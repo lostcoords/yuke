@@ -9,15 +9,11 @@ interface EventState {
   readonly type: string;
   readonly bubbles: boolean;
   readonly cancelable: boolean;
-  readonly composed: boolean;
-  readonly timeStamp: number;
   target: EventTarget | null;
   currentTarget: EventTarget | null;
   dispatching: boolean;
   trusted: boolean;
   canceled: boolean;
-  /** A passive listener runs, so `preventDefault` has no effect. */
-  passive: boolean;
   stopped: boolean;
   stoppedImmediately: boolean;
 }
@@ -25,8 +21,6 @@ interface EventState {
 interface Listener {
   readonly type: string;
   readonly callback: EventListenerOrEventListenerObject;
-  readonly capture: boolean;
-  readonly passive: boolean;
   readonly once: boolean;
   removed: boolean;
   /** The abort step that removes the listener when the `signal` of its options aborts. */
@@ -91,13 +85,6 @@ function callbackOf(value: unknown): EventListenerOrEventListenerObject | null {
   return value as EventListenerOrEventListenerObject;
 }
 
-/** Convert listener `options` as Web IDL does: a value that is not an object is the `capture` flag. */
-function optionsOf(options: unknown): Readonly<Record<string, unknown>> {
-  if (typeof options !== "object" && typeof options !== "function" && options !== undefined)
-    return { capture: options };
-  return dictionary(options, "the options");
-}
-
 export class Event {
   constructor(typeValue: string, eventInit?: EventInit) {
     const type = domString(typeValue);
@@ -106,14 +93,11 @@ export class Event {
       type,
       bubbles: Boolean(init.bubbles),
       cancelable: Boolean(init.cancelable),
-      composed: Boolean(init.composed),
-      timeStamp: performance.now(),
       target: null,
       currentTarget: null,
       dispatching: false,
       trusted: false,
       canceled: false,
-      passive: false,
       stopped: false,
       stoppedImmediately: false,
     });
@@ -122,14 +106,6 @@ export class Event {
   }
 
   declare readonly isTrusted: boolean;
-  declare static readonly NONE: 0;
-  declare static readonly CAPTURING_PHASE: 1;
-  declare static readonly AT_TARGET: 2;
-  declare static readonly BUBBLING_PHASE: 3;
-  declare readonly NONE: 0;
-  declare readonly CAPTURING_PHASE: 1;
-  declare readonly AT_TARGET: 2;
-  declare readonly BUBBLING_PHASE: 3;
 
   get type(): string {
     return eventState(this).type;
@@ -143,11 +119,6 @@ export class Event {
     return eventState(this).currentTarget;
   }
 
-  /** `AT_TARGET` (2) during a dispatch, `NONE` (0) otherwise. A target has no tree, so it has no other phase. */
-  get eventPhase(): number {
-    return eventState(this).dispatching ? 2 : 0;
-  }
-
   get bubbles(): boolean {
     return eventState(this).bubbles;
   }
@@ -156,21 +127,8 @@ export class Event {
     return eventState(this).cancelable;
   }
 
-  get composed(): boolean {
-    return eventState(this).composed;
-  }
-
   get defaultPrevented(): boolean {
     return eventState(this).canceled;
-  }
-
-  get timeStamp(): number {
-    return eventState(this).timeStamp;
-  }
-
-  composedPath(): EventTarget[] {
-    const target = eventState(this).currentTarget;
-    return target === null ? [] : [target];
   }
 
   stopPropagation(): void {
@@ -185,7 +143,7 @@ export class Event {
 
   preventDefault(): void {
     const state = eventState(this);
-    if (state.cancelable && !state.passive) state.canceled = true;
+    if (state.cancelable) state.canceled = true;
   }
 }
 
@@ -214,23 +172,19 @@ export class EventTarget {
   addEventListener(
     typeValue: string,
     callbackValue: EventListenerOrEventListenerObject | null,
-    options?: boolean | AddEventListenerOptions,
+    options?: AddEventListenerOptions,
   ): void {
     const listeners = listenersOf(this);
     const type = domString(typeValue);
     const callback = callbackOf(callbackValue);
-    const fields = optionsOf(options);
-    const capture = Boolean(fields.capture);
+    const fields = dictionary(options, "the options");
     const once = Boolean(fields.once);
-    const passive = Boolean(fields.passive);
     const signal = fields.signal as AbortSignal | undefined;
 
     if (signal !== undefined && signalState(signal).aborted) return;
     if (callback === null) return;
-    const same = (listener: Listener) =>
-      listener.type === type && listener.callback === callback && listener.capture === capture;
-    if (listeners.some(same)) return;
-    const listener: Listener = { type, callback, capture, passive, once, removed: false, removal: undefined };
+    if (listeners.some((listener) => listener.type === type && listener.callback === callback)) return;
+    const listener: Listener = { type, callback, once, removed: false, removal: undefined };
     listeners.push(listener);
     if (signal !== undefined) {
       const step = () => removeListener(this, listener);
@@ -241,19 +195,12 @@ export class EventTarget {
     retain(this);
   }
 
-  removeEventListener(
-    typeValue: string,
-    callbackValue: EventListenerOrEventListenerObject | null,
-    options?: boolean | EventListenerOptions,
-  ): void {
+  removeEventListener(typeValue: string, callbackValue: EventListenerOrEventListenerObject | null): void {
     const listeners = listenersOf(this);
     const type = domString(typeValue);
     const callback = callbackOf(callbackValue);
-    const capture = Boolean(optionsOf(options).capture);
     if (callback === null) return;
-    const listener = listeners.find(
-      (listener) => listener.type === type && listener.callback === callback && listener.capture === capture,
-    );
+    const listener = listeners.find((listener) => listener.type === type && listener.callback === callback);
     if (listener !== undefined) removeListener(this, listener);
   }
 
@@ -279,14 +226,13 @@ function removeListener(target: EventTarget, listener: Listener): void {
   retain(target);
 }
 
-/** Dispatch `event` at `target` in two passes: the capture listeners, then the other listeners. */
+/** Dispatch `event` at `target`. A target has no tree, so the listeners of `target` are the whole path. */
 function dispatch(target: EventTarget, event: Event, state: EventState): boolean {
   state.dispatching = true;
   state.target = target;
   state.currentTarget = target;
   try {
-    invoke(target, event, state, true);
-    invoke(target, event, state, false);
+    invoke(target, event, state);
   } finally {
     state.dispatching = false;
     state.currentTarget = null;
@@ -296,14 +242,13 @@ function dispatch(target: EventTarget, event: Event, state: EventState): boolean
   return !state.canceled;
 }
 
-function invoke(target: EventTarget, event: Event, state: EventState, capture: boolean): void {
-  // A `stopPropagation` before the dispatch or in the capture pass also stops this pass.
+function invoke(target: EventTarget, event: Event, state: EventState): void {
+  // A `stopPropagation` before the dispatch stops it.
   if (state.stopped) return;
-  // Each pass runs on a copy of the list. A listener added in this pass waits, and a removed listener does not run.
+  // The dispatch runs on a copy of the list. A listener added in it waits, and a removed listener does not run.
   for (const listener of [...listenersOf(target)]) {
-    if (listener.removed || listener.type !== state.type || listener.capture !== capture) continue;
+    if (listener.removed || listener.type !== state.type) continue;
     if (listener.once) removeListener(target, listener);
-    state.passive = listener.passive;
     try {
       const callback = listener.callback;
       if (typeof callback === "function") {
@@ -316,7 +261,6 @@ function invoke(target: EventTarget, event: Event, state: EventState, capture: b
     } catch (error) {
       reportError(error);
     }
-    state.passive = false;
     if (state.stoppedImmediately) break;
   }
 }
@@ -440,8 +384,6 @@ export class AbortSignal extends EventTarget {
     const listener: Listener = {
       type: "abort",
       callback: handle,
-      capture: false,
-      passive: false,
       once: false,
       removed: false,
       removal: undefined,
@@ -603,18 +545,6 @@ function signalAbort(signal: AbortSignal, reason: unknown): void {
   }
 }
 
-// The DOM puts each phase constant on the interface and on its prototype: enumerable, and neither writable nor
-// configurable.
-for (const [name, value] of [
-  ["NONE", 0],
-  ["CAPTURING_PHASE", 1],
-  ["AT_TARGET", 2],
-  ["BUBBLING_PHASE", 3],
-] as const) {
-  for (const target of [Event, Event.prototype]) {
-    Object.defineProperty(target, name, { value, enumerable: true, writable: false, configurable: false });
-  }
-}
 webClass(Event, "Event");
 webClass(CustomEvent, "CustomEvent");
 webClass(EventTarget, "EventTarget");

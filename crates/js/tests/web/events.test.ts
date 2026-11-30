@@ -9,11 +9,8 @@ import { thrownName } from "./errors.ts";
 test("an event takes its flags from the init", () => {
   const plain = new Event("x");
   // @ts-expect-error: the event converts each flag to a boolean.
-  const set = new Event("x", { bubbles: 1, cancelable: "yes", composed: {} });
-  assertEquals(
-    [plain.bubbles, plain.cancelable, plain.composed, set.bubbles, set.cancelable, set.composed],
-    [false, false, false, true, true, true],
-  );
+  const set = new Event("x", { bubbles: 1, cancelable: "yes" });
+  assertEquals([plain.bubbles, plain.cancelable, set.bubbles, set.cancelable], [false, false, true, true]);
 });
 
 test("a custom event carries its detail", () => {
@@ -56,49 +53,27 @@ test("a subclass of event reaches a listener of a subclass of event target", () 
   assertEquals(event.path, "a.txt");
 });
 
-test("a dispatch sets the targets and the phase only while it runs", () => {
+test("a dispatch sets the targets only while it runs", () => {
   const target = new EventTarget();
   const event = new Event("x");
   const seen: unknown[] = [];
   target.addEventListener("x", function (event) {
-    const path = event.composedPath();
-    seen.push([
-      this === target,
-      event.target === target,
-      event.currentTarget === target,
-      event.eventPhase,
-      path.length === 1 && path[0] === target,
-    ]);
+    seen.push([this === target, event.target === target, event.currentTarget === target]);
   });
   target.dispatchEvent(event);
-  assertEquals(seen, [[true, true, true, 2, true]]);
+  assertEquals(seen, [[true, true, true]]);
   assert(event.target === target, "the target stays after the dispatch");
-  assertEquals([event.currentTarget, event.eventPhase, event.composedPath()], [null, 0, []]);
+  assertEquals(event.currentTarget, null);
 });
 
-test("capture listeners run before the other listeners", () => {
+test("stop propagation stops only a dispatch that has not started", () => {
   const target = new EventTarget();
   const log: string[] = [];
-  target.addEventListener("x", () => log.push("other"));
-  target.addEventListener("x", () => log.push("capture"), true);
-  target.addEventListener("x", () => log.push("capture2"), { capture: true });
-  target.dispatchEvent(new Event("x"));
-  assertEquals(log, ["capture", "capture2", "other"]);
-});
-
-test("stop propagation ends the dispatch after its pass and resets after a dispatch", () => {
-  const target = new EventTarget();
-  const log: string[] = [];
-  target.addEventListener(
-    "x",
-    (event) => {
-      log.push("capture");
-      event.stopPropagation();
-    },
-    true,
-  );
-  target.addEventListener("x", () => log.push("capture2"), true);
-  target.addEventListener("x", () => log.push("other"));
+  target.addEventListener("x", (event) => {
+    log.push("first");
+    event.stopPropagation();
+  });
+  target.addEventListener("x", () => log.push("second"));
   const event = new Event("x");
   target.dispatchEvent(event);
   target.dispatchEvent(event);
@@ -108,22 +83,17 @@ test("stop propagation ends the dispatch after its pass and resets after a dispa
   target.dispatchEvent(early);
   log.push("|");
   target.dispatchEvent(early);
-  assertEquals(log, ["capture", "capture2", "capture", "capture2", "|", "|", "capture", "capture2"]);
+  assertEquals(log, ["first", "second", "first", "second", "|", "|", "first", "second"]);
 });
 
 test("stop immediate propagation ends the dispatch after its listener", () => {
   const target = new EventTarget();
   const log: string[] = [];
-  target.addEventListener(
-    "x",
-    (event) => {
-      log.push("first");
-      event.stopImmediatePropagation();
-    },
-    true,
-  );
-  target.addEventListener("x", () => log.push("capture"), true);
-  target.addEventListener("x", () => log.push("other"));
+  target.addEventListener("x", (event) => {
+    log.push("first");
+    event.stopImmediatePropagation();
+  });
+  target.addEventListener("x", () => log.push("second"));
   const event = new Event("x");
   target.dispatchEvent(event);
   target.dispatchEvent(event);
@@ -146,19 +116,6 @@ test("a listener cancels only a cancelable event", () => {
   );
 });
 
-test("a passive listener cannot cancel and a later call can", () => {
-  const target = new EventTarget();
-  target.addEventListener("x", (event) => event.preventDefault(), { passive: true });
-  const event = new Event("x", { cancelable: true });
-  const first = target.dispatchEvent(event);
-  event.preventDefault();
-  target.addEventListener("x", (event) => event.preventDefault());
-  assertEquals(
-    [first, event.defaultPrevented, target.dispatchEvent(new Event("x", { cancelable: true }))],
-    [true, true, false],
-  );
-});
-
 test("an event in a dispatch cannot be dispatched again and another event can", () => {
   const target = new EventTarget();
   const event = new Event("x");
@@ -178,7 +135,7 @@ test("an event in a dispatch cannot be dispatched again and another event can", 
 
 // Listeners.
 
-test("a second add of one listener with one capture flag does nothing", () => {
+test("a second add of one listener does nothing", () => {
   const target = new EventTarget();
   let calls = 0;
   const listener = () => {
@@ -186,29 +143,23 @@ test("a second add of one listener with one capture flag does nothing", () => {
   };
   target.addEventListener("x", listener);
   target.addEventListener("x", listener, { once: true });
-  target.addEventListener("x", listener, true);
   target.dispatchEvent(new Event("x"));
   target.dispatchEvent(new Event("x"));
-  assertEquals(calls, 4);
+  assertEquals(calls, 2);
 });
 
-test("a remove needs the capture flag of the add", () => {
+test("a remove takes the listener of its type and callback", () => {
   const target = new EventTarget();
   let calls = 0;
   const listener = () => {
     calls += 1;
   };
-  const other = () => {
-    calls += 10;
-  };
-  target.addEventListener("x", listener, true);
-  target.addEventListener("x", other, { capture: true });
+  target.addEventListener("x", listener);
+  target.removeEventListener("y", listener);
+  target.dispatchEvent(new Event("x"));
   target.removeEventListener("x", listener);
   target.dispatchEvent(new Event("x"));
-  target.removeEventListener("x", listener, { capture: true });
-  target.removeEventListener("x", other, true);
-  target.dispatchEvent(new Event("x"));
-  assertEquals(calls, 11);
+  assertEquals(calls, 1);
 });
 
 test("a once listener is removed before its call", () => {
@@ -227,26 +178,20 @@ test("a once listener is removed before its call", () => {
   assertEquals(calls, 1);
 });
 
-test("a listener that a listener removes does not run and an added one waits for the next pass", () => {
+test("a listener that a listener removes does not run and an added one waits for the next dispatch", () => {
   const target = new EventTarget();
   const log: string[] = [];
   const later = () => log.push("later");
-  target.addEventListener(
-    "x",
-    () => {
-      log.push("capture");
-      target.addEventListener("x", () => log.push("added in capture"));
-    },
-    true,
-  );
   target.addEventListener("x", () => {
-    log.push("other");
+    log.push("first");
     target.removeEventListener("x", later);
-    target.addEventListener("x", () => log.push("added in other"));
+    target.addEventListener("x", () => log.push("added"));
   });
   target.addEventListener("x", later);
   target.dispatchEvent(new Event("x"));
-  assertEquals(log, ["capture", "other", "added in capture"]);
+  assertEquals(log, ["first"]);
+  target.dispatchEvent(new Event("x"));
+  assertEquals(log, ["first", "first", "added"]);
 });
 
 test("a listener object reads its handle event at each call", () => {

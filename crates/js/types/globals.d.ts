@@ -31,31 +31,6 @@ interface DOMException extends Error {
   readonly message: string;
   /** The legacy code of the name, for example 20 for `AbortError`, or 0. */
   readonly code: number;
-  readonly INDEX_SIZE_ERR: 1;
-  readonly DOMSTRING_SIZE_ERR: 2;
-  readonly HIERARCHY_REQUEST_ERR: 3;
-  readonly WRONG_DOCUMENT_ERR: 4;
-  readonly INVALID_CHARACTER_ERR: 5;
-  readonly NO_DATA_ALLOWED_ERR: 6;
-  readonly NO_MODIFICATION_ALLOWED_ERR: 7;
-  readonly NOT_FOUND_ERR: 8;
-  readonly NOT_SUPPORTED_ERR: 9;
-  readonly INUSE_ATTRIBUTE_ERR: 10;
-  readonly INVALID_STATE_ERR: 11;
-  readonly SYNTAX_ERR: 12;
-  readonly INVALID_MODIFICATION_ERR: 13;
-  readonly NAMESPACE_ERR: 14;
-  readonly INVALID_ACCESS_ERR: 15;
-  readonly VALIDATION_ERR: 16;
-  readonly TYPE_MISMATCH_ERR: 17;
-  readonly SECURITY_ERR: 18;
-  readonly NETWORK_ERR: 19;
-  readonly ABORT_ERR: 20;
-  readonly URL_MISMATCH_ERR: 21;
-  readonly QUOTA_EXCEEDED_ERR: 22;
-  readonly TIMEOUT_ERR: 23;
-  readonly INVALID_NODE_TYPE_ERR: 24;
-  readonly DATA_CLONE_ERR: 25;
 }
 
 declare var DOMException: {
@@ -482,7 +457,6 @@ declare function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Re
 interface EventInit {
   bubbles?: boolean | undefined;
   cancelable?: boolean | undefined;
-  composed?: boolean | undefined;
 }
 
 /** The flags of a new custom event, and its `detail`. */
@@ -498,32 +472,17 @@ declare class Event {
   readonly target: EventTarget | null;
   /** The target whose listeners run now, or `null` outside a dispatch. */
   readonly currentTarget: EventTarget | null;
-  /** `AT_TARGET` (2) during a dispatch, `NONE` (0) otherwise. A target has no tree, so it has no other phase. */
-  readonly eventPhase: number;
-  static readonly NONE: 0;
-  static readonly CAPTURING_PHASE: 1;
-  static readonly AT_TARGET: 2;
-  static readonly BUBBLING_PHASE: 3;
-  readonly NONE: 0;
-  readonly CAPTURING_PHASE: 1;
-  readonly AT_TARGET: 2;
-  readonly BUBBLING_PHASE: 3;
   readonly bubbles: boolean;
   readonly cancelable: boolean;
-  readonly composed: boolean;
   /** Whether a listener called `preventDefault` on a cancelable event. */
   readonly defaultPrevented: boolean;
   /** `true` for an event that the runtime dispatches, for example the `abort` event of a signal. */
   readonly isTrusted: boolean;
-  /** The `performance.now()` time of the construction. */
-  readonly timeStamp: number;
-  /** The current target in an array during a dispatch, an empty array otherwise. */
-  composedPath(): EventTarget[];
-  /** Stop the dispatch after this pass. A dispatch has two passes: the capture listeners, then the other listeners. */
+  /** Stop a dispatch of this event that has not started. A target has no tree, so a call in a dispatch does nothing. */
   stopPropagation(): void;
   /** Stop the dispatch after this listener. */
   stopImmediatePropagation(): void;
-  /** Cancel a cancelable event. A passive listener cannot cancel it. */
+  /** Cancel a cancelable event. */
   preventDefault(): void;
 }
 
@@ -544,16 +503,9 @@ interface EventListenerObject {
 
 type EventListenerOrEventListenerObject = EventListener | EventListenerObject;
 
-interface EventListenerOptions {
-  /** Run the listener in the capture pass, before the other listeners. A remove must give the same flag. */
-  capture?: boolean | undefined;
-}
-
-interface AddEventListenerOptions extends EventListenerOptions {
+interface AddEventListenerOptions {
   /** Remove the listener before its first call. */
   once?: boolean | undefined;
-  /** The listener cannot cancel the event. */
-  passive?: boolean | undefined;
   /** Remove the listener when this signal aborts. An aborted signal adds no listener. */
   signal?: AbortSignal | undefined;
 }
@@ -562,20 +514,16 @@ interface AddEventListenerOptions extends EventListenerOptions {
 declare class EventTarget {
   constructor();
   /**
-   * Add `callback` for events of `type`. A second add with the same type, callback, and capture flag does nothing. A
-   * throw of a listener goes to `reportError`, and the next listener runs.
+   * Add `callback` for events of `type`. A second add with the same type and callback does nothing. A throw of a
+   * listener goes to `reportError`, and the next listener runs.
    */
   addEventListener(
     type: string,
     callback: EventListenerOrEventListenerObject | null,
-    options?: boolean | AddEventListenerOptions,
+    options?: AddEventListenerOptions,
   ): void;
-  /** Remove the listener with this type, callback, and capture flag. */
-  removeEventListener(
-    type: string,
-    callback: EventListenerOrEventListenerObject | null,
-    options?: boolean | EventListenerOptions,
-  ): void;
+  /** Remove the listener with this type and callback. */
+  removeEventListener(type: string, callback: EventListenerOrEventListenerObject | null): void;
   /**
    * Dispatch `event` to the listeners. Returns `false` when a listener canceled it. An event in a dispatch throws a
    * `DOMException` named `InvalidStateError`.
