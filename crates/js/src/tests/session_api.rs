@@ -262,6 +262,10 @@ impl Sessions for Scripted {
         self.record(format!("put blob {id} {}", bytes.len()));
         Ok(yuke_agent::blob_of(&bytes))
     }
+    async fn get_blob(&self, id: SessionId, blob: yuke_ai::Blob) -> Result<Vec<u8>, SessionsError> {
+        self.record(format!("get blob {id} {}", blob.len));
+        Ok(vec![4, 5, 6])
+    }
     async fn remove_input(&self, id: SessionId, input_id: InputId) -> Result<bool, SessionsError> {
         self.record(format!("remove input {id} {}", input_id.0));
         Ok(false)
@@ -930,6 +934,29 @@ async fn a_blob_takes_the_bytes_of_its_view_at_the_call() {
         .filter(|call| call.starts_with("put blob"))
         .collect();
     assert_eq!(puts, [format!("put blob {id} 3")]);
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_blob_read_gives_its_bytes_from_the_session() {
+    let scripted = Rc::new(Scripted::default());
+    let runtime = started("a_blob_read_gives_its_bytes_from_the_session", &scripted).await;
+    open(&runtime, "undefined").await;
+
+    let bytes = evaluate::<String>(
+        &runtime,
+        "const bytes = await handle.getBlob({ digest: 'd'.repeat(64), len: 3 });
+         return `${bytes.constructor.name} ${[...bytes]}`;",
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(bytes, "Uint8Array 4,5,6");
+    let gets: Vec<String> = scripted
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("get blob"))
+        .collect();
+    assert_eq!(gets, [format!("get blob {} 3", session())]);
 }
 
 #[tokio::test(flavor = "local")]

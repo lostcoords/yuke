@@ -180,6 +180,8 @@ export interface SessionHandle extends Disposable {
    * blob stays until the session is removed.
    */
   readonly putBlob: (bytes: Uint8Array) => Promise<Blob>;
+  /** The bytes of `blob` in the store of the session, as for the image of a message. */
+  readonly getBlob: (blob: Blob) => Promise<Uint8Array>;
   /** Remove the pending input `inputId` from the queue of the session. `false` when it is not pending: a turn took it, or a removal came first. */
   readonly removeInput: (inputId: InputId) => Promise<boolean>;
   /** Answer the open question `interactionId`. */

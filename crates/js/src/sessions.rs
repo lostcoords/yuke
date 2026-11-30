@@ -187,6 +187,13 @@ pub trait Sessions {
     /// Returns why the request failed.
     async fn put_blob(&self, id: SessionId, bytes: Vec<u8>) -> Result<yuke_ai::Blob, SessionsError>;
 
+    /// The bytes of `blob` in the store of the session `id`, as for the image of a message.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the request failed, as for a blob that the session does not have.
+    async fn get_blob(&self, id: SessionId, blob: yuke_ai::Blob) -> Result<Vec<u8>, SessionsError>;
+
     /// Remove the pending input `input_id` of the open session `id`. Return `false` when the input is not pending.
     ///
     /// # Errors

@@ -594,6 +594,8 @@ declare module "yuke:internal/native" {
   export function sessionRemoveInput(request: readonly [id: SessionId, inputId: InputId]): Promise<boolean>;
   /** Save `bytes` in the store of session `id`. */
   export function sessionPutBlob(id: SessionId, bytes: Uint8Array): Promise<Blob>;
+  /** The bytes of `blob` in the store of the session `id`. */
+  export function sessionGetBlob(id: SessionId, blob: Blob): Promise<Uint8Array>;
   export function sessionStopJob(request: readonly [id: SessionId, jobId: JobId]): Promise<null>;
   export function sessionClose(id: SessionId): Promise<null>;
   export function sessionCancel(id: SessionId): void;

@@ -23,6 +23,7 @@ use yuke_protocol::{
 use super::delivery::{Delivery, Queue};
 use super::{Operation, cancelled};
 use crate::error::{ErrorClass, throw};
+use crate::native::fs::Bytes;
 use crate::sessions::{FactSink, Sessions, SessionsError, ViewEvent};
 
 use crate::tools::Json;
@@ -121,6 +122,7 @@ fn add_facts<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn Sessio
 /// Add the asynchronous requests, which run as local tasks.
 fn add_requests(object: &Object<'_>, sessions: &Rc<dyn Sessions>) -> rquickjs::Result<()> {
     add_put_blob(object, sessions)?;
+    add_get_blob(object, sessions)?;
     let request = Requests {
         sessions: Rc::clone(sessions),
     };
@@ -362,6 +364,25 @@ fn add_put_blob<'js>(object: &Object<'js>, sessions: &Rc<dyn Sessions>) -> rquic
                     &ctx,
                     async move { sessions.put_blob(id.0, bytes).await },
                     |ctx, result| joined(ctx, result).map(Json),
+                )?;
+                Ok(promise)
+            },
+        )?,
+    )
+}
+
+fn add_get_blob<'js>(object: &Object<'js>, sessions: &Rc<dyn Sessions>) -> rquickjs::Result<()> {
+    let sessions = Rc::clone(sessions);
+    object.set(
+        "sessionGetBlob",
+        Function::new(
+            object.ctx().clone(),
+            move |ctx: Ctx<'js>, id: Json<SessionId>, blob: Json<yuke_ai::Blob>| -> rquickjs::Result<Promise<'js>> {
+                let sessions = Rc::clone(&sessions);
+                let (promise, _abort) = Queue::of(&ctx).request(
+                    &ctx,
+                    async move { sessions.get_blob(id.0, blob.0).await },
+                    |ctx, result| joined(ctx, result).map(Bytes),
                 )?;
                 Ok(promise)
             },

@@ -123,6 +123,10 @@ impl Sessions for PluginSessions {
         Ok(self.service()?.put_blob(id, bytes).await?)
     }
 
+    async fn get_blob(&self, id: SessionId, blob: yuke_ai::Blob) -> Result<Vec<u8>, SessionsError> {
+        Ok(self.service()?.read_blob(id, blob).await?)
+    }
+
     async fn remove_input(&self, id: SessionId, input_id: InputId) -> Result<bool, SessionsError> {
         Ok(self.service()?.remove_input(id, input_id).await?)
     }

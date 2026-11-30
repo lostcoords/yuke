@@ -168,6 +168,9 @@ impl crate::Sessions for NoSessions {
     async fn put_blob(&self, _: yuke_protocol::SessionId, _: Vec<u8>) -> Result<yuke_ai::Blob, crate::SessionsError> {
         no_sessions()
     }
+    async fn get_blob(&self, _: yuke_protocol::SessionId, _: yuke_ai::Blob) -> Result<Vec<u8>, crate::SessionsError> {
+        no_sessions()
+    }
     async fn remove_input(
         &self,
         _: yuke_protocol::SessionId,

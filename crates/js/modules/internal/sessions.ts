@@ -24,6 +24,7 @@ import {
   sessionBackground,
   sessionCancel,
   sessionClose,
+  sessionGetBlob,
   sessionHasMovable,
   sessionIdle,
   sessionInput,
@@ -162,6 +163,10 @@ async function open(
     async putBlob(bytes) {
       live();
       return await sessionPutBlob(id, bytes);
+    },
+    async getBlob(blob) {
+      live();
+      return await sessionGetBlob(id, blob);
     },
     async removeInput(inputId) {
       live();
