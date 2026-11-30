@@ -1,9 +1,8 @@
 // The public module `yuke:fs`: reads, writes, directories, facts, failures, and stops.
 
 import * as fs from "yuke:fs";
-import { folder } from "yuke:internal/test";
 import { Command } from "yuke:process";
-import { assert, assertEquals, assertRejects, test } from "yuke:test";
+import { assert, assertEquals, assertRejects, folder, test } from "yuke:test";
 
 /** Run `program` with `args` in `cwd`, check that it succeeds, and give its stdout. */
 async function run(cwd: string, program: string, ...args: string[]): Promise<Uint8Array> {

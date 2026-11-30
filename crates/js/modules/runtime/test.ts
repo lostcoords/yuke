@@ -7,11 +7,7 @@ import { folder, register } from "yuke:internal/test";
 import { createFrame } from "yuke:internal/tui/frame";
 import type { UnixListener } from "yuke:net";
 
-export { createFrame, createHost, folder, reply };
-
-export async function waitForSettled(): Promise<void> {
-  await testWaitForSettled();
-}
+export { createFrame, createHost, folder, register as test, reply, testWaitForSettled as waitForSettled };
 
 export function listenOnTemporarySocket(): UnixListener {
   return new Listener(testSocketPath(), undefined);
@@ -107,10 +103,6 @@ function difference(actual: unknown, expected: unknown, path: string): string | 
     if (!Object.hasOwn(wanted, key)) return `at ${child(path, key)}: expected no key, got ${show(object[key])}`;
   }
   return undefined;
-}
-
-export function test(name: string, fn: () => void | Promise<void>): void {
-  register(name, fn);
 }
 
 export function assert(condition: unknown, message?: string): asserts condition {

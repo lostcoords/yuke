@@ -2,9 +2,8 @@
 // the spawned programs.
 
 import * as fs from "yuke:fs";
-import { folder } from "yuke:internal/test";
 import { Command, env, type Signal } from "yuke:process";
-import { assert, assertEquals, assertRejects, assertThrows, test } from "yuke:test";
+import { assert, assertEquals, assertRejects, assertThrows, folder, test } from "yuke:test";
 
 /** `bytes` as UTF-8 text. */
 function text(bytes: Uint8Array): string {
