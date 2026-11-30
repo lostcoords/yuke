@@ -34,8 +34,8 @@ import type {
 } from "yuke:test";
 import { Transcript } from "yuke:transcript";
 
-/** The model of a session when the test names none. The fake model answers each model of a provider with an API key. */
-const TEST_MODEL = { provider: "minimax", model: "MiniMax-M3" } as const;
+/** The fixed model of a session when the test names none. */
+const TEST_MODEL = { provider: "test", model: "messages" } as const;
 
 export const reply: typeof replyMakers = {
   text: (text, options) => ({

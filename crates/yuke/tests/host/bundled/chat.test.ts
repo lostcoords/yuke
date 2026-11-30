@@ -84,10 +84,7 @@ test("the chat draws the same transcript live and after a reopen", async () => {
 test("the first send of a chat with a saved choice creates its session and gets the answer", async () => {
   const dataDir = `${folder()}/chat`;
   await mkdir(dataDir);
-  await writeTextFile(
-    `${dataDir}/choice.json`,
-    '{"model":{"provider":"minimax","model":"MiniMax-M3"},"reasoning":"high"}',
-  );
+  await writeTextFile(`${dataDir}/choice.json`, '{"model":{"provider":"test","model":"messages"},"reasoning":"high"}');
   using frame = createFrame({ width: 30, height: 10 }, undefined, { folder: folder() });
   await using host = await createHost({
     frame,

@@ -90,11 +90,11 @@ test("send with an aborted signal rejects and sends nothing", async () => {
   assertEquals(session.transcript.entries, []);
 });
 
-// Each catalog model gets the fake answers in the stream format of its protocol.
+// Each protocol gets the fake answers in its stream format.
 for (const model of [
-  { provider: "minimax", model: "MiniMax-M3" },
-  { provider: "cerebras", model: "gpt-oss-120b" },
-  { provider: "openai", model: "gpt-4.1" },
+  { provider: "test", model: "messages" },
+  { provider: "test", model: "chat" },
+  { provider: "test", model: "responses" },
 ]) {
   test(`a turn with a tool call runs on ${model.provider}/${model.model}`, async () => {
     const replies = [reply.toolCalls([{ name: "greet", args: { who: "Ada" } }]), reply.text("Done.")];

@@ -4,6 +4,8 @@ Each release has one section. The release job publishes the section of each tag 
 
 ## Unreleased
 
+- `yuke:test` uses fixed `test/*` models for scripted tests. The default model is `test/messages`.
+
 ## 0.4.0
 
 ### Breaking changes

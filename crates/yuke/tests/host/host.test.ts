@@ -160,14 +160,14 @@ test("setSettings changes the folder and the model of an open session", async ()
   await session.setSettings({
     ...session.settings,
     folder: `${folder()}/other`,
-    model: { provider: "openai", model: "gpt-4.1" },
+    model: { provider: "test", model: "responses" },
   });
   await session.sendMessage("Hi.");
 
   assertEquals((await session.call("where", {})).text, `${folder()}/other`);
   assertEquals(
     host.requests.map((request) => (request.body as { model: string }).model),
-    ["gpt-4.1"],
+    ["responses"],
   );
 });
 
@@ -181,7 +181,7 @@ test("a setSettings that fails during a turn changes nothing", async () => {
   assertEquals(host.requests.length, 1);
 
   await assertRejects(() =>
-    session.setSettings({ ...session.settings, model: { provider: "openai", model: "gpt-4.1" } }),
+    session.setSettings({ ...session.settings, model: { provider: "test", model: "responses" } }),
   );
   stop.abort(new Error("stop"));
   await sending;
@@ -190,7 +190,7 @@ test("a setSettings that fails during a turn changes nothing", async () => {
 
   assertEquals(
     host.requests.map((request) => (request.body as { model: string }).model),
-    ["MiniMax-M3", "MiniMax-M3"],
+    ["messages", "messages"],
   );
 });
 

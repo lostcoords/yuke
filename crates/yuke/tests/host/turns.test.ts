@@ -229,7 +229,7 @@ test("a plugin creates a session, sends input, and sees the turn of that session
     const sessions = ctx.get("sessions");
     drive = async () => {
       const id = await sessions.create({
-        model: { provider: "minimax", model: "MiniMax-M3" },
+        model: { provider: "test", model: "messages" },
         settings: {
           reasoning: {},
           toolChoice: "auto",
@@ -267,7 +267,7 @@ test("a plugin creates a session, sends input, and sees the turn of that session
   await waitForSettled();
   assertEquals(host.events.length, 1);
 
-  assertEquals(host.events[0]?.data, { states: ["running", "idle"], texts: ["hello"], used: "MiniMax-M3", jobs: 0 });
+  assertEquals(host.events[0]?.data, { states: ["running", "idle"], texts: ["hello"], used: "messages", jobs: 0 });
   assertEquals(host.requests[0]?.messages, [{ role: "user", text: "hi" }]);
 });
 

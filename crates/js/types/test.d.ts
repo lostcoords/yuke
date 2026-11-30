@@ -340,8 +340,10 @@ declare module "yuke:test" {
   }
 
   /**
-   * Start a host for the plugins under test. The host is an app of yuke with an in-memory store. It loads only the
-   * plugins under test, so a bundled plugin loads only when the list names it. It does not wait before a retry. A test creates one host. The end of the test closes it.
+   * Start a host for the plugins under test. The host is an app of yuke with an in-memory store. Its fixed models are
+   * `test/messages`, `test/chat`, `test/responses`, and `test/responses-small`. The built-in catalog stays available.
+   * It loads only the plugins under test, so a bundled plugin loads only when the list names it. It does not wait
+   * before a retry. A test creates one host. The end of the test closes it.
    */
   export function createHost(options: HostOptions): Promise<Host>;
 
@@ -356,7 +358,7 @@ declare module "yuke:test" {
     /** The requests that the fake model got so far. */
     readonly requests: readonly ModelRequest[];
     /**
-     * Create a session and open it. The model defaults to `minimax/MiniMax-M3`. The settings default to the endpoint
+     * Create a session and open it. The model defaults to `test/messages`. The settings default to the endpoint
      * defaults. The workspace defaults to the folder of the test. The host has no login, so a provider with a login
      * fails.
      */

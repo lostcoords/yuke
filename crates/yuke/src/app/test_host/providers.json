@@ -1,0 +1,37 @@
+{
+  "providers": [
+    {
+      "id": "test",
+      "baseUrl": "https://model.test",
+      "endpoints": [
+        { "protocol": "anthropic_messages", "cacheBreakpoint": true },
+        { "protocol": "openai_chat" },
+        { "protocol": "openai_responses" }
+      ],
+      "models": [
+        {
+          "id": "messages",
+          "protocol": "anthropic_messages",
+          "limits": { "contextWindow": 200000, "maxOutputTokens": 8192 },
+          "reasoningLevels": ["high"],
+          "flags": { "anthropicThinking": "adaptive", "supportsCacheBreakpoint": true }
+        },
+        {
+          "id": "chat",
+          "protocol": "openai_chat",
+          "limits": { "contextWindow": 100000, "maxOutputTokens": 8192 }
+        },
+        {
+          "id": "responses",
+          "protocol": "openai_responses",
+          "limits": { "contextWindow": 100000, "maxOutputTokens": 8192 }
+        },
+        {
+          "id": "responses-small",
+          "protocol": "openai_responses",
+          "limits": { "contextWindow": 50000, "maxOutputTokens": 4096 }
+        }
+      ]
+    }
+  ]
+}

@@ -134,11 +134,11 @@ for (const [name, first, second, expected] of [
 
 test("a later model wins, and the settings of each answer merge field by field", async () => {
   const first = answering(() => ({
-    model: { provider: "openai", model: "gpt-4.1" },
+    model: { provider: "test", model: "responses" },
     settings: { temperature: 0.1, topP: 0.9 },
   }));
   const second = answering(() => ({
-    model: { provider: "openai", model: "gpt-4.1-mini" },
+    model: { provider: "test", model: "responses-small" },
     settings: { temperature: 0.2, reasoning: { effort: "high" } },
   }));
 
@@ -149,7 +149,7 @@ test("a later model wins, and the settings of each answer merge field by field",
 
   assertEquals(
     [planned.model, planned.settings?.temperature, planned.settings?.topP, planned.settings?.reasoning.effort],
-    ["gpt-4.1-mini", 0.2, 0.9, "high"],
+    ["responses-small", 0.2, 0.9, "high"],
   );
   assertEquals(planned.replace, undefined);
 });
@@ -157,8 +157,8 @@ test("a later model wins, and the settings of each answer merge field by field",
 for (const [name, answer, expected] of [
   [
     "a model that the catalog lacks",
-    () => ({ model: { provider: "openai", model: "missing" } }),
-    "openai/missing: the catalog holds no model with that name",
+    () => ({ model: { provider: "test", model: "missing" } }),
+    "test/missing: the catalog holds no model with that name",
   ],
   [
     "a throw",
@@ -196,16 +196,15 @@ test("a round of run has the model of the session, and its window unless the eve
   };
   const replies = ["One.", "Two.", "Turn.", "Three."].map((text) => reply.text(text));
   await using host = await createHost({ plugins: [{ name: "side", session: side }], replies });
-  const session = await host.openSession({ model: { provider: "openai", model: "gpt-4.1" } });
+  const session = await host.openSession({ model: { provider: "test", model: "responses" } });
 
   await session.runHook("round.before", { blocks: [{ kind: "userText", text: "one" }] });
   await session.runHook("round.before", { blocks: [{ kind: "userText", text: "one" }], contextWindow: 1000 });
   await session.sendMessage("A turn.");
 
-  const [run, named, turn] = windows;
-  assertEquals([run === turn, named, typeof turn], [true, 1000, "number"]);
+  assertEquals(windows, [100_000, 1000, 100_000]);
   assertEquals(
     host.requests.map((request) => (request.body as { model: string }).model),
-    ["gpt-4.1", "gpt-4.1", "gpt-4.1", "gpt-4.1"],
+    ["responses", "responses", "responses", "responses"],
   );
 });

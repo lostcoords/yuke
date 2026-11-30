@@ -420,6 +420,10 @@ impl TestPlace {
         cache: &Path,
         internal_imports: bool,
     ) -> Result<(TestPlace, mpsc::UnboundedReceiver<Report>), TestError> {
+        // Fixed models keep scripted tests independent of catalog additions, changes, and removals.
+        let config = place.join("config");
+        std::fs::create_dir_all(&config)?;
+        std::fs::write(config.join("providers.json"), include_str!("test_host/providers.json"))?;
         let (reports, report_receiver) = mpsc::unbounded_channel();
         let host = Rc::new(AppTestHost::new(reports.clone()));
         let http = Arc::new(yuke_http::Client::new(yuke_http::http::HeaderValue::from_static(
