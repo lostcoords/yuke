@@ -1199,9 +1199,9 @@ declare module "yuke:tui" {
     /** Ask for a frame in `delay` milliseconds. Many asks give one frame. Ask after a state change outside the input. */
     readonly requestFrame: (delay?: number) => void;
     /**
-     * Decode the image `bytes` (PNG, JPEG, GIF, or WebP) for `Canvas.drawImage`, as `createImageBitmap` of the web. An
-     * image larger than 1024 pixels on its longest side scales down. The promise rejects when the image does not
-     * decode.
+     * An image of the `bytes` (PNG, JPEG, GIF, or WebP) for `Canvas.drawImage`, as `createImageBitmap` of the web. Its
+     * size comes from the header at once; its first draw decodes it, and a later frame shows it. The promise rejects
+     * when the bytes are no image.
      */
     readonly createImageBitmap: (bytes: Uint8Array) => Promise<ImageBitmap>;
     /** True when `Canvas.drawImage` draws: with kitty images, or with half-blocks in a terminal with 24-bit color. */

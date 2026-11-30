@@ -72,8 +72,8 @@ pub struct Display {
     pub(crate) tmux: bool,
     /// How the terminal draws an image.
     pub(crate) image_mode: ImageMode,
-    /// The kitty images. A lock of their own lets a hold of the output give them again after a suspend.
-    pub(crate) kitty: Mutex<HashMap<u32, KittyImage>>,
+    /// The images of the runtimes by id. A lock of their own lets a decode thread and a hold of the output reach them.
+    pub(crate) images: Mutex<HashMap<u32, Image>>,
     inputs: Mutex<VecDeque<DisplayInput>>,
     /// A new input wakes the frame loop of the runtime.
     pub(crate) arrived: Notify,
@@ -95,8 +95,6 @@ pub(crate) struct Frame {
     pub(crate) scheme: Scheme,
     /// The size of one cell, from the last resize, or `None` when the terminal reports no pixels.
     pub(crate) cell_pixels: Option<Pixels>,
-    /// The pixels of each image for half-blocks, in a terminal with 24-bit color and no kitty images.
-    pub(crate) blocks: HashMap<u32, HalfBlocks>,
 }
 
 /// How a terminal draws an image.
@@ -110,11 +108,20 @@ pub(crate) enum ImageMode {
     None,
 }
 
-/// A kitty image: its PNG, which a resume gives the terminal again, and the size in cells of its placement.
-pub(crate) struct KittyImage {
-    pub(crate) png: Vec<u8>,
-    /// `None` until a frame draws the image, and again after a resume.
-    pub(crate) placed: Option<(u16, u16)>,
+/// An image of the display. The first draw of an image decodes it, so an image that no frame shows costs only its file.
+pub(crate) enum Image {
+    /// The file, which the first draw decodes.
+    Waiting(Vec<u8>),
+    Decoding,
+    /// A kitty image: its PNG, which a resume gives the terminal again, and the size in cells of its placement, which
+    /// is `None` until a frame draws it, and again after a resume.
+    Kitty {
+        png: Vec<u8>,
+        placed: Option<(u16, u16)>,
+    },
+    HalfBlocks(HalfBlocks),
+    /// The decode failed, so the image draws nothing.
+    Failed,
 }
 
 /// The pixels of an image for half-blocks: a small copy, and the copy scaled to the last size that a frame drew.
@@ -190,7 +197,6 @@ impl Display {
                 screen: Screen::new(size),
                 scheme: capabilities.background.map_or(Scheme::Dark, scheme_of),
                 cell_pixels: None,
-                blocks: HashMap::new(),
             }),
             output: Arc::clone(&output),
             truecolor: capabilities.truecolor,
@@ -202,7 +208,7 @@ impl Display {
             } else {
                 ImageMode::None
             },
-            kitty: Mutex::default(),
+            images: Mutex::default(),
             inputs: Mutex::default(),
             arrived: Notify::new(),
             requests,
@@ -280,9 +286,11 @@ impl Display {
     /// frame.
     pub fn restore_images(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        for (&id, image) in lock(&self.kitty).iter_mut() {
-            image.placed = None;
-            kitty::upload(&mut out, id, &image.png);
+        for (&id, image) in lock(&self.images).iter_mut() {
+            if let Image::Kitty { png, placed } = image {
+                *placed = None;
+                kitty::upload(&mut out, id, png);
+            }
         }
         out
     }

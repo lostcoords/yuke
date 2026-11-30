@@ -462,9 +462,9 @@ declare module "yuke:internal/native" {
   /** Send `text`, a well-formed string, to the clipboard of the terminal with OSC 52. */
   export function termCopy(text: string): void;
   /**
-   * Decode the image `bytes`, scale it to at most 1024 pixels on its longest side, and give it an image id. A terminal
-   * that shows kitty images gets the image; another terminal with 24-bit color keeps a small copy for half-blocks.
-   * Without a display the image only decodes. The promise rejects when the image does not decode.
+   * Read the size of the image `bytes` from its header, and give it an image id. The first `termImage` of the id
+   * decodes it, scaled to at most 768 pixels on its longest side, and a frame after the decode shows it. The promise
+   * rejects when the header does not read.
    */
   export function termCreateImage(bytes: Uint8Array): Promise<{ id: number; width: number; height: number }>;
   /** Delete the image `id`, also in the terminal. */

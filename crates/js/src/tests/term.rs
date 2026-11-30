@@ -76,6 +76,17 @@ impl Output {
         String::from_utf8_lossy(&self.bytes.lock().unwrap()).into_owned()
     }
 
+    /// Wait until the output holds `part` the `count`th time. A missing part fails the test after five seconds.
+    async fn until(&self, part: &str, count: usize) {
+        let seen = tokio::time::timeout(Duration::from_secs(5), async {
+            while self.written().matches(part).count() < count {
+                self.flushed.notified().await;
+            }
+        })
+        .await;
+        assert!(seen.is_ok(), "no {count} × {part:?} in {:?}", self.written());
+    }
+
     /// Hold each later write until [`Output::open`].
     fn close(&self) {
         *self.gate.0.lock().unwrap() = true;
@@ -762,16 +773,17 @@ async fn image_runtime(name: &str, capabilities: Capabilities) -> (Runtime, Arc<
 }
 
 #[tokio::test(flavor = "local")]
-async fn an_image_uploads_once_and_gets_a_placement_for_each_new_size_before_its_cells() {
+async fn only_a_drawn_image_uploads_and_it_gets_a_placement_for_each_new_size_before_its_cells() {
     let images = Capabilities {
         kitty_images: true,
         ..TRUECOLOR
     };
-    let (mut runtime, display, output) = image_runtime("an_image_uploads_once", images).await;
+    let (mut runtime, display, output) = image_runtime("only_a_drawn_image_uploads", images).await;
     evaluate::<()>(
         &runtime,
         &format!(
             "const image = await native.termCreateImage(Uint8Array.from([{PNG}]));
+             globalThis.hidden = await native.termCreateImage(Uint8Array.from([{PNG}]));
              globalThis.image = image;
              globalThis.width = 4;
              globalThis.frames = 0;
@@ -783,36 +795,44 @@ async fn an_image_uploads_once_and_gets_a_placement_for_each_new_size_before_its
                  term.text(0, 2, String(frames), undefined, 0, 20);
                  native.termImage(0, 0, image.id, width, 1, [0, 0, 20, 3]);
                }},
-             }});"
+             }});
+             return [image.width, image.height];"
         ),
     )
     .await
     .unwrap();
     runtime.show(None);
-    output.frames(&runtime, 1).await;
-    for (frames, body) in [(2, "term.requestFrame();"), (3, "width = 6; term.requestFrame();")] {
-        evaluate::<()>(&runtime, body).await.unwrap();
-        output.frames(&runtime, frames).await;
-    }
-    evaluate::<()>(&runtime, "native.termDeleteImage(image.id);")
+    // The first draw decodes the image, and the frame after the decode shows it.
+    output.until("\u{10eeee}", 1).await;
+    evaluate::<()>(&runtime, "width = 6; term.requestFrame();")
         .await
         .unwrap();
+    output.until("c=6,r=1", 1).await;
+    evaluate::<()>(
+        &runtime,
+        "native.termDeleteImage(image.id); native.termDeleteImage(hidden.id);",
+    )
+    .await
+    .unwrap();
     let written = output.text(&display);
     let count = |part: &str| written.matches(part).count();
-    // Three frames draw the image: twice at 4 columns, once at 6.
+    // The hidden image never draws, so it never decodes, never uploads, and needs no delete.
     assert_eq!(
         [
             count("\x1b_Ga=t,f=100"),
-            count("\x1b_Ga=p,U=1"),
             count("c=4,r=1"),
             count("c=6,r=1"),
             count("\x1b_Ga=d,d=I")
         ],
-        [1, 2, 1, 1, 1],
+        [1, 1, 1, 1],
         "{written:?}"
     );
+    let upload = written.find("\x1b_Ga=t").unwrap();
     let placement = written.find("\x1b_Ga=p,U=1").unwrap();
-    assert!(placement < written.find('\u{10eeee}').unwrap(), "{written:?}");
+    assert!(
+        upload < placement && placement < written.find('\u{10eeee}').unwrap(),
+        "{written:?}"
+    );
 }
 
 #[tokio::test(flavor = "local")]
@@ -833,7 +853,7 @@ async fn an_image_without_kitty_images_draws_half_blocks_of_two_pixels_for_each_
     .await
     .unwrap();
     runtime.show(None);
-    output.frames(&runtime, 1).await;
+    output.until("▀", 2).await;
     let written = output.text(&display);
     // The clip ends at the column 3, so 2 of the 4 cells show, and no kitty command goes.
     assert!(
@@ -868,18 +888,10 @@ async fn a_resume_gives_the_kitty_images_again_and_the_next_frame_places_them_ag
     .await
     .unwrap();
     runtime.show(None);
-    output.frames(&runtime, 1).await;
+    output.until("\u{10eeee}", 1).await;
     let restored = String::from_utf8(display.restore_images()).unwrap();
     output.clear(&display);
     evaluate::<()>(&runtime, "term.requestFrame();").await.unwrap();
-    output.frames(&runtime, 2).await;
-    let written = output.text(&display);
-    assert_eq!(
-        [
-            restored.matches("\x1b_Ga=t,f=100").count(),
-            written.matches("\x1b_Ga=p,U=1").count()
-        ],
-        [1, 1],
-        "{restored:?} {written:?}"
-    );
+    output.until("\x1b_Ga=p,U=1", 1).await;
+    assert_eq!(restored.matches("\x1b_Ga=t,f=100").count(), 1, "{restored:?}");
 }
