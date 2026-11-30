@@ -116,7 +116,10 @@ fn read_events(
         if !fds[2].revents().is_empty() {
             // One read takes the bytes of all signals so far, and one size answers them all, so the count is of no use.
             let _count = (&*signals).read(&mut [0; 64])?;
-            callback(Input::Event(Event::Resize(window_size(input)?)));
+            // A terminal that hung up gives no size, and the read after it gives the end of the input.
+            if let Ok(size) = window_size(input) {
+                callback(Input::Event(Event::Resize(size)));
+            }
         }
         if fds[0].revents().is_empty() {
             continue;
