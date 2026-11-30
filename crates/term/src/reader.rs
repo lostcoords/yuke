@@ -173,6 +173,8 @@ pub(crate) fn read_input(mut input: &File, buffer: &mut [u8]) -> io::Result<Opti
             Ok(0) => return Ok(None),
             Ok(read) => return Ok(Some(read)),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            // Linux gives EIO, not an end of file, to a read of a terminal that hung up.
+            Err(error) if error.raw_os_error() == Some(Errno::IO.raw_os_error()) => return Ok(None),
             Err(error) => return Err(error),
         }
     }
