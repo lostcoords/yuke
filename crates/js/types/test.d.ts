@@ -190,6 +190,7 @@ declare module "yuke:test" {
    * `ConnectionError`.
    */
   export function listenOnTemporarySocket(): UnixListener;
+
   // The host of plugins under test: an app with a scripted model, in the runtime of the test.
 
   /**
