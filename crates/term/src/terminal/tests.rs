@@ -311,7 +311,7 @@ fn a_child_process_does_not_keep_the_reader_from_its_stop() {
     let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
     terminal.start_reader(|_| {}).unwrap();
     let spawn = SPAWN.lock().unwrap();
-    let mut child = Command::new("sleep").arg("5").spawn().unwrap();
+    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
     drop(spawn);
     // A thread reads the output, so the drop does not wait for a reader of the device output.
     let output = controller.try_clone().unwrap();
@@ -321,8 +321,9 @@ fn a_child_process_does_not_keep_the_reader_from_its_stop() {
     let waited = started.elapsed();
     child.kill().unwrap();
     child.wait().unwrap();
-    // A child that holds the write end of the stop pipe makes the stop wait for the child.
-    assert!(waited < Duration::from_secs(2), "the stop waited {waited:?}");
+    // A child that holds the write end of the stop pipe makes the stop wait for the child. The limit leaves room for a
+    // busy machine.
+    assert!(waited < Duration::from_secs(10), "the stop waited {waited:?}");
 }
 
 #[test]
