@@ -295,7 +295,7 @@ interface HeadersIterator<T> extends IteratorObject<T, BuiltinIteratorReturn, un
 
 /**
  * The headers of a request or a response. A name ignores case. An invalid name or value throws a `TypeError`, and so
- * does a change of immutable headers, such as the headers of `Response.error()`.
+ * does a change of immutable headers, such as the headers of a fetched response.
  */
 declare class Headers {
   constructor(init?: HeadersInit);
@@ -332,9 +332,6 @@ type BodyInit =
   | URLSearchParams
   | ReadableStream<Uint8Array>;
 
-/** The input of a `Request` and of `fetch`: an absolute URL, or a `Request`. */
-type RequestInfo = Request | string;
-
 /** What `fetch` does with a redirect: follow it, reject, or give the redirect response. */
 type RequestRedirect = "follow" | "error" | "manual";
 
@@ -355,32 +352,37 @@ interface RequestInit {
   signal?: AbortSignal | null;
 }
 
+/** The body members of a `Request` and a `Response`. */
+interface Body {
+  /** The body as a stream, or `null`. */
+  readonly body: ReadableStream<Uint8Array> | null;
+  /** Whether a read or a cancel used the body. */
+  readonly bodyUsed: boolean;
+  /** The body as an `ArrayBuffer`. A used or locked body rejects with a `TypeError`. */
+  arrayBuffer: () => Promise<ArrayBuffer>;
+  /** The body as a `Uint8Array`. A used or locked body rejects with a `TypeError`. */
+  bytes: () => Promise<Uint8Array>;
+  /** The body parsed as JSON. Text that is not JSON rejects with a `SyntaxError`. */
+  json: () => Promise<unknown>;
+  /** The body as UTF-8 text without a byte order mark. */
+  text: () => Promise<string>;
+}
+
 /** An HTTP request. */
-declare class Request {
-  /** A URL that is not valid or that holds a user name or a password throws a `TypeError`. */
-  constructor(input: RequestInfo | URL, init?: RequestInit);
+interface Request extends Body {
   readonly method: string;
   readonly url: string;
   readonly headers: Headers;
   readonly redirect: RequestRedirect;
-  /** A signal that aborts when the signal of the init or of the input request aborts. */
+  /** A signal that aborts when the signal of the init aborts. */
   readonly signal: AbortSignal;
-  /** The body as a stream, or `null`. */
-  readonly body: ReadableStream<Uint8Array> | null;
-  /** Whether a read, a cancel, or a new request used the body. */
-  readonly bodyUsed: boolean;
-  /** The body as an `ArrayBuffer`. A used or locked body rejects with a `TypeError`. */
-  arrayBuffer(): Promise<ArrayBuffer>;
-  /** The body as a `Uint8Array`. A used or locked body rejects with a `TypeError`. */
-  bytes(): Promise<Uint8Array>;
-  /** The body parsed as JSON. Text that is not JSON rejects with a `SyntaxError`. */
-  json(): Promise<unknown>;
-  /** The body as UTF-8 text without a byte order mark. */
-  text(): Promise<string>;
 }
 
-/** The kind of a response: `basic` for a fetch, `default` for a constructed one, `error` for a network error. */
-type ResponseType = "basic" | "cors" | "default" | "error" | "opaque" | "opaqueredirect";
+declare var Request: {
+  readonly prototype: Request;
+  /** A URL that is not valid or that holds a user name or a password throws a `TypeError`. */
+  new (input: string | URL, init?: RequestInit): Request;
+};
 
 /** The options of a new response. */
 interface ResponseInit {
@@ -391,16 +393,7 @@ interface ResponseInit {
 }
 
 /** An HTTP response. */
-declare class Response {
-  /** A body with the status 101, 103, 204, 205, or 304 throws a `TypeError`. */
-  constructor(body?: BodyInit | null, init?: ResponseInit);
-  /** A network error: the type `error`, the status 0, and no body. */
-  static error(): Response;
-  /** A redirect to `url`. The status is 302, or one of 301, 303, 307, and 308. */
-  static redirect(url: string | URL, status?: number): Response;
-  /** A response with the JSON text of `data`. It adds `application/json` when `init` has no `content-type`. */
-  static json(data: unknown, init?: ResponseInit): Response;
-  readonly type: ResponseType;
+interface Response extends Body {
   /** The URL of the last request of a fetch, or an empty string. */
   readonly url: string;
   /** Whether the fetch followed a redirect. */
@@ -410,19 +403,15 @@ declare class Response {
   readonly ok: boolean;
   readonly statusText: string;
   readonly headers: Headers;
-  /** The body as a stream, or `null`. */
-  readonly body: ReadableStream<Uint8Array> | null;
-  /** Whether a read or a cancel used the body. */
-  readonly bodyUsed: boolean;
-  /** The body as an `ArrayBuffer`. A used or locked body rejects with a `TypeError`. */
-  arrayBuffer(): Promise<ArrayBuffer>;
-  /** The body as a `Uint8Array`. A used or locked body rejects with a `TypeError`. */
-  bytes(): Promise<Uint8Array>;
-  /** The body parsed as JSON. Text that is not JSON rejects with a `SyntaxError`. */
-  json(): Promise<unknown>;
-  /** The body as UTF-8 text without a byte order mark. */
-  text(): Promise<string>;
 }
+
+declare var Response: {
+  readonly prototype: Response;
+  /** A body with the status 101, 103, 204, 205, or 304 throws a `TypeError`. */
+  new (body?: BodyInit | null, init?: ResponseInit): Response;
+  /** A response with the JSON text of `data`. It adds `application/json` when `init` has no `content-type`. */
+  json: (data: unknown, init?: ResponseInit) => Response;
+};
 
 /** The code of a `FetchFailure`. `redirect` names a refused redirect; each other code names a fault of the network. */
 type FetchFailureCode =
@@ -451,7 +440,7 @@ interface FetchFailure extends Error {
  * body with the reason. yuke sends `accept-encoding: identity` unless the request sets it, and it decodes no content
  * encoding. `fetch` sets no deadline: use `AbortSignal.timeout`.
  */
-declare function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+declare function fetch(input: string | URL, init?: RequestInit): Promise<Response>;
 
 /** The flags of a new event. Each flag is `false` when it is missing. */
 interface EventInit {

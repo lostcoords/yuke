@@ -59,8 +59,11 @@ async fn a_fetch_sends_the_request_and_reads_the_response() {
             "const response = await fetch('http://127.0.0.1:{port}/p?q=1#part', {{
                method: 'POST', headers: {{ 'x-b': '2' }}, body: 'data',
              }});
-             return [response.status, response.statusText, response.ok, response.type, response.url,
-               response.redirected, response.headers.get('x-a'), await response.text()].join(' ');"
+             const change = (() => {{
+               try {{ response.headers.set('x-a', '2'); return 'changed'; }} catch (error) {{ return error.name; }}
+             }})();
+             return [response.status, response.statusText, response.ok, response.url,
+               response.redirected, response.headers.get('x-a'), change, await response.text()].join(' ');"
         ),
     )
     .await;
@@ -68,7 +71,7 @@ async fn a_fetch_sends_the_request_and_reads_the_response() {
 
     assert_eq!(
         text,
-        format!("201 Created true basic http://127.0.0.1:{port}/p?q=1 false 1 hello")
+        format!("201 Created true http://127.0.0.1:{port}/p?q=1 false 1 TypeError hello")
     );
     assert_eq!((seen.method.as_str(), seen.target.as_str()), ("POST", "/p?q=1"));
     assert_eq!(seen.values("x-b"), ["2"]);
@@ -398,33 +401,6 @@ async fn a_head_request_and_a_null_body_status_give_no_body() {
     .await;
 
     assert_eq!(text, "200:null 204:null");
-}
-
-#[tokio::test(flavor = "local")]
-async fn a_fetch_of_a_request_uses_its_body() {
-    let (port, server) = listen(Answer {
-        status: 200,
-        ..Answer::default()
-    })
-    .await;
-
-    let text = run::<String>(
-        "a_fetch_of_a_request_uses_its_body",
-        &format!(
-            "const request = new Request('http://127.0.0.1:{port}/', {{ method: 'PUT', body: 'sent' }});
-             await (await fetch(request)).text();
-             const again = await fetch(request).then(() => 'fulfilled', (error) => error.name);
-             return `${{request.bodyUsed}} ${{again}}`;"
-        ),
-    )
-    .await;
-    let seen = server.await.unwrap();
-
-    assert_eq!(text, "true TypeError");
-    assert_eq!(
-        (seen.method.as_str(), seen.body.as_slice()),
-        ("PUT", b"sent".as_slice())
-    );
 }
 
 /// A new path for a socket file in the folder for temporary files. The scratch folder can be too long for a socket.

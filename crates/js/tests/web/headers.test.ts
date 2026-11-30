@@ -90,12 +90,3 @@ test("a value loses its outer whitespace and an invalid name or value throws", (
   );
   assertEquals(new Headers({ a: "é" }).get("a"), "é");
 });
-
-test("immutable headers refuse each change", () => {
-  const headers = Response.redirect("https://a.example/x").headers;
-  assertEquals(
-    thrownNames([() => headers.append("a", "1"), () => headers.set("a", "1"), () => headers.delete("location")]),
-    ["TypeError", "TypeError", "TypeError"],
-  );
-  assertEquals(headers.get("location"), "https://a.example/x");
-});
