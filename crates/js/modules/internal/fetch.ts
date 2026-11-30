@@ -16,6 +16,8 @@ interface BodyState {
   readonly stream: ReadableStream<Uint8Array> | null;
   /** The bytes of a body from a string, bytes, or a `URLSearchParams`, or `null` for a stream body. */
   readonly bytes: Uint8Array | null;
+  /** A new `Request` took the body, so the body is used. */
+  taken: boolean;
 }
 
 /** The body, and the `content-type` that the source of the body gives. */
@@ -25,7 +27,7 @@ interface ExtractedBody {
 }
 
 function noBody(): BodyState {
-  return { stream: null, bytes: null };
+  return { stream: null, bytes: null, taken: false };
 }
 
 /** A stream that gives `bytes` as one chunk when they are not empty, and closes. */
@@ -39,7 +41,7 @@ function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {
 }
 
 function byteBody(bytes: Uint8Array, contentType: string | null): ExtractedBody {
-  return { body: { stream: streamOf(bytes), bytes }, contentType };
+  return { body: { stream: streamOf(bytes), bytes, taken: false }, contentType };
 }
 
 /** The body of `init`, a Web IDL `BodyInit`. A stream is a body of a `Response` only. */
@@ -47,7 +49,7 @@ function extractBody(init: unknown, forRequest: boolean): ExtractedBody {
   if (isReadableStream(init)) {
     if (forRequest) throw new TypeError("yuke sends a request body from a string, bytes, or a URLSearchParams");
     if (init.locked || isDisturbed(init)) throw new TypeError("the body stream is locked or disturbed");
-    return { body: { stream: init as ReadableStream<Uint8Array>, bytes: null }, contentType: null };
+    return { body: { stream: init as ReadableStream<Uint8Array>, bytes: null, taken: false }, contentType: null };
   }
   // The body takes the pairs of the object, so a subclass that changes `toString` has no effect.
   const query = queryOf(init);
@@ -62,7 +64,7 @@ function extractBody(init: unknown, forRequest: boolean): ExtractedBody {
 }
 
 function bodyUsed(body: BodyState): boolean {
-  return body.stream !== null && isDisturbed(body.stream);
+  return body.stream !== null && (body.taken || isDisturbed(body.stream));
 }
 
 /** All the bytes of `body`. A used or locked body, or a chunk that is no `Uint8Array`, rejects with a `TypeError`. */
@@ -160,37 +162,56 @@ function redirectOf(value: unknown): Redirect {
 }
 
 export class Request {
-  constructor(inputValue: string | URL, initValue?: RequestInit) {
+  constructor(inputValue: string | URL | Request, initValue?: RequestInit) {
     // Web IDL converts the arguments before the steps: the input, then the members of the init in the order of
     // their names.
-    const input = usvString(inputValue);
+    const base = requests.get(inputValue as Request);
+    const input = base === undefined ? usvString(inputValue) : undefined;
     const init = dictionary(initValue, "the request init");
     const initBody = init.body;
     const extracted = initBody === undefined || initBody === null ? undefined : extractBody(initBody, true);
     // A `Headers` gives its header list as it is, without the combined values of its iteration.
-    const headers =
+    const initHeaders =
       init.headers === undefined
-        ? new Headers()
+        ? undefined
         : isHeaders(init.headers)
           ? headersOf(headerList(init.headers), false)
           : new Headers(init.headers);
-    const method = init.method === undefined ? "GET" : methodOf(init.method);
-    const redirect = init.redirect === undefined ? "follow" : redirectOf(init.redirect);
-    const parent = init.signal === undefined || init.signal === null ? undefined : (init.signal as AbortSignal);
+    const method = init.method === undefined ? (base?.method ?? "GET") : methodOf(init.method);
+    const redirect = init.redirect === undefined ? (base?.redirect ?? "follow") : redirectOf(init.redirect);
+    const parent =
+      init.signal === undefined ? base?.signal : init.signal === null ? undefined : (init.signal as AbortSignal);
 
-    const parsed = URL.parse(input);
-    if (parsed === null) throw new TypeError(`'${input}' is not a valid URL`);
-    if (parsed.username !== "" || parsed.password !== "") {
-      throw new TypeError("a request URL cannot hold a user name or a password");
+    let url: string;
+    if (input === undefined) url = (base as RequestState).url;
+    else {
+      const parsed = URL.parse(input);
+      if (parsed === null) throw new TypeError(`'${input}' is not a valid URL`);
+      if (parsed.username !== "" || parsed.password !== "") {
+        throw new TypeError("a request URL cannot hold a user name or a password");
+      }
+      url = parsed.href;
     }
-    if (extracted !== undefined && (method === "GET" || method === "HEAD")) {
+
+    const headers = initHeaders ?? (base === undefined ? new Headers() : headersOf(headerList(base.headers), false));
+    const baseBody = base?.body;
+    if ((extracted !== undefined || baseBody?.stream != null) && (method === "GET" || method === "HEAD")) {
       throw new TypeError(`a ${method} request cannot have a body`);
     }
-    if (extracted !== undefined) addContentType(headers, extracted.contentType);
+    let body: BodyState;
+    if (extracted !== undefined) {
+      addContentType(headers, extracted.contentType);
+      body = extracted.body;
+    } else if (baseBody !== undefined && baseBody.bytes !== null) {
+      if (bodyUsed(baseBody) || baseBody.stream?.locked === true) throw new TypeError("the body is used or locked");
+      // The new request takes the body, so the body of the input is used.
+      baseBody.taken = true;
+      body = byteBody(baseBody.bytes, null).body;
+    } else body = noBody();
 
-    // The signal of a request follows the signal of the init.
+    // The signal of a request follows the signal of the init or of the input.
     const signal = parent === undefined ? new AbortController().signal : AbortSignal.any([parent]);
-    requests.set(this, { method, url: parsed.href, headers, redirect, signal, body: extracted?.body ?? noBody() });
+    requests.set(this, { method, url, headers, redirect, signal, body });
   }
 
   get method(): string {
@@ -432,7 +453,7 @@ function fetchedResponse(
     status: head.status,
     statusText: head.statusText,
     headers: headersOf(head.headers, true),
-    body: empty ? noBody() : { stream: bodyStream(head.body, signal), bytes: null },
+    body: empty ? noBody() : { stream: bodyStream(head.body, signal), bytes: null, taken: false },
   });
 }
 
@@ -440,7 +461,7 @@ function fetchedResponse(
  * Fetch `input` with `init`, as `new Request(input, init)` describes it. A network failure rejects with a `TypeError`
  * whose cause names the failure, and an abort rejects with the reason of the signal.
  */
-export async function fetch(input: string | URL, init?: RequestInit): Promise<Response> {
+export async function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const state = requestState(new Request(input, init));
   const signal = state.signal;
   let { method, url } = state;

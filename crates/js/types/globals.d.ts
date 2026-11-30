@@ -332,6 +332,9 @@ type BodyInit =
   | URLSearchParams
   | ReadableStream<Uint8Array>;
 
+/** The input of a `Request` and of `fetch`: an absolute URL, or a `Request`. */
+type RequestInfo = Request | string;
+
 /** What `fetch` does with a redirect: follow it, reject, or give the redirect response. */
 type RequestRedirect = "follow" | "error" | "manual";
 
@@ -356,7 +359,7 @@ interface RequestInit {
 interface Body {
   /** The body as a stream, or `null`. */
   readonly body: ReadableStream<Uint8Array> | null;
-  /** Whether a read or a cancel used the body. */
+  /** Whether a read, a cancel, or a new request used the body. */
   readonly bodyUsed: boolean;
   /** The body as an `ArrayBuffer`. A used or locked body rejects with a `TypeError`. */
   arrayBuffer: () => Promise<ArrayBuffer>;
@@ -374,14 +377,14 @@ interface Request extends Body {
   readonly url: string;
   readonly headers: Headers;
   readonly redirect: RequestRedirect;
-  /** A signal that aborts when the signal of the init aborts. */
+  /** A signal that aborts when the signal of the init or of the input request aborts. */
   readonly signal: AbortSignal;
 }
 
 declare var Request: {
   readonly prototype: Request;
   /** A URL that is not valid or that holds a user name or a password throws a `TypeError`. */
-  new (input: string | URL, init?: RequestInit): Request;
+  new (input: RequestInfo | URL, init?: RequestInit): Request;
 };
 
 /** The options of a new response. */
@@ -440,7 +443,7 @@ interface FetchFailure extends Error {
  * body with the reason. yuke sends `accept-encoding: identity` unless the request sets it, and it decodes no content
  * encoding. `fetch` sets no deadline: use `AbortSignal.timeout`.
  */
-declare function fetch(input: string | URL, init?: RequestInit): Promise<Response>;
+declare function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
 
 /** The flags of a new event. Each flag is `false` when it is missing. */
 interface EventInit {

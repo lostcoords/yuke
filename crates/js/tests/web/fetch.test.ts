@@ -64,15 +64,30 @@ test("a request body sets its content type and reads once", async () => {
   assertEquals(await new Request(url, { method: "PUT", body: new URLSearchParams({ a: "b c" }) }).text(), "a=b+c");
 });
 
-test("the signal of a request follows the signal of its init", () => {
+test("a request from a request copies it and takes its body", async () => {
+  const original = new Request("https://a.example/", { method: "POST", body: "data", headers: { a: "1" } });
+  const copy = new Request(original, { method: "PUT" });
+  copy.headers.append("b", "2");
+  assertEquals(
+    [copy.url, copy.method, original.method, original.headers.has("b"), copy.headers.get("a"), original.bodyUsed],
+    ["https://a.example/", "PUT", "POST", false, "1", true],
+  );
+  assertEquals(await copy.text(), "data");
+  assertEquals(await rejectedName(original.text()), "TypeError");
+  assertEquals(thrownNames([() => new Request(original)]), ["TypeError"]);
+  assertEquals(new Request(new Request("https://a.example/", { redirect: "manual" })).redirect, "manual");
+});
+
+test("the signal of a request follows the signal of its init and its input", () => {
   const controller = new AbortController();
   const request = new Request("https://a.example/", { signal: controller.signal });
-  const unlinked = new Request("https://a.example/", { signal: null });
+  const copy = new Request(request);
+  const unlinked = new Request(request, { signal: null });
   assertEquals(request.signal.aborted, false);
   controller.abort("stop");
   assertEquals(
-    [request.signal === controller.signal, request.signal.reason, unlinked.signal.aborted],
-    [false, "stop", false],
+    [request.signal === controller.signal, request.signal.reason, copy.signal.reason, unlinked.signal.aborted],
+    [false, "stop", "stop", false],
   );
 });
 

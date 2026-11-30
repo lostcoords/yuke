@@ -403,6 +403,33 @@ async fn a_head_request_and_a_null_body_status_give_no_body() {
     assert_eq!(text, "200:null 204:null");
 }
 
+#[tokio::test(flavor = "local")]
+async fn a_fetch_of_a_request_uses_its_body() {
+    let (port, server) = listen(Answer {
+        status: 200,
+        ..Answer::default()
+    })
+    .await;
+
+    let text = run::<String>(
+        "a_fetch_of_a_request_uses_its_body",
+        &format!(
+            "const request = new Request('http://127.0.0.1:{port}/', {{ method: 'PUT', body: 'sent' }});
+             await (await fetch(request)).text();
+             const again = await fetch(request).then(() => 'fulfilled', (error) => error.name);
+             return `${{request.bodyUsed}} ${{again}}`;"
+        ),
+    )
+    .await;
+    let seen = server.await.unwrap();
+
+    assert_eq!(text, "true TypeError");
+    assert_eq!(
+        (seen.method.as_str(), seen.body.as_slice()),
+        ("PUT", b"sent".as_slice())
+    );
+}
+
 /// A new path for a socket file in the folder for temporary files. The scratch folder can be too long for a socket.
 fn socket_path(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("yuke-{name}-{}.sock", std::process::id()))
