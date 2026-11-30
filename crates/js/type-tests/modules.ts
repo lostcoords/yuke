@@ -15,9 +15,7 @@ import type * as Process from "../modules/runtime/process.ts";
 import type * as Test from "../modules/runtime/test.ts";
 import type * as Transcript from "../modules/runtime/transcript.ts";
 import type * as Tui from "../modules/runtime/tui.ts";
-
-/** A call that compiles only for `true`. */
-declare function check<T extends true>(): void;
+import { check } from "./equal.ts";
 
 /** `true` when the runtime module has exactly the declared names, and each one fits its declared type. */
 type Conforms<Runtime, Declared> = [keyof Runtime] extends [keyof Declared]

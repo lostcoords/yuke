@@ -435,7 +435,3 @@ export class Transcript {
     this.#draft = undefined;
   }
 }
-
-// The check against `types/transcript.d.ts` keeps this code and the declarations of the authors in step.
-const declared = { Transcript } satisfies typeof import("yuke:transcript");
-void declared;

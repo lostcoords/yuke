@@ -1,11 +1,7 @@
 // Type checks of `yuke:test`. `tsc -p crates/js/tsconfig.json` runs them; nothing executes this file.
 
 import { assert, assertRejects, assertThrows, test } from "yuke:test";
-import type * as Runtime from "../modules/runtime/test.ts";
 import { check, type Equal } from "./equal.ts";
-
-// The runtime module exports exactly the declared values, so the registry of the runner stays private.
-check<Equal<keyof typeof Runtime, keyof typeof import("yuke:test")>>();
 
 // `assert` narrows, so a test reads the fields of what `throws` and `rejects` return.
 export async function narrow(): Promise<void> {

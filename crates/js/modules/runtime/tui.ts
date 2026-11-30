@@ -39,24 +39,3 @@ export function wrap(text: string, width: number, head?: number): WrappedRow[] {
   }
   return rows;
 }
-
-// The check against `types/tui.d.ts` keeps this code and the declarations of the authors in step.
-const declared = {
-  measure,
-  graphemes,
-  fit,
-  truncate,
-  wrap,
-  parseKeys,
-  strokeOf,
-  stack,
-  TextEditor,
-  Markdown,
-  ScrollList,
-  TextView,
-  fuzzyMatch,
-  Picker,
-  spinner,
-  SPINNER_INTERVAL,
-} satisfies typeof import("yuke:tui");
-void declared;

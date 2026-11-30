@@ -3,11 +3,7 @@
 import type { TermEvent } from "yuke:internal/term";
 import type { PluginContext } from "yuke:plugins";
 import type { KeyEvent, Style, StylePatch, Tui } from "yuke:tui";
-import type * as Runtime from "../modules/runtime/tui.ts";
 import { check, type Equal } from "./equal.ts";
-
-// The runtime module exports exactly the declared values, so no export is missing and none is extra.
-check<Equal<keyof typeof Runtime, keyof typeof import("yuke:tui")>>();
 
 // The frame loop gives the public key event, so a view gets what the host sends.
 check<Equal<KeyEvent, Extract<TermEvent, { type: "key" }>>>();

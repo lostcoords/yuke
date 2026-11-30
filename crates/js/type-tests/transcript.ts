@@ -2,11 +2,6 @@
 
 import type { SessionHandleEvent, Sessions } from "yuke:plugins";
 import type { Entry, Transcript } from "yuke:transcript";
-import type * as Runtime from "../modules/runtime/transcript.ts";
-import { check, type Equal } from "./equal.ts";
-
-// The runtime module exports exactly the declared values, so no export is missing and none is extra.
-check<Equal<keyof typeof Runtime, keyof typeof import("yuke:transcript")>>();
 
 // The events of an open feed a transcript, and a gap goes back to the sessions.
 export async function follow(sessions: Sessions, transcript: Transcript): Promise<void> {
