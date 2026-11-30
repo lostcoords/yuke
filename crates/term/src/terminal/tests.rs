@@ -391,6 +391,9 @@ fn the_device_stays_canonical_while_a_suspend_stops_the_process() {
         let pid = Pid::from_child(&child);
         read_until(&mut controller, b"\x1b[c");
         controller.write_all(DEVICE_ATTRIBUTES).unwrap();
+        // A close of the device waits while its output is unread, on macOS about 600 ms for each exit of the child.
+        let output = controller.try_clone().unwrap();
+        thread::spawn(move || while (&output).read(&mut [0; 1024]).is_ok_and(|read| read > 0) {});
         let (_, status) = waitpid(Some(pid), WaitOptions::UNTRACED).unwrap().unwrap();
         assert!(status.stopped());
         assert!(canonical(&device));
