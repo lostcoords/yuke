@@ -1,10 +1,10 @@
 //! The kitty graphics protocol: the upload, the size, and the delete of an image, and its Unicode placeholders in the
-//! grid. Each command asks for no answer (`q=2`), so no answer reaches the input.
-
-use std::io::Write as _;
+//! grid. Each command sets `q=2`, so the terminal sends no answer.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+
+use crate::screen::write_bytes;
 
 /// The most bytes of base64 data in one escape code.
 const CHUNK: usize = 4096;
@@ -319,9 +319,10 @@ pub(crate) const DIACRITICS: [char; 297] = [
 pub fn upload(out: &mut Vec<u8>, id: u32, png: &[u8], columns: u16, rows: u16) {
     let data = STANDARD.encode(png);
     // A chunk of 4096 bytes is a multiple of 4, as each chunk but the last must be.
-    let chunks: Vec<&[u8]> = data.as_bytes().chunks(CHUNK).collect();
-    for (index, chunk) in chunks.iter().enumerate() {
-        let more = u8::from(index + 1 < chunks.len());
+    let chunks = data.as_bytes().chunks(CHUNK);
+    let count = chunks.len();
+    for (index, chunk) in chunks.enumerate() {
+        let more = u8::from(index + 1 < count);
         if index == 0 {
             write_bytes(
                 out,
@@ -347,11 +348,6 @@ pub fn place(out: &mut Vec<u8>, id: u32, columns: u16, rows: u16) {
 /// Append to `out` the delete of the image `id` and its data.
 pub fn delete(out: &mut Vec<u8>, id: u32) {
     write_bytes(out, format_args!("\x1b_Ga=d,d=I,q=2,i={id}\x1b\\"));
-}
-
-fn write_bytes(out: &mut Vec<u8>, arguments: std::fmt::Arguments<'_>) {
-    // Numbers format into a vector with no error.
-    _ = out.write_fmt(arguments);
 }
 
 #[cfg(test)]

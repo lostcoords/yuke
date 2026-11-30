@@ -154,15 +154,15 @@ pub(crate) fn wait(fds: &mut [PollFd<'_>], timeout: Option<Duration>) -> io::Res
 /// cells, so the padding of a terminal does not count.
 pub(crate) fn window_size(device: &File) -> io::Result<WindowSize> {
     let size = termios::tcgetwinsize(device)?;
-    let cell = |pixels: u16, cells: u16| pixels.checked_div(cells).filter(|&cell| cell > 0);
+    // A device with no cells has no cell size either.
+    let width = size.ws_xpixel.checked_div(size.ws_col).unwrap_or(0);
+    let height = size.ws_ypixel.checked_div(size.ws_row).unwrap_or(0);
     Ok(WindowSize {
         cells: Size {
             columns: size.ws_col,
             rows: size.ws_row,
         },
-        cell_pixels: cell(size.ws_xpixel, size.ws_col)
-            .zip(cell(size.ws_ypixel, size.ws_row))
-            .map(|(width, height)| Pixels { width, height }),
+        cell_pixels: (width > 0 && height > 0).then_some(Pixels { width, height }),
     })
 }
 

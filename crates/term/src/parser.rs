@@ -237,7 +237,8 @@ fn letter_code(byte: u8) -> Option<Code> {
     })
 }
 
-/// A string sequence ends at ST, and an OSC also at BEL. Only an OSC 11 answer gives an event.
+/// A string sequence ends at ST, and an OSC also at BEL. An OSC 11 answer gives an event, and the OK of kitty image 31
+/// gives an answer.
 fn parse_string(input: &[u8]) -> Step {
     let osc = input[1] == b']';
     let mut at = 2;

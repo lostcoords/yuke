@@ -157,7 +157,7 @@ fn the_probe_turns_on_the_modes_that_the_answers_allow_and_the_drop_turns_them_o
 }
 
 #[test]
-fn a_graphics_answer_gives_images_except_in_tmux() {
+fn a_graphics_answer_gives_images_except_in_tmux_wezterm_and_konsole() {
     let graphics = b"\x1b_Gi=31;OK\x1b\\\x1b[?62c";
     let (mut controller, device) = pty();
     assert!(open(&mut controller, device, graphics).capabilities().images);
@@ -166,12 +166,15 @@ fn a_graphics_answer_gives_images_except_in_tmux() {
         tmux: true,
         ..Environment::default()
     };
-    let (mut controller, device) = pty();
-    let terminal = open_in(tmux, &mut controller, device, graphics);
-    assert_eq!(
-        (terminal.capabilities().tmux, terminal.capabilities().images),
-        (true, false)
-    );
+    let broken = Environment {
+        broken_placeholders: true,
+        ..Environment::default()
+    };
+    for environment in [tmux, broken] {
+        let (mut controller, device) = pty();
+        let terminal = open_in(environment, &mut controller, device, graphics);
+        assert!(!terminal.capabilities().images, "{environment:?}");
+    }
 }
 
 #[test]
@@ -199,8 +202,8 @@ fn input_during_the_probe_reaches_the_first_reader() {
     assert_eq!(events.recv_timeout(second).unwrap(), Event::Key(Key::new(Code::Up)));
 }
 
-/// Give the device of `controller` the size `columns` × `rows`, and `pixels` (width, height) for all cells.
-fn set_size(controller: &File, columns: u16, rows: u16, (width, height): (u16, u16)) {
+/// Give the device of `controller` the size `columns` × `rows`, and `width` × `height` pixels for all cells.
+fn set_size(controller: &File, columns: u16, rows: u16, width: u16, height: u16) {
     let size = Winsize {
         ws_row: rows,
         ws_col: columns,
@@ -214,7 +217,7 @@ fn set_size(controller: &File, columns: u16, rows: u16, (width, height): (u16, u
 fn the_reader_gives_the_size_at_its_start_and_after_a_resize_or_a_resume() {
     let (mut controller, device) = pty();
     // A padding of 5 and 8 pixels does not count.
-    set_size(&controller, 80, 24, (725, 440));
+    set_size(&controller, 80, 24, 725, 440);
     let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
     let (send, sizes) = mpsc::channel();
     terminal
@@ -234,7 +237,7 @@ fn the_reader_gives_the_size_at_its_start_and_after_a_resize_or_a_resume() {
     // The process is no member of the session of the device, so the test sends the signals itself. A device without
     // pixels gives no cell size.
     for (signal, columns, rows) in [(Signal::WINCH, 100, 30), (Signal::CONT, 120, 40)] {
-        set_size(&controller, columns, rows, (0, 0));
+        set_size(&controller, columns, rows, 0, 0);
         kill_process(rustix::process::getpid(), signal).unwrap();
         let size = WindowSize {
             cells: Size { columns, rows },

@@ -98,12 +98,9 @@ fn draw(screen: &mut Screen, capabilities: Capabilities, background: Option<Rgb>
     }
 
     // The rest of the capabilities.
-    let yes = |value: bool| if value { "yes" } else { "no" };
     let facts = format!(
         "images {} · truecolor {} · tmux {}",
-        yes(capabilities.images),
-        yes(capabilities.truecolor),
-        yes(capabilities.tmux)
+        capabilities.images, capabilities.truecolor, capabilities.tmux
     );
     screen.text(1, 2, &facts, Style::default(), everywhere);
 

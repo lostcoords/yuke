@@ -539,37 +539,41 @@ fn image_style() -> Style {
     }
 }
 
+/// The cells of the first row of `screen`.
+fn first_row(screen: &Screen) -> Vec<(&str, u8, Style)> {
+    (0..screen.size().columns)
+        .map(|column| screen.cell(column, 0).unwrap())
+        .collect()
+}
+
 #[test]
-fn an_image_row_gives_its_first_shown_cell_the_row_and_the_column_also_after_a_cut() {
-    let mut screen = Screen::new(size(5, 2));
+fn an_image_row_that_starts_left_of_the_grid_gives_its_first_shown_cell_the_row_and_the_column() {
+    let mut screen = Screen::new(size(4, 1));
     // Row 2 of the image from the column left of the grid, so column 1 of the image is the first shown cell.
-    screen.image(-1, 0, 0x0001_0203, 2, 4, 0..u16::MAX);
-    // Row 0 of the image, and a clip that shows only column 3 of the grid, which is column 1 of the image.
-    screen.image(2, 1, 0x0001_0203, 0, 3, 3..4);
-    let row = |row| {
-        (0..5)
-            .map(|column| screen.cell(column, row).unwrap())
-            .collect::<Vec<_>>()
-    };
-    let blank = (" ", 1, Style::default());
+    screen.image(-1, 0, 0x0001_0203, 2, 3, 0..u16::MAX);
     assert_eq!(
-        row(0),
+        first_row(&screen),
         [
             ("\u{10eeee}\u{030e}\u{030d}", 1, image_style()),
             ("\u{10eeee}", 1, image_style()),
-            ("\u{10eeee}", 1, image_style()),
-            blank,
-            blank,
+            (" ", 1, Style::default()),
+            (" ", 1, Style::default()),
         ]
     );
+}
+
+#[test]
+fn an_image_row_that_a_clip_cuts_gives_its_first_shown_cell_the_row_and_the_column() {
+    let mut screen = Screen::new(size(4, 1));
+    // The clip shows only column 2 of the grid, which is column 1 of the image.
+    screen.image(1, 0, 0x0001_0203, 0, 3, 2..3);
     assert_eq!(
-        row(1),
+        first_row(&screen),
         [
-            blank,
-            blank,
-            blank,
+            (" ", 1, Style::default()),
+            (" ", 1, Style::default()),
             ("\u{10eeee}\u{0305}\u{030d}", 1, image_style()),
-            blank
+            (" ", 1, Style::default()),
         ]
     );
 }
