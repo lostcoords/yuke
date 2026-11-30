@@ -17,7 +17,7 @@ Each release has one section. The release job publishes the section of each tag 
 - `yuke:tui`: `tui.createImageBitmap` decodes an image once, `Canvas.drawImage` draws it, and `ImageBitmap.close`
   frees it, as on the web. `tui.imageRows` gives the rows of a width, and a `TextRow` can show a row of an image.
   kitty and Ghostty show images with Unicode placeholders, and other terminals with 24-bit color show half-blocks.
-- The chat shows the images of messages and of open tool results.
+- The chat shows the images of messages and of tool results, such as a `read` of an image, also in a folded call.
 - A session handle has `getBlob(blob)`, the bytes of a blob of the session.
 
 ### Features

@@ -3,8 +3,9 @@
  * argument that the hints name, or the raw arguments of a call without a subject hint. A preparing call has no hints
  * yet, so it shows no subject. An open call shows a subject that does not fit the head line below it. The body is the
  * live output until a result comes. Then it is the display of the result, or the text of a result without a display,
- * and then the media. A folded call shows the preview of its hints, and a folded failed call shows its first rows. A
- * failure also gives the call its state and its band.
+ * and then the labels of the media. A folded call shows the preview of its hints, and a folded failed call shows its
+ * first rows. The images of the media come after the body, also in a folded call. A failure also gives the call its
+ * state and its band.
  */
 
 import type { ChatImageSource } from "yuke:chat";
@@ -44,8 +45,7 @@ export function toolItem(
   images?: ChatImageSource,
 ): TextItem {
   const sections = heading(entry, open, duration);
-  // A folded call shows the label of an image, so it loads no image.
-  const body = bodyOf(entry, open ? images : undefined);
+  const body = bodyOf(entry);
   if (body !== undefined) {
     const preview = entry.result?.isError === true ? "head" : entry.hints.preview;
     // The output of a running call still grows, so its preview names no count of hidden lines.
@@ -60,6 +60,19 @@ export function toolItem(
         if (!body.plain) return previewRows(body.rows(width), preview);
         return plainPreview(body.text, width, preview, live);
       },
+    });
+  }
+  // The images of the result show also in a folded call: the fold hides text, and an image is often the whole result.
+  const shown = (entry.result?.media ?? []).flatMap((media) => {
+    const image = images?.image(media);
+    return image === undefined ? [] : [image];
+  });
+  if (images !== undefined && shown.length > 0) {
+    sections.push({
+      id: "images",
+      kind: "text",
+      text: "",
+      render: (width) => shown.flatMap((image) => imageTextRows(image, width, images)),
     });
   }
   const band = bandOf(entry);
@@ -176,7 +189,7 @@ function plainBlock(text: string): Block {
  * The body of `entry`: the live output before a result. After a result, the display, or the text without a display.
  * The media come last. A call without output, display, text, or media has no body.
  */
-function bodyOf(entry: ToolEntry, images: ChatImageSource | undefined): Body | undefined {
+function bodyOf(entry: ToolEntry): Body | undefined {
   const result = entry.result;
   const blocks: Block[] = [];
   if (result === undefined) {
@@ -196,13 +209,7 @@ function bodyOf(entry: ToolEntry, images: ChatImageSource | undefined): Body | u
     }
   }
   for (const [index, media] of (result?.media ?? []).entries()) {
-    const block = plainBlock(`[${media.mimeType} #${index + 1} · ${size(media.blob.len)}]`);
-    const image = images?.image(media);
-    blocks.push(
-      images === undefined || image === undefined
-        ? block
-        : { text: block.text, rows: (width) => [...block.rows(width), ...imageTextRows(image, width, images)] },
-    );
+    blocks.push(plainBlock(`[${media.mimeType} #${index + 1} · ${size(media.blob.len)}]`));
   }
 
   if (blocks.length === 0) return undefined;

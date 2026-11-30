@@ -501,28 +501,29 @@ test("a result with only media shows a label with the type, the number, and the 
   ]);
 });
 
-test("an open call shows the image of its result under its label, and a folded call only the label", async () => {
+test("a call shows the image of its result also when it is folded, and an open call shows its label", async () => {
   const png = grayPng(4, 2, new Uint8Array(8).fill(7));
   const media = [{ mimeType: "image/png", blob: { digest: "d1", len: png.length } }];
-  const sessions = fakeSessions(calls({ name: "probe", args: {}, hints: PROBE, result: { ...ok(""), media } }));
+  // The hints of read show no preview, so a folded call shows only its head line and the image.
+  const read = { title: "Read", subject: { argument: "path", kind: "file" }, preview: "none" } as const;
+  const sessions = fakeSessions(
+    calls({ name: "read", args: { path: "a.png" }, hints: read, result: { ...ok(""), media } }),
+  );
   // The digest d1 names the first blob of the fake.
   sessions.blobs.push([...png]);
   using frame = createFrame({ width: 20, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
   await loadChat(frame, sessions);
   frame.start();
   await waitForSettled();
+  // The first frame asks for the image, and a frame after its load shows it.
+  frame.draw();
+  await waitForSettled();
   const images = () => frame.rows().filter((row) => row.includes("\u{10eeee}")).length;
-  // A folded call shows only the label, so it reads no blob.
-  frame.draw();
-  await waitForSettled();
-  const folded = [images(), sessions.reads.length];
-  frame.key("ctrl+o");
-  // The open asks for the image, and a frame after its load shows it.
-  await waitForSettled();
-  frame.draw();
+  const label = () => transcriptRows(frame).some((row) => row.includes("[image/png #1"));
   // 18 columns of a 4 × 2 image, with cells twice as high as wide, take 5 rows.
-  const label = transcriptRows(frame).some((row) => row.includes("[image/png #1"));
-  assertEquals([folded, label, images(), sessions.reads], [[0, 0], true, 5, ["d1"]]);
+  const folded = [images(), label()];
+  frame.key("ctrl+o");
+  assertEquals([folded, [images(), label()], sessions.reads], [[5, false], [5, true], ["d1"]]);
 });
 
 test("the display blocks of a result share one preview, and a diff copies its lines without numbers", async () => {
