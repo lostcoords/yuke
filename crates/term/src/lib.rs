@@ -4,6 +4,7 @@
 //! measure of text.
 
 mod event;
+mod kitty;
 mod parser;
 mod reader;
 mod screen;

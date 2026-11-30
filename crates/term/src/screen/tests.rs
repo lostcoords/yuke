@@ -526,3 +526,63 @@ fn a_long_grapheme_renders_whole() {
     model.replay(&render(&mut screen));
     assert_eq!(model.drawn, format!("{family}  "));
 }
+
+/// The style of the cells of the kitty image 0x010203.
+fn image_style() -> Style {
+    Style {
+        fg: Color::Rgb(Rgb {
+            red: 1,
+            green: 2,
+            blue: 3,
+        }),
+        ..Style::default()
+    }
+}
+
+#[test]
+fn an_image_row_gives_its_first_shown_cell_the_row_and_the_column_also_after_a_cut() {
+    let mut screen = Screen::new(size(5, 2));
+    // Row 2 of the image from the column left of the grid, so column 1 of the image is the first shown cell.
+    screen.image(-1, 0, 0x0001_0203, 2, 4, 0..u16::MAX);
+    // Row 0 of the image, and a clip that shows only column 3 of the grid, which is column 1 of the image.
+    screen.image(2, 1, 0x0001_0203, 0, 3, 3..4);
+    let row = |row| {
+        (0..5)
+            .map(|column| screen.cell(column, row).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let blank = (" ", 1, Style::default());
+    assert_eq!(
+        row(0),
+        [
+            ("\u{10eeee}\u{030e}\u{030d}", 1, image_style()),
+            ("\u{10eeee}", 1, image_style()),
+            ("\u{10eeee}", 1, image_style()),
+            blank,
+            blank,
+        ]
+    );
+    assert_eq!(
+        row(1),
+        [
+            blank,
+            blank,
+            blank,
+            ("\u{10eeee}\u{0305}\u{030d}", 1, image_style()),
+            blank
+        ]
+    );
+}
+
+#[test]
+fn a_frame_with_an_image_writes_its_placeholders_in_the_color_of_the_id() {
+    let mut screen = Screen::new(size(3, 1));
+    screen.image(0, 0, 0x0001_0203, 0, 3, 0..u16::MAX);
+    let mut model = Model::new(size(3, 1), "#");
+    model.show(&mut screen);
+    assert_eq!(
+        model.glyphs(),
+        ["\u{10eeee}\u{0305}\u{0305}", "\u{10eeee}", "\u{10eeee}"]
+    );
+    assert_eq!(model.cells[2].1, image_style());
+}

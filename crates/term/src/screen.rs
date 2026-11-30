@@ -8,6 +8,7 @@ use std::io::Write as _;
 use std::ops::{BitOr, BitOrAssign, Range};
 
 use crate::event::Rgb;
+use crate::kitty::{DIACRITICS, PLACEHOLDER};
 use crate::width::graphemes;
 
 /// The size of a terminal in cells.
@@ -335,6 +336,42 @@ impl Screen {
             self.put(from, row, Cell { glyph, width, style });
         }
         total
+    }
+
+    /// Write the row `image_row` of the kitty image `id` on `row` from `column`, as `columns` placeholder cells. Only the
+    /// columns of `clip` show, and the grid clips it too. `column` can lie left of the grid, and a row outside the grid
+    /// draws nothing. The image takes the low 24 bits of `id`, and at most 297 rows and columns. The terminal draws
+    /// the image once it has the image and a virtual placement of it.
+    pub fn image(&mut self, column: i32, row: i32, id: u32, image_row: u16, columns: u16, clip: Range<u16>) {
+        let (Ok(row), Some(&row_mark)) = (u16::try_from(row), DIACRITICS.get(usize::from(image_row))) else {
+            return;
+        };
+        if row >= self.size.rows {
+            return;
+        }
+        let [_, red, green, blue] = id.to_be_bytes();
+        let style = self.styles.id(&Style {
+            fg: Color::Rgb(Rgb { red, green, blue }),
+            ..Style::default()
+        });
+        let bare = self.glyph(PLACEHOLDER.encode_utf8(&mut [0; 4]));
+        let shown = clip.start..clip.end.min(self.size.columns);
+        let mut first = true;
+        for (image_column, &column_mark) in (0..columns).zip(&DIACRITICS) {
+            let at = u16::try_from(column.saturating_add(i32::from(image_column)));
+            let Some(at) = at.ok().filter(|at| shown.contains(at)) else {
+                continue;
+            };
+            // The cells after the first one of a row continue it, so only the first one needs its row and its column.
+            // The first shown cell gets both also after a cut on the left, where the continuation would guess wrong.
+            let glyph = if first {
+                first = false;
+                self.glyph(&String::from_iter([PLACEHOLDER, row_mark, column_mark]))
+            } else {
+                bare
+            };
+            self.put(at, row, Cell { glyph, width: 1, style });
+        }
     }
 
     /// Show the cursor of the next frame, or hide it with `None`. A cursor outside the grid is hidden.
