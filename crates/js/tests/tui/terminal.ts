@@ -51,6 +51,11 @@ export function fakeTerminal(): Terminal {
     fill: (column, row, width, height) => {
       for (let r = row; r < row + height; r += 1) for (let c = column; c < column + width; c += 1) put(c, r, " ");
     },
+    images: () => false,
+    cellPixels: () => undefined,
+    createImage: async () => ({ id: 1, width: 1, height: 1 }),
+    deleteImage: () => {},
+    image: () => {},
     cursor: (point) => {
       cursors.push(point);
     },

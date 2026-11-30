@@ -86,6 +86,7 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>
     add_drawing(ctx, object, frames)?;
     add_loop(ctx, object, frames)?;
     add_text(ctx, object)?;
+    image::add(ctx, object, frames)?;
     screen::add(ctx, object)
 }
 
@@ -451,7 +452,10 @@ fn event_object<'js>(ctx: &Ctx<'js>, display: &Display, input: DisplayInput) -> 
     let value = match input {
         DisplayInput::Event(Event::Resize(window)) => {
             let size = window.cells;
-            display.frame().screen.resize(size);
+            let mut frame = display.frame();
+            frame.screen.resize(size);
+            frame.cell_pixels = window.cell_pixels;
+            drop(frame);
             kind(ctx, "resize").and_then(|object| {
                 object.set("w", size.columns)?;
                 object.set("h", size.rows)?;
@@ -798,6 +802,7 @@ fn wrap(text: &str, width: Option<usize>, head: usize) -> Vec<i32> {
     rows
 }
 
+mod image;
 mod screen;
 
 #[cfg(test)]

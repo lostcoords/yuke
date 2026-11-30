@@ -1,7 +1,7 @@
 //! The display of the terminal interface: the cell grid, its output, and the queues between the host and the
 //! JavaScript. The host owns it, so it outlives a reload: each new runtime draws on the same display.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io::{self, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
@@ -10,7 +10,7 @@ use std::thread;
 use serde::Serialize;
 use tokio::sync::{Notify, mpsc};
 use yuke_protocol::{NoticeParams, SessionId};
-use yuke_term::{Capabilities, Event, Rgb, Screen, Size};
+use yuke_term::{Capabilities, Event, Pixels, Rgb, Screen, Size};
 
 /// The terminal interface of a runtime: the display, and how yuke started. Give each runtime of a reload the same
 /// display.
@@ -69,6 +69,8 @@ pub struct Display {
     pub(crate) truecolor: bool,
     /// A copy also needs the tmux passthrough.
     pub(crate) tmux: bool,
+    /// The terminal shows kitty images with Unicode placeholders.
+    pub(crate) images: bool,
     inputs: Mutex<VecDeque<DisplayInput>>,
     /// A new input wakes the frame loop of the runtime.
     pub(crate) arrived: Notify,
@@ -88,6 +90,10 @@ pub(crate) enum Scheme {
 pub(crate) struct Frame {
     pub(crate) screen: Screen,
     pub(crate) scheme: Scheme,
+    /// The size of one cell, from the last resize, or `None` when the terminal reports no pixels.
+    pub(crate) cell_pixels: Option<Pixels>,
+    /// The size in cells of the placement of each kitty image that a frame drew.
+    pub(crate) placed: HashMap<u32, (u16, u16)>,
 }
 
 /// The output of a display and the state of its writer thread.
@@ -155,10 +161,13 @@ impl Display {
             frame: Mutex::new(Frame {
                 screen: Screen::new(size),
                 scheme: capabilities.background.map_or(Scheme::Dark, scheme_of),
+                cell_pixels: None,
+                placed: HashMap::new(),
             }),
             output: Arc::clone(&output),
             truecolor: capabilities.truecolor,
             tmux: capabilities.tmux,
+            images: capabilities.images,
             inputs: Mutex::default(),
             arrived: Notify::new(),
             requests,

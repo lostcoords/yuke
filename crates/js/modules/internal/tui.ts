@@ -1,5 +1,12 @@
 /** The boot of the terminal interface: the core on the terminal and the keys of the core commands. */
-import { clipboardReadImage } from "yuke:internal/native";
+import {
+  clipboardReadImage,
+  termCellPixels,
+  termCreateImage,
+  termDeleteImage,
+  termImage,
+  termImages,
+} from "yuke:internal/native";
 import { type TermEvent, term } from "yuke:internal/term";
 import { CORE, Core } from "yuke:internal/tui/core";
 import { setSurfaces } from "yuke:internal/tui/host";
@@ -12,6 +19,11 @@ const core = new Core({
   truecolor: () => term.truecolor,
   text: (column, row, text, style, left, right) => term.text(column, row, text, style, left, right),
   fill: (column, row, width, height, style) => term.fill(column, row, width, height, style),
+  images: termImages,
+  cellPixels: termCellPixels,
+  createImage: termCreateImage,
+  deleteImage: termDeleteImage,
+  image: termImage,
   cursor: (cursor) => term.cursor(cursor),
   title: (title) => term.title(title),
   requestFrame: (delay) => term.requestFrame(delay),

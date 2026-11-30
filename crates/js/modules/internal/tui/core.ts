@@ -65,6 +65,24 @@ export interface Driver {
   /** Write `text` clipped to the columns from `left` to before `right`, and return the column after the whole text. */
   readonly text: (column: number, row: number, text: string, style: TermStyle, left: number, right: number) => number;
   readonly fill: (column: number, row: number, width: number, height: number, style: TermStyle) => void;
+  /** True when the terminal shows kitty images. */
+  readonly images: () => boolean;
+  /** The size of one cell in pixels, or `undefined` when the terminal reports no pixels. */
+  readonly cellPixels: () => readonly [width: number, height: number] | undefined;
+  /** Decode the image `bytes` once, and give the terminal the image when it shows kitty images. */
+  readonly createImage: (
+    bytes: Uint8Array,
+  ) => Promise<{ readonly id: number; readonly width: number; readonly height: number }>;
+  readonly deleteImage: (id: number) => void;
+  /** Write the image `id` in `columns` × `rows` cells from (`column`, `row`), cut to `clip`: left, top, right, bottom. */
+  readonly image: (
+    column: number,
+    row: number,
+    id: number,
+    columns: number,
+    rows: number,
+    clip: readonly [number, number, number, number],
+  ) => void;
   readonly cursor: (cursor: Cursor | undefined) => void;
   /** Show `title` as the window title, or the title of the shell with `undefined`. The core calls it at each draw. */
   readonly title: (title: string | undefined) => void;
@@ -161,6 +179,7 @@ export class Core {
         screen: {
           text: driver.text,
           fill: driver.fill,
+          image: driver.image,
           resolve: (style: CanvasStyle | undefined) => this.styles.cell(style),
         },
         size: () => ({ width: driver.width(), height: driver.height() }),

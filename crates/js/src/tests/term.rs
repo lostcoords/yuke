@@ -732,3 +732,77 @@ async fn styles_take_indices_hex_colors_and_reset() {
         "TypeError TypeError TypeError TypeError none none none none none"
     );
 }
+
+/// A PNG of 4 × 2 pixels.
+const PNG: &str = "137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 2, 8, 2, 0, 0, 0, 240, \
+    202, 234, 52, 0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 71, 12, 72, 236, 255, 0, 103, 178, 7, 249, \
+    38, 56, 227, 143, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130";
+
+#[tokio::test(flavor = "local")]
+async fn an_image_uploads_once_and_gets_a_placement_for_each_new_size_before_its_cells() {
+    let folder = folder("an_image_uploads_once_and_gets_a_placement_for_each_new_size");
+    let output = Output::default();
+    let images = Capabilities {
+        images: true,
+        ..TRUECOLOR
+    };
+    let (display, _requests) = Display::new(Size { columns: 20, rows: 3 }, Box::new(output.clone()), images).unwrap();
+    let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
+    options.interface = Some(interface(Arc::clone(&display)));
+    let (mut runtime, _reports) = Runtime::start(options).await.unwrap();
+    global_term(&runtime).await;
+    runtime
+        .access()
+        .run(async move |ctx: Ctx<'_>, _registry| {
+            let promise = caught(&ctx, Module::import(&ctx, "yuke:internal/native"))?;
+            let native = caught(&ctx, promise.into_future::<Object<'_>>().await)?;
+            caught(&ctx, ctx.globals().set("native", native))
+        })
+        .await
+        .unwrap();
+    evaluate::<()>(
+        &runtime,
+        &format!(
+            "const image = await native.termCreateImage(Uint8Array.from([{PNG}]));
+             globalThis.image = image;
+             globalThis.width = 4;
+             globalThis.frames = 0;
+             term.run({{
+               event() {{}},
+               // The number makes each frame new, so each one reaches the output.
+               draw: () => {{
+                 frames += 1;
+                 term.text(0, 2, String(frames), undefined, 0, 20);
+                 native.termImage(0, 0, image.id, width, 1, [0, 0, 20, 3]);
+               }},
+             }});"
+        ),
+    )
+    .await
+    .unwrap();
+    runtime.show(None);
+    output.frames(&runtime, 1).await;
+    for (frames, body) in [(2, "term.requestFrame();"), (3, "width = 6; term.requestFrame();")] {
+        evaluate::<()>(&runtime, body).await.unwrap();
+        output.frames(&runtime, frames).await;
+    }
+    evaluate::<()>(&runtime, "native.termDeleteImage(image.id);")
+        .await
+        .unwrap();
+    let written = output.text(&display);
+    let count = |part: &str| written.matches(part).count();
+    // Three frames draw the image: twice at 4 columns, once at 6.
+    assert_eq!(
+        [
+            count("\x1b_Ga=t,f=100"),
+            count("\x1b_Ga=p,U=1"),
+            count("c=4,r=1"),
+            count("c=6,r=1"),
+            count("\x1b_Ga=d,d=I")
+        ],
+        [1, 2, 1, 1, 1],
+        "{written:?}"
+    );
+    let placement = written.find("\x1b_Ga=p,U=1").unwrap();
+    assert!(placement < written.find('\u{10eeee}').unwrap(), "{written:?}");
+}

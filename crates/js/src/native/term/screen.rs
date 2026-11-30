@@ -8,6 +8,7 @@ use rquickjs::function::Opt;
 use rquickjs::{Array, Class, Ctx, JsLifetime, Object, Value};
 use yuke_term::{Attributes, Color, CursorShape, Rgb, Screen, Size, Style};
 
+use super::image::write_image;
 use super::{cell, cursor_of, style_of, write_text};
 use crate::error::{ErrorClass, throw};
 
@@ -83,6 +84,11 @@ impl TestScreen {
             self.screen.borrow_mut().fill(x, y, width, height, style);
         }
         Ok(())
+    }
+
+    /// As `termImage`, on this grid.
+    fn image(&self, x: f64, y: f64, id: f64, columns: f64, rows: f64, clip: Vec<f64>) {
+        write_image(&mut self.screen.borrow_mut(), x, y, id, columns, rows, &clip);
     }
 
     fn cursor(&self, cursor: Opt<Value<'_>>) -> rquickjs::Result<()> {

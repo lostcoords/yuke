@@ -3,6 +3,7 @@
  * A view uses a canvas during its draw call.
  */
 import type { TermStyle } from "yuke:internal/native";
+import { ImageBitmap } from "yuke:internal/tui/image";
 import type { Canvas, CanvasStyle, Rect } from "yuke:tui";
 
 /** What a canvas writes to: the screen in absolute cells. */
@@ -10,6 +11,15 @@ export interface Screen {
   /** Write `text` clipped to the columns from `left` to before `right`, and return the column after the whole text. */
   readonly text: (column: number, row: number, text: string, style: TermStyle, left: number, right: number) => number;
   readonly fill: (column: number, row: number, width: number, height: number, style: TermStyle) => void;
+  /** Write the image `id` in `columns` × `rows` cells, cut to `clip`: left, top, right, bottom. */
+  readonly image: (
+    column: number,
+    row: number,
+    id: number,
+    columns: number,
+    rows: number,
+    clip: readonly [number, number, number, number],
+  ) => void;
   /** The cell style of a style or of a list of styles: a later style wins per field. See `Styles.cell`. */
   readonly resolve: (style: CanvasStyle | undefined) => TermStyle;
 }
@@ -31,6 +41,13 @@ export function createCanvas(screen: Screen, rect: Rect, clip: Rect, base?: Canv
       if (shown.width > 0 && shown.height > 0) {
         screen.fill(shown.column, shown.row, shown.width, shown.height, screen.resolve(layered(base, style)));
       }
+    },
+    drawImage(image, column: number, row: number, width: number, height: number): void {
+      // Only an image of `createImageBitmap` that is not closed has an id.
+      const id = image instanceof ImageBitmap ? image.id : undefined;
+      if (id === undefined) return;
+      const bounds = [clip.column, clip.row, clip.column + clip.width, clip.row + clip.height] as const;
+      screen.image(rect.column + column, rect.row + row, id, width, height, bounds);
     },
     region(column: number, row: number, width: number, height: number): Canvas {
       const part = {

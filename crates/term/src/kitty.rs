@@ -314,9 +314,9 @@ pub(crate) const DIACRITICS: [char; 297] = [
     '\u{1d244}',
 ];
 
-/// Append to `out` the upload of the PNG `png` as the image `id`, with a virtual placement of `columns` × `rows` cells
-/// for its Unicode placeholders. The terminal fits the image in the cells and keeps its aspect.
-pub fn upload(out: &mut Vec<u8>, id: u32, png: &[u8], columns: u16, rows: u16) {
+/// Append to `out` the upload of the PNG `png` as the image `id`. The terminal keeps the image, and shows it after a
+/// [`place`].
+pub fn upload(out: &mut Vec<u8>, id: u32, png: &[u8]) {
     let data = STANDARD.encode(png);
     // A chunk of 4096 bytes is a multiple of 4, as each chunk but the last must be.
     let chunks = data.as_bytes().chunks(CHUNK);
@@ -324,10 +324,7 @@ pub fn upload(out: &mut Vec<u8>, id: u32, png: &[u8], columns: u16, rows: u16) {
     for (index, chunk) in chunks.enumerate() {
         let more = u8::from(index + 1 < count);
         if index == 0 {
-            write_bytes(
-                out,
-                format_args!("\x1b_Ga=T,U=1,f=100,q=2,i={id},p=1,c={columns},r={rows},m={more};"),
-            );
+            write_bytes(out, format_args!("\x1b_Ga=t,f=100,q=2,i={id},m={more};"));
         } else {
             write_bytes(out, format_args!("\x1b_Gm={more};"));
         }
@@ -336,8 +333,9 @@ pub fn upload(out: &mut Vec<u8>, id: u32, png: &[u8], columns: u16, rows: u16) {
     }
 }
 
-/// Append to `out` a new size of the image `id`: `columns` × `rows` cells. The new placement replaces the one of the
-/// upload, because it has the same placement id, so the terminal needs the data no second time.
+/// Append to `out` the virtual placement of the image `id` in `columns` × `rows` cells, for its Unicode placeholders.
+/// The terminal fits the image in the cells and keeps its aspect. A new size replaces the placement before it, because
+/// it has the same placement id, so the terminal needs the data no second time.
 pub fn place(out: &mut Vec<u8>, id: u32, columns: u16, rows: u16) {
     write_bytes(
         out,

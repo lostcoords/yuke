@@ -5,10 +5,12 @@
 import type { Core } from "yuke:internal/tui/core";
 import { dialogView } from "yuke:internal/tui/dialog";
 import { TextEditor } from "yuke:internal/tui/editor";
+import { ImageBitmap, imageRows } from "yuke:internal/tui/image";
 import { Picker } from "yuke:internal/tui/picker";
 import { measure } from "yuke:internal/tui/text";
 import { TextView } from "yuke:internal/tui/text-view";
 import type {
+  ImageBitmap as Bitmap,
   ClipboardImage,
   Command,
   CommandItem,
@@ -283,6 +285,10 @@ export function createSurface(core: Core, owner: string, signal: AbortSignal): T
       scope.check();
       return core.driver.truecolor();
     },
+    get images(): boolean {
+      scope.check();
+      return core.driver.images();
+    },
     get startup(): Startup {
       scope.check();
       return core.startup;
@@ -364,6 +370,11 @@ export function createSurface(core: Core, owner: string, signal: AbortSignal): T
       ),
     },
     requestFrame: live((delay?: number): void => core.driver.requestFrame(delay)),
+    createImageBitmap: live(
+      async (bytes: Uint8Array): Promise<Bitmap> =>
+        new ImageBitmap(await core.driver.createImage(bytes), core.driver.deleteImage),
+    ),
+    imageRows: live((image: Bitmap, width: number): number => imageRows(image, width, core.driver.cellPixels())),
     clipboard: {
       writeText: live((text: string): void => core.driver.copy(text)),
       readImage: live((): Promise<ClipboardImage | undefined> => core.driver.readImage()),

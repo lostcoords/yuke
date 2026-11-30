@@ -299,8 +299,24 @@ declare module "yuke:tui" {
     /** Write `text` on one row and return the column after it. */
     readonly text: (column: number, row: number, text: string, style?: CanvasStyle) => number;
     readonly fill: (column: number, row: number, width: number, height: number, style?: CanvasStyle) => void;
+    /**
+     * Draw `image` in `width` × `height` cells from (`column`, `row`), cut to the canvas. The terminal fits the image in
+     * the cells and keeps its aspect, so `tui.imageRows` gives the `height` for a `width`. A terminal that shows no
+     * kitty images draws nothing, and a closed image draws nothing.
+     */
+    readonly drawImage: (image: ImageBitmap, column: number, row: number, width: number, height: number) => void;
     /** A canvas for a part of this one, cut to this one. */
     readonly region: (column: number, row: number, width: number, height: number) => Canvas;
+  }
+
+  /** An image that is decoded once, as the `ImageBitmap` of the web. The terminal keeps it until `close`. */
+  export interface ImageBitmap {
+    /** The width in pixels, or 0 after `close`. */
+    readonly width: number;
+    /** The height in pixels, or 0 after `close`. */
+    readonly height: number;
+    /** Free the image, also in the terminal. A second call does nothing. */
+    readonly close: () => void;
   }
 
   /** A child of a view and its rect, local to the view. */
@@ -1184,6 +1200,16 @@ declare module "yuke:tui" {
     readonly widgets: WidgetRegistry;
     /** Ask for a frame in `delay` milliseconds. Many asks give one frame. Ask after a state change outside the input. */
     readonly requestFrame: (delay?: number) => void;
+    /**
+     * Decode the image `bytes` (PNG, JPEG, GIF, or WebP) for `Canvas.drawImage`, as `createImageBitmap` of the web. An
+     * image larger than 1024 pixels on its longest side scales down. The promise rejects when the image does not
+     * decode.
+     */
+    readonly createImageBitmap: (bytes: Uint8Array) => Promise<ImageBitmap>;
+    /** True when the terminal shows kitty images. Without them, `Canvas.drawImage` draws nothing. */
+    readonly images: boolean;
+    /** The rows that `image` takes at `width` cells with its aspect. A closed image takes 0 rows. */
+    readonly imageRows: (image: ImageBitmap, width: number) => number;
     readonly clipboard: {
       /** Send `text` to the clipboard of the terminal. */
       readonly writeText: (text: string) => void;

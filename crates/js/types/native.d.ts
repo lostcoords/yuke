@@ -463,6 +463,31 @@ declare module "yuke:internal/native" {
   export function termTitle(title: string | undefined): void;
   /** Send `text`, a well-formed string, to the clipboard of the terminal with OSC 52. */
   export function termCopy(text: string): void;
+  /**
+   * Decode the image `bytes`, scale it to at most 1024 pixels on its longest side, and give it a kitty image id. A
+   * terminal that shows kitty images gets the image. Without a display the image only decodes. The promise rejects
+   * when the image does not decode.
+   */
+  export function termCreateImage(bytes: Uint8Array): Promise<{ id: number; width: number; height: number }>;
+  /** Delete the kitty image `id` in the terminal. */
+  export function termDeleteImage(id: number): void;
+  /**
+   * Write the kitty image `id` on the next frame in `columns` × `rows` placeholder cells from the cell (`x`, `y`). Only
+   * the cells of `clip`, `[left, top, right, bottom]`, show. A new size gives the image a new placement. A terminal
+   * without kitty images draws nothing.
+   */
+  export function termImage(
+    x: number,
+    y: number,
+    id: number,
+    columns: number,
+    rows: number,
+    clip: readonly [left: number, top: number, right: number, bottom: number],
+  ): void;
+  /** True when the terminal shows kitty images with Unicode placeholders. */
+  export function termImages(): boolean;
+  /** The size of one cell in pixels, or `undefined` when the terminal reports no pixels. */
+  export function termCellPixels(): [width: number, height: number] | undefined;
   /** A grid of cells that no terminal shows, for the frame tests. It draws with the rules of the terminal grid. */
   export class TestScreen {
     constructor(columns: number, rows: number);
@@ -473,6 +498,15 @@ declare module "yuke:internal/native" {
     /** As `termText`, on this grid. */
     text(x: number, y: number, text: string, style: TermStyle | undefined, left: number, right: number): number;
     fill(x: number, y: number, width: number, height: number, style: TermStyle | undefined): void;
+    /** As `termImage`, on this grid. */
+    image(
+      x: number,
+      y: number,
+      id: number,
+      columns: number,
+      rows: number,
+      clip: readonly [left: number, top: number, right: number, bottom: number],
+    ): void;
     cursor(cursor: Cursor | undefined): void;
     /** The cells and the cursor. A hidden cursor gives no `cursor` key. */
     frame(): Omit<Frame, "cursor"> & { readonly cursor?: Cursor };
