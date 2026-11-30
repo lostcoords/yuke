@@ -1,7 +1,7 @@
 // The saved model pick is ready after load and stays in step with its file after save.
 
 import { readTextFile, writeTextFile } from "yuke:fs";
-import { SavedChoice } from "yuke:internal/bundled/chat/choice";
+import { loadChoice } from "yuke:internal/bundled/chat/choice";
 import { assertEquals, folder, test } from "yuke:test";
 
 test("load returns the saved pick and save updates the file and current pick", async () => {
@@ -9,7 +9,7 @@ test("load returns the saved pick and save updates the file and current pick", a
     folder: folder(),
   });
   const errors: unknown[] = [];
-  const saved = await SavedChoice.load(folder(), (error) => errors.push(error));
+  const saved = await loadChoice(folder(), (error) => errors.push(error));
   assertEquals(saved.current, { model: { provider: "p", model: "m" }, reasoning: "off" });
 
   await saved.save({ model: { provider: "p", model: "n" }, reasoning: "low" });

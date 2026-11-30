@@ -7,7 +7,7 @@
  */
 
 import type { ChatPresentation, ChatPresentationOptions, ChatView, CompletionProvider, ComposerFrame } from "yuke:chat";
-import { SavedChoice } from "yuke:internal/bundled/chat/choice";
+import { loadChoice } from "yuke:internal/bundled/chat/choice";
 import { emptyHeader } from "yuke:internal/bundled/chat/empty";
 import {
   type Chat,
@@ -284,7 +284,7 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
     ctx,
     tui,
     refresh: () => publish(),
-    choice: await SavedChoice.load(ctx.dataDir, (error) => {
+    choice: await loadChoice(ctx.dataDir, (error) => {
       if (!ctx.signal.aborted) ctx.notify("error", `The model choice did not load: ${String(error)}`);
     }),
     presenter: () => presenters.top(),

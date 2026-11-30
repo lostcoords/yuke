@@ -18,37 +18,31 @@ function choiceOf(value: unknown): Choice | undefined {
   return valid ? (value as Choice) : undefined;
 }
 
+/** The saved pick: `current` is the pick, and `save` replaces it. */
+export interface SavedChoice {
+  readonly current: Choice | undefined;
+  readonly save: (choice: Choice) => Promise<void>;
+}
+
 /**
- * The pick of the folder `dataDir`. It reads the file once, and a save keeps the new pick. A pick of another yuke
- * process shows after a reload.
+ * Load the pick of the folder `dataDir`. It reads the file once, and a save keeps the new pick. A pick of another yuke
+ * process shows after a reload. A missing file gives no pick, and another failure goes to `report`.
  */
-export class SavedChoice {
-  readonly #dataDir: string;
-  #choice: Choice | undefined;
-
-  private constructor(dataDir: string, choice: Choice | undefined) {
-    this.#dataDir = dataDir;
-    this.#choice = choice;
+export async function loadChoice(dataDir: string, report: (error: unknown) => void): Promise<SavedChoice> {
+  let current: Choice | undefined;
+  try {
+    current = choiceOf(JSON.parse(await readTextFile("choice.json", { folder: dataDir, fatal: true })));
+  } catch (error) {
+    if (!(error instanceof FileSystemError && error.code === "ENOENT")) report(error);
   }
-
-  /** Load the pick. A missing file gives no pick, and another failure goes to `report`. */
-  static async load(dataDir: string, report: (error: unknown) => void): Promise<SavedChoice> {
-    let choice: Choice | undefined;
-    try {
-      choice = choiceOf(JSON.parse(await readTextFile("choice.json", { folder: dataDir, fatal: true })));
-    } catch (error) {
-      if (!(error instanceof FileSystemError && error.code === "ENOENT")) report(error);
-    }
-    return new SavedChoice(dataDir, choice);
-  }
-
-  get current(): Choice | undefined {
-    return this.#choice;
-  }
-
-  /** Save `choice`. A failed write keeps the old pick. */
-  async save(choice: Choice): Promise<void> {
-    await writeTextFile("choice.json", JSON.stringify(choice), { folder: this.#dataDir, atomic: true });
-    this.#choice = choice;
-  }
+  return {
+    get current() {
+      return current;
+    },
+    // A failed write keeps the old pick.
+    save: async (choice) => {
+      await writeTextFile("choice.json", JSON.stringify(choice), { folder: dataDir, atomic: true });
+      current = choice;
+    },
+  };
 }
