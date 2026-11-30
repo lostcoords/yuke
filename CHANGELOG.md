@@ -2,41 +2,41 @@
 
 Each release has one section. The release job publishes the section of each tag as its release notes.
 
-## Unreleased
+## 0.4.0
 
 ### Breaking changes
 
-- `yuke:process`: the `stdout` and `stderr` of an output throw for a `"null"` stream, as in Deno.
-- `yuke:net` follows Deno: `transport: "unix"` is required, `write` gives a count, a listener has `addr`, and the
-  types are `UnixConn`, `UnixConnectOptions`, and `UnixListenOptions`.
-- The web globals drop the parts that a target without a tree or a plugin does not use: the capture pass of events,
-  `composedPath`, `composed`, `passive`, `eventPhase`, `timeStamp`, and the phase constants of `Event`; the legacy
-  code constants of `DOMException`; `Response.error()`, `Response.redirect()`, and `Response.type`; the `size`
-  strategy, `desiredSize`, `closed`, and `preventCancel` of streams; and `TextEncoder.encodeInto`. A boolean or a
-  `capture` option of `addEventListener` stays valid and has no effect.
-- The iterators of `Headers` and `URLSearchParams` are generators.
+- `yuke:process`: `stdout` and `stderr` throw for a `"null"` stream, as in Deno.
+- `yuke:net` follows Deno: `transport: "unix"` is required, `write` gives a count, a listener has `addr`, and the types
+  are `UnixConn`, `UnixConnectOptions`, and `UnixListenOptions`.
+- The web globals drop parts that plugins do not use: event phases, `capture`, `composedPath`, and `timeStamp`; the
+  legacy codes of `DOMException`; `Response.error()`, `Response.redirect()`, and `Response.type`; the `size` strategy,
+  `desiredSize`, `closed`, and `preventCancel` of streams; and `TextEncoder.encodeInto`.
 - `yuke:tui`: `Markdown.rows(width)` takes no row limit.
 - `yuke:test` no longer exports `ScriptedCall`, `ReplyOptions`, and `CallsOptions`.
-- `ctx.addListener("session.opened", …)` gives the open sessions to a late listener after the call that adds it, not
-  during that call.
+- `ctx.addListener("session.opened", …)` gives the open sessions to a late listener after the call, not during it.
 
 ### Plugin API
 
 - `yuke:process`: `Command.spawn()` streams the output of a running program, as in Deno.
+- `yuke:tui`: images as on the web: `tui.createImageBitmap`, `Canvas.drawImage`, and `ImageBitmap.close`, with
+  `tui.imageRows` and image rows in a `TextRow`.
 - `yuke:tui`: `truncate` cuts a text to a width with `…`.
-- `yuke:tui`: `tui.createImageBitmap` decodes an image once, `Canvas.drawImage` draws it, and `ImageBitmap.close`
-  frees it, as on the web. `tui.imageRows` gives the rows of a width, and a `TextRow` can show a row of an image.
-  kitty and Ghostty show images with Unicode placeholders, and other terminals with 24-bit color show half-blocks.
-- The chat shows the images of messages and of tool results, such as a `read` of an image, also in a folded call.
-- A session handle has `getBlob(blob)`, the bytes of a blob of the session.
+- A session handle has `getBlob(blob)`.
 
 ### Features
 
-- An `@` path that starts with `./`, `../`, `~/`, or `/` lists the entries of that folder, also outside the session folder.
+- The chat shows images: of messages, and of tool results such as a `read` of an image. kitty, Ghostty, and the
+  terminals built on them show the image itself; other terminals with 24-bit color show half-blocks.
+- An `@` path that starts with `./`, `../`, `~/`, or `/` lists that folder, also outside the session folder.
 
 ### Fixes and speed
 
-- `read`, `write`, and `edit` resolve a path that starts with `~/` against the home folder, not the workspace.
+- `read`, `write`, and `edit` resolve `~/` against the home folder.
+- The mouse wheel scrolls without moving the focus, and a sideways wheel scrolls the right way.
+- After ctrl+z and `fg`, yuke redraws at the new size of the window.
+- The terminal probe waits up to 1 s, so ssh and tmux get their keys right.
+- A frame takes less time and writes fewer bytes.
 
 ## 0.3.0
 
