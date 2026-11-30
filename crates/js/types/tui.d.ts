@@ -744,8 +744,8 @@ declare module "yuke:tui" {
     append(fragment: string): void;
     /** The blocks in source order. */
     blocks(): readonly MarkdownBlock[];
-    /** The rows at `width`, at most `limit`, with an empty row between two blocks. */
-    rows(width: number, limit?: number): readonly TextRow[];
+    /** The rows at `width`, with an empty row between two blocks. */
+    rows(width: number): readonly TextRow[];
   }
 
   /** The place of a scroll list: `top` is the first shown display row. `total` counts the rows of all items. */

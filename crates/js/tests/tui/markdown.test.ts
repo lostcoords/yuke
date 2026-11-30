@@ -604,13 +604,11 @@ test("a line break split between two fragments stays one line break", () => {
   assertEquals([split.source(), lone.source()], ["a\nb", "a\n\nb"]);
 });
 
-test("a limit gives the first rows of a full render and keeps the join of the row it cuts", () => {
-  const markdown = new Markdown("alpha bravo charlie delta\n\nsecond");
-  const full = markdown.rows(11);
-  const cut = markdown.rows(11, 2);
+test("the last row of a text joins with an empty string and each earlier row keeps its own join", () => {
+  const rows = new Markdown("alpha bravo charlie delta\n\nsecond").rows(11);
   assertEquals(
-    [cut.map((row) => row.join), full.slice(0, 2).map((row) => row.join), full.at(-1)?.join],
-    [[" ", " "], [" ", " "], ""],
+    rows.map((row) => row.join),
+    [" ", " ", "\n", "\n", ""],
   );
 });
 

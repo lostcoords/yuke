@@ -766,7 +766,6 @@ function appendPart(parts: Part[], part: Part): void {
 }
 
 interface WrapOptions {
-  limit?: number;
   firstPrefix?: Part;
   restPrefix?: Part;
   emptyStyle?: string;
@@ -787,13 +786,11 @@ function isBlank(code: number): boolean {
 }
 
 /**
- * The rows of `segments` wrapped at `width`, at most `limit`. A word wider than the row breaks between graphemes.
+ * The rows of `segments` wrapped at `width`. A word wider than the row breaks between graphemes.
  * A wrap at a space joins with " ". A break in a word joins with "". A "\n" ends its row, and that row and the last row
  * join with "\n". Two words on a row have one space between them.
  */
 function wrapSegments(segments: readonly Part[], width: number, options: WrapOptions = {}): Row[] {
-  const limit = options.limit ?? Number.POSITIVE_INFINITY;
-  if (limit === 0) return [];
   const first = options.firstPrefix;
   const rest = options.restPrefix;
   const firstWidth = first === undefined ? 0 : widthOf(first.text);
@@ -830,9 +827,8 @@ function wrapSegments(segments: readonly Part[], width: number, options: WrapOpt
     openFrom = from;
     openTo = to;
   };
-  const emit = (join: string): boolean => {
+  const emit = (join: string): void => {
     flush();
-    if (rows.length >= limit) return false;
     const prefix = rows.length === 0 ? first : rest;
     const segs = prefix === undefined ? line : [prefix, ...line];
     const rowWidth = lineWidth + (rows.length === 0 ? firstWidth : restWidth);
@@ -843,7 +839,6 @@ function wrapSegments(segments: readonly Part[], width: number, options: WrapOpt
     });
     line = [];
     lineWidth = 0;
-    return rows.length < limit;
   };
   /** Put the space before the word. Only one space character keeps its source as it is. */
   const space = (): void => {
@@ -861,24 +856,22 @@ function wrapSegments(segments: readonly Part[], width: number, options: WrapOpt
     appendPart(line, run);
   };
   const empty = (): boolean => line.length === 0 && open === undefined;
-  /** Put the word on the row, or on the next rows. Return `false` when the rows reach `limit`. */
-  const put = (): boolean => {
-    if (rows.length >= limit) return false;
-    if (!empty() && lineWidth + 1 + wordWidth > available() && !emit(" ")) return false;
+  /** Put the word on the row, or on the next rows. */
+  const put = (): void => {
+    if (!empty() && lineWidth + 1 + wordWidth > available()) emit(" ");
     if (wordWidth > available()) {
-      if (!empty() && !emit(" ")) return false;
       const parts: Part[] = [];
       for (let at = 0; at < word.length; at += 3) {
         parts.push(sliceSegment(segments[word[at] as number] as Part, word[at + 1] as number, word[at + 2] as number));
       }
-      const broken = hardBreak(parts, available(), limit - rows.length + 1);
+      const broken = hardBreak(parts, available());
       for (let i = 0; i < broken.length; i++) {
         const piece = broken[i] as Row;
         line = piece.segments;
         lineWidth = piece.width ?? 0;
-        if (i + 1 < broken.length && !emit("")) return false;
+        if (i + 1 < broken.length) emit("");
       }
-      return rows.length < limit;
+      return;
     }
     if (!empty()) {
       space();
@@ -888,16 +881,14 @@ function wrapSegments(segments: readonly Part[], width: number, options: WrapOpt
       extend(segments[word[at] as number] as Part, word[at + 1] as number, word[at + 2] as number);
     }
     lineWidth += wordWidth;
-    return true;
   };
-  const place = (): boolean => {
-    const placed = put();
+  const place = (): void => {
+    put();
     word.length = 0;
     wordWidth = 0;
-    return placed;
   };
 
-  read: for (const [index, segment] of segments.entries()) {
+  for (const [index, segment] of segments.entries()) {
     const text = segment.text;
     // A native scan finds the end of each word, and printable ASCII needs no width call.
     const ascii = ASCII_TEXT.test(text);
@@ -907,11 +898,11 @@ function wrapSegments(segments: readonly Part[], width: number, options: WrapOpt
     while (at < text.length) {
       let end = at + 1;
       if (text.charCodeAt(at) === 10) {
-        if (word.length > 0 && !place()) break read;
-        if (!emit("\n")) break read;
+        if (word.length > 0) place();
+        emit("\n");
       } else if (isBlank(text.charCodeAt(at))) {
         while (end < text.length && isBlank(text.charCodeAt(end))) end += 1;
-        if (word.length > 0 && !place()) break read;
+        if (word.length > 0) place();
         blankAt = index;
         blankFrom = at;
         blankTo = end;
@@ -926,55 +917,51 @@ function wrapSegments(segments: readonly Part[], width: number, options: WrapOpt
     }
   }
   if (word.length > 0) place();
-  if (rows.length < limit) emit("\n");
+  emit("\n");
   return rows;
 }
 
 /**
- * `pieces` broken into rows of `width` cells between graphemes, at most `limit` rows. A wider grapheme stays whole.
+ * `pieces` broken into rows of `width` cells between graphemes. A wider grapheme stays whole.
  * Each row joins with "". The caller sets the join of the last row.
  */
-function hardBreak(pieces: readonly Part[], width: number, limit: number): Row[] {
+function hardBreak(pieces: readonly Part[], width: number): Row[] {
   const out: Row[] = [];
   let segments: Part[] = [];
   let lineWidth = 0;
-  const emit = (): boolean => {
-    if (out.length >= limit) return false;
+  const emit = (): void => {
     if (segments.length > 0) out.push({ segments, join: "", width: lineWidth });
     segments = [];
     lineWidth = 0;
-    return out.length < limit;
   };
   const append = (segment: Part, cells: number): void => {
     appendPart(segments, segment);
     lineWidth += cells;
   };
   for (const piece of pieces) {
-    if (out.length >= limit) break;
     if (ASCII.test(piece.text)) {
       // Each character is one cell, so a row takes as many characters as it has cells left.
       let from = 0;
       while (from < piece.text.length) {
-        if (segments.length > 0 && lineWidth >= width && !emit()) break;
+        if (segments.length > 0 && lineWidth >= width) emit();
         // A row of no cells still takes one character, as the grapheme path takes one grapheme.
         const take = Math.max(1, Math.min(piece.text.length - from, width - lineWidth));
         append(sliceSegment(piece, from, from + take), take);
         from += take;
-        if (lineWidth >= width && !emit()) break;
+        if (lineWidth >= width) emit();
       }
       continue;
     }
     const clusters = graphemes(piece.text);
     for (let k = 0; k < clusters.length; k += 3) {
-      if (out.length >= limit) break;
       const from = clusters[k] as number;
       const cells = clusters[k + 2] as number;
-      if (segments.length > 0 && lineWidth + cells > width && !emit()) break;
+      if (segments.length > 0 && lineWidth + cells > width) emit();
       append(sliceSegment(piece, from, from + (clusters[k + 1] as number)), cells);
-      if (lineWidth >= width && !emit()) break;
+      if (lineWidth >= width) emit();
     }
   }
-  if (out.length < limit) emit();
+  emit();
   return out;
 }
 
@@ -1031,79 +1018,69 @@ function withPrefix(row: Row, prefix: Part): Row {
 }
 
 /** The rows of the blocks inside a list item or a quote. A blank line between two blocks shows as an empty row. */
-function renderChildren(blocks: readonly Block[], width: number, limit: number, base: string): Row[] {
+function renderChildren(blocks: readonly Block[], width: number, base: string): Row[] {
   const rows: Row[] = [];
   for (const [index, block] of blocks.entries()) {
-    if (index > 0 && block.gap && rows.length < limit) rows.push(plainRow("", base));
-    if (rows.length >= limit) break;
-    rows.push(...renderBlock(block, width, limit - rows.length, base));
+    if (index > 0 && block.gap) rows.push(plainRow("", base));
+    rows.push(...renderBlock(block, width, base));
   }
-  if (rows.length === 0 && limit > 0) rows.push(plainRow("", base));
+  if (rows.length === 0) rows.push(plainRow("", base));
   return rows;
 }
 
 /**
- * The rows of `block` at `width`, at most `limit`. A replacement segment, such as a list mark, maps to the markup that
+ * The rows of `block` at `width`. A replacement segment, such as a list mark, maps to the markup that
  * it stands for. The last row joins with "\n". `base` is the style of plain text, which a quote changes.
  */
-function renderBlock(block: Block, width: number, limit = Number.POSITIVE_INFINITY, base: string = STYLE.text): Row[] {
+function renderBlock(block: Block, width: number, base: string = STYLE.text): Row[] {
   switch (block.kind) {
     case "heading": {
       const segments = resolveSegments(parseInline(block.text, STYLE.heading), block.runs);
       return wrapSegments(
         segments.map((s) => ({ ...s, style: s.link === undefined ? STYLE.heading : s.style })),
         width,
-        { emptyStyle: STYLE.heading, limit },
+        { emptyStyle: STYLE.heading },
       );
     }
     case "paragraph":
-      return wrapSegments(resolveSegments(parseInline(block.text, base), block.runs), width, {
-        emptyStyle: base,
-        limit,
-      });
+      return wrapSegments(resolveSegments(parseInline(block.text, base), block.runs), width, { emptyStyle: base });
     case "code": {
       const rows: Row[] = [];
-      for (let k = 0; k < block.lines.length && rows.length < limit; k++) {
+      for (let k = 0; k < block.lines.length; k++) {
         const at = block.lineAt[k] as number;
         const text = block.lines[k] as string;
         const parts = hardBreak(
           [{ text, style: STYLE.codeBlock, source: mapping("text", at, at + text.length) }],
           width,
-          limit - rows.length,
         );
         if (parts.length === 0) rows.push(plainRow("", STYLE.codeBlock));
-        // A limit can cut the line, and then its last shown part still joins with "".
-        const shown = parts.reduce((length, part) => length + part.segments.reduce((n, s) => n + s.text.length, 0), 0);
         for (const [index, part] of parts.entries()) {
-          if (rows.length >= limit) break;
-          const end = index + 1 === parts.length && shown === text.length;
-          rows.push({ segments: part.segments, join: end ? "\n" : "" });
+          rows.push({ segments: part.segments, join: index + 1 === parts.length ? "\n" : "" });
         }
       }
-      if (rows.length === 0 && limit > 0) rows.push(plainRow("", STYLE.codeBlock));
+      if (rows.length === 0) rows.push(plainRow("", STYLE.codeBlock));
       return rows;
     }
     case "quote": {
       const source = mapping("replacement", block.markAt, block.markEnd);
       const bar = "▏ ";
-      const inner = renderChildren(block.children, Math.max(1, width - widthOf(bar)), limit, STYLE.quote);
+      const inner = renderChildren(block.children, Math.max(1, width - widthOf(bar)), STYLE.quote);
       const mark: Part = { text: bar, style: STYLE.quote, copy: false };
       return inner.map((row, index) => withPrefix(row, index === 0 ? { ...mark, source } : mark));
     }
     case "rule": {
       const source = mapping("replacement", block.at, block.end);
       const rule: Part = { text: "─".repeat(Math.max(1, width)), style: STYLE.rule, source };
-      return limit > 0 ? [{ segments: [rule], join: "\n" }] : [];
+      return [{ segments: [rule], join: "\n" }];
     }
     case "list": {
       const rows: Row[] = [];
       for (const item of block.items) {
-        if (item.gap && rows.length < limit) rows.push(plainRow(""));
-        if (rows.length >= limit) break;
+        if (item.gap) rows.push(plainRow(""));
         // The blocks of the item line up after its mark.
         const pad = " ".repeat(widthOf(item.marker));
         const indent: Part = { text: pad, style: STYLE.listMark };
-        const inner = renderChildren(item.children, Math.max(1, width - pad.length), limit - rows.length, base);
+        const inner = renderChildren(item.children, Math.max(1, width - pad.length), base);
         const source = mapping("replacement", item.markAt, item.markEnd);
         rows.push(withPrefix(inner[0] as Row, { text: item.marker, style: STYLE.listMark, source }));
         for (let index = 1; index < inner.length; index++) {
@@ -1131,13 +1108,11 @@ function renderBlock(block: Block, width: number, limit = Number.POSITIVE_INFINI
       const gap = widthOf(TABLE_GAP);
       const widths = columnWidths(cells, Math.max(1, width - gap * (block.columns - 1)));
       const rows: Row[] = [];
-      for (let r = 0; r < cells.length && rows.length < limit; r++) {
+      for (let r = 0; r < cells.length; r++) {
         const row = cells[r] as Part[][];
-        const lines = row.map((segments, c) =>
-          wrapSegments(segments, widths[c] as number, { limit: limit - rows.length }),
-        );
+        const lines = row.map((segments, c) => wrapSegments(segments, widths[c] as number));
         const height = Math.max(...lines.map((l) => l.length));
-        for (let k = 0; k < height && rows.length < limit; k++) {
+        for (let k = 0; k < height; k++) {
           const segments: Part[] = [];
           for (let c = 0; c < row.length; c++) {
             const pipe = pipes[r]?.[c];
@@ -1161,7 +1136,7 @@ function renderBlock(block: Block, width: number, limit = Number.POSITIVE_INFINI
           }
           rows.push({ segments, join: "\n" });
         }
-        if (r === 0 && rows.length < limit) {
+        if (r === 0) {
           const rule = widths.map((w) => "─".repeat(w)).join("─┼─");
           const source = mapping("replacement", block.sepAt, block.sepEnd);
           rows.push({ segments: [{ text: rule, style: STYLE.tableBorder, source }], join: "\n" });
@@ -1249,20 +1224,15 @@ export class Markdown {
     );
   }
 
-  /**
-   * The rows at `width`, at most `limit`, with an empty row between two blocks. When the rows end before `limit`, the
-   * last row of the text joins with "".
-   */
-  rows(width: number, limit = Number.POSITIVE_INFINITY): readonly TextRow[] {
-    const most = Math.max(0, limit);
+  /** The rows at `width`, with an empty row between two blocks. The last row of the text joins with "". */
+  rows(width: number): readonly TextRow[] {
     const out: TextRow[] = [];
     for (const [index, block] of this.#parsed().entries()) {
-      if (out.length >= most) break;
       if (index > 0) out.push(plainRow(""));
-      out.push(...this.#blockRows(block, width, most - out.length));
+      out.push(...this.#blockRows(block, width));
     }
     const last = out.at(-1);
-    if (out.length < most && last !== undefined) out[out.length - 1] = { ...last, join: "" };
+    if (last !== undefined) out[out.length - 1] = { ...last, join: "" };
     return out;
   }
 
@@ -1287,15 +1257,11 @@ export class Markdown {
   }
 
   /** The rows of `block`. A stream caches them by the offset of the block, and a new end tells that the block grew. */
-  #blockRows(block: Block, width: number, limit: number): readonly TextRow[] {
+  #blockRows(block: Block, width: number): readonly TextRow[] {
     const stream = this.#stream;
-    if (stream === undefined) return renderBlock(block, width, limit);
+    if (stream === undefined) return renderBlock(block, width);
     const entry = stream.cache.get(block.at);
-    const fresh = entry !== undefined && entry.end === block.end && entry.width === width;
-    if (limit !== Number.POSITIVE_INFINITY) {
-      return fresh ? entry.rows.slice(0, limit) : renderBlock(block, width, limit);
-    }
-    if (fresh) return entry.rows;
+    if (entry !== undefined && entry.end === block.end && entry.width === width) return entry.rows;
     const rows = renderBlock(block, width);
     stream.cache.set(block.at, { end: block.end, width, rows });
     return rows;
