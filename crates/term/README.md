@@ -37,8 +37,13 @@ inputs.recv()?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-For a full program, see `examples/events.rs`:
+Two full programs show the crate:
+
+- `examples/events.rs` shows each event of the terminal and its background color.
+- `examples/screen.rs` draws colors, attributes, wide text, a clip that the arrow keys move, the cursor shapes, and
+  the window title.
 
 ```sh
 mise exec -- cargo run -p yuke-term --example events
+mise exec -- cargo run -p yuke-term --example screen
 ```
