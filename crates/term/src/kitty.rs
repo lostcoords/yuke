@@ -1,5 +1,6 @@
-//! The kitty graphics protocol: the upload, the size, and the delete of an image, and its Unicode placeholders in the
-//! grid. Each command sets `q=2`, so the terminal sends no answer.
+//! The commands of the kitty graphics protocol: the upload, the placement, and the delete of an image.
+//! [`Screen::image`](crate::Screen::image) writes its Unicode placeholders. Each command sets `q=2`, so the terminal
+//! sends no answer.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;

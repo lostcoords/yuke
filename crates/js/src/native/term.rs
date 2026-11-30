@@ -730,14 +730,22 @@ fn copy_bytes(text: &str, tmux: bool) -> Vec<u8> {
 /// Write `text` from the cell (`x`, `y`) of `screen`, clipped to the columns from `left` to before `right`, and give
 /// the column after the whole text. The cell can lie outside the grid.
 pub(super) fn write_text(screen: &mut Screen, x: f64, y: f64, text: &str, style: Style, left: f64, right: f64) -> f64 {
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a float cast saturates at the ends of i32, and NaN goes past each grid"
-    )]
-    let place = |value: f64| if value.is_nan() { i32::MAX } else { value.floor() as i32 };
-    let edge = |value: f64| whole(value).map_or(0, |value| u16::try_from(value).unwrap_or(u16::MAX));
-    let cells = screen.text(place(x), place(y), text, style, edge(left)..edge(right));
+    let cells = screen.text(position(x), position(y), text, style, edge(left)..edge(right));
     x + f64::from(small(cells))
+}
+
+/// The cell of a coordinate from JavaScript, which can lie outside the grid. NaN lies past each grid.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a float cast saturates at the ends of i32"
+)]
+fn position(value: f64) -> i32 {
+    if value.is_nan() { i32::MAX } else { value.floor() as i32 }
+}
+
+/// A clip edge from JavaScript as a cell. A number below the grid or that is no number is 0.
+fn edge(value: f64) -> u16 {
+    whole(value).map_or(0, |value| u16::try_from(value).unwrap_or(u16::MAX))
 }
 
 /// The UTF-16 length of the longest grapheme prefix of `text` that fits in `cells`.

@@ -26,7 +26,7 @@ const TRUECOLOR: Capabilities = Capabilities {
     background: None,
     truecolor: true,
     tmux: false,
-    images: false,
+    kitty_images: false,
 };
 
 use super::{NAMES, evaluate, folder, next_fault, options, start};
@@ -738,18 +738,16 @@ const PNG: &str = "137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
     202, 234, 52, 0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 71, 12, 72, 236, 255, 0, 103, 178, 7, 249, \
     38, 56, 227, 143, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130";
 
-#[tokio::test(flavor = "local")]
-async fn an_image_uploads_once_and_gets_a_placement_for_each_new_size_before_its_cells() {
-    let folder = folder("an_image_uploads_once_and_gets_a_placement_for_each_new_size");
+/// A runtime on a display of 20 × 3 cells with `capabilities`, the native module on the global `native`, and the
+/// output of the display. Its folder is named `name`.
+async fn image_runtime(name: &str, capabilities: Capabilities) -> (Runtime, Arc<Display>, Output) {
+    let folder = folder(name);
     let output = Output::default();
-    let images = Capabilities {
-        images: true,
-        ..TRUECOLOR
-    };
-    let (display, _requests) = Display::new(Size { columns: 20, rows: 3 }, Box::new(output.clone()), images).unwrap();
+    let size = Size { columns: 20, rows: 3 };
+    let (display, _requests) = Display::new(size, Box::new(output.clone()), capabilities).unwrap();
     let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
     options.interface = Some(interface(Arc::clone(&display)));
-    let (mut runtime, _reports) = Runtime::start(options).await.unwrap();
+    let (runtime, _reports) = Runtime::start(options).await.unwrap();
     global_term(&runtime).await;
     runtime
         .access()
@@ -760,6 +758,16 @@ async fn an_image_uploads_once_and_gets_a_placement_for_each_new_size_before_its
         })
         .await
         .unwrap();
+    (runtime, display, output)
+}
+
+#[tokio::test(flavor = "local")]
+async fn an_image_uploads_once_and_gets_a_placement_for_each_new_size_before_its_cells() {
+    let images = Capabilities {
+        kitty_images: true,
+        ..TRUECOLOR
+    };
+    let (mut runtime, display, output) = image_runtime("an_image_uploads_once", images).await;
     evaluate::<()>(
         &runtime,
         &format!(
@@ -809,23 +817,7 @@ async fn an_image_uploads_once_and_gets_a_placement_for_each_new_size_before_its
 
 #[tokio::test(flavor = "local")]
 async fn an_image_without_kitty_images_draws_half_blocks_of_two_pixels_for_each_cell() {
-    let folder = folder("an_image_without_kitty_images_draws_half_blocks");
-    let output = Output::default();
-    let (display, _requests) =
-        Display::new(Size { columns: 20, rows: 3 }, Box::new(output.clone()), TRUECOLOR).unwrap();
-    let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
-    options.interface = Some(interface(Arc::clone(&display)));
-    let (mut runtime, _reports) = Runtime::start(options).await.unwrap();
-    global_term(&runtime).await;
-    runtime
-        .access()
-        .run(async move |ctx: Ctx<'_>, _registry| {
-            let promise = caught(&ctx, Module::import(&ctx, "yuke:internal/native"))?;
-            let native = caught(&ctx, promise.into_future::<Object<'_>>().await)?;
-            caught(&ctx, ctx.globals().set("native", native))
-        })
-        .await
-        .unwrap();
+    let (mut runtime, display, output) = image_runtime("an_image_draws_half_blocks", TRUECOLOR).await;
     // The PNG has a red row over a blue row, so each cell shows red over blue.
     evaluate::<()>(
         &runtime,
@@ -849,4 +841,45 @@ async fn an_image_without_kitty_images_draws_half_blocks_of_two_pixels_for_each_
         "{written:?}"
     );
     assert!(!written.contains("\x1b_G"), "{written:?}");
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_resume_gives_the_kitty_images_again_and_the_next_frame_places_them_again() {
+    let images = Capabilities {
+        kitty_images: true,
+        ..TRUECOLOR
+    };
+    let (mut runtime, display, output) = image_runtime("a_resume_gives_the_kitty_images_again", images).await;
+    evaluate::<()>(
+        &runtime,
+        &format!(
+            "const image = await native.termCreateImage(Uint8Array.from([{PNG}]));
+             globalThis.frames = 0;
+             term.run({{
+               event() {{}},
+               draw: () => {{
+                 frames += 1;
+                 term.text(0, 2, String(frames), undefined, 0, 20);
+                 native.termImage(0, 0, image.id, 4, 1, [0, 0, 20, 3]);
+               }},
+             }});"
+        ),
+    )
+    .await
+    .unwrap();
+    runtime.show(None);
+    output.frames(&runtime, 1).await;
+    let restored = String::from_utf8(display.restore_images()).unwrap();
+    output.clear(&display);
+    evaluate::<()>(&runtime, "term.requestFrame();").await.unwrap();
+    output.frames(&runtime, 2).await;
+    let written = output.text(&display);
+    assert_eq!(
+        [
+            restored.matches("\x1b_Ga=t,f=100").count(),
+            written.matches("\x1b_Ga=p,U=1").count()
+        ],
+        [1, 1],
+        "{restored:?} {written:?}"
+    );
 }

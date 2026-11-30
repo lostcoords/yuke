@@ -48,7 +48,7 @@ pub struct Capabilities {
     pub tmux: bool,
     /// The terminal shows kitty images with Unicode placeholders: it answered the kitty graphics query, and it is not
     /// tmux, WezTerm, or Konsole. WezTerm and Konsole answer the query but draw placeholders wrong.
-    pub images: bool,
+    pub kitty_images: bool,
 }
 
 /// The size of a terminal: its cells, and the size of one cell in pixels.
@@ -131,7 +131,7 @@ impl Terminal {
                 background: None,
                 truecolor: environment.truecolor,
                 tmux: environment.tmux,
-                images: false,
+                kitty_images: false,
             },
             modify_other_keys: false,
             for_reader: None,
@@ -148,7 +148,7 @@ impl Terminal {
         terminal.write_all(BACKGROUND_QUERY)?;
         terminal.write_all(PROBE)?;
         let (parser, early) = terminal.probe()?;
-        terminal.capabilities.images &= !environment.tmux && !environment.broken_placeholders;
+        terminal.capabilities.kitty_images &= !environment.tmux && !environment.broken_placeholders;
         terminal.for_reader = Some((parser, early, signals));
         Ok(terminal)
     }
@@ -204,7 +204,7 @@ impl Terminal {
                     Parsed::Event(Event::Background(color)) => self.capabilities.background = Some(color),
                     Parsed::Event(event) => early.push(event),
                     Parsed::Answer(Answer::KittyKeyboard(flags)) => kitty_keyboard = flags != 0,
-                    Parsed::Answer(Answer::KittyGraphics) => self.capabilities.images = true,
+                    Parsed::Answer(Answer::KittyGraphics) => self.capabilities.kitty_images = true,
                     Parsed::Answer(Answer::DeviceAttributes) => complete = true,
                 }
             }

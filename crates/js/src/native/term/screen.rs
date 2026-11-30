@@ -8,7 +8,7 @@ use rquickjs::function::Opt;
 use rquickjs::{Array, Class, Ctx, JsLifetime, Object, Value};
 use yuke_term::{Attributes, Color, CursorShape, Rgb, Screen, Size, Style};
 
-use super::image::write_image;
+use super::image::{Area, image_id, write_image};
 use super::{cell, cursor_of, style_of, write_text};
 use crate::error::{ErrorClass, throw};
 
@@ -86,9 +86,11 @@ impl TestScreen {
         Ok(())
     }
 
-    /// As `termImage`, on this grid.
+    /// As `termImage` with kitty images, on this grid.
     fn image(&self, x: f64, y: f64, id: f64, columns: f64, rows: f64, clip: Vec<f64>) {
-        write_image(&mut self.screen.borrow_mut(), x, y, id, columns, rows, &clip);
+        if let (Some(id), Some(area)) = (image_id(id), Area::of(x, y, columns, rows, &clip)) {
+            write_image(&mut self.screen.borrow_mut(), id, &area);
+        }
     }
 
     fn cursor(&self, cursor: Opt<Value<'_>>) -> rquickjs::Result<()> {

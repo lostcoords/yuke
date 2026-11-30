@@ -99,8 +99,8 @@ fn draw(screen: &mut Screen, capabilities: Capabilities, background: Option<Rgb>
 
     // The rest of the capabilities.
     let facts = format!(
-        "images {} · truecolor {} · tmux {}",
-        capabilities.images, capabilities.truecolor, capabilities.tmux
+        "kitty images {} · truecolor {} · tmux {}",
+        capabilities.kitty_images, capabilities.truecolor, capabilities.tmux
     );
     screen.text(1, 2, &facts, Style::default(), everywhere);
 

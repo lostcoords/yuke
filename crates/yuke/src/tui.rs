@@ -154,7 +154,12 @@ impl Host {
                     Some(DisplayRequest::Quit(text)) => return Ok(text),
                     None => return Ok(None),
                     // After a resume the reader sends a resize, which draws every cell again.
-                    Some(DisplayRequest::Suspend) => self.display.hold(|| self.terminal.suspend()),
+                    // The entry after the suspend clears the kitty images of the terminal, so they go again before
+                    // a frame.
+                    Some(DisplayRequest::Suspend) => self.display.hold(|| {
+                        self.terminal.suspend()?;
+                        self.terminal.write_all(&self.display.restore_images())
+                    }),
                     Some(DisplayRequest::Reload(snapshot)) => {
                         // A quit drops the reload, as it drops the first load, and the app shuts down after it.
                         tokio::select! {

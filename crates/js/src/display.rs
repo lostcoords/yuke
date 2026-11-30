@@ -11,7 +11,7 @@ use image::RgbaImage;
 use serde::Serialize;
 use tokio::sync::{Notify, mpsc};
 use yuke_protocol::{NoticeParams, SessionId};
-use yuke_term::{Capabilities, Event, Pixels, Rgb, Screen, Size};
+use yuke_term::{Capabilities, Event, Pixels, Rgb, Screen, Size, kitty};
 
 /// The terminal interface of a runtime: the display, and how yuke started. Give each runtime of a reload the same
 /// display.
@@ -70,8 +70,10 @@ pub struct Display {
     pub(crate) truecolor: bool,
     /// A copy also needs the tmux passthrough.
     pub(crate) tmux: bool,
-    /// The terminal shows kitty images with Unicode placeholders.
-    pub(crate) images: bool,
+    /// How the terminal draws an image.
+    pub(crate) image_mode: ImageMode,
+    /// The kitty images. A lock of their own lets a hold of the output give them again after a suspend.
+    pub(crate) kitty: Mutex<HashMap<u32, KittyImage>>,
     inputs: Mutex<VecDeque<DisplayInput>>,
     /// A new input wakes the frame loop of the runtime.
     pub(crate) arrived: Notify,
@@ -93,10 +95,26 @@ pub(crate) struct Frame {
     pub(crate) scheme: Scheme,
     /// The size of one cell, from the last resize, or `None` when the terminal reports no pixels.
     pub(crate) cell_pixels: Option<Pixels>,
-    /// The size in cells of the placement of each kitty image that a frame drew.
-    pub(crate) placed: HashMap<u32, (u16, u16)>,
     /// The pixels of each image for half-blocks, in a terminal with 24-bit color and no kitty images.
     pub(crate) blocks: HashMap<u32, HalfBlocks>,
+}
+
+/// How a terminal draws an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageMode {
+    /// Unicode placeholders of kitty images.
+    Kitty,
+    /// Half-blocks with two pixels for each cell, in 24-bit color.
+    HalfBlocks,
+    /// No image: the terminal has no 24-bit color.
+    None,
+}
+
+/// A kitty image: its PNG, which a resume gives the terminal again, and the size in cells of its placement.
+pub(crate) struct KittyImage {
+    pub(crate) png: Vec<u8>,
+    /// `None` until a frame draws the image, and again after a resume.
+    pub(crate) placed: Option<(u16, u16)>,
 }
 
 /// The pixels of an image for half-blocks: a small copy, and the copy scaled to the last size that a frame drew.
@@ -172,13 +190,19 @@ impl Display {
                 screen: Screen::new(size),
                 scheme: capabilities.background.map_or(Scheme::Dark, scheme_of),
                 cell_pixels: None,
-                placed: HashMap::new(),
                 blocks: HashMap::new(),
             }),
             output: Arc::clone(&output),
             truecolor: capabilities.truecolor,
             tmux: capabilities.tmux,
-            images: capabilities.images,
+            image_mode: if capabilities.kitty_images {
+                ImageMode::Kitty
+            } else if capabilities.truecolor {
+                ImageMode::HalfBlocks
+            } else {
+                ImageMode::None
+            },
+            kitty: Mutex::default(),
             inputs: Mutex::default(),
             arrived: Notify::new(),
             requests,
@@ -251,6 +275,18 @@ impl Display {
         self.output.changed.notify_all();
     }
 
+    /// The bytes that give the terminal its kitty images again after a suspend: the entry of the alternate screen clears
+    /// them. Each image gets its placement again at its next draw. Write them in the hold of the suspend, before a
+    /// frame.
+    pub fn restore_images(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (&id, image) in lock(&self.kitty).iter_mut() {
+            image.placed = None;
+            kitty::upload(&mut out, id, &image.png);
+        }
+        out
+    }
+
     /// Give `bytes` to the writer after the bytes that wait, such as a copy. A failed write repaints the next frame.
     pub(crate) fn write(&self, bytes: &[u8]) {
         lock(&self.output.state).waiting.extend_from_slice(bytes);
@@ -310,6 +346,6 @@ pub(crate) fn scheme_of(color: Rgb) -> Scheme {
 }
 
 /// Lock `mutex`. A panic of another holder leaves state that a frame can still read, so a poisoned lock goes on.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

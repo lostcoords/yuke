@@ -71,7 +71,7 @@ fn main() -> io::Result<()> {
     let mut out = Vec::new();
 
     // The terminal gets the image once, with the cells of its placeholders.
-    if terminal.capabilities().images {
+    if terminal.capabilities().kitty_images {
         let rows = image_rows(size.cell_pixels);
         kitty::upload(&mut out, IMAGE_ID, IMAGE);
         kitty::place(&mut out, IMAGE_ID, IMAGE_COLUMNS, rows);

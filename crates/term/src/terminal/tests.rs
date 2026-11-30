@@ -160,7 +160,7 @@ fn the_probe_turns_on_the_modes_that_the_answers_allow_and_the_drop_turns_them_o
 fn a_graphics_answer_gives_images_except_in_tmux_wezterm_and_konsole() {
     let graphics = b"\x1b_Gi=31;OK\x1b\\\x1b[?62c";
     let (mut controller, device) = pty();
-    assert!(open(&mut controller, device, graphics).capabilities().images);
+    assert!(open(&mut controller, device, graphics).capabilities().kitty_images);
 
     let tmux = Environment {
         tmux: true,
@@ -173,7 +173,7 @@ fn a_graphics_answer_gives_images_except_in_tmux_wezterm_and_konsole() {
     for environment in [tmux, broken] {
         let (mut controller, device) = pty();
         let terminal = open_in(environment, &mut controller, device, graphics);
-        assert!(!terminal.capabilities().images, "{environment:?}");
+        assert!(!terminal.capabilities().kitty_images, "{environment:?}");
     }
 }
 
@@ -182,7 +182,7 @@ fn a_silent_terminal_gives_no_background_no_images_and_modify_other_keys() {
     let (mut controller, device) = pty();
     let terminal = open(&mut controller, device, b"");
     assert_eq!(terminal.capabilities().background, None);
-    assert!(!terminal.capabilities().images);
+    assert!(!terminal.capabilities().kitty_images);
     terminal.write_all(b"|").unwrap();
     assert_eq!(read_until(&mut controller, b"|"), b"\x1b[>4;2m|");
 }

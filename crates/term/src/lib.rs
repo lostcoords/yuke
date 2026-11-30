@@ -1,7 +1,7 @@
 //! The terminal of yuke, with no terminal library. [`Terminal`] puts the device in raw mode on the alternate screen
 //! and probes it. Its reader thread parses the bytes into [`Event`]s. [`Screen`] is a cell grid whose render writes
 //! the changed cells, and every cell after a resize or a repaint. [`graphemes`] gives the width rule of the grid to a
-//! measure of text. [`kitty`] encodes the commands of a kitty image, which [`Screen::image`] draws.
+//! measure of text. [`kitty`] encodes the commands of a kitty image, and [`Screen::image`] writes its placeholder cells.
 
 mod event;
 pub mod kitty;
