@@ -464,17 +464,17 @@ declare module "yuke:internal/native" {
   /** Send `text`, a well-formed string, to the clipboard of the terminal with OSC 52. */
   export function termCopy(text: string): void;
   /**
-   * Decode the image `bytes`, scale it to at most 1024 pixels on its longest side, and give it a kitty image id. A
-   * terminal that shows kitty images gets the image. Without a display the image only decodes. The promise rejects
-   * when the image does not decode.
+   * Decode the image `bytes`, scale it to at most 1024 pixels on its longest side, and give it an image id. A terminal
+   * that shows kitty images gets the image; another terminal with 24-bit color keeps a small copy for half-blocks.
+   * Without a display the image only decodes. The promise rejects when the image does not decode.
    */
   export function termCreateImage(bytes: Uint8Array): Promise<{ id: number; width: number; height: number }>;
-  /** Delete the kitty image `id` in the terminal. */
+  /** Delete the image `id`, also in the terminal. */
   export function termDeleteImage(id: number): void;
   /**
    * Write the kitty image `id` on the next frame in `columns` × `rows` placeholder cells from the cell (`x`, `y`). Only
-   * the cells of `clip`, `[left, top, right, bottom]`, show. A new size gives the image a new placement. A terminal
-   * without kitty images draws nothing.
+   * the cells of `clip`, `[left, top, right, bottom]`, show. A new size gives the image a new placement. Another
+   * terminal with 24-bit color gets half-blocks, and a terminal without it gets nothing.
    */
   export function termImage(
     x: number,
@@ -484,7 +484,7 @@ declare module "yuke:internal/native" {
     rows: number,
     clip: readonly [left: number, top: number, right: number, bottom: number],
   ): void;
-  /** True when the terminal shows kitty images with Unicode placeholders. */
+  /** True when `termImage` draws: with kitty images, or with half-blocks in a terminal with 24-bit color. */
   export function termImages(): boolean;
   /** The size of one cell in pixels, or `undefined` when the terminal reports no pixels. */
   export function termCellPixels(): [width: number, height: number] | undefined;

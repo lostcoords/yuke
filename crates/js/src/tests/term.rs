@@ -806,3 +806,47 @@ async fn an_image_uploads_once_and_gets_a_placement_for_each_new_size_before_its
     let placement = written.find("\x1b_Ga=p,U=1").unwrap();
     assert!(placement < written.find('\u{10eeee}').unwrap(), "{written:?}");
 }
+
+#[tokio::test(flavor = "local")]
+async fn an_image_without_kitty_images_draws_half_blocks_of_two_pixels_for_each_cell() {
+    let folder = folder("an_image_without_kitty_images_draws_half_blocks");
+    let output = Output::default();
+    let (display, _requests) =
+        Display::new(Size { columns: 20, rows: 3 }, Box::new(output.clone()), TRUECOLOR).unwrap();
+    let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
+    options.interface = Some(interface(Arc::clone(&display)));
+    let (mut runtime, _reports) = Runtime::start(options).await.unwrap();
+    global_term(&runtime).await;
+    runtime
+        .access()
+        .run(async move |ctx: Ctx<'_>, _registry| {
+            let promise = caught(&ctx, Module::import(&ctx, "yuke:internal/native"))?;
+            let native = caught(&ctx, promise.into_future::<Object<'_>>().await)?;
+            caught(&ctx, ctx.globals().set("native", native))
+        })
+        .await
+        .unwrap();
+    // The PNG has a red row over a blue row, so each cell shows red over blue.
+    evaluate::<()>(
+        &runtime,
+        &format!(
+            "const image = await native.termCreateImage(Uint8Array.from([{PNG}]));
+             globalThis.frames = 0;
+             term.run({{
+               event() {{}},
+               draw: () => {{ frames += 1; native.termImage(1, 0, image.id, 4, 1, [0, 0, 3, 3]); }},
+             }});"
+        ),
+    )
+    .await
+    .unwrap();
+    runtime.show(None);
+    output.frames(&runtime, 1).await;
+    let written = output.text(&display);
+    // The clip ends at the column 3, so 2 of the 4 cells show, and no kitty command goes.
+    assert!(
+        written.contains("\x1b[0;38;2;255;0;0;48;2;0;0;255m▀▀\x1b[0m"),
+        "{written:?}"
+    );
+    assert!(!written.contains("\x1b_G"), "{written:?}");
+}

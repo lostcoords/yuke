@@ -7,6 +7,7 @@ use std::io::{self, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 
+use image::RgbaImage;
 use serde::Serialize;
 use tokio::sync::{Notify, mpsc};
 use yuke_protocol::{NoticeParams, SessionId};
@@ -94,6 +95,15 @@ pub(crate) struct Frame {
     pub(crate) cell_pixels: Option<Pixels>,
     /// The size in cells of the placement of each kitty image that a frame drew.
     pub(crate) placed: HashMap<u32, (u16, u16)>,
+    /// The pixels of each image for half-blocks, in a terminal with 24-bit color and no kitty images.
+    pub(crate) blocks: HashMap<u32, HalfBlocks>,
+}
+
+/// The pixels of an image for half-blocks: a small copy, and the copy scaled to the last size that a frame drew.
+pub(crate) struct HalfBlocks {
+    pub(crate) pixels: RgbaImage,
+    /// Two pixels for each cell: the top one and the bottom one.
+    pub(crate) scaled: Option<RgbaImage>,
 }
 
 /// The output of a display and the state of its writer thread.
@@ -163,6 +173,7 @@ impl Display {
                 scheme: capabilities.background.map_or(Scheme::Dark, scheme_of),
                 cell_pixels: None,
                 placed: HashMap::new(),
+                blocks: HashMap::new(),
             }),
             output: Arc::clone(&output),
             truecolor: capabilities.truecolor,

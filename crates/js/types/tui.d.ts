@@ -301,8 +301,9 @@ declare module "yuke:tui" {
     readonly fill: (column: number, row: number, width: number, height: number, style?: CanvasStyle) => void;
     /**
      * Draw `image` in `width` × `height` cells from (`column`, `row`), cut to the canvas. The terminal fits the image in
-     * the cells and keeps its aspect, so `tui.imageRows` gives the `height` for a `width`. A terminal that shows no
-     * kitty images draws nothing, and a closed image draws nothing.
+     * the cells and keeps its aspect, so `tui.imageRows` gives the `height` for a `width`. kitty and Ghostty show the
+     * image itself; another terminal with 24-bit color shows half-blocks of two pixels for each cell. Without 24-bit
+     * color, and for a closed image, it draws nothing.
      */
     readonly drawImage: (image: ImageBitmap, column: number, row: number, width: number, height: number) => void;
     /** A canvas for a part of this one, cut to this one. */
@@ -1217,7 +1218,7 @@ declare module "yuke:tui" {
      * decode.
      */
     readonly createImageBitmap: (bytes: Uint8Array) => Promise<ImageBitmap>;
-    /** True when the terminal shows kitty images. Without them, `Canvas.drawImage` draws nothing. */
+    /** True when `Canvas.drawImage` draws: with kitty images, or with half-blocks in a terminal with 24-bit color. */
     readonly images: boolean;
     /** The rows that `image` takes at `width` cells with its aspect. A closed image takes 0 rows. */
     readonly imageRows: (image: ImageBitmap, width: number) => number;

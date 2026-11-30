@@ -65,7 +65,7 @@ export interface Driver {
   /** Write `text` clipped to the columns from `left` to before `right`, and return the column after the whole text. */
   readonly text: (column: number, row: number, text: string, style: TermStyle, left: number, right: number) => number;
   readonly fill: (column: number, row: number, width: number, height: number, style: TermStyle) => void;
-  /** True when the terminal shows kitty images. */
+  /** True when `image` draws: with kitty images, or with half-blocks. */
   readonly images: () => boolean;
   /** The size of one cell in pixels, or `undefined` when the terminal reports no pixels. */
   readonly cellPixels: () => readonly [width: number, height: number] | undefined;
