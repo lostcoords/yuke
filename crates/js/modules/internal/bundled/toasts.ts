@@ -5,7 +5,7 @@
 
 import { sourceName } from "yuke:internal/source-name";
 import type { PluginContext } from "yuke:plugins";
-import { clip, fit, type Notice, Picker, type Size, type View, wrap } from "yuke:tui";
+import { fit, type Notice, Picker, type Size, truncate, type View, wrap } from "yuke:tui";
 
 /** The screen shows at most this many toasts. A new one drops the oldest info toast, else the oldest toast. */
 const MOST = 4;
@@ -76,7 +76,7 @@ export function apply(ctx: PluginContext): undefined {
     const last = body.length - 1;
     if (rows.length > BODY_ROWS) {
       const row = body[last] ?? "";
-      body[last] = clip(`${row}…`, room);
+      body[last] = truncate(`${row}…`, room);
     }
     return [title.slice(0, fit(title, room)), ...body];
   };

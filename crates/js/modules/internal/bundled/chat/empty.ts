@@ -4,7 +4,7 @@
  * too small for all of it shows nothing.
  */
 
-import { type Canvas, type CanvasStyle, clip, measure, type Style, type View } from "yuke:tui";
+import { type Canvas, type CanvasStyle, measure, type Style, truncate, type View } from "yuke:tui";
 
 /**
  * The icon, one character per pixel: `.` none, `g` face, `e` eye, `w` highlight. A sextant cell shows 2 x 3 pixels, and
@@ -136,7 +136,7 @@ function lines(source: EmptyHeaderSource): readonly (readonly Part[])[] {
 function drawLine(canvas: Canvas, column: number, row: number, room: number, parts: readonly Part[]): void {
   const text = parts.map((part) => part[0]).join("");
   if (measure(text) > room) {
-    canvas.text(column, row, clip(text, room), DIM);
+    canvas.text(column, row, truncate(text, room), DIM);
     return;
   }
   let at = column;

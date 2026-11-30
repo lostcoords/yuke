@@ -30,7 +30,6 @@ import type { Frozen, PluginContext, SessionHandle } from "yuke:plugins";
 import type { Input, InputId, SessionId, SessionSettings, Usage } from "yuke:protocol";
 import {
   type Canvas,
-  clip,
   type EditorState,
   type JsonValue,
   type Mount,
@@ -42,6 +41,7 @@ import {
   TextEditor,
   TextView,
   type Tui,
+  truncate,
   type View,
 } from "yuke:tui";
 
@@ -463,7 +463,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     draw(canvas: Canvas): void {
       const key = tui.keys.list("chat:interrupt")[0];
       const text = child.id === undefined ? "" : (chat.childLabel(child.id) ?? "Child session");
-      canvas.text(0, 0, clip(key === undefined ? text : `${text} · ${key} back`, canvas.width), STYLE.meta);
+      canvas.text(0, 0, truncate(key === undefined ? text : `${text} · ${key} back`, canvas.width), STYLE.meta);
     },
   };
 
@@ -711,7 +711,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
         const hint = at === strip.length - 1 ? " ↑ edit" : "";
         const text = inputText(entry[1].content).replaceAll("\n", " ");
         const room = Math.max(0, canvas.width - 1 - measure(hint));
-        canvas.text(1, row, clip(text, room), STYLE.meta);
+        canvas.text(1, row, truncate(text, room), STYLE.meta);
         if (hint !== "") canvas.text(canvas.width - measure(hint), row, hint, STYLE.hint);
       }
       // While the list shows, Esc hides the list, and a child shows no cancel key: Esc goes back to the root.
@@ -726,7 +726,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
           : undefined;
       if (row !== undefined) {
         canvas.text(0, listRow - workingRows, row.spinner, STYLE.hint);
-        canvas.text(2, listRow - workingRows, clip(row.text, Math.max(0, canvas.width - 2)), STYLE.meta);
+        canvas.text(2, listRow - workingRows, truncate(row.text, Math.max(0, canvas.width - 2)), STYLE.meta);
       }
       // The empty row below the transcript shows a failed history load, so the text stays in sight at any scroll place.
       if (noticeRow < 0) return;

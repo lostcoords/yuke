@@ -25,7 +25,7 @@ import { env } from "yuke:process";
 import type { ModelInfo, SessionId } from "yuke:protocol";
 import type { Infer } from "yuke:tools";
 import type { Mount, StatusEntry, View } from "yuke:tui";
-import { clip } from "yuke:tui";
+import { truncate } from "yuke:tui";
 
 /** The cells of the gauge of the token share of the last answer. */
 const GAUGE = 6;
@@ -375,7 +375,7 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
     };
     asked = tui.dialog({
       title: kind === "quit" ? "Stop everything and quit?" : "Stop them and switch?",
-      body: { draw: (canvas) => canvas.text(1, 0, clip(text, Math.max(0, canvas.width - 1))) },
+      body: { draw: (canvas) => canvas.text(1, 0, truncate(text, Math.max(0, canvas.width - 1))) },
       // The quit key quits through the keymap, and its entry names it in the footer.
       keys: [
         { key: "enter", label: `stop and ${kind}`, run: answer(true) },

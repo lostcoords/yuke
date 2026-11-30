@@ -5,7 +5,15 @@
 
 import type { ComposerRow, ComposerView } from "yuke:chat";
 import { wrap } from "yuke:internal/tui/text";
-import { clip, measure, type OffsetRange, type Segment, type TextItem, type TextRow, type TextSection } from "yuke:tui";
+import {
+  measure,
+  type OffsetRange,
+  type Segment,
+  type TextItem,
+  type TextRow,
+  type TextSection,
+  truncate,
+} from "yuke:tui";
 
 /** The style groups of the chat. The default theme gives their look. */
 export const STYLE = {
@@ -136,7 +144,7 @@ export function composerRows(source: (width: number) => readonly ComposerRow[]):
     heightFor: (width) => source(width).length,
     draw: (canvas) => {
       for (const [row, entry] of source(canvas.width).entries()) {
-        canvas.text(0, row, clip(entry.text, canvas.width), entry.style);
+        canvas.text(0, row, truncate(entry.text, canvas.width), entry.style);
       }
     },
   };

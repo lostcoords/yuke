@@ -8,12 +8,11 @@ import { Markdown } from "yuke:internal/tui/markdown";
 import { Picker } from "yuke:internal/tui/picker";
 import { ScrollList } from "yuke:internal/tui/scroll";
 import { SPINNER_INTERVAL, spinner } from "yuke:internal/tui/spinner";
-import { clip, fit, graphemes, measure, wrap as wrapPacked } from "yuke:internal/tui/text";
+import { fit, graphemes, measure, truncate, wrap as wrapPacked } from "yuke:internal/tui/text";
 import { TextView } from "yuke:internal/tui/text-view";
 import type { WrappedRow } from "yuke:tui";
 
 export {
-  clip,
   fit,
   fuzzyMatch,
   graphemes,
@@ -28,6 +27,7 @@ export {
   strokeOf,
   TextEditor,
   TextView,
+  truncate,
 };
 
 // A plugin wraps a few rows at a time, so objects cost little here. The editor and the text view keep the packed form.
@@ -45,7 +45,7 @@ const declared = {
   measure,
   graphemes,
   fit,
-  clip,
+  truncate,
   wrap,
   parseKeys,
   strokeOf,

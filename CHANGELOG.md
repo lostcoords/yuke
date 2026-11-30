@@ -13,7 +13,7 @@ Each release has one section. The release job publishes the section of each tag 
 ### Plugin API
 
 - `yuke:process`: `Command.spawn()` streams the output of a running program, as in Deno.
-- `yuke:tui`: `clip` cuts a text to a width with `…`.
+- `yuke:tui`: `truncate` cuts a text to a width with `…`.
 
 ### Features
 

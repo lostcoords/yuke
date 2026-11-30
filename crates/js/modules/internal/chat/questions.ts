@@ -15,13 +15,13 @@ import type { Interaction } from "yuke:transcript";
 import {
   type Canvas,
   type Cursor,
-  clip,
   type KeyEvent,
   type PasteEvent,
   type Placement,
   type Size,
   strokeOf,
   TextEditor,
+  truncate,
   type View,
 } from "yuke:tui";
 
@@ -205,7 +205,7 @@ function ask(
         // The last row of a cut question counts the lines that do not show. A single row shows the first line.
         const cut = index === text - 1 && text < all.length && text > 1;
         const line = cut ? `… ${all.length - index} more lines` : (all[index] ?? "");
-        canvas.text(1, index + 1, clip(line, canvas.width - 1), cut ? STYLE.meta : undefined);
+        canvas.text(1, index + 1, truncate(line, canvas.width - 1), cut ? STYLE.meta : undefined);
       }
       const first = top(shown, rows);
       for (let at = 0; at < rows; at += 1) {
@@ -218,14 +218,14 @@ function ask(
           if (!marked) {
             const text = shown.field?.state.text ?? "";
             const label = text === "" ? OTHER : shown.question.secret === true ? "••••" : text;
-            canvas.text(INDENT, row + at, clip(label, canvas.width - INDENT), STYLE.meta);
+            canvas.text(INDENT, row + at, truncate(label, canvas.width - INDENT), STYLE.meta);
           }
           continue;
         }
         const tick = shown.question.multiple === true ? (shown.ticked.has(option.label) ? "[x] " : "[ ] ") : "";
         const after = canvas.text(INDENT, row + at, `${tick}${option.label}`, marked ? STYLE.subject : undefined);
         if (option.description) {
-          canvas.text(after, row + at, `  ${clip(option.description, canvas.width - after - 2)}`, STYLE.meta);
+          canvas.text(after, row + at, `  ${truncate(option.description, canvas.width - after - 2)}`, STYLE.meta);
         }
       }
     },
