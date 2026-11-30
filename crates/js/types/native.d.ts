@@ -442,9 +442,9 @@ declare module "yuke:internal/native" {
   /** Blank a rectangle of the next frame with `style`. */
   export function termFill(x: number, y: number, width: number, height: number, style: TermStyle | undefined): void;
   /**
-   * Write `text`, a well-formed string, on one row of the next frame from the column `x`, which can be negative. Only the
-   * cells from the column `left` to before the column `right` show, and a grapheme that a cut splits leaves its shown
-   * cells blank. Return the column after the whole text.
+   * Write `text`, a well-formed string, on the row `y` of the next frame from the column `x`. The cell can lie outside
+   * the grid. Only the cells from the column `left` to before the column `right` show, and a grapheme that the clip
+   * splits leaves its shown cells blank. Return the column after the whole text.
    */
   export function termText(
     x: number,

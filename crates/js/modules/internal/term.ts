@@ -74,7 +74,7 @@ export const term = {
     termFill(x, y, width, height, style);
   },
   /**
-   * Write `text` on one row from the column `x`, cut to the columns from `left` to before `right`, and return the column
+   * Write `text` on one row from the column `x`, clipped to the columns from `left` to before `right`, and return the column
    * after the whole text.
    */
   text(x: number, y: number, text: string, style: Style | undefined, left: number, right: number): number {

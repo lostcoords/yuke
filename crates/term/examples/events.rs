@@ -37,11 +37,10 @@ fn main() -> io::Result<()> {
             0,
             &format!("background {background:?}  (ctrl+c quits)"),
             bold,
-            0,
-            size.columns,
+            0..size.columns,
         );
         for (row, line) in (1..size.rows).zip(lines.iter().rev()) {
-            screen.text(0, row, line, Style::default(), 0, size.columns);
+            screen.text(0, i32::from(row), line, Style::default(), 0..size.columns);
         }
         out.clear();
         screen.render(&mut out);

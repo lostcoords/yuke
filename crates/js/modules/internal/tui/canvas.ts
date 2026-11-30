@@ -1,5 +1,5 @@
 /**
- * The canvas of a view: local cells over a screen origin, cut to a clip rect.
+ * The canvas of a view: local cells over a screen origin, clipped to a clip rect.
  * A view uses a canvas during its draw call.
  */
 import type { TermStyle } from "yuke:internal/native";
@@ -7,29 +7,29 @@ import type { Canvas, CanvasStyle, Rect } from "yuke:tui";
 
 /** What a canvas writes to: the screen in absolute cells. */
 export interface Screen {
-  /** Write `text` cut to the columns from `left` to before `right`, and return the column after the whole text. */
+  /** Write `text` clipped to the columns from `left` to before `right`, and return the column after the whole text. */
   readonly text: (column: number, row: number, text: string, style: TermStyle, left: number, right: number) => number;
   readonly fill: (column: number, row: number, width: number, height: number, style: TermStyle) => void;
   /** The cell style of a style or of a list of styles: a later style wins per field. See `Styles.cell`. */
   readonly resolve: (style: CanvasStyle | undefined) => TermStyle;
 }
 
-/** The canvas of the screen rect `rect`, cut to `clip`, both in absolute cells. `base` comes before each style. */
+/** The canvas of the screen rect `rect`, clipped to `clip`, both in absolute cells. `base` comes before each style. */
 export function createCanvas(screen: Screen, rect: Rect, clip: Rect, base?: CanvasStyle): Canvas {
   return {
     width: rect.width,
     height: rect.height,
     text(column: number, row: number, text: string, style?: CanvasStyle): number {
       const line = rect.row + row;
-      // A row outside the clip shows no cell, so its cut is empty.
+      // A row outside the clip shows no cell, so its columns are empty.
       const right = line >= clip.row && line < clip.row + clip.height ? clip.column + clip.width : clip.column;
       const cell = screen.resolve(layered(base, style));
       return screen.text(rect.column + column, line, text, cell, clip.column, right) - rect.column;
     },
     fill(column: number, row: number, width: number, height: number, style?: CanvasStyle): void {
-      const cut = intersect(clip, { column: rect.column + column, row: rect.row + row, width, height });
-      if (cut.width > 0 && cut.height > 0) {
-        screen.fill(cut.column, cut.row, cut.width, cut.height, screen.resolve(layered(base, style)));
+      const shown = intersect(clip, { column: rect.column + column, row: rect.row + row, width, height });
+      if (shown.width > 0 && shown.height > 0) {
+        screen.fill(shown.column, shown.row, shown.width, shown.height, screen.resolve(layered(base, style)));
       }
     },
     region(column: number, row: number, width: number, height: number): Canvas {

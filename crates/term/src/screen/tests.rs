@@ -171,9 +171,9 @@ fn render(screen: &mut Screen) -> Vec<u8> {
     out
 }
 
-/// Write `text` with no cut, and return its cells.
-fn write(screen: &mut Screen, column: i32, row: u16, text: &str, style: Style) -> usize {
-    screen.text(column, row, text, style, 0, u16::MAX)
+/// Write `text` with no clip, and return its cells.
+fn write(screen: &mut Screen, column: i32, row: i32, text: &str, style: Style) -> usize {
+    screen.text(column, row, text, style, 0..u16::MAX)
 }
 
 fn red() -> Style {
@@ -299,7 +299,7 @@ fn frames_on_the_terminal_match_the_grid() {
         },
         &|screen| {
             screen.fill(1, 0, 2, 3, colors);
-            screen.cursor(Some(at(5, 2, CursorShape::Default)));
+            screen.set_cursor(Some(at(5, 2, CursorShape::Default)));
         },
         &|screen| {
             screen.clear();
@@ -307,7 +307,7 @@ fn frames_on_the_terminal_match_the_grid() {
         },
         &|screen| {
             write(screen, 5, 2, "中", red());
-            screen.cursor(None);
+            screen.set_cursor(None);
         },
     ];
     for count in 1..=steps.len() {
@@ -331,9 +331,9 @@ fn a_wide_grapheme_past_the_right_edge_leaves_a_blank() {
 }
 
 #[test]
-fn a_cut_inside_the_grid_blanks_a_split_grapheme_and_counts_the_cells_after_it() {
+fn a_clip_inside_the_grid_blanks_a_split_grapheme_and_counts_the_cells_after_it() {
     let mut screen = Screen::new(size(8, 1));
-    assert_eq!(screen.text(1, 0, "ab中cd", red(), 0, 4), 6);
+    assert_eq!(screen.text(1, 0, "ab中cd", red(), 0..4), 6);
     let mut model = Model::new(size(8, 1), "#");
     model.replay(&render(&mut screen));
     assert_eq!(model.glyphs(), [" ", "a", "b", " ", " ", " ", " ", " "]);
@@ -342,12 +342,12 @@ fn a_cut_inside_the_grid_blanks_a_split_grapheme_and_counts_the_cells_after_it()
 }
 
 #[test]
-fn a_cut_at_an_edge_hides_the_cells_before_it_and_blanks_a_split_grapheme() {
+fn a_clip_at_an_edge_hides_the_cells_before_it_and_blanks_a_split_grapheme() {
     let mut screen = Screen::new(size(6, 2));
     // `中` starts left of the grid, so its cell in the grid is blank.
     assert_eq!(write(&mut screen, -1, 0, "中bc", red()), 4);
-    // `a` lies left of the cut, and the cut splits `中`.
-    assert_eq!(screen.text(0, 1, "a中x", red(), 2, u16::MAX), 4);
+    // `a` lies left of the clip, and the clip splits `中`.
+    assert_eq!(screen.text(0, 1, "a中x", red(), 2..u16::MAX), 4);
     let mut model = Model::new(size(6, 2), "#");
     model.replay(&render(&mut screen));
     assert_eq!(
@@ -361,8 +361,9 @@ fn a_cut_at_an_edge_hides_the_cells_before_it_and_blanks_a_split_grapheme() {
 }
 
 #[test]
-fn a_row_below_the_grid_draws_nothing_and_counts_the_cells() {
+fn a_row_above_or_below_the_grid_draws_nothing_and_counts_the_cells() {
     let mut screen = Screen::new(size(3, 1));
+    assert_eq!(write(&mut screen, 0, -1, "ab中", red()), 4);
     assert_eq!(write(&mut screen, 0, 1, "ab中", red()), 4);
     let mut model = Model::new(size(3, 1), "#");
     model.replay(&render(&mut screen));
@@ -424,7 +425,7 @@ fn a_title_is_written_when_it_changes_and_again_after_a_repaint_or_a_resize() {
     let mut screen = Screen::new(size(2, 1));
     render(&mut screen);
     // The control characters go, so the title cannot end its sequence early.
-    screen.title(Some("a\x1b]0;b\x07c"));
+    screen.set_title(Some("a\x1b]0;b\x07c"));
     assert_eq!(render(&mut screen), b"\x1b]2;a]0;bc\x1b\\");
     screen.clear();
     assert_eq!(render(&mut screen), b"");
@@ -433,7 +434,7 @@ fn a_title_is_written_when_it_changes_and_again_after_a_repaint_or_a_resize() {
     screen.resize(size(3, 1));
     assert!(render(&mut screen).starts_with(b"\x1b]2;a]0;bc\x1b\\\x1b[?2026h"));
     // No title brings back the title of the shell that the entry pushed, and pushes it again.
-    screen.title(None);
+    screen.set_title(None);
     assert_eq!(render(&mut screen), b"\x1b[23;2t\x1b[22;2t");
     assert_eq!(render(&mut screen), b"");
 }
@@ -447,7 +448,7 @@ fn a_moved_cursor_writes_no_cell() {
     model.drawn.clear();
     screen.clear();
     write(&mut screen, 0, 0, "ab", Style::default());
-    screen.cursor(Some(at(3, 1, CursorShape::Default)));
+    screen.set_cursor(Some(at(3, 1, CursorShape::Default)));
     model.replay(&render(&mut screen));
     assert_eq!(model.drawn, "");
     model.assert_shows(&screen);
@@ -456,7 +457,7 @@ fn a_moved_cursor_writes_no_cell() {
 #[test]
 fn a_cursor_outside_the_grid_is_hidden() {
     let mut screen = Screen::new(size(4, 2));
-    screen.cursor(Some(at(4, 0, CursorShape::Default)));
+    screen.set_cursor(Some(at(4, 0, CursorShape::Default)));
     let mut model = Model::new(size(4, 2), "#");
     model.replay(&render(&mut screen));
     assert!(!model.cursor_visible);
@@ -467,24 +468,24 @@ fn a_shape_change_writes_the_shape_and_a_repaint_writes_it_again() {
     let mut screen = Screen::new(size(4, 2));
     let mut model = Model::new(size(4, 2), "#");
     // A new terminal shows the shape of its settings, so the default shape writes nothing.
-    screen.cursor(Some(at(1, 0, CursorShape::Default)));
+    screen.set_cursor(Some(at(1, 0, CursorShape::Default)));
     model.replay(&render(&mut screen));
     assert_eq!(model.shape, None);
     screen.clear();
-    screen.cursor(Some(at(1, 0, CursorShape::Bar)));
+    screen.set_cursor(Some(at(1, 0, CursorShape::Bar)));
     model.replay(&render(&mut screen));
     assert_eq!(model.shape, Some(6));
     // This render changes only the shape. It writes no cell.
     model.drawn.clear();
     screen.clear();
-    screen.cursor(Some(at(1, 0, CursorShape::Block)));
+    screen.set_cursor(Some(at(1, 0, CursorShape::Block)));
     model.replay(&render(&mut screen));
     assert_eq!((model.shape, model.drawn.as_str()), (Some(2), ""));
     // A hidden cursor keeps the shape on the terminal. A later frame with the same shape writes no shape.
     screen.clear();
     render(&mut screen);
     screen.clear();
-    screen.cursor(Some(at(2, 1, CursorShape::Block)));
+    screen.set_cursor(Some(at(2, 1, CursorShape::Block)));
     model.shape = None;
     model.replay(&render(&mut screen));
     assert_eq!(model.shape, None);
@@ -493,7 +494,7 @@ fn a_shape_change_writes_the_shape_and_a_repaint_writes_it_again() {
     screen.repaint();
     render(&mut screen);
     screen.clear();
-    screen.cursor(Some(at(2, 1, CursorShape::Block)));
+    screen.set_cursor(Some(at(2, 1, CursorShape::Block)));
     model.replay(&render(&mut screen));
     assert_eq!(model.shape, Some(2));
     model.assert_shows(&screen);

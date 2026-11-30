@@ -5,7 +5,7 @@ use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::io::Write as _;
-use std::ops::{BitOr, BitOrAssign};
+use std::ops::{BitOr, BitOrAssign, Range};
 
 use crate::event::Rgb;
 use crate::width::graphemes;
@@ -270,7 +270,7 @@ impl Screen {
 
     /// Show `title` as the window title from the next render on, or the title of the shell with `None`. A clear of the
     /// frame keeps the title. The screen drops control characters, so a title cannot end its own sequence.
-    pub fn title(&mut self, title: Option<&str>) {
+    pub fn set_title(&mut self, title: Option<&str>) {
         self.title = title.map(|title| title.chars().filter(|char| !char.is_control()).collect());
     }
 
@@ -297,14 +297,14 @@ impl Screen {
         }
     }
 
-    /// Write `text` on `row` from `column`, which can lie left of the grid, and return the cells of the whole text. Only
-    /// the cells from the column `left` to before the column `right` show, and the grid clips the right edge. A tab gives
-    /// blank cells, and the grid drops other control characters. A grapheme that a cut splits leaves its shown cells blank.
-    pub fn text(&mut self, column: i32, row: u16, text: &str, style: Style, left: u16, right: u16) -> usize {
-        let right = if row < self.size.rows {
-            right.min(self.size.columns)
-        } else {
-            0
+    /// Write `text` on `row` from `column`, and return the width of the whole text in cells, also of the part that does
+    /// not show. Only the columns of `clip` show, and the grid clips it too. `column` can lie left of the grid, and a row outside
+    /// the grid only counts. A tab gives blank cells, and the grid drops other control characters. A grapheme that the
+    /// clip splits leaves its shown cells blank.
+    pub fn text(&mut self, column: i32, row: i32, text: &str, style: Style, clip: Range<u16>) -> usize {
+        let (row, clip) = match u16::try_from(row) {
+            Ok(row) if row < self.size.rows => (row, clip.start..clip.end.min(self.size.columns)),
+            _ => (0, 0..0),
         };
         let style = self.styles.id(&style);
         let (mut at, mut total) = (column, 0);
@@ -313,10 +313,10 @@ impl Screen {
             // A grapheme takes at most 4 cells.
             at = at.saturating_add(i32::try_from(cells).unwrap_or(i32::MAX));
             total += cells;
-            // A start or an end outside the cells of a grid is outside the cut too.
+            // A start or an end outside the cells of a grid is outside the clip too.
             let (Ok(from), Ok(to)) = (
-                u16::try_from(start.max(i32::from(left))),
-                u16::try_from(at.min(i32::from(right))),
+                u16::try_from(start.max(i32::from(clip.start))),
+                u16::try_from(at.min(i32::from(clip.end))),
             ) else {
                 continue;
             };
@@ -324,7 +324,7 @@ impl Screen {
                 continue;
             }
             if grapheme == "\t" || usize::from(to - from) < cells {
-                // A tab and a cut grapheme fill their cells with blanks, so the grid stores no control character.
+                // A tab and a split grapheme fill their cells with blanks, so the grid stores no control character.
                 for blank in from..to {
                     self.put(blank, row, Cell::blank(style));
                 }
@@ -338,7 +338,7 @@ impl Screen {
     }
 
     /// Show the cursor of the next frame, or hide it with `None`. A cursor outside the grid is hidden.
-    pub fn cursor(&mut self, cursor: Option<Cursor>) {
+    pub fn set_cursor(&mut self, cursor: Option<Cursor>) {
         self.cursor = cursor.filter(|cursor| cursor.column < self.size.columns && cursor.row < self.size.rows);
     }
 
@@ -355,7 +355,7 @@ impl Screen {
     }
 
     /// The cursor of the next frame.
-    pub fn next_cursor(&self) -> Option<Cursor> {
+    pub fn cursor(&self) -> Option<Cursor> {
         self.cursor
     }
 

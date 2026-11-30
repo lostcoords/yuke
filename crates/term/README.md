@@ -28,7 +28,7 @@ terminal.start_reader(move |event| _ = send.send(event), || {})?;
 
 let mut screen = Screen::new(terminal.size()?);
 let mut out = Vec::new();
-screen.text(0, 0, "Press a key", Style::default(), 0, u16::MAX);
+screen.text(0, 0, "Press a key", Style::default(), 0..u16::MAX);
 screen.render(&mut out);
 terminal.write_all(&out)?;
 

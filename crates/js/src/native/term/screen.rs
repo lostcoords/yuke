@@ -87,7 +87,7 @@ impl TestScreen {
 
     fn cursor(&self, cursor: Opt<Value<'_>>) -> rquickjs::Result<()> {
         let cursor = cursor_of(cursor.0)?;
-        self.screen.borrow_mut().cursor(cursor);
+        self.screen.borrow_mut().set_cursor(cursor);
         Ok(())
     }
 
@@ -114,7 +114,7 @@ impl TestScreen {
         frame.set("width", columns)?;
         frame.set("height", rows)?;
         frame.set("cells", cells)?;
-        if let Some(cursor) = screen.next_cursor() {
+        if let Some(cursor) = screen.cursor() {
             let object = Object::new(ctx.clone())?;
             object.set("column", cursor.column)?;
             object.set("row", cursor.row)?;
