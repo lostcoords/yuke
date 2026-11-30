@@ -1,4 +1,13 @@
-//! The kitty graphics protocol: the Unicode placeholders of an image in the grid.
+//! The kitty graphics protocol: the upload, the size, and the delete of an image, and its Unicode placeholders in the
+//! grid. Each command asks for no answer (`q=2`), so no answer reaches the input.
+
+use std::io::Write as _;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+
+/// The most bytes of base64 data in one escape code.
+const CHUNK: usize = 4096;
 
 /// The character of a cell that shows a part of a kitty image.
 pub(crate) const PLACEHOLDER: char = '\u{10eeee}';
@@ -304,3 +313,46 @@ pub(crate) const DIACRITICS: [char; 297] = [
     '\u{1d243}',
     '\u{1d244}',
 ];
+
+/// Append to `out` the upload of the PNG `png` as the image `id`, with a virtual placement of `columns` × `rows` cells
+/// for its Unicode placeholders. The terminal fits the image in the cells and keeps its aspect.
+pub fn upload(out: &mut Vec<u8>, id: u32, png: &[u8], columns: u16, rows: u16) {
+    let data = STANDARD.encode(png);
+    // A chunk of 4096 bytes is a multiple of 4, as each chunk but the last must be.
+    let chunks: Vec<&[u8]> = data.as_bytes().chunks(CHUNK).collect();
+    for (index, chunk) in chunks.iter().enumerate() {
+        let more = u8::from(index + 1 < chunks.len());
+        if index == 0 {
+            write_bytes(
+                out,
+                format_args!("\x1b_Ga=T,U=1,f=100,q=2,i={id},p=1,c={columns},r={rows},m={more};"),
+            );
+        } else {
+            write_bytes(out, format_args!("\x1b_Gm={more};"));
+        }
+        out.extend_from_slice(chunk);
+        out.extend_from_slice(b"\x1b\\");
+    }
+}
+
+/// Append to `out` a new size of the image `id`: `columns` × `rows` cells. The new placement replaces the one of the
+/// upload, because it has the same placement id, so the terminal needs the data no second time.
+pub fn place(out: &mut Vec<u8>, id: u32, columns: u16, rows: u16) {
+    write_bytes(
+        out,
+        format_args!("\x1b_Ga=p,U=1,q=2,i={id},p=1,c={columns},r={rows}\x1b\\"),
+    );
+}
+
+/// Append to `out` the delete of the image `id` and its data.
+pub fn delete(out: &mut Vec<u8>, id: u32) {
+    write_bytes(out, format_args!("\x1b_Ga=d,d=I,q=2,i={id}\x1b\\"));
+}
+
+fn write_bytes(out: &mut Vec<u8>, arguments: std::fmt::Arguments<'_>) {
+    // Numbers format into a vector with no error.
+    _ = out.write_fmt(arguments);
+}
+
+#[cfg(test)]
+mod tests;

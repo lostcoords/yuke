@@ -3413,6 +3413,7 @@ dependencies = [
 name = "yuke-term"
 version = "0.4.0"
 dependencies = [
+ "base64",
  "libc",
  "rustix",
  "signal-hook",
