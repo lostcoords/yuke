@@ -311,6 +311,12 @@ export class TextView implements TextWidget<TextPosition, TextViewChange> {
       }
       const whole = marks.filter((mark) => mark.wholeRows).map((mark) => mark.style);
       if (whole.length > 0) canvas.fill(column, line, canvas.width - column, 1, whole.flat() as CanvasStyle);
+      const image = view.image;
+      if (image !== undefined) {
+        // A region of this row cuts the image to the row, so each row draws its own part, also in a scroll.
+        const region = canvas.region(0, line, canvas.width, 1);
+        region.drawImage(image.image, image.column, -image.row, image.width, image.height);
+      }
     }
   }
 
@@ -619,7 +625,7 @@ function renderItem(item: TextItem, width: number): ViewRow[] {
       const last = rows.at(-1) as ViewRow;
       rows[rows.length - 1] = { ...last, join: "\n" };
     }
-    for (const row of own) rows.push({ segments: row.segments, join: row.join, section: section.id });
+    for (const row of own) rows.push({ segments: row.segments, join: row.join, image: row.image, section: section.id });
   }
   if (rows.length > 0) {
     const last = rows.at(-1) as ViewRow;

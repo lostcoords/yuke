@@ -28,6 +28,13 @@ function document(key: string, ...items: TextItem[]): TextDocument {
   return { id: key, items };
 }
 
+/** A PNG of 4 × 2 pixels. */
+const PNG = Uint8Array.from([
+  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 2, 8, 2, 0, 0, 0, 240, 202, 234,
+  52, 0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 71, 12, 72, 236, 255, 0, 103, 178, 7, 249, 38, 56,
+  227, 143, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+]);
+
 function at(item: string, section: string, offset: number): TextPosition {
   return { item, section, offset };
 }
@@ -430,4 +437,31 @@ test("the selection has a default look that a plugin changes", () => {
   frame.surface("theme").tui.styles.add({ "textView.selection": { fg: 1, bg: null } });
   const cells = frame.draw().cells[0];
   assertEquals([cells?.[1]?.style, cells?.[2]?.style], [{ fg: 1 }, {}]);
+});
+
+test("an image section draws one image row on each of its rows, also after a scroll", async () => {
+  const view = new TextView({ document: document("d") });
+  using frame = createFrame({ width: 5, height: 2 }, () => view);
+  const image = await frame.surface("demo").tui.createImageBitmap(PNG);
+  // Three rows of an image of 3 columns from column 1, and a text row after them.
+  const rows: TextRow[] = [0, 1, 2].map((row) => ({
+    segments: [],
+    join: "\n",
+    image: { image, column: 1, row, width: 3, height: 3 },
+  }));
+  const section = {
+    id: "s",
+    kind: "text" as const,
+    text: "",
+    render: () => [...rows, { segments: [{ text: "end" }], join: "" }],
+  };
+  view.setDocument(document("d", { id: "i", sections: [section] }));
+  const shown = () => frame.draw().cells.map((row) => row.map((cell) => cell.text).join("|"));
+  // Each first cell of an image row has its row and its column: U+0305 is 0, U+030D is 1, and U+030E is 2.
+  assertEquals(shown(), [
+    " |\u{10eeee}\u{0305}\u{0305}|\u{10eeee}|\u{10eeee}| ",
+    " |\u{10eeee}\u{030d}\u{0305}|\u{10eeee}|\u{10eeee}| ",
+  ]);
+  view.scroll.scrollBy(2);
+  assertEquals(shown(), [" |\u{10eeee}\u{030e}\u{0305}|\u{10eeee}|\u{10eeee}| ", "e|n|d| | "]);
 });

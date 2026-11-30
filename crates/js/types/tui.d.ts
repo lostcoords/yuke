@@ -702,11 +702,22 @@ declare module "yuke:tui" {
     readonly copy?: boolean | undefined;
   }
 
+  /** The row `row` of `image`, which takes `width` × `height` cells from the column `column` of its first row. */
+  export interface ImageRow {
+    readonly image: ImageBitmap;
+    readonly column: number;
+    readonly row: number;
+    readonly width: number;
+    readonly height: number;
+  }
+
   /** One row of rendered text. */
   export interface TextRow {
     readonly segments: readonly Segment[];
     /** The text after this row in a copy: "\n" after a line, " " after a wrap at a space, "" in a split word. */
     readonly join: string;
+    /** The part of an image that the row shows after its segments. A copy and a search see no text in it. */
+    readonly image?: ImageRow | undefined;
   }
 
   /** The kind and the source range of one Markdown block. A code block has its fence language, or "". */
