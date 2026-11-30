@@ -235,22 +235,7 @@ function ask(
   return { view, rows };
 }
 
-/**
- * The first open request of a plugin in a chat session, as a view with one page per question. Up and Down move,
- * Space ticks, Enter answers and goes to the next page, and the last Enter sends. Left or Shift+Tab goes back. A
- * question without options and with `other` is a field, and `secret` masks that field. The owner binds the cancel key
- * to `cancel()`. A caller places the view, as the chat does in the place of the composer. A view answers once, and a
- * refused answer can come again. The others wait in order. A request of an ended handle shows after the next open.
- *
- * ```ts
- * const questions = new ChatQuestions(chat, {
- *   signal: mount.signal,
- *   onError: (error) => ctx.notify("error", String(error)),
- * });
- * place(questions.current); // a request that is open already
- * questions.addChangeListener(() => place(questions.current));
- * ```
- */
+/** The first open request of a plugin in a chat session, as a view of pages. `yuke:chat` documents its use. */
 export class ChatQuestions {
   readonly #chat: ChatSession;
   readonly #options: ChatQuestionsOptions;
@@ -266,17 +251,14 @@ export class ChatQuestions {
     this.#sync();
   }
 
-  /** The view of the first open request, or `undefined` without one. */
   get current(): ChatQuestion | undefined {
     return this.#current?.asked;
   }
 
-  /** Answer the shown request with a cancel. */
   cancel(): void {
     this.#answer({ kind: "cancelled" });
   }
 
-  /** Call `listener` after each change of `current`. */
   addChangeListener(listener: () => void): () => void {
     return this.#listeners.add(listener);
   }

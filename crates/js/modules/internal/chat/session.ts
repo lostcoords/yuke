@@ -39,36 +39,26 @@ export class ChatSession {
     this.#id = options.id;
   }
 
-  /** The shown session. It stays after a failed open and after the end of its handle. */
   get id(): SessionId | undefined {
     return this.#id;
   }
 
-  /** The handle of the shown session, until its end, as by a close of another client. */
   get handle(): SessionHandle | undefined {
     return this.#handle;
   }
 
-  /** The transcript of the shown session. Each open and each `leave` gives a new one. */
   get transcript(): Transcript {
     return this.#transcript;
   }
 
-  /** The transcript holds the first saved event. */
   get historyComplete(): boolean {
     return this.#complete;
   }
 
-  /** The failure of a page of history. No other page loads after it, until the next open. */
   get historyError(): unknown {
     return this.#historyError;
   }
 
-  /**
-   * Open the session `id` and show it, in place of the shown one. The shown session stays when the open fails before
-   * the snapshot. An end of the handle after the snapshot leaves `id` shown without a handle. One open runs at a time.
-   * An open of the shown session with a live handle does nothing.
-   */
   open(id: SessionId): Promise<void> {
     const previous = this.#opening;
     const next = (async () => {
@@ -133,11 +123,6 @@ export class ChatSession {
     return next;
   }
 
-  /**
-   * The handle of the shown session. It opens the session again after the end of its handle. Without a session, it
-   * creates one with `settings()`. `undefined` when `settings()` gives `undefined`. A call during another call gets
-   * the result of the first call. It rejects with the failure of a running open.
-   */
   ensure(settings: () => Promise<SessionSettings | undefined>): Promise<SessionHandle | undefined> {
     if (this.#ensuring !== undefined) return this.#ensuring;
     const next = (async () => {
@@ -162,20 +147,12 @@ export class ChatSession {
     return next;
   }
 
-  /**
-   * Show no session: end the hold of the shown session and start an empty transcript. The session itself goes on, and
-   * a turn of it keeps running. The next `ensure` creates a session. Without a shown session, it does nothing.
-   */
   leave(): void {
     if (this.#id === undefined) return;
     this.#show(undefined, new Transcript(), undefined);
     this.#changed();
   }
 
-  /**
-   * Load one page of history: the missing events of a gap first, else the page before the first held event. It does
-   * not reject. A failure goes in `historyError`, and no later page loads until the next open.
-   */
   async loadOlderHistory(): Promise<void> {
     const id = this.#id;
     // Before a snapshot, the transcript has no first event and no missing events, so no page loads.
@@ -207,11 +184,6 @@ export class ChatSession {
     this.#changed();
   }
 
-  /**
-   * Drop the older history from memory, so that the transcript holds the newest events, as after an open. It does
-   * nothing until the transcript holds one page more than that, or while a page loads. `loadOlderHistory` loads the
-   * dropped events again. Call it while the view shows the newest entries.
-   */
   trimHistory(): void {
     const transcript = this.#transcript;
     // A page that loads now would add the dropped events again. The slack of one page keeps a trim rare.
@@ -221,9 +193,6 @@ export class ChatSession {
     this.#changed();
   }
 
-  /**
-   * Call `listener` after each change: an open, an event, the end of the handle, or a page.
-   */
   addChangeListener(listener: () => void): () => void {
     return this.#listeners.add(listener);
   }

@@ -33,26 +33,7 @@ export function elapsed(ms: number): string {
   return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
-/**
- * The activity row of an active turn shows a spinner, a phase label, elapsed time, and a retry countdown.
- * The default label is `Working…`, including during tool calls, without tool names or arguments.
- * The time counts from the first active state that this instance observes with a live handle, not from tool start.
- * Another session or the end of the handle stops the count. This block asks for no frame: while `active`, the owner draws
- * again each `SPINNER_INTERVAL` of `yuke:tui`.
- *
- * ```ts
- * const working = new ChatWorking(chat, { signal: mount.signal, now: () => tui.now() });
- * let stop: (() => void) | undefined;
- * const tick = () => {
- *   stop?.();
- *   stop = working.active && !mount.signal.aborted ? tui.addTimer(SPINNER_INTERVAL, tick) : undefined;
- * };
- * working.addChangeListener(tick);
- * tick();
- * const row = working.text({ cancelKey: "esc" }); // in draw
- * if (row !== undefined) canvas.text(0, 0, `${row.spinner} ${row.text}`);
- * ```
- */
+/** The activity row of an active turn. `yuke:chat` documents its use. */
 export class ChatWorking {
   readonly #chat: ChatSession;
   readonly #now: () => number;
@@ -73,12 +54,10 @@ export class ChatWorking {
     this.#sync();
   }
 
-  /** A turn of the shown session runs. */
   get active(): boolean {
     return this.#start !== undefined;
   }
 
-  /** The spinner and the text now, or `undefined` while no turn runs. */
   text(options: ChatWorkingTextOptions = {}): { readonly spinner: string; readonly text: string } | undefined {
     const start = this.#start;
     if (start === undefined) return undefined;
@@ -104,7 +83,6 @@ export class ChatWorking {
     return { spinner: mark, text: `${truncate(head, Math.max(0, width - measure(tail()) - 1))} ${tail()}` };
   }
 
-  /** Call `listener` after each change of `active`. */
   addChangeListener(listener: () => void): () => void {
     return this.#listeners.add(listener);
   }

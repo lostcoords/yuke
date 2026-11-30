@@ -15,24 +15,7 @@ import { type Canvas, measure, strokeOf, type TextEditor, truncate, type View } 
 /** The most rows of the list. */
 const ROWS = 6;
 
-/**
- * The list of the completions of the draft of a composer. Each change of the draft or of the caret asks the
- * providers again and aborts the ask before it. While an ask waits, the list shows nothing. Up and Down move the
- * selection. Tab writes the selected item. Enter runs it, or writes it when it has no `run`. Esc hides the list until
- * the next edit. A draft without a list stays a message, so Enter sends it.
- *
- * ```ts
- * const completions = new ChatCompletions(editor, {
- *   providers: () => providers,
- *   folder: () => sessionFolder,
- *   signal: mount.signal,
- *   enabled: () => true,
- *   onError: (error) => ctx.notify("error", String(error)),
- * });
- * completions.addChangeListener(() => tui.requestFrame());
- * // in layout: { view: completions.view, rect: { column: 0, row: editorRow - completions.rows, width, height: completions.rows } }
- * ```
- */
+/** The list of the completions of the draft of a composer. `yuke:chat` documents its use. */
 export class ChatCompletions {
   readonly #editor: TextEditor;
   readonly #options: ChatCompletionsOptions;
@@ -55,17 +38,14 @@ export class ChatCompletions {
     this.#start();
   }
 
-  /** The count of rows that the list needs now: at most 6, and 0 without a list. */
   get rows(): number {
     return Math.min(ROWS, this.#items().length);
   }
 
-  /** Call `listener` when a list comes later than the change of the draft, so the owner asks for a frame. */
   addChangeListener(listener: () => void): () => void {
     return this.#listeners.add(listener);
   }
 
-  /** The view of the list. A place with fewer rows than `rows` scrolls the list to the selected item. */
   readonly view: View = {
     draw: (canvas: Canvas): void => {
       const items = this.#items();
