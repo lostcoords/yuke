@@ -3,7 +3,7 @@
  * row knows its section, and the source of each segment maps a display offset to a section offset. A copy joins rows
  * by their joins, and puts one line end between two sections and between two items.
  */
-import { layered } from "yuke:internal/tui/canvas";
+import { drawMarked, type Mark } from "yuke:internal/tui/canvas";
 import { ScrollList } from "yuke:internal/tui/scroll";
 import { graphemes, measure, offsetAtColumn, wrap } from "yuke:internal/tui/text";
 import { attachHost, registerWidget, TextSupport } from "yuke:internal/tui/widgets";
@@ -55,14 +55,6 @@ interface Place {
 interface PlacedRange {
   readonly start: Place;
   readonly end: Place;
-  readonly style: CanvasStyle;
-  readonly wholeRows: boolean;
-}
-
-/** A styled run of a row, in display offsets of the row. */
-interface Mark {
-  readonly from: number;
-  readonly to: number;
   readonly style: CanvasStyle;
   readonly wholeRows: boolean;
 }
@@ -288,29 +280,7 @@ export class TextView implements TextWidget<TextPosition, TextViewChange> {
       const found = this.#list.rowAt(top + line);
       if (found === undefined) break;
       const view = found.text as ViewRow;
-      const marks = this.#marksOf(view, top + line, ranges);
-      const edges = marks.flatMap((mark) => [mark.from, mark.to]).sort((a, b) => a - b);
-      let column = 0;
-      let start = 0;
-      // A segment breaks only where a mark starts or ends, so a row without marks draws each segment whole.
-      for (const segment of view.segments) {
-        const end = start + segment.text.length;
-        let from = start;
-        for (const to of [...edges.filter((edge) => edge > start && edge < end), end]) {
-          // An empty segment or an edge that two marks share gives a piece with no text.
-          if (to === from) continue;
-          // A piece without a mark passes the style of its segment as it is, so the style cache knows it.
-          let style = segment.style;
-          for (const mark of marks) {
-            if (mark.wholeRows || (mark.from <= from && mark.to >= to)) style = layered(style, mark.style);
-          }
-          column = canvas.text(column, line, segment.text.slice(from - start, to - start), style);
-          from = to;
-        }
-        start = end;
-      }
-      const whole = marks.filter((mark) => mark.wholeRows).map((mark) => mark.style);
-      if (whole.length > 0) canvas.fill(column, line, canvas.width - column, 1, whole.flat() as CanvasStyle);
+      drawMarked(canvas, line, view.segments, 0, this.#marksOf(view, top + line, ranges));
       const image = view.image;
       if (image !== undefined) {
         // A region of this row cuts the image to the row, so each row draws its own part, also in a scroll.
@@ -620,16 +590,11 @@ function renderItem(item: TextItem, width: number): ViewRow[] {
   for (const section of item.sections) {
     const own = section.render === undefined ? plainRows(section.text, width) : section.render(width);
     if (own.length === 0) continue;
-    // A copy puts one line end between two sections, also between two items.
-    if (rows.length > 0) {
-      const last = rows.at(-1) as ViewRow;
-      rows[rows.length - 1] = { ...last, join: "\n" };
+    // A copy puts one line end after a section, so also between two sections and between two items.
+    for (const [index, row] of own.entries()) {
+      const join = index + 1 === own.length ? "\n" : row.join;
+      rows.push({ segments: row.segments, join, image: row.image, section: section.id });
     }
-    for (const row of own) rows.push({ segments: row.segments, join: row.join, image: row.image, section: section.id });
-  }
-  if (rows.length > 0) {
-    const last = rows.at(-1) as ViewRow;
-    rows[rows.length - 1] = { ...last, join: "\n" };
   }
   return rows;
 }
