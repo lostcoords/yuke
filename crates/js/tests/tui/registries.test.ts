@@ -318,12 +318,27 @@ test("an async command lets keys go on and a failure names it", async () => {
   );
 });
 
-test("the newest style layer wins per field and null deletes", () => {
+/**
+ * Styles on a dark 24-bit terminal, with the background and the depth that a test can change. `frames` counts the asks
+ * for a frame, and `changes` counts the changes of the look of the active theme.
+ */
+function themed() {
+  const state = { truecolor: true, background: "dark" as "dark" | "light", frames: 0, changes: 0 };
   const styles = new Styles(
-    () => true,
-    () => "dark",
-    () => {},
+    () => state.truecolor,
+    () => state.background,
+    () => {
+      state.frames += 1;
+    },
+    () => {
+      state.changes += 1;
+    },
   );
+  return { state, styles };
+}
+
+test("the newest style layer wins per field and null deletes", () => {
+  const { styles } = themed();
   styles.add({ title: { fg: 3, bold: true } });
   const newer = styles.add({ title: { fg: "#102030", bold: null, italic: true } });
   assertEquals(styles.resolve("title"), { fg: "#102030", italic: true });
@@ -334,11 +349,7 @@ test("the newest style layer wins per field and null deletes", () => {
 });
 
 test("a link fills the missing fields and a cycle stops", () => {
-  const styles = new Styles(
-    () => true,
-    () => "dark",
-    () => {},
-  );
+  const { styles } = themed();
   styles.add({ base: { fg: 1, bg: 2, underline: true } });
   styles.add({ title: { inherits: "base", fg: 5 } });
   assertEquals(styles.resolve("title"), { fg: 5, bg: 2, underline: true });
@@ -348,11 +359,7 @@ test("a link fills the missing fields and a cycle stops", () => {
     ["a", "b"],
     ["b", "a"],
   ]) {
-    const own = new Styles(
-      () => true,
-      () => "dark",
-      () => {},
-    );
+    const own = themed().styles;
     own.add({ a: { inherits: "b", bold: true } });
     own.add({ b: { inherits: "a", dim: true } });
     for (const name of order) own.resolve(name);
@@ -362,19 +369,13 @@ test("a link fills the missing fields and a cycle stops", () => {
 });
 
 test("a palette color follows the depth and the background", () => {
-  let truecolor = true;
-  let background: "dark" | "light" = "dark";
-  const styles = new Styles(
-    () => truecolor,
-    () => background,
-    () => {},
-  );
+  const { state, styles } = themed();
   styles.add({ accent: { fg: "accent", bg: "reset" } });
   const dark = styles.resolve("accent").fg;
-  background = "light";
+  state.background = "light";
   styles.refresh();
   const light = styles.resolve("accent").fg;
-  truecolor = false;
+  state.truecolor = false;
   styles.refresh();
   const indexed = styles.resolve("accent").fg;
   const background256 = styles.resolve({ bg: "danger" }).bg;
@@ -422,59 +423,36 @@ test("a notice of another session is no repeat", () => {
 });
 
 test("each registration and its disposer ask for a frame", () => {
-  let asked = 0;
-  const ask = () => {
-    asked += 1;
-  };
-  const keymap = new Keymap(bench().commands, ask, new ManualClock().after);
-  const styles = new Styles(
-    () => true,
-    () => "dark",
-    ask,
+  const { state, styles } = themed();
+  const keymap = new Keymap(
+    bench().commands,
+    () => {
+      state.frames += 1;
+    },
+    new ManualClock().after,
   );
   const unbind = keymap.add("x", "test:x");
   const unset = styles.add({ title: { bold: true } });
-  assertEquals(asked, 2);
+  assertEquals(state.frames, 2);
   unbind();
   unset();
   // A second call of a disposer changes nothing, so it asks for no frame.
   unbind();
   unset();
-  assertEquals(asked, 4);
+  assertEquals(state.frames, 4);
 });
 
 test("one add of many groups asks for one frame and gives one disposer", () => {
-  let asked = 0;
-  const styles = new Styles(
-    () => true,
-    () => "dark",
-    () => {
-      asked += 1;
-    },
-  );
+  const { state, styles } = themed();
   const undo = styles.add({ a: { fg: 1 }, b: { fg: 2 } });
   const both = [styles.resolve("a"), styles.resolve("b")];
-  const framesOfAdd = asked;
+  const framesOfAdd = state.frames;
   undo();
   assertEquals(
-    [both, framesOfAdd, styles.resolve("a"), styles.resolve("b"), asked],
+    [both, framesOfAdd, styles.resolve("a"), styles.resolve("b"), state.frames],
     [[{ fg: 1 }, { fg: 2 }], 1, {}, {}, 2],
   );
 });
-
-/** Styles on a dark 24-bit terminal, with the background and the depth that a test can change. */
-function themed() {
-  const state = { truecolor: true, background: "dark" as "dark" | "light", changes: 0 };
-  const styles = new Styles(
-    () => state.truecolor,
-    () => state.background,
-    () => {},
-    () => {
-      state.changes += 1;
-    },
-  );
-  return { state, styles };
-}
 
 test("a theme changes nothing until it is active, and its groups win over each style layer per field", () => {
   const { styles } = themed();
