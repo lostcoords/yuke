@@ -148,6 +148,24 @@ test("a second add of one listener does nothing", () => {
   assertEquals(calls, 2);
 });
 
+test("a boolean or capture option is accepted and has no effect", () => {
+  const target = new EventTarget();
+  const calls: string[] = [];
+  const off = () => calls.push("false");
+  const on = () => calls.push("true");
+  const object = () => calls.push("object");
+  target.addEventListener("x", off, false);
+  target.addEventListener("x", on, true);
+  target.addEventListener("x", object, { capture: true });
+  target.dispatchEvent(new Event("x"));
+  assertEquals(calls, ["false", "true", "object"]);
+  target.removeEventListener("x", off, false);
+  target.removeEventListener("x", on, true);
+  target.removeEventListener("x", object, { capture: true });
+  target.dispatchEvent(new Event("x"));
+  assertEquals(calls, ["false", "true", "object"]);
+});
+
 test("a remove takes the listener of its type and callback", () => {
   const target = new EventTarget();
   let calls = 0;

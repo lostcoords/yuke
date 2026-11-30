@@ -172,12 +172,14 @@ export class EventTarget {
   addEventListener(
     typeValue: string,
     callbackValue: EventListenerOrEventListenerObject | null,
-    options?: AddEventListenerOptions,
+    options?: boolean | AddEventListenerOptions,
   ): void {
     const listeners = listenersOf(this);
     const type = domString(typeValue);
     const callback = callbackOf(callbackValue);
-    const fields = dictionary(options, "the options");
+    // The web reads a boolean as the capture flag. A target has no capture pass, so a value that is no object has no effect.
+    const fields =
+      typeof options === "object" || typeof options === "function" ? dictionary(options, "the options") : {};
     const once = Boolean(fields.once);
     const signal = fields.signal as AbortSignal | undefined;
 

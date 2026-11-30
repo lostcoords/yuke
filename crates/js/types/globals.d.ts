@@ -495,7 +495,12 @@ interface EventListenerObject {
 
 type EventListenerOrEventListenerObject = EventListener | EventListenerObject;
 
-interface AddEventListenerOptions {
+interface EventListenerOptions {
+  /** Ignored: a target has no tree, so it has no capture pass. A boolean option is ignored the same way. */
+  capture?: boolean | undefined;
+}
+
+interface AddEventListenerOptions extends EventListenerOptions {
   /** Remove the listener before its first call. */
   once?: boolean | undefined;
   /** Remove the listener when this signal aborts. An aborted signal adds no listener. */
@@ -506,16 +511,20 @@ interface AddEventListenerOptions {
 declare class EventTarget {
   constructor();
   /**
-   * Add `callback` for events of `type`. A second add with the same type and callback does nothing. A throw of a
+   * Add `callback` for events of `type`. A second add with the same type and callback does nothing, whatever its options. A throw of a
    * listener goes to `reportError`, and the next listener runs.
    */
   addEventListener(
     type: string,
     callback: EventListenerOrEventListenerObject | null,
-    options?: AddEventListenerOptions,
+    options?: boolean | AddEventListenerOptions,
   ): void;
   /** Remove the listener with this type and callback. */
-  removeEventListener(type: string, callback: EventListenerOrEventListenerObject | null): void;
+  removeEventListener(
+    type: string,
+    callback: EventListenerOrEventListenerObject | null,
+    options?: boolean | EventListenerOptions,
+  ): void;
   /**
    * Dispatch `event` to the listeners. Returns `false` when a listener canceled it. An event in a dispatch throws a
    * `DOMException` named `InvalidStateError`.
