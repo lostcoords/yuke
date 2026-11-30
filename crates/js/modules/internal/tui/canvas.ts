@@ -4,7 +4,7 @@
  */
 import type { TermStyle } from "yuke:internal/native";
 import { ImageBitmap } from "yuke:internal/tui/image";
-import type { Canvas, CanvasStyle, Rect } from "yuke:tui";
+import type { Canvas, CanvasStyle, Rect, Segment } from "yuke:tui";
 
 /** What a canvas writes to: the screen in absolute cells. */
 export interface Screen {
@@ -65,6 +65,48 @@ export function createCanvas(screen: Screen, rect: Rect, clip: Rect, base?: Canv
 export function layered(under: CanvasStyle | undefined, over: CanvasStyle | undefined): CanvasStyle | undefined {
   if (under === undefined || over === undefined) return over ?? under;
   return [under, over].flat() as CanvasStyle;
+}
+
+/** A run of display text with the styles that cover it. A mark with `wholeRows` also fills the rest of its row. */
+export interface Mark {
+  readonly from: number;
+  readonly to: number;
+  readonly style: CanvasStyle;
+  readonly wholeRows: boolean;
+}
+
+/**
+ * Draw one row from `segments` on the line `line`. The first segment starts at the display offset `start`. A segment
+ * breaks only where a mark starts or ends, so a row without marks draws each segment whole.
+ */
+export function drawMarked(
+  canvas: Canvas,
+  line: number,
+  segments: readonly Segment[],
+  start: number,
+  marks: readonly Mark[],
+): void {
+  const edges = marks.flatMap((mark) => [mark.from, mark.to]).sort((a, b) => a - b);
+  let column = 0;
+  let at = start;
+  for (const segment of segments) {
+    const end = at + segment.text.length;
+    let from = at;
+    for (const to of [...edges.filter((edge) => edge > at && edge < end), end]) {
+      // An empty segment or an edge that two marks share gives a piece with no text.
+      if (to === from) continue;
+      // A piece without a mark passes the style of its segment as it is, so the style cache knows it.
+      let style = segment.style;
+      for (const mark of marks) {
+        if (mark.wholeRows || (mark.from <= from && mark.to >= to)) style = layered(style, mark.style);
+      }
+      column = canvas.text(column, line, segment.text.slice(from - at, to - at), style);
+      from = to;
+    }
+    at = end;
+  }
+  const whole = marks.filter((mark) => mark.wholeRows).map((mark) => mark.style);
+  if (whole.length > 0) canvas.fill(column, line, canvas.width - column, 1, whole.flat() as CanvasStyle);
 }
 
 /** The part of `a` inside `b`; an empty part has a width or a height of 0. */

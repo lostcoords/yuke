@@ -3,6 +3,7 @@
  * shows the label of each span in place of its source. `lines` splits the display text at its line ends. `rows` wraps
  * each line at the width of the editor. Each position is a source offset.
  */
+import { drawMarked, type Mark } from "yuke:internal/tui/canvas";
 import { strokeOf } from "yuke:internal/tui/keys";
 import { graphemes, measure, offsetAtColumn, wrap } from "yuke:internal/tui/text";
 import { registerWidget, TextSupport } from "yuke:internal/tui/widgets";
@@ -79,14 +80,6 @@ interface Layout {
   readonly shown: string;
   readonly lines: readonly Row[];
   readonly rows: readonly Row[];
-}
-
-/** A run of display text with the styles that cover it. */
-interface Mark {
-  readonly from: number;
-  readonly to: number;
-  readonly style: CanvasStyle;
-  readonly wholeRows: boolean;
 }
 
 export class TextEditor implements TextWidget<number, EditorChange> {
@@ -269,26 +262,9 @@ export class TextEditor implements TextWidget<number, EditorChange> {
     const last = Math.min(layout.rows.length, this.#scroll + canvas.height);
     for (let index = this.#scroll; index < last; index += 1) {
       const row = layout.rows[index] as Row;
-      const line = index - this.#scroll;
-      const cuts = new Set([row.from, row.to]);
-      for (const mark of marks) {
-        if (mark.from > row.from && mark.from < row.to) cuts.add(mark.from);
-        if (mark.to > row.from && mark.to < row.to) cuts.add(mark.to);
-      }
-      const edges = [...cuts].sort((a, b) => a - b);
-      let column = 0;
-      for (let at = 0; at + 1 < edges.length; at += 1) {
-        const from = edges[at] as number;
-        const to = edges[at + 1] as number;
-        const styles = marks
-          .filter((mark) =>
-            mark.wholeRows ? overlaps(mark, row) : mark.from <= from && mark.to >= to && mark.to > from,
-          )
-          .map((mark) => mark.style);
-        column = text.text(column, line, layout.shown.slice(from, to), styles.flat() as CanvasStyle);
-      }
-      const whole = marks.filter((mark) => mark.wholeRows && overlaps(mark, row)).map((mark) => mark.style);
-      if (whole.length > 0) text.fill(column, line, text.width - column, 1, whole.flat() as CanvasStyle);
+      // A whole-row mark applies to the rows that it overlaps, so the draw sees only those.
+      const own = marks.filter((mark) => !mark.wholeRows || overlaps(mark, row));
+      drawMarked(text, index - this.#scroll, [{ text: layout.shown.slice(row.from, row.to) }], row.from, own);
     }
   }
 
