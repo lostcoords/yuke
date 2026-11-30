@@ -4,8 +4,8 @@
 
 use std::io::Cursor;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::imageops::FilterType as ScaleFilter;
@@ -23,6 +23,10 @@ const LONGEST_SIDE: u32 = 1024;
 
 /// The longest side of the copy for half-blocks. A cell shows two pixels, so this covers an image of 256 cells.
 const BLOCK_SIDE: u32 = 256;
+
+/// One decode at a time. A session can open with many images, and a decode of each at once holds a full bitmap of each
+/// at once: 30 screenshots took 230 MB, which the allocator then keeps.
+static DECODE: Mutex<()> = Mutex::new(());
 
 /// The next kitty image id. The terminal has one set of ids, so all runtimes share them, also a runtime after a reload.
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
@@ -59,10 +63,13 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>
                 let error_ctx = ctx.clone();
                 Promise::wrap_future(&ctx, async move {
                     // A decode and an encode take long, so they run on a blocking thread of tokio.
-                    let decoded = tokio::task::spawn_blocking(move || decode(&bytes, mode))
-                        .await
-                        .map_err(|error| error.to_string())
-                        .and_then(|decoded| decoded.map_err(|error| error.to_string()));
+                    let decoded = tokio::task::spawn_blocking(move || {
+                        let _one = DECODE.lock().unwrap_or_else(PoisonError::into_inner);
+                        decode(&bytes, mode)
+                    })
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|decoded| decoded.map_err(|error| error.to_string()));
                     let (prepared, width, height) = decoded.map_err(|error| {
                         throw(
                             &error_ctx,
