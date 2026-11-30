@@ -232,6 +232,9 @@ declare module "yuke:test" {
     readonly dataDir?: string | undefined;
   };
 
+  // biome-ignore lint/complexity/noUselessEmptyExport: without it, an ambient module exports the helper types of `reply` too.
+  export {};
+
   /** One scripted answer of the fake model. Make it with `reply`. */
   export type Reply =
     | { readonly kind: "text"; readonly text: string; readonly inputTokens: number }
@@ -248,18 +251,18 @@ declare module "yuke:test" {
     | { readonly kind: "stall"; readonly text: string };
 
   /** One tool call of a scripted answer. */
-  export interface ScriptedCall {
+  interface ScriptedCall {
     readonly name: string;
     readonly args: unknown;
   }
 
   /** The options of an answer: the input tokens of its usage, for a test of the context window. */
-  export interface ReplyOptions {
+  interface ReplyOptions {
     readonly inputTokens?: number | undefined;
   }
 
   /** The options of an answer with calls. */
-  export interface CallsOptions extends ReplyOptions {
+  interface CallsOptions extends ReplyOptions {
     /** The text of the answer before its calls. */
     readonly text?: string | undefined;
   }

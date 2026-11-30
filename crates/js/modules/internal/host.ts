@@ -22,15 +22,12 @@ import { jsonCopy } from "yuke:internal/values";
 import { ClientRequestError, type Frozen, type SessionHandleEvent } from "yuke:plugins";
 import type { ExtensionRequestParams, SessionId, SessionSettings, SessionUpdate } from "yuke:protocol";
 import type {
-  CallsOptions,
   HookEvents,
   HookResults,
   Host,
   HostOptions,
   OperationOptions,
-  Reply,
-  ReplyOptions,
-  ScriptedCall,
+  reply as replyMakers,
   TestCallResult,
   TestQuestion,
   TestSession,
@@ -40,23 +37,23 @@ import { Transcript } from "yuke:transcript";
 /** The model of a session when the test names none. The fake model answers each model of a provider with an API key. */
 const TEST_MODEL = { provider: "minimax", model: "MiniMax-M3" } as const;
 
-export const reply = {
-  text: (text: string, options?: ReplyOptions): Reply => ({
+export const reply: typeof replyMakers = {
+  text: (text, options) => ({
     kind: "text",
     text,
     inputTokens: options?.inputTokens ?? 0,
   }),
-  toolCalls: (calls: readonly ScriptedCall[], options?: CallsOptions): Reply => ({
+  toolCalls: (calls, options) => ({
     kind: "toolCalls",
     text: options?.text ?? "",
     calls,
     inputTokens: options?.inputTokens ?? 0,
   }),
-  cut: (calls: readonly ScriptedCall[]): Reply => ({ kind: "cut", calls }),
-  overloaded: (): Reply => ({ kind: "overloaded" }),
-  overflow: (): Reply => ({ kind: "overflow" }),
-  failed: (text: string): Reply => ({ kind: "failed", text }),
-  stall: (text = ""): Reply => ({ kind: "stall", text }),
+  cut: (calls) => ({ kind: "cut", calls }),
+  overloaded: () => ({ kind: "overloaded" }),
+  overflow: () => ({ kind: "overflow" }),
+  failed: (text) => ({ kind: "failed", text }),
+  stall: (text = "") => ({ kind: "stall", text }),
 };
 
 /**
