@@ -26,7 +26,8 @@ pub enum Event {
 pub struct Key {
     /// The key.
     pub code: Code,
-    /// The modifiers.
+    /// The modifiers. A kitty terminal adds Caps Lock and Num Lock while they are on, so test a modifier with
+    /// [`Modifiers::contains`], not with `==`.
     pub modifiers: Modifiers,
     /// The text that the key types. It is empty for a key that types nothing, such as ctrl+a or an arrow.
     pub text: String,
