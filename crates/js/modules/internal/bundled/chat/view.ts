@@ -213,7 +213,6 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
       presenter?.({ id: key, folds, signal, requestUpdate: changed, images }) ?? new ChatDocument(key, folds, images)
     );
   };
-  /** The key of the document of the shown session. */
   const keyOf = (): string => `session:${shown().id ?? "new"}`;
   let document = create(keyOf(), state.folds);
   // The saved place waits until its item loads.
@@ -223,7 +222,6 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
   let busy = false;
   const rootWorking = new ChatWorking(root, { signal: mount.signal, now: () => tui.now() });
   const childWorking = new ChatWorking(child, { signal: mount.signal, now: () => tui.now() });
-  /** The working state of the shown session. */
   const working = (): ChatWorking => (child.id === undefined ? rootWorking : childWorking);
   // The cancel of the next frame of the spinner, so a turn that ends stops its loop.
   let stopTick: (() => void) | undefined;
@@ -452,7 +450,6 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     }
   };
 
-  /** Put the image of the clipboard at the caret. */
   const pasteImage = (): Promise<void> =>
     exclusive("yuke could not attach the image", async () => {
       const image = await tui.clipboard.readImage();

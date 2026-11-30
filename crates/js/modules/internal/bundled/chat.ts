@@ -340,7 +340,6 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
       );
   // Activation finishes the read before the view can use the state.
   await readModels();
-  /** The open confirmation of a stop. */
   let asked: Mount | undefined;
   /** The text of the turn and the jobs that run in the tree of `root`, or `undefined` when nothing runs. */
   const runningIn = (root: SessionId | undefined): string | undefined => {
@@ -431,12 +430,10 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
       statusRemovers.delete(id);
     } else statusRemovers.set(id, tui.status.set(id, entry));
   };
-  /** Show the folder item with `text`, or no folder item. */
   const setFolder = (text: string | undefined): void => {
     // The folder gives way first in a narrow bar.
     showStatus("folder", text === undefined ? undefined : { text, side: "left", order: 10, priority: -1 });
   };
-  /** Show the model item with `text`, or no model item. */
   const setModel = (text: string | undefined): void => {
     showStatus("model", text === undefined ? undefined : { text, side: "right", order: 10 });
   };
