@@ -1,4 +1,4 @@
-/** The code of the public module `yuke:process`. Its declaration is `types/process.d.ts`, and the check at the end compares the two. */
+/** The code of the public module `yuke:process`. Its declaration is `types/process.d.ts`, and `type-tests/modules.ts` compares the two. */
 
 import { addAbortStep } from "yuke:internal/events";
 import {
@@ -146,7 +146,3 @@ class Child implements ChildProcess {
     await this.status;
   }
 }
-
-// The check against `types/process.d.ts` keeps this code and the declarations of the authors in step.
-const declared = { Command, env } satisfies typeof import("yuke:process");
-void declared;

@@ -1,4 +1,4 @@
-/** The code of the public module `yuke:fs`. Its declaration is `types/fs.d.ts`, and the check at the end compares the two. */
+/** The code of the public module `yuke:fs`. Its declaration is `types/fs.d.ts`, and `type-tests/modules.ts` compares the two. */
 
 import type {
   DirEntry,
@@ -135,19 +135,3 @@ export async function rename(source: string, destination: string, options: FileO
   const { folder, signal } = options;
   await run(signal, () => fsRename(source, destination, folder));
 }
-
-// The check against `types/fs.d.ts` keeps this code and the declarations of the authors in step.
-const declared = {
-  FileSystemError,
-  readFile,
-  readTextFile,
-  writeFile,
-  writeTextFile,
-  readDir,
-  stat,
-  lstat,
-  mkdir,
-  remove,
-  rename,
-} satisfies typeof import("yuke:fs");
-void declared;

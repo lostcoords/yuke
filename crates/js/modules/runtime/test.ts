@@ -1,4 +1,4 @@
-/** The code of the public module `yuke:test`. Its declaration is `types/test.d.ts`, and the check at the end compares the two. */
+/** The code of the public module `yuke:test`. Its declaration is `types/test.d.ts`, and `type-tests/modules.ts` compares the two. */
 
 import { createHost, reply } from "yuke:internal/host";
 import { testSocketPath, testWaitForSettled } from "yuke:internal/native";
@@ -139,19 +139,3 @@ export async function assertRejects(fn: () => PromiseLike<unknown>, message?: st
   }
   throw new Error(`${message ?? "assertRejects"}: the promise fulfilled`);
 }
-
-// The check against `types/test.d.ts` keeps this code and the declarations of the authors in step.
-const declared = {
-  test,
-  assert,
-  assertEquals,
-  assertThrows,
-  assertRejects,
-  waitForSettled,
-  folder,
-  listenOnTemporarySocket,
-  createHost,
-  reply,
-  createFrame,
-} satisfies typeof import("yuke:test");
-void declared;

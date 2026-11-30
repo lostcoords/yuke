@@ -1,4 +1,4 @@
-/** The code of the public module `yuke:ai`. Its declaration is `types/ai.d.ts`, and the check at the end compares the two. */
+/** The code of the public module `yuke:ai`. Its declaration is `types/ai.d.ts`, and `type-tests/modules.ts` compares the two. */
 
 import type { GenerateTextOptions, GenerateTextResult, ObjectOutput, TextAnswer } from "yuke:ai";
 import { checkArguments } from "yuke:internal/arguments";
@@ -88,7 +88,3 @@ function objectOf(schema: ObjectSchema, answer: TextAnswer): unknown {
     throw new NoObjectGeneratedError("the answer is not the requested object", { cause, ...answer });
   }
 }
-
-// The check against `types/ai.d.ts` keeps this code and the declarations of the authors in step.
-const declared = { generateText, Output, NoObjectGeneratedError } satisfies typeof import("yuke:ai");
-void declared;

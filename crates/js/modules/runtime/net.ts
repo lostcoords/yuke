@@ -1,4 +1,4 @@
-/** The code of the public module `yuke:net`. Its declaration is `types/net.d.ts`, and the check at the end compares the two. */
+/** The code of the public module `yuke:net`. Its declaration is `types/net.d.ts`, and `type-tests/modules.ts` compares the two. */
 
 import { underSignal } from "yuke:internal/events";
 import { type NetConnection, netClose, netConnect } from "yuke:internal/native";
@@ -29,7 +29,3 @@ export function listen(options: UnixListenOptions): UnixListener {
   options.signal?.throwIfAborted();
   return new Listener(options.path, options.signal);
 }
-
-// The check against `types/net.d.ts` keeps this code and the declarations of the authors in step.
-const declared = { ConnectionError, connect, listen } satisfies typeof import("yuke:net");
-void declared;

@@ -33,7 +33,6 @@ Object.defineProperty(ReportingFinalizationRegistry, "prototype", {
 });
 Object.defineProperty(EngineFinalizationRegistry.prototype, "constructor", { value: ReportingFinalizationRegistry });
 
-// The check against the global declarations keeps the classes and the declarations of the authors in step.
 const classes = {
   AbortController: events.AbortController,
   AbortSignal: events.AbortSignal,
@@ -51,23 +50,6 @@ const classes = {
   TextEncoder: encoding.TextEncoder,
   URL: url.URL,
   URLSearchParams: url.URLSearchParams,
-} satisfies {
-  AbortController: typeof AbortController;
-  AbortSignal: typeof AbortSignal;
-  CustomEvent: typeof CustomEvent;
-  Event: typeof Event;
-  EventTarget: typeof EventTarget;
-  FinalizationRegistry: typeof FinalizationRegistry;
-  Headers: typeof Headers;
-  ReadableStream: typeof ReadableStream;
-  ReadableStreamDefaultController: typeof ReadableStreamDefaultController;
-  ReadableStreamDefaultReader: typeof ReadableStreamDefaultReader;
-  Request: typeof Request;
-  Response: typeof Response;
-  TextDecoder: typeof TextDecoder;
-  TextEncoder: typeof TextEncoder;
-  URL: typeof URL;
-  URLSearchParams: typeof URLSearchParams;
 };
 
 // The engine gives a monotonic `now`, and the web needs `timeOrigin` as epoch time, so this object adapts the clock.
