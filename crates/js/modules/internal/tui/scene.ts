@@ -320,7 +320,7 @@ export class Scene {
     if (layer.tree === undefined) return false;
     const hit = deepest(layer.tree, event);
     if (hit === undefined) return false;
-    const wheel = event.button.startsWith("wheel_");
+    const wheel = event.button.startsWith("wheel");
     const input = this.#inputLayer();
     if (event.action === "press" && !wheel) {
       for (let target: Target | undefined = hit; target !== undefined; target = target.parent) {

@@ -210,6 +210,31 @@ test("a press focuses and captures and a modal cancels the capture", () => {
   ]);
 });
 
+test("a wheel turn over a view reaches it and leaves the focus where it was", () => {
+  const core = new Core(fakeTerminal().driver);
+  const wheels: string[] = [];
+  const a: View = { focusable: true, draw() {} };
+  const b: View = {
+    focusable: true,
+    draw() {},
+    onMouse: (event) => {
+      wheels.push(event.button);
+      return true;
+    },
+  };
+  core.scene.wrapRoot("test", () => ({
+    initialFocus: a,
+    layout: () => [
+      { view: a, rect: { column: 0, row: 0, width: 5, height: 2 } },
+      { view: b, rect: { column: 10, row: 0, width: 5, height: 2 } },
+    ],
+    draw() {},
+  }));
+  core.event(click(11, 1, "press", "wheelup"));
+  core.event(click(11, 1, "press", "wheeldown"));
+  assertEquals([wheels, core.scene.focusedView === a], [["wheelup", "wheeldown"], true]);
+});
+
 test("a press on a view without focusOnPress reaches it and focuses its parent, and tui.focus still focuses it", () => {
   const core = new Core(fakeTerminal().driver);
   const presses: string[] = [];
