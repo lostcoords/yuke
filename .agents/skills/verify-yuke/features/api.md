@@ -27,7 +27,8 @@ mise exec -- python3 -I .agents/skills/verify-yuke/scripts/api_surface.py --base
 
 Expect `status: "passed"` and a `checked_names` count above 400 in `api-surface.json`.
 `--allow FILE` takes a JSON object `{"<module> <name>": "<reason>"}` for an approved API change. Use `"globals"` for
-an approved change of the globals. Record the approval of the user in the reason.
+an approved change of the globals. Record the approval of the user in the reason. `verify.py` takes the same file as
+`--api-allow FILE`.
 
 The report fields:
 

@@ -144,11 +144,12 @@ def verify_store(evidence, environment, scratch):
     }, "The persisted session differs from the expected settings, input consumption, or commit.")
 
 
-def verify_api(evidence, environment, base):
-    """Fail when the public plugin API differs from `base` in anything but its docs. See features/api.md."""
+def verify_api(evidence, environment, base, allow):
+    """Fail when the public plugin API differs from `base` in anything but its docs and `allow`. See features/api.md."""
     report = evidence / "api-surface.json"
     run(evidence, environment, "api-surface", [
         "python3", "-I", str(Path(__file__).with_name("api_surface.py")), "--base", base, "--report", str(report),
+        *(["--allow", str(allow.resolve())] if allow else []),
     ])
     observed = json.loads(report.read_text())
     require(observed["status"] == "passed" and observed["checked_names"] > 0,
@@ -195,6 +196,7 @@ def main():
     parser.add_argument("--feature", choices=FEATURES, help="Verify one feature; the default verifies all of them.")
     parser.add_argument("--plugins", type=Path, default=ROOT.parent / "yuke-plugins",
                         help="The yuke-plugins checkout of the plugins feature. The default is a sibling folder.")
+    parser.add_argument("--api-allow", type=Path, help="The approved API changes of the api feature, as --allow.")
     parser.add_argument("--base", default="main", help="The revision that the api feature compares with.")
     parser.add_argument("--evidence-dir", type=Path, help="Create this new directory instead of a temporary evidence directory.")
     arguments = parser.parse_args()
@@ -220,7 +222,7 @@ def main():
                 elif feature == "plugins":
                     verify_plugins(evidence, environment, scratch, arguments.plugins.resolve())
                 elif feature == "api":
-                    verify_api(evidence, environment, arguments.base)
+                    verify_api(evidence, environment, arguments.base, arguments.api_allow)
                 else:
                     for package, name in CHECKS[feature]:
                         run_test(evidence, environment, feature, package, name)
