@@ -511,10 +511,11 @@ fn mouse(mask: u32, column: u32, row: u32, release: bool) -> Option<Mouse> {
     let kind = match (mask & 0b1100_0011, motion, release) {
         (64, false, false) => MouseKind::Scroll(Direction::Up),
         (65, false, false) => MouseKind::Scroll(Direction::Down),
-        (66, false, false) => MouseKind::Scroll(Direction::Right),
-        (67, false, false) => MouseKind::Scroll(Direction::Left),
+        // Buttons 6 and 7 are a tilt of the wheel to the left and to the right, as in X11, kitty, and WezTerm.
+        (66, false, false) => MouseKind::Scroll(Direction::Left),
+        (67, false, false) => MouseKind::Scroll(Direction::Right),
         (3, true, _) => MouseKind::Motion,
-        (code, motion, release) => {
+        (code, ..) => {
             let button = match code {
                 0 => Button::Left,
                 1 => Button::Middle,

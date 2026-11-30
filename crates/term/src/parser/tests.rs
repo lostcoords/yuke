@@ -75,14 +75,14 @@ fn sequences() -> Vec<(&'static [u8], Vec<Event>)> {
             b"\x1b[<64;1;1M",
             vec![mouse(0, 0, MouseKind::Scroll(Direction::Up), none)],
         ),
-        // Buttons 6 and 7 are a wheel turn to the right and to the left, as the xterm spec says.
+        // Buttons 6 and 7 are a tilt of the wheel to the left and to the right.
         (
             b"\x1b[<66;1;1M",
-            vec![mouse(0, 0, MouseKind::Scroll(Direction::Right), none)],
+            vec![mouse(0, 0, MouseKind::Scroll(Direction::Left), none)],
         ),
         (
             b"\x1b[<67;1;1M",
-            vec![mouse(0, 0, MouseKind::Scroll(Direction::Left), none)],
+            vec![mouse(0, 0, MouseKind::Scroll(Direction::Right), none)],
         ),
         (
             b"\x1b[<20;1;1M",
