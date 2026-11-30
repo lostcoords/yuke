@@ -122,3 +122,54 @@ test("without the terminal interface the service shows no chat", async () => {
   const error = String(await assertRejects(() => service.show("s1")));
   assertEquals([error, service.sessionId()], ["Error: no chat: yuke runs without the terminal interface", undefined]);
 });
+
+test("the commands of the chat exist and run while the chat shows, and come back after another main view goes away", async () => {
+  using frame = createFrame({ width: 30, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
+  const sessions = fakeSessions(replies(2));
+  const chat = await loadChat(frame, sessions);
+  frame.start();
+  await waitForSettled();
+  const names = (): string[] =>
+    chat.tui.commands
+      .list()
+      .map((command) => command.name)
+      .filter((name) => name.startsWith("chat:"))
+      .toSorted();
+  const all = [
+    "background",
+    "bottom",
+    "cancel-question",
+    "clear",
+    "interrupt",
+    "model",
+    "new",
+    "newer-message",
+    "older-message",
+    "page-down",
+    "page-up",
+    "paste-image",
+    "rename",
+    "send",
+    "toggle-tools",
+    "top",
+  ].map((name) => `chat:${name}`);
+  const first = names();
+  frame.paste("one");
+  const ranFirst = chat.tui.commands.run("chat:send");
+  await waitForSettled();
+  const removeOther = frame.surface("notes").tui.setMain(() => ({ draw() {} }));
+  frame.draw();
+  removeOther();
+  frame.draw();
+  await waitForSettled();
+  const back = names();
+  frame.paste("two");
+  const ranBack = chat.tui.commands.run("chat:send");
+  await waitForSettled();
+  frame.key("ctrl+k n");
+  await waitForSettled();
+  assertEquals(
+    [first, ranFirst, back, ranBack, sessions.inputs.length, chat.chat.sessionId()],
+    [all, true, all, true, 2, undefined],
+  );
+});

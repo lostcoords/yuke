@@ -130,6 +130,24 @@ test("the warnings and errors before the load show, and the history lists each n
   );
 });
 
+test("the history shows the first line of a notice, and Enter and Esc close it", async () => {
+  using frame = createFrame({ width: 50, height: 10 });
+  frame.notice(notice("warn", "lint", "first line\nsecond line", "s9"));
+  await using _host = await createHost({ frame, plugins: [{ bundled: "toasts" }] });
+  const listed = (): string[] => frame.rows().filter((row) => row.startsWith("warn "));
+  const open = (): void => {
+    frame.surface("demo").tui.commands.run("toasts:history");
+    frame.draw();
+  };
+  open();
+  const shown = listed();
+  frame.key("esc");
+  const afterEsc = listed();
+  open();
+  frame.key("enter");
+  assertEquals([shown, afterEsc, listed()], [["warn lint: first line  s9"], [], []]);
+});
+
 test("a toast has a default look per level that a plugin changes", async () => {
   using frame = createFrame({ width: 50, height: 12 });
   await using _host = await createHost({ frame, plugins: [{ bundled: "toasts" }] });

@@ -317,3 +317,93 @@ test("a notification from yuke shows its source without host:, and a plugin keep
     " build done",
   ]);
 });
+
+test("a reload keeps the place of a transcript that does not follow the tail", async () => {
+  using before = createFrame({ width: 30, height: 8 }, undefined, { folder: "/w", sessionId: "s1" });
+  const saved = replies(60);
+  const first = await loadChat(before, fakeSessions(saved));
+  before.start();
+  await waitForSettled();
+  first.transcript().scroll.scrollTo(30);
+  before.draw();
+  const shown = transcriptRows(before);
+  const state = JSON.parse(before.snapshot()).main.state;
+  using after = createFrame({ width: 30, height: 8 }, undefined, { folder: "/w" });
+  const second = await loadChat(after, fakeSessions(saved));
+  after.start(before.snapshot());
+  await waitForSettled();
+  after.draw();
+  assertEquals(
+    [state.viewport !== undefined, second.transcript().scroll.state.following, transcriptRows(after)],
+    [true, false, shown],
+  );
+  assert(shown.some((row) => row.includes("reply")) && !shown.includes(" reply 60"));
+});
+
+test("a reload of a transcript at the tail saves no place and follows the tail again", async () => {
+  using before = createFrame({ width: 30, height: 8 }, undefined, { folder: "/w", sessionId: "s1" });
+  const saved = replies(60);
+  await loadChat(before, fakeSessions(saved));
+  before.start();
+  await waitForSettled();
+  const snapshot = before.snapshot();
+  using after = createFrame({ width: 30, height: 8 }, undefined, { folder: "/w" });
+  const second = await loadChat(after, fakeSessions(saved));
+  after.start(snapshot);
+  await waitForSettled();
+  after.draw();
+  assertEquals(
+    [
+      JSON.parse(snapshot).main.state.viewport,
+      second.transcript().scroll.state.following,
+      transcriptRows(after).at(-2),
+    ],
+    [undefined, true, " reply 60"],
+  );
+});
+
+test("a saved place in older history waits until the history pages in its item", async () => {
+  using before = createFrame({ width: 30, height: 8 }, undefined, { folder: "/w", sessionId: "s1" });
+  const saved = replies(450);
+  const first = await loadChat(before, fakeSessions(saved));
+  before.start();
+  await waitForSettled();
+  // Page in the older history, then scroll to a place that the tail page of a new open does not hold.
+  for (let step = 0; step < 6; step += 1) {
+    first.transcript().scroll.scrollTo(0);
+    before.draw();
+    await waitForSettled();
+  }
+  first.transcript().scroll.scrollTo(100);
+  before.draw();
+  const shown = transcriptRows(before);
+  const snapshot = before.snapshot();
+  using after = createFrame({ width: 30, height: 8 }, undefined, { folder: "/w" });
+  const second = await loadChat(after, fakeSessions(saved));
+  after.start(snapshot);
+  // Each page of history comes after a layout, which asks for the next page.
+  for (let step = 0; step < 8; step += 1) {
+    await waitForSettled();
+    after.draw();
+  }
+  assertEquals(
+    [
+      JSON.parse(snapshot).main.state.viewport !== undefined,
+      second.transcript().scroll.state.following,
+      transcriptRows(after),
+    ],
+    [true, false, shown],
+  );
+});
+
+test("a saved place that no history holds gives up, and the chat follows the tail", async () => {
+  using before = createFrame({ width: 30, height: 8 }, undefined, { folder: "/w" });
+  const chat = await loadChat(before, fakeSessions(replies(10)));
+  const state = { session: "s1", draft: EMPTY, viewport: { id: "999:0", row: 0 } };
+  before.start(JSON.stringify({ main: { owner: "chat", state } }));
+  for (let step = 0; step < 4; step += 1) {
+    await waitForSettled();
+    before.draw();
+  }
+  assertEquals([chat.transcript().scroll.state.following, transcriptRows(before).at(-2)], [true, " reply 10"]);
+});
