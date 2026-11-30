@@ -260,18 +260,16 @@ interface UnderlyingDefaultSource<R = unknown> {
   type?: undefined;
 }
 
-/** The size of the queue at which a stream stops its pulls: the sum of the sizes of the queued chunks. */
-interface QueuingStrategy<R = unknown> {
-  /** The size of the queue at which `desiredSize` is 0. The default is 1. */
+/** The count of queued chunks at which a stream stops its pulls. */
+interface QueuingStrategy {
+  /** The default is 1. */
   highWaterMark?: number;
-  /** The size of one chunk. The default is 1 for each chunk. */
-  size?: (chunk: R) => number;
 }
 
 /** The result of a read: a chunk, or `done` after the last chunk. */
 type ReadableStreamReadResult<T> = { done: false; value: T } | { done: true; value: undefined };
 
-/** An async iterator of stream chunks. An early loop exit cancels the stream unless `preventCancel` is true. */
+/** An async iterator of stream chunks. An early loop exit cancels the stream. */
 interface ReadableStreamAsyncIterator<T> extends AsyncIteratorObject<T, undefined, unknown> {
   [Symbol.asyncIterator]: () => ReadableStreamAsyncIterator<T>;
 }
@@ -282,26 +280,21 @@ interface ReadableStreamAsyncIterator<T> extends AsyncIteratorObject<T, undefine
  */
 declare class ReadableStream<R = unknown> {
   /** A `start` that throws makes the constructor throw. A `start` or `pull` that rejects errors the stream. */
-  constructor(underlyingSource?: UnderlyingDefaultSource<R>, strategy?: QueuingStrategy<R>);
+  constructor(underlyingSource?: UnderlyingDefaultSource<R>, strategy?: QueuingStrategy);
   /** Whether a reader holds the stream. */
   readonly locked: boolean;
   /** Cancel the stream with `reason`. A locked stream rejects with a `TypeError`. */
   cancel(reason?: unknown): Promise<undefined>;
   /** A reader that holds the stream until `releaseLock`. A locked stream throws a `TypeError`. */
   getReader(): ReadableStreamDefaultReader<R>;
-  /**
-   * An async iterator of chunks. Iteration holds the stream.
-   * An early loop exit cancels the stream unless `preventCancel` is true.
-   */
-  values(options?: { preventCancel?: boolean | undefined }): ReadableStreamAsyncIterator<R>;
-  [Symbol.asyncIterator](options?: { preventCancel?: boolean | undefined }): ReadableStreamAsyncIterator<R>;
+  /** An async iterator of chunks. Iteration holds the stream. An early loop exit cancels the stream. */
+  values(): ReadableStreamAsyncIterator<R>;
+  [Symbol.asyncIterator](): ReadableStreamAsyncIterator<R>;
 }
 
 /** The controller that a `ReadableStream` gives to its source. It has no public constructor. */
 declare class ReadableStreamDefaultController<R = unknown> {
   private constructor();
-  /** The high water mark less the queued size. It can be negative, it is 0 when closed, and `null` when errored. */
-  readonly desiredSize: number | null;
   /** Close the stream after the queued chunks. A closed or errored stream, or a second close, throws a `TypeError`. */
   close(): void;
   /** Give `chunk` to a waiting read, or add it to the queue. After a close or an error, it throws a `TypeError`. */
@@ -314,8 +307,6 @@ declare class ReadableStreamDefaultController<R = unknown> {
 declare class ReadableStreamDefaultReader<R = unknown> {
   /** A locked stream throws a `TypeError`. */
   constructor(stream: ReadableStream<R>);
-  /** A promise that fulfills when the stream closes, and rejects when it errors or the reader releases it. */
-  readonly closed: Promise<undefined>;
   /** The next chunk, or `done` after the last chunk. An errored stream rejects with its error. */
   read(): Promise<ReadableStreamReadResult<R>>;
   /** Release the stream. Each waiting read rejects with a `TypeError`. */

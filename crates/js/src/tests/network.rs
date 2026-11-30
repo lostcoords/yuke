@@ -309,14 +309,14 @@ async fn an_abort_rejects_the_fetch_and_errors_the_body_with_the_reason() {
              await new Promise((resolve) => setTimeout(resolve, 10));
              body.abort('body');
              return [await reason(fetch('http://127.0.0.1:{silent}/', {{ signal: before.signal }})), await pending,
-               first, await next, await reason(reader.closed)].join(' ');"
+               first, await next].join(' ');"
         ),
         // The two network aborts closed their connections, so both servers see the close and end.
         vec![waiting, streaming],
     )
     .await;
 
-    assert_eq!(text, "early head a body body");
+    assert_eq!(text, "early head a body");
 }
 
 #[tokio::test(flavor = "local")]

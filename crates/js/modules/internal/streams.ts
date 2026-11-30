@@ -17,20 +17,17 @@ interface StreamState {
 interface ReaderState {
   stream: StreamState | undefined;
   readRequests: PromiseWithResolvers<ReadableStreamReadResult<unknown>>[];
-  closed: PromiseWithResolvers<undefined>;
 }
 
 interface ControllerState {
   readonly stream: StreamState;
-  queue: { readonly value: unknown; readonly size: number }[];
-  queueTotalSize: number;
+  queue: unknown[];
   started: boolean;
   closeRequested: boolean;
   pulling: boolean;
   pullAgain: boolean;
   readonly highWaterMark: number;
   /** The algorithms of the underlying source. A close or an error clears them, so the source can be collected. */
-  size: ((chunk: unknown) => unknown) | undefined;
   pull: (() => Promise<unknown>) | undefined;
   cancel: ((reason: unknown) => Promise<unknown>) | undefined;
 }
@@ -57,18 +54,10 @@ function controllerState(value: unknown): ControllerState {
   return state;
 }
 
-/** A new closed promise of a reader. Its rejection is no fault: the Streams Standard marks it handled. */
-function closedPromise(): PromiseWithResolvers<undefined> {
-  const closed = Promise.withResolvers<undefined>();
-  closed.promise.catch(() => {});
-  return closed;
-}
-
 export class ReadableStream<R = unknown> {
   constructor(underlyingSource?: unknown, strategy?: unknown) {
     const fields = dictionary(strategy, "the strategy");
     const highWaterMark = fields.highWaterMark === undefined ? 1 : +(fields.highWaterMark as number);
-    const size = fields.size;
     const source = dictionary(underlyingSource, "the underlying source") as Partial<
       Record<"cancel" | "pull" | "start", (...args: unknown[]) => unknown>
     >;
@@ -84,13 +73,11 @@ export class ReadableStream<R = unknown> {
     const state: ControllerState = {
       stream,
       queue: [],
-      queueTotalSize: 0,
       started: false,
       closeRequested: false,
       pulling: false,
       pullAgain: false,
       highWaterMark,
-      size: size as ((chunk: unknown) => unknown) | undefined,
       pull: undefined,
       cancel: undefined,
     };
@@ -128,26 +115,17 @@ export class ReadableStream<R = unknown> {
     return new ReadableStreamDefaultReader<R>(this);
   }
 
-  /**
-   * An async iterator of chunks. Iteration holds the stream.
-   * An early loop exit cancels the stream unless `preventCancel` is true.
-   */
-  values(options?: { readonly preventCancel?: boolean | undefined }): ReadableStreamAsyncIterator<R> {
-    const preventCancel = Boolean(dictionary(options, "the options").preventCancel);
+  /** An async iterator of chunks. Iteration holds the stream. An early loop exit cancels the stream. */
+  values(): ReadableStreamAsyncIterator<R> {
     // The reader holds the stream at once, so a second consumer fails at its call.
-    return chunksOf(new ReadableStreamDefaultReader<R>(this), preventCancel);
+    return chunksOf(new ReadableStreamDefaultReader<R>(this));
   }
 
-  declare [Symbol.asyncIterator]: (options?: {
-    readonly preventCancel?: boolean | undefined;
-  }) => ReadableStreamAsyncIterator<R>;
+  declare [Symbol.asyncIterator]: () => ReadableStreamAsyncIterator<R>;
 }
 
 /** The chunks of `reader`. The end of the iteration releases the stream, and an early exit cancels it first. */
-async function* chunksOf<R>(
-  reader: ReadableStreamDefaultReader<R>,
-  preventCancel: boolean,
-): ReadableStreamAsyncIterator<R> {
+async function* chunksOf<R>(reader: ReadableStreamDefaultReader<R>): ReadableStreamAsyncIterator<R> {
   try {
     while (true) {
       const result = await reader.read();
@@ -156,7 +134,7 @@ async function* chunksOf<R>(
     }
   } finally {
     // The standard starts the cancel and then releases the stream, so the release does not wait for the source.
-    const cancelled = preventCancel ? undefined : reader.cancel();
+    const cancelled = reader.cancel();
     reader.releaseLock();
     await cancelled;
   }
@@ -166,11 +144,6 @@ export class ReadableStreamDefaultController<R = unknown> {
   /** Only `ReadableStream` makes a controller, without this constructor. */
   constructor() {
     throw new TypeError("ReadableStreamDefaultController has no public constructor");
-  }
-
-  /** The high water mark less the queued size. It can be negative, it is 0 when closed, and `null` when errored. */
-  get desiredSize(): number | null {
-    return desiredSize(controllerState(this));
   }
 
   /** Close the stream after the queued chunks. */
@@ -191,21 +164,7 @@ export class ReadableStreamDefaultController<R = unknown> {
     const reader = state.stream.reader;
     const request = reader?.readRequests.shift();
     if (request !== undefined) request.resolve({ done: false, value: chunk });
-    else {
-      let size: number;
-      try {
-        // A plain call gives the size function `undefined` as `this`, as Web IDL calls a callback.
-        const measure = state.size;
-        size = measure === undefined ? 1 : +(measure(chunk) as number);
-        if (!Number.isFinite(size) || size < 0)
-          throw new RangeError("the size of a chunk is not a finite number of zero or more");
-      } catch (error) {
-        errorController(state, error);
-        throw error;
-      }
-      state.queue.push({ value: chunk, size });
-      state.queueTotalSize += size;
-    }
+    else state.queue.push(chunk);
     callPullIfNeeded(state);
   }
 
@@ -219,17 +178,9 @@ export class ReadableStreamDefaultReader<R = unknown> {
   constructor(streamValue: ReadableStream<R>) {
     const stream = streamState(streamValue);
     if (stream.reader !== undefined) throw new TypeError("a reader holds the stream");
-    const closed = closedPromise();
-    const state: ReaderState = { stream, readRequests: [], closed };
-    if (stream.state === "closed") closed.resolve(undefined);
-    else if (stream.state === "errored") closed.reject(stream.storedError);
+    const state: ReaderState = { stream, readRequests: [] };
     stream.reader = state;
     readers.set(this, state);
-  }
-
-  /** A promise that fulfills when the stream closes, and rejects when it errors or the reader releases it. */
-  get closed(): Promise<undefined> {
-    return readerState(this).closed.promise;
   }
 
   /** The next chunk, or `done` after the last chunk. */
@@ -251,11 +202,6 @@ export class ReadableStreamDefaultReader<R = unknown> {
     const stream = state.stream;
     if (stream === undefined) return;
     const released = new TypeError("the reader released the stream");
-    if (stream.state === "readable") state.closed.reject(released);
-    else {
-      state.closed = closedPromise();
-      state.closed.reject(released);
-    }
     stream.reader = undefined;
     state.stream = undefined;
     const requests = state.readRequests;
@@ -271,17 +217,6 @@ export class ReadableStreamDefaultReader<R = unknown> {
   }
 }
 
-function desiredSize(state: ControllerState): number | null {
-  switch (state.stream.state) {
-    case "errored":
-      return null;
-    case "closed":
-      return 0;
-    case "readable":
-      return state.highWaterMark - state.queueTotalSize;
-  }
-}
-
 function canCloseOrEnqueue(state: ControllerState): boolean {
   return !state.closeRequested && state.stream.state === "readable";
 }
@@ -289,14 +224,12 @@ function canCloseOrEnqueue(state: ControllerState): boolean {
 function clearAlgorithms(state: ControllerState): void {
   state.pull = undefined;
   state.cancel = undefined;
-  state.size = undefined;
 }
 
 function callPullIfNeeded(state: ControllerState): void {
   if (!canCloseOrEnqueue(state) || !state.started) return;
   const waiting = (state.stream.reader?.readRequests.length ?? 0) > 0;
-  // The stream is readable here, so the size is the space left in the queue.
-  if (!waiting && state.highWaterMark - state.queueTotalSize <= 0) return;
+  if (!waiting && state.highWaterMark - state.queue.length <= 0) return;
   if (state.pulling) {
     state.pullAgain = true;
     return;
@@ -319,7 +252,6 @@ function callPullIfNeeded(state: ControllerState): void {
 function errorController(state: ControllerState, error: unknown): void {
   if (state.stream.state !== "readable") return;
   state.queue = [];
-  state.queueTotalSize = 0;
   clearAlgorithms(state);
   errorStream(state.stream, error);
 }
@@ -330,19 +262,18 @@ function pullSteps(
   reader: ReaderState,
   request: PromiseWithResolvers<ReadableStreamReadResult<unknown>>,
 ): void {
-  const head = state.queue.shift();
-  if (head === undefined) {
+  // A chunk can be `undefined`, so the length decides, not the shifted value.
+  if (state.queue.length === 0) {
     reader.readRequests.push(request);
     callPullIfNeeded(state);
     return;
   }
-  // The total can drift below zero through floating point rounding, so it stops at zero.
-  state.queueTotalSize = Math.max(0, state.queueTotalSize - head.size);
+  const chunk = state.queue.shift();
   if (state.closeRequested && state.queue.length === 0) {
     clearAlgorithms(state);
     closeStream(state.stream);
   } else callPullIfNeeded(state);
-  request.resolve({ done: false, value: head.value });
+  request.resolve({ done: false, value: chunk });
 }
 
 function cancelStream(stream: StreamState, reason: unknown): Promise<undefined> {
@@ -352,7 +283,6 @@ function cancelStream(stream: StreamState, reason: unknown): Promise<undefined> 
   closeStream(stream);
   const controller = stream.controller;
   controller.queue = [];
-  controller.queueTotalSize = 0;
   const cancel = controller.cancel;
   clearAlgorithms(controller);
   const cancelled = cancel === undefined ? Promise.resolve() : cancel(reason);
@@ -363,7 +293,6 @@ function closeStream(stream: StreamState): void {
   stream.state = "closed";
   const reader = stream.reader;
   if (reader === undefined) return;
-  reader.closed.resolve(undefined);
   const requests = reader.readRequests;
   reader.readRequests = [];
   for (const request of requests) request.resolve({ done: true, value: undefined });
@@ -374,7 +303,6 @@ function errorStream(stream: StreamState, error: unknown): void {
   stream.storedError = error;
   const reader = stream.reader;
   if (reader === undefined) return;
-  reader.closed.reject(error);
   const requests = reader.readRequests;
   reader.readRequests = [];
   for (const request of requests) request.reject(error);

@@ -4,20 +4,17 @@
 import { assert, assertEquals, assertRejects, test, waitForSettled } from "yuke:test";
 import { rejectedName, thrownNames } from "./errors.ts";
 
-/** A stream with `strategy`, and the controller that its source gets at the start. */
-function controlled<T>(strategy?: QueuingStrategy<T>): {
+/** A stream, and the controller that its source gets at the start. */
+function controlled<T>(): {
   stream: ReadableStream<T>;
   controller: ReadableStreamDefaultController<T>;
 } {
   const started: ReadableStreamDefaultController<T>[] = [];
-  const stream = new ReadableStream<T>(
-    {
-      start(controller) {
-        started.push(controller);
-      },
+  const stream = new ReadableStream<T>({
+    start(controller) {
+      started.push(controller);
     },
-    strategy,
-  );
+  });
   const controller = started[0];
   assert(controller !== undefined, "the start runs in the constructor");
   return { stream, controller };
@@ -33,7 +30,6 @@ test("a reader gives the queued chunks and then done", async () => {
   });
   const reader = stream.getReader();
   const reads = [await reader.read(), await reader.read(), await reader.read(), await reader.read()];
-  await reader.closed;
   assertEquals(stream.locked, true);
   assertEquals(reads, [
     { done: false, value: "a" },
@@ -41,6 +37,23 @@ test("a reader gives the queued chunks and then done", async () => {
     { done: true, value: undefined },
     { done: true, value: undefined },
   ]);
+});
+
+test("a chunk can be undefined", async () => {
+  const stream = new ReadableStream<undefined>({
+    start(controller) {
+      controller.enqueue(undefined);
+      controller.close();
+    },
+  });
+  const reader = stream.getReader();
+  assertEquals(
+    [await reader.read(), await reader.read()],
+    [
+      { done: false, value: undefined },
+      { done: true, value: undefined },
+    ],
+  );
 });
 
 test("pull fills the queue up to the high water mark and runs once at a time", async () => {
@@ -119,13 +132,7 @@ test("async iteration gives each chunk and a break cancels the stream", async ()
     break;
   }
   seen.push(broken.locked);
-  const kept = new ReadableStream(source([5, 6]));
-  for await (const chunk of kept.values({ preventCancel: true })) {
-    seen.push(chunk);
-    break;
-  }
-  seen.push((await kept.getReader().read()).value);
-  assertEquals(seen, [1, 2, false, 3, ["cancel", undefined], false, 5, 6]);
+  assertEquals(seen, [1, 2, false, 3, ["cancel", undefined], false]);
 });
 
 test("async iteration releases the stream after a read or cancel fails", async () => {
@@ -158,21 +165,13 @@ test("async iteration releases the stream after a read or cancel fails", async (
   assertEquals(failedCancel.locked, false);
 });
 
-test("an error rejects each waiting read and the closed promise without a fault", async () => {
+test("an error rejects each waiting read, and a failed start or pull errors the stream", async () => {
   const errored = controlled<string>();
   const reader = errored.stream.getReader();
   const read = assertRejects(() => reader.read());
   errored.controller.error("boom");
   assertEquals(await read, "boom");
-  assertEquals(await assertRejects(() => reader.closed), "boom");
   assertEquals(await assertRejects(() => reader.read()), "boom");
-  assertEquals(errored.controller.desiredSize, null);
-  // The closed promise of a reader of an errored stream rejects, and no one reads it.
-  new ReadableStream({
-    start(controller) {
-      controller.error("quiet");
-    },
-  }).getReader();
   const failedStart = new ReadableStream({
     start() {
       return Promise.reject("start");
@@ -220,7 +219,6 @@ test("releaseLock rejects each waiting read and keeps the queued chunks", async 
   const read = rejectedName(reader.read());
   reader.releaseLock();
   assertEquals(await read, "TypeError");
-  assertEquals(await rejectedName(reader.closed), "TypeError");
   assertEquals(await rejectedName(reader.read()), "TypeError");
   assertEquals(stream.locked, false);
   reader.releaseLock();
@@ -232,18 +230,6 @@ test("releaseLock rejects each waiting read and keeps the queued chunks", async 
   queued.getReader().releaseLock();
   assertEquals((await queued.getReader().read()).value, "kept");
   await waitForSettled();
-});
-
-test("enqueue counts the size of each chunk against the high water mark", () => {
-  const counted = controlled<string>({ highWaterMark: 5, size: (chunk) => chunk.length });
-  const sizes = [counted.controller.desiredSize];
-  counted.controller.enqueue("abc");
-  sizes.push(counted.controller.desiredSize);
-  const failing = controlled<string>({ size: () => -1 });
-  const thrown = thrownNames([() => failing.controller.enqueue("x")]);
-  assertEquals(sizes, [5, 2]);
-  assertEquals(thrown, ["RangeError"]);
-  assertEquals(failing.controller.desiredSize, null);
 });
 
 test("a throwing start throws from the constructor, and a locked stream refuses a reader", () => {
