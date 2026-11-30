@@ -153,7 +153,8 @@ impl Host {
                 request = self.requests.recv() => match request {
                     Some(DisplayRequest::Quit(text)) => return Ok(text),
                     None => return Ok(None),
-                    Some(DisplayRequest::Suspend) => self.suspend(),
+                    // After a resume the reader sends a resize, which draws every cell again.
+                    Some(DisplayRequest::Suspend) => self.display.hold(|| self.terminal.suspend()),
                     Some(DisplayRequest::Reload(snapshot)) => {
                         // A quit drops the reload, as it drops the first load, and the app shuts down after it.
                         tokio::select! {
@@ -170,12 +171,6 @@ impl Host {
             };
             answered.map_err(|error| format!("the terminal: {}", chain_text(&error)))?;
         }
-    }
-
-    /// Give the terminal to the shell until the shell resumes yuke. The reader then sends a resize, which redraws every
-    /// cell.
-    fn suspend(&mut self) -> io::Result<()> {
-        self.display.hold(|| self.terminal.suspend())
     }
 }
 

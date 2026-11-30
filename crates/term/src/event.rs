@@ -1,4 +1,4 @@
-//! The events that the parser reads from the terminal.
+//! The input that the reader of a terminal gives.
 
 use std::ops::{BitOr, BitOrAssign};
 

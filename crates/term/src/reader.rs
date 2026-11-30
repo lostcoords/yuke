@@ -29,28 +29,22 @@ pub(crate) struct Reader {
 
 impl Reader {
     /// Start a thread that reads `input` with `parser`, and calls `callback` first with the size of `input`, then with
-    /// `early`, and then with each event. A byte on `signals` gives the size again. The thread polls the read end of
-    /// `pipe`, and a close of its write end stops the thread. An end of the input or a read error gives a last call
-    /// with [`Input::Ended`]. A stop gives none.
+    /// `early`, and then with each event. A byte on `signals` gives the size again. An end of the input or a read
+    /// error gives a last call with [`Input::Ended`]. A stop gives none.
     pub(crate) fn spawn(
         input: File,
         signals: PipeReader,
-        (stopped, stop): (PipeReader, PipeWriter),
         parser: Parser,
         early: Vec<Event>,
         mut callback: impl FnMut(Input) + Send + 'static,
     ) -> io::Result<Self> {
+        // The close of the write end stops the thread. The pipe of the standard library closes on exec, so a child
+        // process does not keep the stop open.
+        let (stopped, stop) = io::pipe()?;
         let thread = thread::Builder::new()
             .name("yuke-term input".to_owned())
             .spawn(move || {
-                let read = window_size(&input).and_then(|size| {
-                    callback(Input::Event(Event::Resize(size)));
-                    for event in early {
-                        callback(Input::Event(event));
-                    }
-                    read_events(&input, &signals, &stopped, parser, &mut callback)
-                });
-                if let Err(error) = read {
+                if let Err(error) = read_events(&input, &signals, &stopped, parser, early, &mut callback) {
                     callback(Input::Ended(error));
                 }
             })?;
@@ -65,15 +59,20 @@ impl Reader {
     }
 }
 
-/// Read and parse `input` until a stop, which gives `Ok`. The end of the input is an error of kind
-/// [`io::ErrorKind::UnexpectedEof`].
+/// Give the size of `input` and `early`, then read and parse `input` until a stop, which gives `Ok`. The end of the
+/// input is an error of kind [`io::ErrorKind::UnexpectedEof`].
 fn read_events(
     input: &File,
     signals: &PipeReader,
     stopped: &PipeReader,
     mut parser: Parser,
+    early: Vec<Event>,
     callback: &mut impl FnMut(Input),
 ) -> io::Result<()> {
+    callback(Input::Event(Event::Resize(window_size(input)?)));
+    for event in early {
+        callback(Input::Event(event));
+    }
     let mut buffer = [0; 4096];
     // The time when the kept bytes of the parser stop waiting for the rest of their sequence.
     let mut deadline = None;

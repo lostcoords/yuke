@@ -11,7 +11,7 @@ use rustix::event::{PollFd, PollFlags};
 use rustix::termios::{self, OptionalActions, QueueSelector, Termios};
 use signal_hook::SigId;
 use signal_hook::consts::{SIGCONT, SIGWINCH};
-use signal_hook::low_level::pipe;
+use signal_hook::low_level::{pipe, unregister};
 
 use crate::event::{Event, Input, Rgb};
 use crate::parser::{Answer, Parsed, Parser};
@@ -32,7 +32,7 @@ pub const BACKGROUND_QUERY: &[u8] = b"\x1b]11;?\x1b\\";
 const PROBE: &[u8] = b"\x1b[?u\x1b[c";
 
 /// The longest wait for the probe answers. The answer of the device attributes ends the wait, so only a terminal that
-/// does not answer waits this long. Over ssh or in tmux an answer can take more than 100 ms.
+/// does not answer waits this long. Over ssh or in tmux the answers can be slow.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// What the probe and the environment say about a terminal.
@@ -232,16 +232,14 @@ impl Terminal {
     /// Other errors come from the system.
     pub fn start_reader(&mut self, callback: impl FnMut(Input) + Send + 'static) -> io::Result<()> {
         let input = self.file.try_clone()?;
-        // The pipe of the standard library closes on exec, so a child process does not keep the stop open.
-        let pipe = io::pipe()?;
-        // Two readers would split the bytes of one key between them.
+        // The first reader takes what the probe kept, and a second one would split the bytes of a key with it.
         let Some((parser, early, signals)) = self.for_reader.take() else {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "the terminal has a reader",
             ));
         };
-        self.reader = Some(Reader::spawn(input, signals, pipe, parser, early, callback)?);
+        self.reader = Some(Reader::spawn(input, signals, parser, early, callback)?);
         Ok(())
     }
 }
@@ -252,8 +250,8 @@ impl Drop for Terminal {
         if let Some(reader) = self.reader.take() {
             reader.stop();
         }
-        for handler in self.handlers.drain(..) {
-            signal_hook::low_level::unregister(handler);
+        for handler in &self.handlers {
+            unregister(*handler);
         }
         // The drop cannot report the failure, and a terminal that refuses the write or the settings stays raw.
         _ = self.leave();
