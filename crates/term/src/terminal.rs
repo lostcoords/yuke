@@ -31,8 +31,9 @@ pub const BACKGROUND_QUERY: &[u8] = b"\x1b]11;?\x1b\\";
 /// order, so the device attributes end the probe.
 const PROBE: &[u8] = b"\x1b[?u\x1b[c";
 
-/// The longest wait for the probe answers. A real terminal answers in a few milliseconds.
-const PROBE_TIMEOUT: Duration = Duration::from_millis(100);
+/// The longest wait for the probe answers. The answer of the device attributes ends the wait, so only a terminal that
+/// does not answer waits this long. Over ssh or in tmux an answer can take more than 100 ms.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// What the probe and the environment say about a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -65,7 +66,7 @@ pub struct Terminal {
 
 impl Terminal {
     /// Open the terminal of the process: enter raw mode and the alternate screen, and probe the terminal. The wait for
-    /// the answers ends 100 ms after the probe, and a busy system can add to it. Then the call turns on xterm
+    /// the answers ends at the answer of the device attributes, or 1 s after the probe. Then the call turns on xterm
     /// modifyOtherKeys unless the terminal reports kitty flags.
     ///
     /// # Errors

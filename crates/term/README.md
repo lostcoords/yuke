@@ -9,7 +9,7 @@ cell grid that diffs frames. It uses no terminal library. It runs on Unix only.
 terminal ──► reader thread ──► Event ──► your code ──► Screen ──► render() ──► bytes ──► write_all() ──► terminal
 ```
 
-1. `Terminal::open` sets raw mode, turns on the modes, and probes the terminal for about 100 ms.
+1. `Terminal::open` sets raw mode, turns on the modes, and probes the terminal until it answers, for at most 1 s.
 2. `Terminal::start_reader` starts a thread. The thread parses the input and calls your callback with each `Input`: an
    `Event`, and last `Ended` if the input ends.
 3. Your code draws the next frame into a `Screen`.
