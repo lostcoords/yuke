@@ -1,5 +1,6 @@
 import type { Frozen, HostEvents, PluginContext, ServiceOf, Services } from "yuke:plugins";
-import { folder } from "yuke:test";
+import type { LoginOutcome } from "yuke:protocol";
+import { type FrameTest, folder } from "yuke:test";
 
 /**
  * The context of a bundled plugin on fake services, for a test that needs a fault that a real host cannot give. A test
@@ -42,4 +43,48 @@ export function fakeContext<O = Record<string, never>>(fake: {
     for (const listener of listeners.get(event) ?? []) listener(data as never);
   };
   return { ctx, notices, provided, fact };
+}
+
+/** The row of `frame` that holds `text`. */
+export function rowWith(frame: FrameTest, text: string): string | undefined {
+  return frame.rows().find((row) => row.includes(text));
+}
+
+/**
+ * The state of the fake logins of a test: each call, the signal of each login, a refusal, and a start that fails.
+ * `end` ends the last login, and the abort of a login signal ends it as `cancelled`.
+ */
+export function fakeLoginFlow() {
+  const calls: string[] = [];
+  const signals: AbortSignal[] = [];
+  let refusal: string | undefined;
+  let startFailure: string | undefined;
+  let end: (outcome: LoginOutcome) => void = () => {};
+  return {
+    calls,
+    signals,
+    /** Throws the refusal, when a test set one. */
+    checkRefusal: (): void => {
+      if (refusal !== undefined) throw new Error(refusal);
+    },
+    refuseWith: (text: string | undefined) => {
+      refusal = text;
+    },
+    failStartWith: (text: string) => {
+      startFailure = text;
+    },
+    end: (outcome: LoginOutcome) => end(outcome),
+    /** Record `call` and start a login. It gives the `waitForEnd` of the login. */
+    start: async (call: string, signal: AbortSignal | undefined): Promise<() => Promise<LoginOutcome>> => {
+      calls.push(call);
+      if (startFailure !== undefined) throw new Error(startFailure);
+      if (signal === undefined) throw new Error("the plugin starts a login without a signal");
+      signals.push(signal);
+      const ended = new Promise<LoginOutcome>((resolve) => {
+        end = resolve;
+        signal.addEventListener("abort", () => resolve({ kind: "cancelled" }));
+      });
+      return () => ended;
+    },
+  };
 }

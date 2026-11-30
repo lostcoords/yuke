@@ -1,9 +1,9 @@
 // The bundled plugin `login`: the provider list, the masked key field, the device login, and `/logout`.
 
 import { apply } from "yuke:internal/bundled/login";
-import type { LoginOutcome, ProviderInfo, ProviderState } from "yuke:protocol";
+import type { ProviderInfo, ProviderState } from "yuke:protocol";
 import { assertEquals, createFrame, type FrameTest, test, waitForSettled } from "yuke:test";
-import { fakeContext } from "./context.ts";
+import { fakeContext, fakeLoginFlow, rowWith } from "./context.ts";
 
 /** A provider `id` in `state`. */
 function provider(id: string, state: ProviderState): ProviderInfo {
@@ -25,30 +25,18 @@ const CODE = "ABCD-1234";
 
 /** Load the plugin in `frame` on fake services. A test ends a login with `end`. */
 function load(frame: FrameTest, providers: readonly ProviderInfo[] = PROVIDERS) {
-  const calls: string[] = [];
-  const signals: AbortSignal[] = [];
-  let refusal: string | undefined;
-  let startFailure: string | undefined;
-  let end: (outcome: LoginOutcome) => void = () => {};
+  const flow = fakeLoginFlow();
   const auth = {
     login: async (id: string, options?: { readonly signal?: AbortSignal }) => {
-      calls.push(`login ${id}`);
-      if (startFailure !== undefined) throw new Error(startFailure);
-      const signal = options?.signal;
-      if (signal === undefined) throw new Error("the plugin starts a login without a signal");
-      signals.push(signal);
-      const ended = new Promise<LoginOutcome>((resolve) => {
-        end = resolve;
-        signal.addEventListener("abort", () => resolve({ kind: "cancelled" }));
-      });
-      return { verificationUrl: URL, userCode: CODE, waitForEnd: () => ended };
+      const waitForEnd = await flow.start(`login ${id}`, options?.signal);
+      return { verificationUrl: URL, userCode: CODE, waitForEnd };
     },
     setApiKey: async (id: string, key: string) => {
-      calls.push(`set ${id} ${key}`);
-      if (refusal !== undefined) throw new Error(refusal);
+      flow.calls.push(`set ${id} ${key}`);
+      flow.checkRefusal();
     },
     logout: async (id: string) => {
-      calls.push(`logout ${id}`);
+      flow.calls.push(`logout ${id}`);
     },
   };
   const catalog = { list: async (options: { all?: boolean }) => ({ providers, all: options.all }) };
@@ -57,16 +45,8 @@ function load(frame: FrameTest, providers: readonly ProviderInfo[] = PROVIDERS) 
   apply(ctx, auth);
   frame.start();
   return {
+    ...flow,
     notices,
-    calls,
-    signals,
-    refuseWith: (text: string | undefined) => {
-      refusal = text;
-    },
-    failStartWith: (text: string) => {
-      startFailure = text;
-    },
-    end: (outcome: LoginOutcome) => end(outcome),
     run: async (command: "login" | "logout", args?: string) => {
       surface.tui.commands.run(`login:${command}`, args);
       await waitForSettled();
@@ -74,11 +54,6 @@ function load(frame: FrameTest, providers: readonly ProviderInfo[] = PROVIDERS) 
       return frame.rows();
     },
   };
-}
-
-/** The row of `frame` that holds `text`. */
-function rowWith(frame: FrameTest, text: string): string | undefined {
-  return frame.rows().find((row) => row.includes(text));
 }
 
 test("/login lists each provider with its state and leaves out a provider that takes no credential", async () => {

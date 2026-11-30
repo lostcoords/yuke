@@ -2,10 +2,10 @@
 
 import { apply } from "yuke:internal/bundled/mcp";
 import type { McpLogins } from "yuke:internal/sessions";
-import type { LoginOutcome, McpServer } from "yuke:protocol";
+import type { McpServer } from "yuke:protocol";
 import { assertEquals, createFrame, type FrameTest, test, waitForSettled } from "yuke:test";
 import { fakeSessions, loadChat, replies } from "./chat.ts";
-import { fakeContext } from "./context.ts";
+import { fakeContext, fakeLoginFlow, rowWith } from "./context.ts";
 
 const SERVERS: McpServer[] = [
   { name: "docs", source: "user", state: { kind: "connected", tools: 3 } },
@@ -21,34 +21,22 @@ const URL = `https://auth.example.com/authorize?response_type=code&client_id=htt
 
 /** Load the plugin in `frame` on a chat that shows the session `s1` with `servers`. A test ends a login with `end`. */
 async function load(frame: FrameTest, servers: readonly McpServer[] = SERVERS) {
-  const calls: string[] = [];
-  const signals: AbortSignal[] = [];
-  let refusal: string | undefined;
-  let startFailure: string | undefined;
+  const flow = fakeLoginFlow();
   let logoutFailure: string | undefined;
-  let end: (outcome: LoginOutcome) => void = () => {};
   const mcp: McpLogins = {
     login: async (sessionId, server, options) => {
-      calls.push(`login ${sessionId} ${server}`);
-      if (startFailure !== undefined) throw new Error(startFailure);
-      const signal = options?.signal;
-      if (signal === undefined) throw new Error("the plugin starts a login without a signal");
-      signals.push(signal);
-      const ended = new Promise<LoginOutcome>((resolve) => {
-        end = resolve;
-        signal.addEventListener("abort", () => resolve({ kind: "cancelled" }));
-      });
+      const waitForEnd = await flow.start(`login ${sessionId} ${server}`, options?.signal);
       return {
         url: URL,
         complete: (address) => {
-          calls.push(`complete ${address}`);
-          if (refusal !== undefined) throw new Error(refusal);
+          flow.calls.push(`complete ${address}`);
+          flow.checkRefusal();
         },
-        waitForEnd: () => ended,
+        waitForEnd,
       };
     },
     logout: async (sessionId, server) => {
-      calls.push(`logout ${sessionId} ${server}`);
+      flow.calls.push(`logout ${sessionId} ${server}`);
       if (logoutFailure !== undefined) throw new Error(logoutFailure);
     },
   };
@@ -61,19 +49,11 @@ async function load(frame: FrameTest, servers: readonly McpServer[] = SERVERS) {
   frame.start();
   await waitForSettled();
   return {
+    ...flow,
     notices,
-    calls,
-    signals,
-    refuseWith: (text: string | undefined) => {
-      refusal = text;
-    },
-    failStartWith: (text: string) => {
-      startFailure = text;
-    },
     failLogoutWith: (text: string) => {
       logoutFailure = text;
     },
-    end: (outcome: LoginOutcome) => end(outcome),
     run: async (args?: string) => {
       surface.tui.commands.run("mcp:mcp", args);
       await waitForSettled();
@@ -81,11 +61,6 @@ async function load(frame: FrameTest, servers: readonly McpServer[] = SERVERS) {
       return frame.rows();
     },
   };
-}
-
-/** The row of `frame` that holds `text`. */
-function rowWith(frame: FrameTest, text: string): string | undefined {
-  return frame.rows().find((row) => row.includes(text));
 }
 
 /** A frame that shows the session `s1`. */
