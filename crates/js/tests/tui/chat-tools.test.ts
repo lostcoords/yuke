@@ -3,6 +3,7 @@
 import type { Block, DisplayBlock, StoredEvent, ToolHints, ToolResult } from "yuke:protocol";
 import { assert, assertEquals, createFrame, test, waitForSettled } from "yuke:test";
 import { commit, fakeSessions, fixedClock, loadChat, SETTINGS, themeStyle, transcriptRows } from "./chat.ts";
+import { grayPng } from "./png.ts";
 
 /** The lines `<word> 1` to `<word> <count>`. */
 function lines(word: string, count: number): string {
@@ -501,12 +502,7 @@ test("a result with only media shows a label with the type, the number, and the 
 });
 
 test("an open call shows the image of its result under its label, and a folded call only the label", async () => {
-  // A PNG of 4 × 2 pixels.
-  const png = Uint8Array.from([
-    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 2, 8, 2, 0, 0, 0, 240, 202, 234,
-    52, 0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 71, 12, 72, 236, 255, 0, 103, 178, 7, 249, 38, 56,
-    227, 143, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
-  ]);
+  const png = grayPng(4, 2, new Uint8Array(8).fill(7));
   const media = [{ mimeType: "image/png", blob: { digest: "d1", len: png.length } }];
   const sessions = fakeSessions(calls({ name: "probe", args: {}, hints: PROBE, result: { ...ok(""), media } }));
   // The digest d1 names the first blob of the fake.

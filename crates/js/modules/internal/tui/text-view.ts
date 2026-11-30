@@ -315,7 +315,7 @@ export class TextView implements TextWidget<TextPosition, TextViewChange> {
       if (image !== undefined) {
         // A region of this row cuts the image to the row, so each row draws its own part, also in a scroll.
         const region = canvas.region(0, line, canvas.width, 1);
-        region.drawImage(image.image, image.column, -image.row, image.width, image.height);
+        region.drawImage(image.image, image.column, -image.index, image.width, image.height);
       }
     }
   }

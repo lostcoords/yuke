@@ -3,13 +3,10 @@
 
 import { assert, assertEquals, assertRejects, createFrame, test } from "yuke:test";
 import type { ImageBitmap, View } from "yuke:tui";
+import { grayPng } from "./png.ts";
 
-/** A PNG of 4 × 2 pixels: a red row over a blue row. */
-const PNG = Uint8Array.from([
-  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 2, 8, 2, 0, 0, 0, 240, 202, 234,
-  52, 0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 71, 12, 72, 236, 255, 0, 103, 178, 7, 249, 38, 56,
-  227, 143, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
-]);
+/** A gray PNG of 4 × 2 pixels. */
+const PNG = grayPng(4, 2, new Uint8Array(8).fill(7));
 
 test("a drawn image gives placeholder cells in one color, and a closed image draws nothing", async () => {
   let image: ImageBitmap | undefined;

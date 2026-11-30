@@ -12,6 +12,7 @@ import {
   TextView,
   type TextViewChange,
 } from "yuke:tui";
+import { grayPng } from "./png.ts";
 
 const MODIFIERS = { shift: false, alt: false, ctrl: false, super: false, hyper: false, meta: false };
 
@@ -28,12 +29,8 @@ function document(key: string, ...items: TextItem[]): TextDocument {
   return { id: key, items };
 }
 
-/** A PNG of 4 × 2 pixels. */
-const PNG = Uint8Array.from([
-  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 2, 8, 2, 0, 0, 0, 240, 202, 234,
-  52, 0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 71, 12, 72, 236, 255, 0, 103, 178, 7, 249, 38, 56,
-  227, 143, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
-]);
+/** A gray PNG of 4 × 2 pixels. */
+const PNG = grayPng(4, 2, new Uint8Array(8).fill(7));
 
 function at(item: string, section: string, offset: number): TextPosition {
   return { item, section, offset };
@@ -447,7 +444,7 @@ test("an image section draws one image row on each of its rows, also after a scr
   const rows: TextRow[] = [0, 1, 2].map((row) => ({
     segments: [],
     join: "\n",
-    image: { image, column: 1, row, width: 3, height: 3 },
+    image: { image, column: 1, index: row, width: 3, height: 3 },
   }));
   const section = {
     id: "s",

@@ -128,10 +128,11 @@ const IMAGE_HEIGHT = 20;
 export function imageTextRows(image: ImageBitmap, width: number, images: ChatImageSource): TextRow[] {
   const columns = Math.max(1, Math.min(width - 2, IMAGE_WIDTH));
   const height = Math.min(images.rows(image, columns), IMAGE_HEIGHT);
-  return Array.from({ length: height }, (_, row) => ({
+  // A copy sees no text in the image, and the end of the item gives the line end after it.
+  return Array.from({ length: height }, (_, index) => ({
     segments: [],
-    join: "\n",
-    image: { image, column: 2, row, width: columns, height },
+    join: "",
+    image: { image, column: 2, index, width: columns, height },
   }));
 }
 

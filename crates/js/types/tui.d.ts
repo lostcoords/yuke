@@ -703,11 +703,11 @@ declare module "yuke:tui" {
     readonly copy?: boolean | undefined;
   }
 
-  /** The row `row` of `image`, which takes `width` × `height` cells from the column `column` of its first row. */
+  /** The row `index` of `image`, which takes `width` × `height` cells from the column `column` of its first row. */
   export interface ImageRow {
     readonly image: ImageBitmap;
     readonly column: number;
-    readonly row: number;
+    readonly index: number;
     readonly width: number;
     readonly height: number;
   }

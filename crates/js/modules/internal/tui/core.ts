@@ -12,6 +12,7 @@ import { Stack } from "yuke:internal/stack";
 import type { TermEvent } from "yuke:internal/term";
 import type { After } from "yuke:internal/tui/clock";
 import { Commands } from "yuke:internal/tui/commands";
+import type { CreatedImage } from "yuke:internal/tui/image";
 import { Keymap } from "yuke:internal/tui/keymap";
 import { strokeOf } from "yuke:internal/tui/keys";
 import { createMount, startView } from "yuke:internal/tui/mount";
@@ -70,9 +71,7 @@ export interface Driver {
   /** The size of one cell in pixels, or `undefined` when the terminal reports no pixels. */
   readonly cellPixels: () => readonly [width: number, height: number] | undefined;
   /** Decode the image `bytes` once, and give the terminal the image when it shows kitty images. */
-  readonly createImage: (
-    bytes: Uint8Array,
-  ) => Promise<{ readonly id: number; readonly width: number; readonly height: number }>;
+  readonly createImage: (bytes: Uint8Array) => Promise<CreatedImage>;
   readonly deleteImage: (id: number) => void;
   /** Write the image `id` in `columns` × `rows` cells from (`column`, `row`), cut to `clip`: left, top, right, bottom. */
   readonly image: (

@@ -9,32 +9,30 @@ export interface CreatedImage {
 }
 
 export class ImageBitmap implements Bitmap {
-  readonly #created: CreatedImage;
   readonly #delete: (id: number) => void;
-  #closed = false;
+  #id: number | undefined;
+  width: number;
+  height: number;
 
   constructor(created: CreatedImage, remove: (id: number) => void) {
-    this.#created = created;
     this.#delete = remove;
+    this.#id = created.id;
+    this.width = created.width;
+    this.height = created.height;
   }
 
   /** The id of the image in the terminal, or `undefined` after a close. */
   get id(): number | undefined {
-    return this.#closed ? undefined : this.#created.id;
-  }
-
-  get width(): number {
-    return this.#closed ? 0 : this.#created.width;
-  }
-
-  get height(): number {
-    return this.#closed ? 0 : this.#created.height;
+    return this.#id;
   }
 
   close(): void {
-    if (this.#closed) return;
-    this.#closed = true;
-    this.#delete(this.#created.id);
+    if (this.#id === undefined) return;
+    this.#delete(this.#id);
+    // As on the web, a closed image has no size.
+    this.#id = undefined;
+    this.width = 0;
+    this.height = 0;
   }
 }
 
