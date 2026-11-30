@@ -297,10 +297,18 @@ export interface PluginManager {
   readonly remove: (name: string) => Promise<void>;
 }
 
-/** Call `cancel` when `signal` aborts, or at once when it aborted already. */
-function cancelOnAbort(signal: AbortSignal | undefined, cancel: () => void): void {
+/**
+ * Call `cancel` when `signal` aborts, or at once when it aborted already. Give the memoized wait for the end of the
+ * login `loginId`. The ids of the logins of providers and of MCP servers come from one counter, so one wait serves both.
+ */
+function watchLogin(signal: AbortSignal | undefined, loginId: number, cancel: () => void): () => Promise<LoginOutcome> {
   if (signal?.aborted) cancel();
   else signal?.addEventListener("abort", cancel, { once: true });
+  let end: Promise<LoginOutcome> | undefined;
+  return () => {
+    end ??= authWaitForLogin(loginId);
+    return end;
+  };
 }
 
 /** The credentials of the providers. */
@@ -309,15 +317,10 @@ export const auth: Auth = {
     const signal = options?.signal;
     signal?.throwIfAborted();
     const started = await authLogin(provider);
-    cancelOnAbort(signal, () => authCancelLogin(started.loginId));
-    let end: Promise<LoginOutcome> | undefined;
     return {
       verificationUrl: started.verificationUrl,
       userCode: started.userCode,
-      waitForEnd: () => {
-        end ??= authWaitForLogin(started.loginId);
-        return end;
-      },
+      waitForEnd: watchLogin(signal, started.loginId, () => authCancelLogin(started.loginId)),
     };
   },
   setApiKey: (provider, apiKey) => authSetApiKey({ provider, apiKey }),
@@ -330,16 +333,10 @@ export const mcp: McpLogins = {
     const signal = options?.signal;
     signal?.throwIfAborted();
     const started = await mcpLogin([sessionId, server]);
-    cancelOnAbort(signal, () => mcpCancelLogin(started.loginId));
-    let end: Promise<LoginOutcome> | undefined;
     return {
       url: started.url,
       complete: (redirectUrl) => mcpCompleteLogin([started.loginId, redirectUrl]),
-      waitForEnd: () => {
-        // The ids of the logins of providers and of MCP servers come from one counter, so one wait serves both.
-        end ??= authWaitForLogin(started.loginId);
-        return end;
-      },
+      waitForEnd: watchLogin(signal, started.loginId, () => mcpCancelLogin(started.loginId)),
     };
   },
   logout: (sessionId, server) => mcpLogout([sessionId, server]),

@@ -60,7 +60,11 @@ function optionsOf(given: Options, schema: ObjectSchema | undefined): Options {
 const services = new Map<string, unknown>();
 
 /** Each loaded plugin, in load order: the abort of its signal and the cleanup of its `apply`. */
-const loaded: { readonly plugin: string; readonly abort: (reason: string) => void; readonly cleanup?: Cleanup }[] = [];
+const loaded: {
+  readonly plugin: string;
+  readonly abort: (reason: string) => void;
+  readonly cleanup: Cleanup | undefined;
+}[] = [];
 
 /** The `session` export of each loaded plugin, in load order. A new session runs each export. */
 export const sessionExports: {
@@ -91,25 +95,17 @@ export async function load(spec: PluginSpec): Promise<void> {
   let sessions: Sessions | undefined;
   let cleanup: Cleanup | undefined;
   try {
-    let apply: PluginApply<Options> | undefined;
-    let session: PluginSession<Options> | undefined;
-    let optionsSchema: ObjectSchema | undefined;
     // Each source waits one step, as an entry import does, so a failure of the load rejects after the caller waits.
     const source = await (spec.given
       ? given.get(spec.name)
       : spec.entry === undefined
         ? undefined
         : import(spec.entry));
-    if (source !== undefined) {
-      const exports = source as {
-        readonly apply?: PluginApply<Options>;
-        readonly session?: PluginSession<Options>;
-        readonly optionsSchema?: ObjectSchema;
-      };
-      apply = exports.apply;
-      session = exports.session;
-      optionsSchema = exports.optionsSchema;
-    }
+    const { apply, session, optionsSchema } = (source ?? {}) as {
+      readonly apply?: PluginApply<Options>;
+      readonly session?: PluginSession<Options>;
+      readonly optionsSchema?: ObjectSchema;
+    };
     const options = optionsOf(spec.options, optionsSchema);
     const ctx: PluginContext<Options> = {
       name: spec.name,
@@ -147,7 +143,7 @@ export async function load(spec: PluginSpec): Promise<void> {
     if (apply !== undefined) cleanup = await apply(ctx);
     for (const [name, value] of pending) services.set(name, value);
     if (session !== undefined) sessionExports.push({ plugin: spec.name, session, options });
-    loaded.push(cleanup === undefined ? { plugin: spec.name, abort } : { plugin: spec.name, abort, cleanup });
+    loaded.push({ plugin: spec.name, abort, cleanup });
   } catch (error) {
     abort(`Plugin ${spec.name} did not load`);
     if (cleanup !== undefined) await clean(spec.name, cleanup);
