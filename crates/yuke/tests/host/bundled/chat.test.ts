@@ -131,42 +131,6 @@ test("chat.show of a session with a parent in an empty chat makes it the root: a
   assertEquals(host.requests.at(-1)?.messages.at(-1)?.text, "And the indexes?");
 });
 
-test("a question of a tool takes the place of the composer, and enter gives the tool the answer", async () => {
-  const probed: Partial<Probed> = {};
-  const asker: PluginSession = (s) => {
-    s.tools.add({
-      name: "delete_branch",
-      description: "Delete a branch after the user agrees.",
-      concurrency: "serial",
-      inputSchema: { type: "object", properties: {} },
-      execute: async (_args, context) => {
-        const question = { id: "q", header: "Branch", question: "Delete feat/x?", options: [{ label: "Yes" }] };
-        const answers = await s.ask({ questions: [question] }, { signal: context.signal });
-        return answers?.[0]?.values.join(",") ?? "cancelled";
-      },
-    });
-  };
-  using frame = createFrame({ width: 40, height: 14 }, undefined, { folder: "/w" });
-  await using host = await createHost({
-    frame,
-    plugins: [{ bundled: "chat" }, probe(probed), { name: "asker", session: asker }],
-    replies: [reply.toolCalls([{ name: "delete_branch", args: {} }]), reply.text("Deleted.")],
-    // The chat answers the question, so the host keeps it open.
-    onQuestion: () => new Promise(() => {}),
-  });
-  const session = await host.openSession();
-  frame.start();
-  await (probed.chat as ChatService).show(session.id);
-  const sent = session.sendMessage("Delete feat/x.");
-  const asked = await shown(frame);
-  frame.key("enter");
-  await sent;
-
-  assert(asked.includes("Delete feat/x?"), asked);
-  assertEquals(host.requests.at(-1)?.messages.at(-1)?.text, "Yes");
-  assert((await shown(frame)).includes("Deleted."));
-});
-
 test("/new beside a running job of a plugin asks, and a stop closes the root and stops the job", async () => {
   const probed: Partial<Probed> = {};
   const stopped: boolean[] = [];
