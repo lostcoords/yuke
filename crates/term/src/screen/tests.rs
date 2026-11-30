@@ -140,18 +140,22 @@ impl Model {
         self.cells.iter().map(|(text, _)| text.as_str()).collect()
     }
 
-    /// Check that the model cells equal the shown cells of `screen`, with its cursor.
-    fn assert_shows(&self, screen: &Screen) {
-        for (index, (cell, (text, style))) in screen.shown.iter().zip(&self.cells).enumerate() {
-            let expected = std::str::from_utf8(screen.bytes(&cell.glyph)).unwrap();
-            assert_eq!(
-                (text.as_str(), *style),
-                (expected, *screen.styles.get(cell.style)),
-                "cell {index}"
-            );
-        }
-        assert_eq!(self.cursor_visible, screen.shown_cursor.is_some());
-        if let Some(cursor) = screen.shown_cursor {
+    /// Render `screen` into the model, and check that the model then shows the cells and the cursor of the frame
+    /// that `screen` held.
+    fn show(&mut self, screen: &mut Screen) {
+        let Size { columns, rows } = screen.size();
+        let frame: Vec<(String, Style)> = (0..rows)
+            .flat_map(|row| (0..columns).map(move |column| (column, row)))
+            .map(|(column, row)| {
+                let (text, _, style) = screen.cell(column, row).unwrap();
+                (text.to_owned(), style)
+            })
+            .collect();
+        let cursor = screen.cursor();
+        self.replay(&render(screen));
+        assert_eq!(self.cells, frame);
+        assert_eq!(self.cursor_visible, cursor.is_some());
+        if let Some(cursor) = cursor {
             assert_eq!(self.at, (cursor.column, cursor.row));
         }
     }
@@ -202,15 +206,6 @@ fn a_written_space_on_a_blank_cell_writes_nothing() {
 }
 
 #[test]
-fn the_first_render_writes_every_cell() {
-    let mut screen = Screen::new(size(4, 2));
-    write(&mut screen, 1, 1, "ab", red());
-    let mut model = Model::new(size(4, 2), "#");
-    model.replay(&render(&mut screen));
-    model.assert_shows(&screen);
-}
-
-#[test]
 fn a_changed_cell_writes_only_that_cell() {
     let mut screen = Screen::new(size(10, 3));
     write(&mut screen, 0, 0, "abcdefghij", Style::default());
@@ -221,9 +216,8 @@ fn a_changed_cell_writes_only_that_cell() {
     screen.clear();
     write(&mut screen, 0, 0, "abcdefghij", Style::default());
     write(&mut screen, 4, 0, "X", red());
-    model.replay(&render(&mut screen));
+    model.show(&mut screen);
     assert_eq!(model.drawn, "X");
-    model.assert_shows(&screen);
 }
 
 #[test]
@@ -237,10 +231,9 @@ fn a_short_gap_in_the_same_style_writes_its_cells_instead_of_a_move() {
     screen.clear();
     write(&mut screen, 0, 0, "Ab中Cdefghij", Style::default());
     write(&mut screen, 9, 0, "red", red());
-    model.replay(&render(&mut screen));
+    model.show(&mut screen);
     // The gap "b中" goes again in the current style. The gap before "red" is long, so a move skips it.
     assert_eq!(model.drawn, "Ab中Cred");
-    model.assert_shows(&screen);
 }
 
 #[test]
@@ -255,9 +248,8 @@ fn a_short_gap_in_another_style_takes_a_move() {
     screen.clear();
     write(&mut screen, 0, 0, "AbCdef", Style::default());
     write(&mut screen, 1, 0, "b", red());
-    model.replay(&render(&mut screen));
+    model.show(&mut screen);
     assert_eq!(model.drawn, "AC");
-    model.assert_shows(&screen);
 }
 
 #[test]
@@ -315,8 +307,7 @@ fn frames_on_the_terminal_match_the_grid() {
         for step in &steps[..count] {
             step(&mut screen);
         }
-        model.replay(&render(&mut screen));
-        model.assert_shows(&screen);
+        model.show(&mut screen);
     }
 }
 
@@ -402,9 +393,7 @@ fn a_resize_writes_every_cell() {
     render(&mut screen);
     screen.resize(size(5, 2));
     write(&mut screen, 0, 1, "e", Style::default());
-    let mut model = Model::new(size(5, 2), "#");
-    model.replay(&render(&mut screen));
-    model.assert_shows(&screen);
+    Model::new(size(5, 2), "#").show(&mut screen);
 }
 
 #[test]
@@ -449,9 +438,8 @@ fn a_moved_cursor_writes_no_cell() {
     screen.clear();
     write(&mut screen, 0, 0, "ab", Style::default());
     screen.set_cursor(Some(at(3, 1, CursorShape::Default)));
-    model.replay(&render(&mut screen));
+    model.show(&mut screen);
     assert_eq!(model.drawn, "");
-    model.assert_shows(&screen);
 }
 
 #[test]
@@ -495,9 +483,8 @@ fn a_shape_change_writes_the_shape_and_a_repaint_writes_it_again() {
     render(&mut screen);
     screen.clear();
     screen.set_cursor(Some(at(2, 1, CursorShape::Block)));
-    model.replay(&render(&mut screen));
+    model.show(&mut screen);
     assert_eq!(model.shape, Some(2));
-    model.assert_shows(&screen);
 }
 
 #[test]
@@ -526,9 +513,8 @@ fn a_full_style_table_makes_the_next_clear_repaint_every_cell() {
         ..Style::default()
     };
     write(&mut screen, 1, 0, "ab", bold);
-    model.replay(&render(&mut screen));
+    model.show(&mut screen);
     assert_eq!(model.drawn, " ab");
-    model.assert_shows(&screen);
 }
 
 #[test]

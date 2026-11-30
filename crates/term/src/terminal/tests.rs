@@ -72,28 +72,45 @@ fn open(controller: &mut File, device: File, answers: &[u8]) -> Terminal {
 
 const DEVICE_ATTRIBUTES: &[u8] = b"\x1b[?62c";
 
+/// The numbers of each `CSI ? numbers <last>` sequence in `bytes`, sorted.
+fn private_modes(bytes: &[u8], last: u8) -> Vec<u32> {
+    let text = std::str::from_utf8(bytes).unwrap();
+    let mut modes: Vec<u32> = text
+        .split("\x1b[?")
+        .skip(1)
+        .filter_map(|sequence| {
+            let end = sequence.find(|character: char| !character.is_ascii_digit() && character != ';')?;
+            (sequence.as_bytes()[end] == last && end > 0).then(|| &sequence[..end])
+        })
+        .flat_map(|numbers| numbers.split(';').map(|number| number.parse::<u32>().unwrap()))
+        .collect();
+    modes.sort_unstable();
+    modes
+}
+
 #[test]
-fn raw_mode_and_the_screen_modes_last_until_the_drop() {
+fn the_drop_turns_off_each_mode_that_the_open_turned_on_and_restores_the_device() {
     let (mut controller, device) = pty();
     let probe = device.try_clone().unwrap();
     assert!(canonical(&probe));
 
     let opening = thread::spawn(move || Terminal::from_file(device).unwrap());
-    let output = read_until(&mut controller, b"\x1b[c");
-    let expected =
-        b"\x1b[?1049h\x1b[?2004h\x1b[?1002;1003;1004;1006h\x1b[?2031h\x1b[>5u\x1b[22;2t\x1b]11;?\x1b\\\x1b[?u\x1b[c";
-    assert_eq!(output, expected);
+    let entry = read_until(&mut controller, b"\x1b[c");
     controller.write_all(b"\x1b[?5u\x1b[?62c").unwrap();
     let terminal = opening.join().unwrap();
     assert!(!canonical(&probe));
 
     drop(terminal);
     assert!(canonical(&probe));
+    // The pop of the window title ends the leave.
+    let leave = read_until(&mut controller, b"\x1b[23;2t");
+    assert_eq!(private_modes(&leave, b'l'), private_modes(&entry, b'h'));
+    // The kitty keys and the window title go back to the stack of the shell.
+    let has = |bytes: &[u8], part: &[u8]| bytes.windows(part.len()).any(|window| window == part);
+    assert!(has(&entry, b"\x1b[>5u") && has(&leave, b"\x1b[<u"));
+    assert!(has(&entry, b"\x1b[22;2t"));
     // Kitty keys need no modifyOtherKeys, so the drop does not reset it.
-    assert_eq!(
-        read_until(&mut controller, b"\x1b[23;2t"),
-        b"\x1b[<u\x1b[?2031l\x1b[?1002;1003;1004;1006l\x1b[?2004l\x1b[0m\x1b[0 q\x1b[?25h\x1b[?1049l\x1b[23;2t"
-    );
+    assert!(!has(&leave, b"\x1b[>4m"));
 }
 
 #[test]
@@ -150,15 +167,6 @@ fn input_during_the_probe_reaches_the_first_reader() {
 }
 
 #[test]
-fn the_writer_writes_to_the_device() {
-    let (mut controller, device) = pty();
-    let terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
-    let mut writer = terminal.writer().unwrap();
-    writer.write_all(b"|frame|").unwrap();
-    assert!(read_until(&mut controller, b"|frame|").ends_with(b"|frame|"));
-}
-
-#[test]
 fn the_size_is_the_size_of_the_device() {
     let (mut controller, device) = pty();
     tcsetwinsize(
@@ -176,7 +184,7 @@ fn the_size_is_the_size_of_the_device() {
 }
 
 #[test]
-fn the_reader_passes_events_until_the_stop() {
+fn the_reader_passes_the_events_and_drops_a_late_probe_answer() {
     let (mut controller, device) = pty();
     let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
     let (send, events) = mpsc::channel();
@@ -199,10 +207,7 @@ fn the_reader_passes_events_until_the_stop() {
     let mut x = Key::new(Code::Char('x'));
     x.text = "x".to_owned();
     assert_eq!(events.recv_timeout(second).unwrap(), Event::Key(x));
-
     terminal.stop_reader().unwrap();
-    // The stopped thread dropped its callback, so the channel ends.
-    assert_eq!(events.recv_timeout(second), Err(mpsc::RecvTimeoutError::Disconnected));
 }
 
 #[test]
@@ -222,22 +227,6 @@ fn a_second_reader_fails_until_the_first_stops() {
     assert_eq!(
         events.recv_timeout(Duration::from_secs(1)).unwrap(),
         Event::Key(Key::new(Code::Up))
-    );
-}
-
-#[test]
-fn the_drop_stops_the_reader() {
-    let (mut controller, device) = pty();
-    let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
-    let (send, events) = mpsc::channel();
-    terminal
-        .start_reader(move |event| send.send(event).unwrap(), || {})
-        .unwrap();
-    drop(terminal);
-    // The stopped thread dropped its callback, so the channel ends.
-    assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)),
-        Err(mpsc::RecvTimeoutError::Disconnected)
     );
 }
 

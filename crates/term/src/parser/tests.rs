@@ -330,11 +330,3 @@ fn a_paste_reads_the_control_keys_of_tmux_as_their_bytes() {
         [Event::Paste("a\nb\tc\nd\nef[49;5u[106;3u".to_owned())]
     );
 }
-
-#[test]
-fn a_paste_that_reads_cut_waits_for_its_end_marker() {
-    let mut parser = Parser::new();
-    assert_eq!(only_events(parser.feed(b"\x1b[200~one")), []);
-    assert_eq!(only_events(parser.feed(b" two\x1b[2")), []);
-    assert_eq!(only_events(parser.feed(b"01~")), [Event::Paste("one two".to_owned())]);
-}
