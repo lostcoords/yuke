@@ -1,4 +1,5 @@
-//! Draw one page with each part of a `Screen`: colors, attributes, wide text, a clip, the cursor, and the title.
+//! Draw one page with each part of a `Screen`: colors, attributes, wide text, a clip, the cursor, the title, and a kitty
+//! image.
 //!
 //! Run `mise exec -- cargo run -p yuke-term --example screen`. The arrow keys move the text in the box, tab changes
 //! the shape of the cursor, and q or ctrl+c quits.
@@ -6,7 +7,18 @@
 use std::io;
 use std::sync::mpsc::{self, RecvError};
 
-use yuke_term::{Attributes, Code, Color, Cursor, CursorShape, Event, Input, Modifiers, Rgb, Screen, Style, Terminal};
+use yuke_term::{
+    Attributes, Code, Color, Cursor, CursorShape, Event, Input, Modifiers, Pixels, Rgb, Screen, Style, Terminal, kitty,
+};
+
+/// The image of the page: a gradient of 64 × 32 pixels.
+const IMAGE: &[u8] = include_bytes!("gradient.png");
+
+/// The id of the image in the terminal.
+const IMAGE_ID: u32 = 1;
+
+/// The width of the image in cells. Its rows follow from its aspect and the size of a cell.
+const IMAGE_COLUMNS: u16 = 16;
 
 /// The text in the box. It is wider and longer than the box, so the clip cuts it on each side.
 const TEXT: [&str; 9] = [
@@ -39,6 +51,8 @@ struct Page {
     scroll: (i32, i32),
     /// The index of the cursor shape in [`SHAPES`].
     shape: usize,
+    /// The rows of the image, or `None` when the terminal shows no kitty images.
+    image_rows: Option<u16>,
 }
 
 fn main() -> io::Result<()> {
@@ -51,9 +65,19 @@ fn main() -> io::Result<()> {
         _ = send.send(input);
     })?;
 
-    let mut screen = Screen::new(terminal.size()?.cells);
+    let size = terminal.size()?;
+    let mut screen = Screen::new(size.cells);
     let mut page = Page::default();
     let mut out = Vec::new();
+
+    // The terminal gets the image once, with the cells of its placeholders.
+    if terminal.capabilities().images {
+        let rows = image_rows(size.cell_pixels);
+        kitty::upload(&mut out, IMAGE_ID, IMAGE);
+        kitty::place(&mut out, IMAGE_ID, IMAGE_COLUMNS, rows);
+        terminal.write_all(&out)?;
+        page.image_rows = Some(rows);
+    }
 
     loop {
         draw(&mut screen, &page);
@@ -85,8 +109,10 @@ fn main() -> io::Result<()> {
         }
     }
 
-    // The drop of the terminal stops the reader and gives the device back to the shell.
-    Ok(())
+    // The terminal frees the image. The drop of the terminal stops the reader and gives the device back to the shell.
+    out.clear();
+    kitty::delete(&mut out, IMAGE_ID);
+    terminal.write_all(&out)
 }
 
 /// Draw the whole page from a clear grid.
@@ -100,6 +126,7 @@ fn draw(screen: &mut Screen, page: &Page) {
     attributes(screen, 6);
     wide_text(screen, 8);
     clipped_box(screen, page, 10);
+    image(screen, page, 19);
 }
 
 /// A bar on the first row with the name on the left and the keys on the right.
@@ -224,6 +251,37 @@ fn clipped_box(screen: &mut Screen, page: &Page, row: u16) {
         row: inside_top,
         shape: SHAPES[page.shape],
     }));
+}
+
+/// The image from `row` down, as placeholder cells, or a line that says why it is missing.
+fn image(screen: &mut Screen, page: &Page, row: u16) {
+    label(screen, row, "Image");
+    let columns = screen.size().columns;
+    let Some(rows) = page.image_rows else {
+        let dim = Style {
+            attributes: Attributes::DIM,
+            ..Style::default()
+        };
+        screen.text(
+            i32::from(CONTENT),
+            i32::from(row),
+            "the terminal shows no kitty images",
+            dim,
+            0..columns,
+        );
+        return;
+    };
+    for image_row in 0..rows {
+        let at = i32::from(row + image_row);
+        screen.image(i32::from(CONTENT), at, IMAGE_ID, image_row, IMAGE_COLUMNS, 0..columns);
+    }
+}
+
+/// The rows of the image at [`IMAGE_COLUMNS`] with cells of `cell` pixels, or with cells twice as high as wide.
+fn image_rows(cell: Option<Pixels>) -> u16 {
+    let (width, height) = cell.map_or((1, 2), |cell| (u32::from(cell.width), u32::from(cell.height)));
+    let rows = (u32::from(IMAGE_COLUMNS) * width * 32).div_ceil(64 * height);
+    u16::try_from(rows).unwrap_or(u16::MAX)
 }
 
 /// A bold label at the left of `row`.

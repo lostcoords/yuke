@@ -40,8 +40,8 @@ inputs.recv()?;
 Two full programs show the crate:
 
 - `examples/events.rs` shows each event of the terminal and its background color.
-- `examples/screen.rs` draws colors, attributes, wide text, a clip that the arrow keys move, the cursor shapes, and
-  the window title.
+- `examples/screen.rs` draws colors, attributes, wide text, a clip that the arrow keys move, the cursor shapes, the
+  window title, and a kitty image.
 
 ```sh
 mise exec -- cargo run -p yuke-term --example events
