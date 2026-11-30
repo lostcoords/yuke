@@ -319,6 +319,18 @@ fn ends(terminal: &mut Terminal) -> mpsc::Receiver<io::ErrorKind> {
 }
 
 #[test]
+fn an_input_that_ends_before_the_reader_starts_gives_the_end() {
+    let (mut controller, device) = pty();
+    let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
+    drop(controller);
+    let ended = ends(&mut terminal);
+    assert_eq!(
+        ended.recv_timeout(Duration::from_secs(5)),
+        Ok(io::ErrorKind::UnexpectedEof)
+    );
+}
+
+#[test]
 fn the_end_of_the_input_ends_the_reader_and_the_drop_gives_no_end() {
     let (mut controller, device) = pty();
     let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);

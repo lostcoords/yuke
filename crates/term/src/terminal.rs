@@ -269,10 +269,10 @@ impl Terminal {
         written.and(restored)
     }
 
-    /// Start a thread that reads the terminal and calls `callback` with each event. The first event is an
-    /// [`Event::Resize`], and the input that came during the probe follows it. When the input ends or a read fails, the
-    /// last call gives [`Input::Ended`]. The drop of the terminal stops the thread and gives no such call. The thread
-    /// sees the stop only between two calls, so a call that blocks for ever blocks the drop too.
+    /// Start a thread that reads the terminal and calls `callback` with each event. The first event reports the
+    /// available size with [`Event::Resize`], and the input that came during the probe follows it. When the input ends
+    /// or a read fails, the last call gives [`Input::Ended`]. The drop of the terminal stops the thread and gives no such
+    /// call. The thread sees the stop only between two calls, so a call that blocks for ever blocks the drop too.
     ///
     /// # Errors
     ///

@@ -29,9 +29,9 @@ pub(crate) struct Reader {
 }
 
 impl Reader {
-    /// Start a thread that reads `input` with `parser`, and calls `callback` first with the size of `input`, then with
-    /// `early`, and then with each event. A byte on `signals` gives the size again. An end of the input or a read
-    /// error gives a last call with [`Input::Ended`]. A stop gives none.
+    /// Start a thread that reads `input` with `parser`, and calls `callback` first with the available size of `input`,
+    /// then with `early`, and then with each event. A byte on `signals` gives the size again. An end of the input or a
+    /// read error gives a last call with [`Input::Ended`]. A stop gives none.
     pub(crate) fn spawn(
         input: File,
         signals: PipeReader,
@@ -70,7 +70,10 @@ fn read_events(
     early: Vec<Event>,
     callback: &mut impl FnMut(Input),
 ) -> io::Result<()> {
-    callback(Input::Event(Event::Resize(window_size(input)?)));
+    // The terminal can close before this thread starts. Its input then reports the end, not a size error.
+    if let Ok(size) = window_size(input) {
+        callback(Input::Event(Event::Resize(size)));
+    }
     for event in early {
         callback(Input::Event(event));
     }
