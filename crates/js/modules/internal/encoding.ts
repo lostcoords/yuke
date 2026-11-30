@@ -1,6 +1,6 @@
 /** The web classes `TextEncoder` and `TextDecoder`, for UTF-8 only. `yuke:internal/web` installs them as globals. */
-import { decodeText, encodeText, encodeTextInto } from "yuke:internal/native";
-import { bytesOf, checkUint8Array, dictionary, domString, usvString, webClass } from "yuke:internal/webidl";
+import { decodeText, encodeText } from "yuke:internal/native";
+import { bytesOf, dictionary, domString, usvString, webClass } from "yuke:internal/webidl";
 
 /** The labels of UTF-8 in the Encoding Standard. */
 const UTF8_LABELS = ["unicode-1-1-utf-8", "unicode11utf8", "unicode20utf8", "utf-8", "utf8", "x-unicode20utf8"];
@@ -16,18 +16,6 @@ export class TextEncoder {
   encode(input: unknown = ""): Uint8Array {
     if (!(#encoding in this)) throw new TypeError("the value is not a TextEncoder");
     return encodeText(usvString(input));
-  }
-
-  encodeInto(...args: [source: string, destination: Uint8Array]): { read: number; written: number } {
-    if (!(#encoding in this)) throw new TypeError("the value is not a TextEncoder");
-    const source = usvString(args[0]);
-    // A missing destination fails this check with a `TypeError` too.
-    const destination: unknown = args[1];
-    checkUint8Array(destination, "the destination");
-    // A detached destination has the length 0, so the encoder writes nothing.
-    const { bytes, read } = encodeTextInto(source, destination.length);
-    if (bytes.length > 0) destination.set(bytes);
-    return { read, written: bytes.length };
   }
 }
 

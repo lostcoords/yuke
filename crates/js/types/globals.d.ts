@@ -152,11 +152,6 @@ declare class TextEncoder {
   readonly encoding: "utf-8";
   /** The UTF-8 bytes of `input`. A lone surrogate becomes U+FFFD. */
   encode(input?: string): Uint8Array;
-  /**
-   * Write as many whole UTF-8 characters of `source` as fit in `destination`. `read` counts the UTF-16 units of `source`
-   * that went into `destination`, and `written` counts the bytes.
-   */
-  encodeInto(source: string, destination: Uint8Array): { read: number; written: number };
 }
 
 /** A decoder of UTF-8 bytes to text. yuke decodes UTF-8 only: another encoding label throws a `RangeError`. */

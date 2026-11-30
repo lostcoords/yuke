@@ -36,12 +36,6 @@ export function bytesOf(value: unknown, name: string): Uint8Array {
     : new Uint8Array(buffer);
 }
 
-/** Check that `value` is a Web IDL `[AllowShared] Uint8Array`. */
-export function checkUint8Array(value: unknown, name: string): asserts value is Uint8Array {
-  // A view check too, so an object with only the prototype of a `Uint8Array` fails.
-  if (!(ArrayBuffer.isView(value) && value instanceof Uint8Array)) throw new TypeError(`${name} is not a Uint8Array`);
-}
-
 /** Convert `value` as a Web IDL `ByteString`: a symbol or a character above U+00FF throws a `TypeError`. */
 export function byteString(value: unknown, name: string): string {
   const text = domString(value);

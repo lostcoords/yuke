@@ -140,8 +140,6 @@ declare module "yuke:internal/native" {
 
   /** The UTF-8 bytes of `text`, a well-formed string. */
   export function encodeText(text: string): Uint8Array;
-  /** The UTF-8 bytes of the longest start of `text` that fits in `capacity` bytes, and its length in UTF-16 units. */
-  export function encodeTextInto(text: string, capacity: number): { readonly bytes: Uint8Array; readonly read: number };
   /**
    * The UTF-8 text of `bytes`. A fatal decode throws a `TypeError` at an invalid sequence. With `stream`, `rest`
    * counts the bytes of an incomplete sequence at the end, which stay undecoded.

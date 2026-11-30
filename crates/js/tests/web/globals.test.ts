@@ -13,16 +13,6 @@ test("text encoder gives utf8 and replaces a lone surrogate", () => {
   assertEquals(encoder.encode(null), new Uint8Array([110, 117, 108, 108]));
 });
 
-test("encode into writes whole characters and counts utf16 units", () => {
-  const encoder = new TextEncoder();
-  const small = new Uint8Array(5);
-  assertEquals(encoder.encodeInto("é😀x", small), { read: 1, written: 2 });
-  assertEquals(small, new Uint8Array([195, 169, 0, 0, 0]));
-  const large = new Uint8Array(8);
-  assertEquals(encoder.encodeInto("é😀x", large.subarray(1)), { read: 4, written: 7 });
-  assertEquals(large, new Uint8Array([0, 195, 169, 240, 159, 152, 128, 120]));
-});
-
 test("text decoder reads views and buffers", () => {
   const decoder = new TextDecoder();
   const bytes = new Uint8Array([0, 104, 105, 0]);
