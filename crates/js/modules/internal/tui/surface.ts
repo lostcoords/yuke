@@ -124,16 +124,16 @@ export function createSurface(core: Core, owner: string, signal: AbortSignal): T
       scope.check();
       return f(...args);
     };
+  // A registration lives until its remover runs or the plugin stops.
+  const registered = <A extends unknown[]>(add: (...args: A) => () => void) =>
+    live((...args: A): (() => void) => scope.own(add(...args)));
   const mounted = <M extends Mount>(mount: M): M => {
     scope.ownMount(mount);
     return mount;
   };
 
-  const setTitle = live((title: () => string): (() => void) => scope.own(core.setTitle(title)));
-
-  const addQuitGuard = live((guard: (quit: (text?: string) => void) => void): (() => void) =>
-    scope.own(core.addQuitGuard(guard)),
-  );
+  const setTitle = registered((title: () => string) => core.setTitle(title));
+  const addQuitGuard = registered((guard: (quit: (text?: string) => void) => void) => core.addQuitGuard(guard));
   const dialog = live((options: DialogOptions): Mount => {
     const rows = options.rows ?? DIALOG_ROWS;
     // The view forms before the overlay, so a bad key throws to the caller, not as a fault of the overlay.
@@ -293,18 +293,14 @@ export function createSurface(core: Core, owner: string, signal: AbortSignal): T
       scope.check();
       return core.startup;
     },
-    setMain: live((create: MainFactory): (() => void) => scope.own(core.setMain({ owner, create }))),
+    setMain: registered((create: MainFactory) => core.setMain({ owner, create })),
     get focusedView(): View | undefined {
       scope.check();
       return core.scene.focusedView;
     },
     focus: live((view: View): boolean => core.scene.focus(view)),
-    addFocusListener: live((listener: (change: FocusChange) => void): (() => void) =>
-      scope.own(core.addFocusListener(listener)),
-    ),
-    addInputHandler: live((handler: (event: InputEvent) => boolean): (() => void) =>
-      scope.own(core.addInputHandler(handler)),
-    ),
+    addFocusListener: registered((listener: (change: FocusChange) => void) => core.addFocusListener(listener)),
+    addInputHandler: registered((handler: (event: InputEvent) => boolean) => core.addInputHandler(handler)),
     now: live((): number => core.driver.now()),
     addTimer: live((delay: number, callback: () => void): (() => void) => {
       // A fired timer leaves the scope, so a callback that calls `addTimer` again leaves no old disposer.
@@ -327,46 +323,40 @@ export function createSurface(core: Core, owner: string, signal: AbortSignal): T
     prompt,
     confirm,
     commands: {
-      add: live((command: Command): (() => void) => {
-        return scope.own(core.commands.add(command, own(command.name)));
-      }),
+      add: registered((command: Command) => core.commands.add(command, own(command.name))),
       run: live((name: string, args?: unknown): boolean => core.commands.run(lookup(name), args)),
       list: live((): readonly CommandItem[] => core.commands.list()),
     },
     keys: {
-      add: live((spec: string, command: string, options?: { readonly in?: string | undefined }): (() => void) =>
-        scope.own(core.keymap.add(spec, lookup(command), options?.in === undefined ? {} : { in: options.in })),
+      add: registered((spec: string, command: string, options?: { readonly in?: string | undefined }) =>
+        core.keymap.add(spec, lookup(command), options?.in === undefined ? {} : { in: options.in }),
       ),
       pending: live((): string => core.keymap.pending()),
       list: live((command: string): readonly string[] => core.keymap.list(lookup(command))),
     },
     styles: {
-      add: live((groups: Readonly<Record<string, StylePatch>>): (() => void) => scope.own(core.styles.add(groups))),
-      addTheme: live((name: string, theme: Theme): (() => void) => scope.own(core.styles.addTheme(name, theme))),
+      add: registered((groups: Readonly<Record<string, StylePatch>>) => core.styles.add(groups)),
+      addTheme: registered((name: string, theme: Theme) => core.styles.addTheme(name, theme)),
       themes: live((): readonly string[] => core.styles.themes()),
       get theme(): string {
         scope.check();
         return core.styles.theme;
       },
-      setTheme: live((name: string): (() => void) => scope.own(core.styles.setTheme(name))),
+      setTheme: registered((name: string) => core.styles.setTheme(name)),
     },
     status: {
       set: live((id: string, entry: StatusEntry): (() => void) => core.status.set(own(id), entry)),
       list: live((): readonly StatusItem[] => core.status.list()),
-      addChangeListener: live((listener: () => void): (() => void) =>
-        scope.own(core.status.addChangeListener(listener)),
-      ),
+      addChangeListener: registered((listener: () => void) => core.status.addChangeListener(listener)),
     },
     notices: {
       list: live((): readonly Notice[] => core.notices.list()),
-      addListener: live((listener: (notice: Notice) => void): (() => void) =>
-        scope.own(core.notices.addListener(listener)),
-      ),
+      addListener: registered((listener: (notice: Notice) => void) => core.notices.addListener(listener)),
     },
     widgets: {
       list: live((): readonly PlacedWidget[] => core.widgets.list()),
-      addWatcher: live((attach: (mount: PlacedWidget) => (() => void) | undefined): (() => void) =>
-        scope.own(core.widgets.addWatcher(owner, attach)),
+      addWatcher: registered((attach: (mount: PlacedWidget) => (() => void) | undefined) =>
+        core.widgets.addWatcher(owner, attach),
       ),
     },
     requestFrame: live((delay?: number): void => core.driver.requestFrame(delay)),
