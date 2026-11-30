@@ -17,10 +17,8 @@ import type {
   JobOutcome,
   JobReport,
   JobWork,
-  KeptMedia,
   ParsedToolCall,
   ResultMedia,
-  RoundAfterAnswer,
   RoundAfterEvent,
   RoundBeforeEvent,
   RoundFailure,
@@ -163,8 +161,7 @@ const TURN_CANCELLED = "the turn was cancelled";
 
 /**
  * Start the `prompt.build` handlers of the open session `open` on `sections`. Each handler gets the sections of the
- * answer before it. The answer is the sections after the last handler, and `sections` for a closed session. `cancel`
- * aborts the signal of the build.
+ * answer before it. The answer is the sections after the last handler, and `sections` for a closed session.
  */
 export function startPromptBuild(request: PromptBuildRequest): Operation<Section[]> {
   const { open, sections } = request;
@@ -196,8 +193,7 @@ interface ToolBeforeRequest {
 
 /**
  * Start the `tool.before` handlers of the open session `open` on `call`. The answer is the reason of the first denial,
- * or `undefined` when the call runs. A closed session denies nothing. A failed handler throws. `cancel` aborts the
- * signal of the call.
+ * or `undefined` when the call runs. A closed session denies nothing.
  */
 export function startToolBefore(request: ToolBeforeRequest): Operation<string | undefined> {
   const { open, call } = request;
@@ -229,7 +225,7 @@ interface InputBeforeRequest {
 /**
  * Start the `input.before` handlers of the open session `open` for one input. The answer is `undefined` for no change,
  * `{ blocks }` for new blocks, or `{ blocks: undefined }` for a removal. A failed handler removes the input and sends a
- * notice. `cancel` aborts the signal of the turn.
+ * notice.
  */
 export function startInputBefore(
   request: InputBeforeRequest,
@@ -328,7 +324,7 @@ export function startRoundRetry(request: RoundRetryRequest): Operation<RoundBefo
 /**
  * Start the handlers of `point` of the open session `open`. Each handler gets the facts of the round, `facts`, and the
  * context after the replacements before it. The answer is the plan of all handlers, or `undefined` when no handler
- * answered. A closed session answers nothing. A failed handler throws. `cancel` aborts the signal of the turn.
+ * answered.
  */
 function startRoundPlan<K extends RoundPoint>(
   point: K,
@@ -405,8 +401,7 @@ interface RoundAfterRequest {
 
 /**
  * Start the `round.after` handlers of the open session `open` after one round. The answer is the first answer of a
- * handler, with the plugin that sent a `continue`, or `undefined` when no handler answered. A closed session answers
- * nothing. A failed handler throws. `cancel` aborts the signal of the turn.
+ * handler, with the plugin that sent a `continue`, or `undefined` when no handler answered.
  */
 export function startRoundAfter(request: RoundAfterRequest): Operation<RoundDecision | undefined> {
   const { open, text, finishReason, continues } = request;
@@ -423,7 +418,7 @@ export function startRoundAfter(request: RoundAfterRequest): Operation<RoundDeci
       "round.after",
       (handler) => handler(event),
       (answer, plugin) => {
-        decision = roundOf(answer, plugin);
+        decision = answer.stop === true ? { stop: true } : { continue: answer.continue, plugin };
         return true;
       },
     );
@@ -433,11 +428,6 @@ export function startRoundAfter(request: RoundAfterRequest): Operation<RoundDeci
 
 /** What the host reads of a `round.after` answer: a stop, or the text of a continue and the plugin that sent it. */
 type RoundDecision = { readonly stop: true } | { readonly continue: string; readonly plugin: string };
-
-/** The `round.after` answer with the source of a continue. */
-function roundOf(answer: RoundAfterAnswer, plugin: string): RoundDecision {
-  return answer.stop === true ? { stop: true } : { continue: answer.continue, plugin };
-}
 
 /** A media item of a changed result as the host reads it: the index of an original item, or a new item. */
 type ChangedMedia = number | ToolMedia;
@@ -464,8 +454,7 @@ interface ToolAfterRequest {
 
 /**
  * Start the `tool.after` handlers of the open session `open` on the result of `call`. The answer is the result after
- * the last handler, or `undefined` when no handler answered. A closed session changes nothing. A failed handler throws.
- * `cancel` aborts the signal of the call.
+ * the last handler, or `undefined` when no handler answered.
  */
 export function startToolAfter(request: ToolAfterRequest): Operation<ChangedResult | undefined> {
   const { open, call, result: given } = request;
@@ -508,8 +497,9 @@ export function startToolAfter(request: ToolAfterRequest): Operation<ChangedResu
 /**
  * Run the `point` handlers of the open session `open` in plugin order, then in the order of their addition, after
  * `session` of each plugin settles. `call` runs one handler. `take` gets each answer that is not `undefined`, and a
- * `true` from it ends the run. A throw of either names the point and the plugin. A closed session runs no handler, and
- * a close during a handler ends the run without its answer.
+ * `true` from it ends the run. A throw of either names the point and the plugin, so a failed handler throws. A closed
+ * session runs no handler and answers nothing, and a close during a handler ends the run without its answer. The
+ * `cancel` of each `start*` operation aborts the signal that its handlers get.
  */
 async function runHandlers<K extends keyof SessionHooks>(
   open: number,
@@ -547,16 +537,13 @@ function applied(result: ToolCallResult, answer: ToolAfterAnswer, originals: rea
         ? result.media
         : Object.freeze(
             answer.media.map((item) =>
-              item.id !== undefined ? keptOf(item, originals) : Object.freeze(mediaCopy(item)),
+              item.id !== undefined
+                ? (originals.find((original) => original.id === item.id) as ResultMedia)
+                : Object.freeze(mediaCopy(item)),
             ),
           ),
     display: answer.display === undefined ? result.display : frozen(answer.display.map((block) => ({ ...block }))),
   });
-}
-
-/** The item of `originals` that the answer item `value` keeps by its `id`. */
-function keptOf(value: KeptMedia, originals: readonly ResultMedia[]): ResultMedia {
-  return originals.find((item) => item.id === value.id) as ResultMedia;
 }
 
 /** The error of a `point` handler of `plugin` that failed with `error`. It keeps the stack of `error`. */
