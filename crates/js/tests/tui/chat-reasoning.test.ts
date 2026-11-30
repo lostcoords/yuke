@@ -1,7 +1,7 @@
 // Shared reasoning runs in the bundled chat: one fold and source for adjacent provider blocks.
 
 import { assert, assertEquals, createFrame, test, waitForSettled } from "yuke:test";
-import { commit, fakeSessions, loadChat, SETTINGS, transcriptRows } from "./chat.ts";
+import { commit, fakeSessions, loadChat, openChat, SETTINGS, transcriptRows } from "./chat.ts";
 
 test("one thought opens and copies every adjacent reasoning block of a saved response", async () => {
   using frame = createFrame({ width: 60, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
@@ -43,10 +43,9 @@ test("one thought opens and copies every adjacent reasoning block of a saved res
 });
 
 test("adjacent empty reasoning blocks keep one working phase without drawing thought rows", async () => {
-  using frame = createFrame({ width: 60, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions([{ seq: 1, kind: "settings", ...SETTINGS }]);
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 60, height: 14 }, sessions);
+  const { frame } = ready;
   await waitForSettled();
   sessions.push({ kind: "state", state: "running" });
   sessions.push({ kind: "draftStarted", draftId: "d" });

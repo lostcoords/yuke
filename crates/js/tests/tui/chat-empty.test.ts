@@ -6,7 +6,7 @@ import { emptyHeader } from "yuke:internal/bundled/chat/empty";
 import { env } from "yuke:process";
 import type { Block, SessionUpdate } from "yuke:protocol";
 import { assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
-import { CATALOG, fakeSessions, loadChat, replies } from "./chat.ts";
+import { CATALOG, fakeSessions, loadChat, openChat, replies } from "./chat.ts";
 
 /** The first cell row of the icon: the antennae. */
 const ICON_TOP = " 🬂🬀🬋🬱  🬵🬋🬁🬂";
@@ -33,9 +33,8 @@ function accepted(id: number, content: Block[]): SessionUpdate {
 
 test("a chat without a session shows the icon and, beside it, the version, the model, the folder, and the way to start", async () => {
   await savedPick();
-  using frame = createFrame({ width: 80, height: 20 }, undefined, { folder: "/w", version: "1.2.3" });
-  await loadChat(frame);
-  frame.start();
+  using ready = await openChat({ width: 80, height: 20 }, undefined, { folder: "/w", version: "1.2.3" });
+  const { frame } = ready;
   await waitForSettled();
   frame.draw();
   const shown = frame.rows();
@@ -48,10 +47,9 @@ test("a chat without a session shows the icon and, beside it, the version, the m
 
 test("the first send hides the header at once, and the waiting message keeps it hidden", async () => {
   await savedPick();
-  using frame = createFrame({ width: 80, height: 20 }, undefined, { folder: "/w" });
   const sessions = fakeSessions();
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 80, height: 20 }, sessions, { folder: "/w" });
+  const { frame } = ready;
   await waitForSettled();
   frame.key("h i enter");
   frame.draw();
@@ -65,9 +63,8 @@ test("the first send hides the header at once, and the waiting message keeps it 
 });
 
 test("a session with history shows no header", async () => {
-  using frame = createFrame({ width: 80, height: 20 }, undefined, { folder: "/w", sessionId: "s1" });
-  await loadChat(frame, fakeSessions(replies(3)));
-  frame.start();
+  using ready = await openChat({ width: 80, height: 20 }, fakeSessions(replies(3)));
+  const { frame } = ready;
   await waitForSettled();
   frame.draw();
 
@@ -94,9 +91,8 @@ test("a narrow chat puts the lines below the icon and cuts a long line", async (
 
 test("a chat too short for the whole header shows none of it", async () => {
   await savedPick();
-  using frame = createFrame({ width: 80, height: 8 }, undefined, { folder: "/w" });
-  await loadChat(frame);
-  frame.start();
+  using ready = await openChat({ width: 80, height: 8 }, undefined, { folder: "/w" });
+  const { frame } = ready;
   await waitForSettled();
   frame.draw();
 
@@ -153,9 +149,8 @@ test("the header names the model and the folder of the bar, with the home folder
 });
 
 test("setEmptyView replaces the header in the chat, and its disposer brings the default back", async () => {
-  using frame = createFrame({ width: 80, height: 20 }, undefined, { folder: "/w" });
-  const chat = await loadChat(frame);
-  frame.start();
+  using ready = await openChat({ width: 80, height: 20 }, undefined, { folder: "/w" });
+  const { frame, chat } = ready;
   await waitForSettled();
   const dispose = chat.chat.setEmptyView(() => ({ draw: (canvas) => canvas.text(1, 1, "Ask me anything.") }));
   frame.draw();

@@ -3,7 +3,7 @@
 import { type ChatView, composerRows } from "yuke:chat";
 import type { SessionUpdate } from "yuke:protocol";
 import { assertEquals, createFrame, test, waitForSettled } from "yuke:test";
-import { fakeSessions, loadChat, replies } from "./chat.ts";
+import { fakeSessions, loadChat, openChat, replies } from "./chat.ts";
 
 /** A `create` of plain text rows. */
 const plain =
@@ -273,9 +273,8 @@ test("each call is its own view, and a disposer removes only its own", async () 
 });
 
 test("both rules of the composer have a default look that a plugin changes", async () => {
-  using frame = createFrame({ width: 24, height: 6 }, undefined, { folder: "/w" });
-  await loadChat(frame, fakeSessions());
-  frame.start();
+  using ready = await openChat({ width: 24, height: 6 }, fakeSessions(), { folder: "/w" });
+  const { frame } = ready;
   await waitForSettled();
   const looks = () => {
     const cells = frame.draw().cells;
@@ -312,9 +311,8 @@ test("a view below takes a free row from the rule below the composer", async () 
 });
 
 test("a tall draft stays above the rule below the composer, with the caret on its last line", async () => {
-  using frame = createFrame({ width: 24, height: 12 }, undefined, { folder: "/w", sessionId: "s1" });
-  await loadChat(frame, fakeSessions());
-  frame.start();
+  using ready = await openChat({ width: 24, height: 12 }, fakeSessions());
+  const { frame } = ready;
   await waitForSettled();
   frame.paste("1\n2\n3\n4\n5\n6\n7\n8\n9");
   frame.draw();
@@ -326,10 +324,9 @@ test("a tall draft stays above the rule below the composer, with the caret on it
 });
 
 test("a tall question stays above the rule below the composer, with the caret on its field", async () => {
-  using frame = createFrame({ width: 40, height: 12 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 12 }, sessions);
+  const { frame } = ready;
   await waitForSettled();
   const question = Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n");
   const options = [{ label: "Yes" }];

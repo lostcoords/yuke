@@ -2,7 +2,7 @@
 
 import type { Block, DisplayBlock, StoredEvent, ToolHints, ToolResult } from "yuke:protocol";
 import { assert, assertEquals, createFrame, test, waitForSettled } from "yuke:test";
-import { commit, fakeSessions, fixedClock, loadChat, SETTINGS, themeStyle, transcriptRows } from "./chat.ts";
+import { commit, fakeSessions, fixedClock, loadChat, openChat, SETTINGS, themeStyle, transcriptRows } from "./chat.ts";
 import { grayPng } from "./png.ts";
 
 /** The lines `<word> 1` to `<word> <count>`. */
@@ -263,10 +263,9 @@ test("a call without a subject hint shows its incomplete raw arguments", async (
 });
 
 test("a call shows only its name until its answer saves, and then its subject", async () => {
-  using frame = createFrame({ width: 40, height: 8 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions([{ seq: 1, kind: "settings", ...SETTINGS }]);
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 8 }, sessions);
+  const { frame } = ready;
   const model = (event: object) => sessions.push({ kind: "model", draftId: "d1", event } as never);
   const head = (): string | undefined => {
     frame.draw();
@@ -333,10 +332,9 @@ test("the tool toggle folds each shown tool when each one is open, and a hidden 
 });
 
 test("a streaming tool search shows no row from its start", async () => {
-  using frame = createFrame({ width: 40, height: 8 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions([{ seq: 1, kind: "settings", ...SETTINGS }]);
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 8 }, sessions);
+  const { frame } = ready;
   const model = (event: object) => sessions.push({ kind: "model", draftId: "d1", event } as never);
   sessions.push({ kind: "draftStarted", draftId: "d1" });
   model({ kind: "blockStarted", blockId: 0, content: { kind: "text" } });
@@ -511,9 +509,8 @@ test("a call shows the image of its result also when it is folded, and an open c
   );
   // The digest d1 names the first blob of the fake.
   sessions.blobs.push([...png]);
-  using frame = createFrame({ width: 20, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 20, height: 14 }, sessions);
+  const { frame } = ready;
   await waitForSettled();
   // The first frame asks for the image, and a frame after its load shows it.
   frame.draw();

@@ -2,7 +2,7 @@
 
 import type { StoredEvent } from "yuke:protocol";
 import { assert, assertEquals, createFrame, test, waitForSettled } from "yuke:test";
-import { commit, EMPTY, fakeSessions, loadChat, replies, SETTINGS, transcriptRows } from "./chat.ts";
+import { commit, EMPTY, fakeSessions, loadChat, openChat, replies, SETTINGS, transcriptRows } from "./chat.ts";
 
 test("a reload keeps the draft", async () => {
   using before = createFrame({ width: 21, height: 4 });
@@ -18,9 +18,11 @@ test("a reload keeps the draft", async () => {
 });
 
 test("a drag over the transcript copies at the release, and the composer keeps the focus", async () => {
-  using frame = createFrame({ width: 10, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
-  const chat = await loadChat(frame, fakeSessions([commit(2, [{ kind: "assistantText", text: "hello" }])]));
-  frame.start();
+  using ready = await openChat(
+    { width: 10, height: 6 },
+    fakeSessions([commit(2, [{ kind: "assistantText", text: "hello" }])]),
+  );
+  const { frame, chat } = ready;
   // Row 0 is the gap before the reply, and column 0 is its indent.
   frame.drag({ column: 1, row: 1 }, { column: 5, row: 1 });
   frame.paste("x");
@@ -32,9 +34,8 @@ test("a drag over the transcript copies at the release, and the composer keeps t
 });
 
 test("the chat starts on the session of the startup, and a reload keeps its session", async () => {
-  using frame = createFrame({ width: 21, height: 4 }, undefined, { folder: "/work", sessionId: "s1" });
-  const chat = await loadChat(frame);
-  frame.start();
+  using ready = await openChat({ width: 21, height: 4 }, undefined, { folder: "/work", sessionId: "s1" });
+  const { frame, chat } = ready;
   const snapshot = frame.snapshot();
   using after = createFrame({ width: 21, height: 4 }, undefined, { folder: "/work", sessionId: "s2" });
   const restored = await loadChat(after);
@@ -88,10 +89,9 @@ test("each kind of entry draws its rows, and a click on a thought opens it", asy
       consumed: [],
     },
   ];
-  using frame = createFrame({ width: 30, height: 24 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions(saved);
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 24 }, sessions);
+  const { frame } = ready;
   sessions.push({ kind: "retryScheduled", afterMs: 2500, error: "overloaded" });
   frame.draw();
   const before = transcriptRows(frame);
@@ -125,10 +125,9 @@ test("a refusal and a failed round have a label before their text", async () => 
     { seq: 1, kind: "settings", ...SETTINGS } as const,
     commit(2, [{ kind: "assistantText", text: "no" }], { answer }),
   ];
-  using frame = createFrame({ width: 30, height: 8 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions(saved);
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 8 }, sessions);
+  const { frame } = ready;
   sessions.push({ kind: "roundFailed", error: "denied" });
   frame.draw();
 
@@ -172,9 +171,8 @@ test("a hidden note draws no row, and an interrupted turn tells the user what to
       ],
     },
   ];
-  using frame = createFrame({ width: 60, height: 12 }, undefined, { folder: "/w", sessionId: "s1" });
-  await loadChat(frame, fakeSessions(saved));
-  frame.start();
+  using ready = await openChat({ width: 60, height: 12 }, fakeSessions(saved));
+  const { frame } = ready;
 
   assertEquals(
     transcriptRows(frame).filter((text) => text.trim() !== ""),
@@ -183,10 +181,9 @@ test("a hidden note draws no row, and an interrupted turn tells the user what to
 });
 
 test("the top loads older pages, keeps the shown rows, and stops at the first event", async () => {
-  using frame = createFrame({ width: 20, height: 8 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions(replies(250));
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 20, height: 8 }, sessions);
+  const { frame, chat } = ready;
   assertEquals(transcriptRows(frame).slice(-2), [" reply 250", ""]);
   for (let visit = 0; visit < 3; visit += 1) {
     chat.transcript().scroll.scrollTo(0);
@@ -230,10 +227,9 @@ test("a failed page shows its error below the transcript and loads no more pages
 });
 
 test("output below a scrolled transcript shows the hint, and the bottom follows the tail again", async () => {
-  using frame = createFrame({ width: 20, height: 8 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions(replies(30));
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 20, height: 8 }, sessions);
+  const { frame, chat } = ready;
   chat.transcript().scroll.scrollBy(-4);
   sessions.push(commit(31, [{ kind: "assistantText", text: "reply 31" }]));
   frame.draw();
@@ -304,9 +300,8 @@ test("a notification from yuke shows its source without host:, and a plugin keep
     notification(2, 1, "host:jobs", "make · exited 0"),
     notification(3, 2, "myhost:ci", "build done"),
   ];
-  using frame = createFrame({ width: 40, height: 12 }, undefined, { folder: "/w", sessionId: "s1" });
-  await loadChat(frame, fakeSessions(saved));
-  frame.start();
+  using ready = await openChat({ width: 40, height: 12 }, fakeSessions(saved));
+  const { frame } = ready;
   frame.draw();
 
   assertEquals(transcriptRows(frame).slice(1, 6), [

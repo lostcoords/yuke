@@ -4,7 +4,7 @@ import { apply as applySessions } from "yuke:internal/bundled/sessions";
 import type { SessionRow } from "yuke:protocol";
 import { assertEquals, createFrame, test, waitForSettled } from "yuke:test";
 import { TextEditor } from "yuke:tui";
-import { fakeSessions, loadChat } from "./chat.ts";
+import { fakeSessions, loadChat, openChat } from "./chat.ts";
 import { fakeContext } from "./context.ts";
 
 function session(title: string | undefined): SessionRow {
@@ -24,11 +24,10 @@ function renameEditor(frame: Awaited<ReturnType<typeof loadChat>>["tui"]): TextE
 }
 
 test("Enter renames the fetched title, keeps the draft, and does not cancel", async () => {
-  using frame = createFrame({ width: 50, height: 10 }, undefined, { sessionId: "s1", folder: "/w" });
   const sessions = fakeSessions();
   sessions.rows.push(session("old title"));
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 50, height: 10 }, sessions, { sessionId: "s1", folder: "/w" });
+  const { frame, chat } = ready;
   const composer = chat.tui.widgets.list().find((mount) => mount.widget instanceof TextEditor)?.widget as TextEditor;
   composer.onPaste({ type: "paste", text: "draft" });
   assertEquals(chat.tui.commands.run("chat:rename"), true);
@@ -91,9 +90,8 @@ test("a rename failure shows an error and retains the editor", async () => {
 });
 
 test("Esc cancels rename, and an chat without a session does not expose the command", async () => {
-  using frame = createFrame({ width: 50, height: 10 }, undefined, { folder: "/w" });
-  const chat = await loadChat(frame);
-  frame.start();
+  using ready = await openChat({ width: 50, height: 10 }, undefined, { folder: "/w" });
+  const { chat } = ready;
   assertEquals(chat.tui.commands.run("chat:rename"), false);
 
   const sessions = fakeSessions();

@@ -6,7 +6,7 @@ import { env } from "yuke:process";
 import type { Job, ProviderInfo, ProviderState, StoredEvent } from "yuke:protocol";
 import { assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
 import type { StatusItem } from "yuke:tui";
-import { CATALOG, commit, fakeSessions, loadChat, SETTINGS } from "./chat.ts";
+import { CATALOG, commit, fakeSessions, loadChat, openChat, SETTINGS } from "./chat.ts";
 
 /** The status items of the chat, without the folder, which a test of its own covers. */
 function listed(chat: Awaited<ReturnType<typeof loadChat>>): readonly StatusItem[] {
@@ -94,9 +94,8 @@ test("the chat shows its model, its context use, and its process jobs, and anoth
 });
 
 test("without a context window the context use is a token count", async () => {
-  using frame = createFrame({ width: 40, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
-  const chat = await loadChat(frame, fakeSessions(SAVED));
-  frame.start();
+  using ready = await openChat({ width: 40, height: 6 }, fakeSessions(SAVED));
+  const { chat } = ready;
   await waitForSettled();
   assertEquals(shownItems(chat), [
     ["chat:model", "m high"],
@@ -113,9 +112,8 @@ test("an answer without an input count shows no context item", async () => {
       finishReason: "stop",
     },
   });
-  using frame = createFrame({ width: 40, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
-  const chat = await loadChat(frame, fakeSessions([settings as StoredEvent, unknown]));
-  frame.start();
+  using ready = await openChat({ width: 40, height: 6 }, fakeSessions([settings as StoredEvent, unknown]));
+  const { chat } = ready;
   await waitForSettled();
   assertEquals(
     listed(chat).map((item) => item.id),
@@ -147,9 +145,8 @@ test("a chat without a session shows the saved pick, and a new pick replaces it"
   await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
     folder: folder(),
   });
-  using frame = createFrame({ width: 30, height: 14 }, undefined, { folder: "/w" });
-  const chat = await loadChat(frame);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 14 }, undefined, { folder: "/w" });
+  const { frame, chat } = ready;
   const first = shownItems(chat);
   frame.key("ctrl+k m");
   await waitForSettled();
@@ -168,9 +165,8 @@ test("a chat without a session shows the saved pick, and a new pick replaces it"
 
 test("a saved pick that the catalog no longer has shows nothing", async () => {
   await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"low"}', { folder: folder() });
-  using frame = createFrame({ width: 30, height: 14 }, undefined, { folder: "/w" });
-  const chat = await loadChat(frame);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 14 }, undefined, { folder: "/w" });
+  const { chat } = ready;
   assertEquals(shownItems(chat), []);
 });
 
@@ -178,9 +174,8 @@ test("a chat whose session does not open shows no saved pick", async () => {
   await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
     folder: folder(),
   });
-  using frame = createFrame({ width: 30, height: 14 }, undefined, { folder: "/w", sessionId: "missing" });
-  const chat = await loadChat(frame);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 14 }, undefined, { folder: "/w", sessionId: "missing" });
+  const { frame, chat } = ready;
   await waitForSettled();
   frame.draw();
   assertEquals(shownItems(chat), []);

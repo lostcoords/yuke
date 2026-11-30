@@ -2,8 +2,8 @@
 // answer.
 
 import type { InteractionRequest, InteractionResponse, Question, SessionUpdate, StoredEvent } from "yuke:protocol";
-import { assertEquals, createFrame, test, waitForSettled } from "yuke:test";
-import { composerOf, fakeSessions, loadChat, SETTINGS } from "./chat.ts";
+import { assertEquals, test, waitForSettled } from "yuke:test";
+import { composerOf, fakeSessions, openChat, SETTINGS } from "./chat.ts";
 
 /** The update of the question `id` of the plugin `guard`. */
 function asked(id: number, request: InteractionRequest): SessionUpdate {
@@ -27,10 +27,9 @@ const DELETE = one({
 });
 
 test("a single question takes the place of the composer, enter picks the cursor option, and the draft comes back", async () => {
-  using frame = createFrame({ width: 40, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 14 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   frame.paste("draft");
   sessions.push(asked(1, DELETE));
@@ -59,10 +58,9 @@ test("a single question takes the place of the composer, enter picks the cursor 
 });
 
 test("a question from yuke shows its source without host:", async () => {
-  using frame = createFrame({ width: 40, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 14 }, sessions);
+  const { frame } = ready;
   await waitForSettled();
   sessions.push({ ...asked(1, DELETE), source: "host:mcp" } as SessionUpdate);
   frame.draw();
@@ -71,10 +69,9 @@ test("a question from yuke shows its source without host:", async () => {
 });
 
 test("a request of several questions shows one page each, with ticks and typed answers, and the last enter sends", async () => {
-  using frame = createFrame({ width: 64, height: 20 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 64, height: 20 }, sessions);
+  const { frame } = ready;
   await waitForSettled();
   const request: InteractionRequest = {
     kind: "questions",
@@ -129,10 +126,9 @@ test("a request of several questions shows one page each, with ticks and typed a
 });
 
 test("shift+tab or left goes back, and enter answers the page again", async () => {
-  using frame = createFrame({ width: 50, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 50, height: 14 }, sessions);
+  const { frame } = ready;
   await waitForSettled();
   const questions: Question[] = [
     { id: "a", header: "a", question: "a?", options: [{ label: "X" }, { label: "Y" }] },
@@ -176,10 +172,9 @@ test("shift+tab or left goes back, and enter answers the page again", async () =
 });
 
 test("a press on the field row keeps the page keys with the question", async () => {
-  using frame = createFrame({ width: 40, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 14 }, sessions);
+  const { frame } = ready;
   await waitForSettled();
   sessions.push(asked(14, one({ options: [{ label: "X" }], other: true })));
   frame.key("down");
@@ -191,10 +186,9 @@ test("a press on the field row keeps the page keys with the question", async () 
 });
 
 test("a tall question keeps its options in view and counts the lines that do not show", async () => {
-  using frame = createFrame({ width: 40, height: 15 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 15 }, sessions);
+  const { frame } = ready;
   await waitForSettled();
   const text = Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n");
   sessions.push(asked(13, one({ question: text, options: [{ label: "Yes" }, { label: "No" }] })));
@@ -203,10 +197,9 @@ test("a tall question keeps its options in view and counts the lines that do not
 });
 
 test("a short chat keeps the first line of a tall question above its options", async () => {
-  using frame = createFrame({ width: 40, height: 9 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 9 }, sessions);
+  const { frame } = ready;
   await waitForSettled();
   const text = Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n");
   const options = ["A", "B", "C", "D"].map((label) => ({ label }));
@@ -216,10 +209,9 @@ test("a short chat keeps the first line of a tall question above its options", a
 });
 
 test("Esc and Ctrl+C cancel the question and leave the turn and the draft", async () => {
-  using frame = createFrame({ width: 40, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 14 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   frame.paste("draft");
   sessions.push(asked(4, DELETE));
@@ -244,10 +236,9 @@ test("Esc and Ctrl+C cancel the question and leave the turn and the draft", asyn
 });
 
 test("a late answer gives a notice and the question stays until it closes", async () => {
-  using frame = createFrame({ width: 40, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 14 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   sessions.state.refuseAnswer = true;
   sessions.push(asked(6, DELETE));
@@ -263,10 +254,9 @@ test("a late answer gives a notice and the question stays until it closes", asyn
 });
 
 test("a close of the session by another client drops its question, and the next send opens the session again", async () => {
-  using frame = createFrame({ width: 32, height: 8 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 32, height: 8 }, sessions);
+  const { frame } = ready;
   await waitForSettled();
   frame.paste("draft");
   sessions.push(asked(10, DELETE));
@@ -288,10 +278,9 @@ test("a browse of the messages stops while a question shows", async () => {
       consumed: [{ id: 2, source: { kind: "user" }, kind: "message", blockCount: 1 }],
     },
   ];
-  using frame = createFrame({ width: 32, height: 8 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions(saved);
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 32, height: 8 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   frame.key("up");
   const enabled = () => chat.tui.commands.list().find((command) => command.name === "chat:newer-message")?.enabled;

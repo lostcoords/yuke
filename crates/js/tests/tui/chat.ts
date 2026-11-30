@@ -277,6 +277,21 @@ export async function loadChat(
   return { tui: surface.tui, surface, opened: sessions.opened, notices, transcript, chat, fact };
 }
 
+/**
+ * A started frame of `size` with the bundled chat loaded in it. The startup is the folder `/w` and the session `s1`,
+ * unless `startup` says another one. Its disposal ends the frame.
+ */
+export async function openChat(
+  size: { readonly width: number; readonly height: number },
+  sessions: ReturnType<typeof fakeSessions> = fakeSessions(),
+  startup: Parameters<typeof createFrame>[2] = { folder: "/w", sessionId: "s1" },
+) {
+  const frame = createFrame(size, undefined, startup);
+  const chat = await loadChat(frame, sessions);
+  frame.start();
+  return { frame, chat, [Symbol.dispose]: () => frame[Symbol.dispose]() };
+}
+
 /** The saved row of the session `id` in `/w`, with `fields`. */
 export function row(id: string, fields: Partial<SessionRow> = {}): SessionRow {
   return {

@@ -3,7 +3,7 @@
 
 import { writeTextFile } from "yuke:fs";
 import { assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
-import { commit, fakeSessions, loadChat, replies } from "./chat.ts";
+import { commit, fakeSessions, loadChat, openChat, replies } from "./chat.ts";
 
 /** Save the pick `p/m` at the level high, so a send needs no picker. */
 async function savedPick(): Promise<void> {
@@ -31,9 +31,8 @@ const SAVED = [
 
 test("/new empties the chat, ends the old handle, and shows the header with the saved model and the old folder", async () => {
   await savedPick();
-  using frame = createFrame({ width: 80, height: 20 }, undefined, { folder: "/start", sessionId: "s1" });
-  const chat = await loadChat(frame, fakeSessions(SAVED));
-  frame.start();
+  using ready = await openChat({ width: 80, height: 20 }, fakeSessions(SAVED), { folder: "/start", sessionId: "s1" });
+  const { frame, chat } = ready;
   await waitForSettled();
   const before = items(chat);
   frame.key("/ n e w enter");
@@ -72,10 +71,9 @@ test("/new empties the chat, ends the old handle, and shows the header with the 
 
 test("the next message after /new creates a session in the folder of the old session", async () => {
   await savedPick();
-  using frame = createFrame({ width: 80, height: 20 }, undefined, { folder: "/start", sessionId: "s1" });
   const sessions = fakeSessions(SAVED);
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 80, height: 20 }, sessions, { folder: "/start", sessionId: "s1" });
+  const { frame, chat } = ready;
   await waitForSettled();
   frame.key("/ n e w enter");
   await waitForSettled();
@@ -89,9 +87,8 @@ test("the next message after /new creates a session in the folder of the old ses
 });
 
 test("ctrl+k n empties a draft", async () => {
-  using frame = createFrame({ width: 80, height: 20 }, undefined, { folder: "/start", sessionId: "s1" });
-  const chat = await loadChat(frame, fakeSessions(SAVED));
-  frame.start();
+  using ready = await openChat({ width: 80, height: 20 }, fakeSessions(SAVED), { folder: "/start", sessionId: "s1" });
+  const { frame, chat } = ready;
   await waitForSettled();
   frame.paste("half a thought");
   frame.key("ctrl+k n");
@@ -102,9 +99,8 @@ test("ctrl+k n empties a draft", async () => {
 });
 
 test("a chat with a root lists /new, and a chat without one does not", async () => {
-  using frame = createFrame({ width: 80, height: 20 }, undefined, { folder: "/start", sessionId: "s1" });
-  await loadChat(frame, fakeSessions(SAVED));
-  frame.start();
+  using ready = await openChat({ width: 80, height: 20 }, fakeSessions(SAVED), { folder: "/start", sessionId: "s1" });
+  const { frame } = ready;
   await waitForSettled();
   frame.key("/ n e");
   frame.draw();
@@ -119,10 +115,9 @@ test("a chat with a root lists /new, and a chat without one does not", async () 
 });
 
 test("ctrl+k n during a send keeps the session and its handle", async () => {
-  using frame = createFrame({ width: 80, height: 20 }, undefined, { folder: "/start", sessionId: "s1" });
   const sessions = fakeSessions(SAVED);
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 80, height: 20 }, sessions, { folder: "/start", sessionId: "s1" });
+  const { frame, chat } = ready;
   await waitForSettled();
   const { promise, resolve } = Promise.withResolvers<void>();
   sessions.state.accept = promise;

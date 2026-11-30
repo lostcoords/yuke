@@ -5,7 +5,17 @@ import { mkdir, readTextFile, writeTextFile } from "yuke:fs";
 import type { Block, ListCatalogResult, SessionUpdate, StoredEvent } from "yuke:protocol";
 import { assert, assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
 import type { EditorState } from "yuke:tui";
-import { CATALOG, commit, composerOf, fakeSessions, loadChat, replies, SETTINGS, transcriptRows } from "./chat.ts";
+import {
+  CATALOG,
+  commit,
+  composerOf,
+  fakeSessions,
+  loadChat,
+  openChat,
+  replies,
+  SETTINGS,
+  transcriptRows,
+} from "./chat.ts";
 
 /** The update of the accepted input `id` with `content`, of the user, or a notification of the plugin `ci`. */
 function accepted(id: number, content: Block[], source: "user" | "plugin" = "user"): SessionUpdate {
@@ -56,10 +66,9 @@ test("a saved choice skips the picker on the first send and sends the draft", as
 });
 
 test("without a saved choice the first send asks for the model and level, and a cancel keeps the draft", async () => {
-  using frame = createFrame({ width: 30, height: 14 }, undefined, { folder: "/launch" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 14 }, sessions, { folder: "/launch" });
+  const { frame, chat } = ready;
   frame.paste("hi");
   frame.key("enter");
   await waitForSettled();
@@ -102,10 +111,9 @@ for (const choice of [
 ]) {
   test(`a stale choice ${JSON.stringify(choice)} opens the picker without a notice`, async () => {
     await writeTextFile("choice.json", JSON.stringify(choice), { folder: folder() });
-    using frame = createFrame({ width: 30, height: 14 }, undefined, { folder: "/launch" });
     const sessions = fakeSessions();
-    const chat = await loadChat(frame, sessions);
-    frame.start();
+    using ready = await openChat({ width: 30, height: 14 }, sessions, { folder: "/launch" });
+    const { frame, chat } = ready;
     frame.paste("hi");
     frame.key("enter");
     await waitForSettled();
@@ -130,9 +138,8 @@ for (const failure of ["read", "parse"]) {
   test(`a choice file ${failure} failure gives one notice and opens the picker`, async () => {
     if (failure === "read") await mkdir("choice.json", { folder: folder() });
     else await writeTextFile("choice.json", "{", { folder: folder() });
-    using frame = createFrame({ width: 30, height: 14 }, undefined, { folder: "/launch" });
-    const chat = await loadChat(frame);
-    frame.start();
+    using ready = await openChat({ width: 30, height: 14 }, undefined, { folder: "/launch" });
+    const { frame, chat } = ready;
     frame.paste("hi");
     frame.key("enter");
     await waitForSettled();
@@ -150,10 +157,9 @@ for (const failure of ["read", "parse"]) {
 
 test("a choice that does not save gives a notice and the send goes on", async () => {
   await mkdir("choice.json", { folder: folder() });
-  using frame = createFrame({ width: 30, height: 14 }, undefined, { folder: "/launch" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 14 }, sessions, { folder: "/launch" });
+  const { frame, chat } = ready;
   frame.paste("hi");
   frame.key("enter");
   await waitForSettled();
@@ -203,10 +209,9 @@ test("a refused input comes back above the newer text with the spans of both, an
 });
 
 test("an accepted input followed by a failed turn does not come back", async () => {
-  using frame = createFrame({ width: 30, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 6 }, sessions);
+  const { frame, chat } = ready;
   frame.paste("go");
   frame.key("enter");
   await waitForSettled();
@@ -246,10 +251,9 @@ test("a send with no ready provider names /login, opens no picker, and keeps the
 });
 
 test("a cancel of the model picker and a catalog that fails each keep the draft and create nothing", async () => {
-  using frame = createFrame({ width: 30, height: 14 }, undefined, { folder: "/launch" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 14 }, sessions, { folder: "/launch" });
+  const { frame, chat } = ready;
   frame.paste("hi");
   frame.key("enter");
   await waitForSettled();
@@ -271,10 +275,9 @@ test("a cancel of the model picker and a catalog that fails each keep the draft 
 });
 
 test("the edges of a draft trim, and a paste over 300 characters shows a label and sends the whole text", async () => {
-  using frame = createFrame({ width: 40, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 6 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   // A draft of white space sends nothing and stays.
   frame.paste("  ");
@@ -317,9 +320,8 @@ test("up in an empty composer shows the older messages of the user, down past th
     message(3, "two"),
     message(4, "build done", "plugin"),
   ];
-  using frame = createFrame({ width: 30, height: 12 }, undefined, { folder: "/w", sessionId: "s1" });
-  const chat = await loadChat(frame, fakeSessions(saved));
-  frame.start();
+  using ready = await openChat({ width: 30, height: 12 }, fakeSessions(saved));
+  const { frame, chat } = ready;
   const text = () => composerOf(chat).state.text;
   frame.key("up");
   assertEquals(text(), "two");
@@ -345,10 +347,9 @@ test("ctrl+c clears the draft, then stops the turn, and esc drops the selection 
     { seq: 1, kind: "settings", ...SETTINGS },
     commit(2, [{ kind: "assistantText", text: "hello" }]),
   ];
-  using frame = createFrame({ width: 20, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions(saved);
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 20, height: 6 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   frame.paste("draft");
   frame.key("ctrl+c");
@@ -368,9 +369,8 @@ test("ctrl+c clears the draft, then stops the turn, and esc drops the selection 
 test("page keys scroll the transcript, and a chat of one row keeps the composer", async () => {
   const saved: StoredEvent[] = [{ seq: 1, kind: "settings", ...SETTINGS }];
   for (let seq = 2; seq <= 20; seq += 1) saved.push(commit(seq, [{ kind: "assistantText", text: `reply ${seq}` }]));
-  using frame = createFrame({ width: 20, height: 9 }, undefined, { folder: "/w", sessionId: "s1" });
-  const chat = await loadChat(frame, fakeSessions(saved));
-  frame.start();
+  using ready = await openChat({ width: 20, height: 9 }, fakeSessions(saved));
+  const { frame, chat } = ready;
   const bottom = chat.transcript().scroll.state.top;
   frame.key("pageup");
   assert(chat.transcript().scroll.state.top < bottom);
@@ -453,10 +453,9 @@ test("ctrl+k m in a new chat saves a new choice for the first send", async () =>
 });
 
 test("ctrl+k m in a chat with a session changes its model and level and keeps its other settings", async () => {
-  using frame = createFrame({ width: 30, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions([{ seq: 1, kind: "settings", ...SETTINGS }]);
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 14 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   // The session has its own folder, model, and output limit, so the change must keep the first and the last.
   const own = {
@@ -595,10 +594,9 @@ test("a question in the place of the composer hides the commands", async () => {
 });
 
 test("esc hides the commands until the draft changes, and a draft with no command sends as a message", async () => {
-  using frame = createFrame({ width: 60, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions(replies(2));
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 60, height: 14 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   const listed = (): boolean => frame.find("/model") !== undefined;
   frame.key("/ m o");
@@ -634,10 +632,9 @@ test("the commands of the chat are disabled while another plugin shows the main 
 });
 
 test("the strip shows the waiting messages of the user oldest first, cut to one row, and no input of a plugin", async () => {
-  using frame = createFrame({ width: 24, height: 9 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 24, height: 9 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   sessions.push(accepted(5, [{ kind: "userText", text: "fix the test" }]));
   sessions.push(accepted(6, [{ kind: "userText", text: "CI failed" }], "plugin"));
@@ -656,10 +653,9 @@ test("the strip shows the waiting messages of the user oldest first, cut to one 
 });
 
 test("up recalls the newest waiting message with its images, the next up puts the older one above, and an edit or a caret move ends it", async () => {
-  using frame = createFrame({ width: 30, height: 10 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 10 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   const media = { blob: { digest: "abc", len: 3 }, mimeType: "image/png" };
   sessions.push(accepted(1, [{ kind: "userText", text: "first" }]));
@@ -703,10 +699,9 @@ test("up recalls the newest waiting message with its images, the next up puts th
 });
 
 test("a message that a turn took stays sent and the next up recalls an older one, up during a recall does nothing, and text typed meanwhile stays", async () => {
-  using frame = createFrame({ width: 30, height: 10 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 10 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   sessions.push(accepted(3, [{ kind: "userText", text: "zero" }]));
   sessions.push(accepted(5, [{ kind: "userText", text: "one" }]));
@@ -736,10 +731,9 @@ test("up during a browse goes on with the history, and the end of the browse giv
       consumed: [{ id: 2, source: { kind: "user" }, kind: "message", blockCount: 1 }],
     },
   ];
-  using frame = createFrame({ width: 30, height: 10 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions(saved);
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 10 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   frame.key("up");
   sessions.push(accepted(7, [{ kind: "userText", text: "wait" }]));
@@ -752,10 +746,9 @@ test("up during a browse goes on with the history, and the end of the browse giv
 });
 
 test("the strip keeps the newest messages when rows run out, and a failed recall keeps the composer", async () => {
-  using frame = createFrame({ width: 20, height: 5 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 20, height: 5 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   for (const [id, text] of [
     [9, "c"],
@@ -777,10 +770,9 @@ test("the strip keeps the newest messages when rows run out, and a failed recall
 const PNG = Object.freeze({ bytes: new Uint8Array([1, 2, 3]), mimeType: "image/png" as const });
 
 test("ctrl+v puts the image of the clipboard at the caret with the next number, and a send keeps the order", async () => {
-  using frame = createFrame({ width: 40, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 6 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   frame.clipboard = PNG;
   frame.paste("see ");
@@ -851,10 +843,9 @@ test("ctrl+v without an image gives a notice, a failed store gives a notice, and
 });
 
 test("a cancel of the model picker during ctrl+v puts nothing in the composer", async () => {
-  using frame = createFrame({ width: 40, height: 14 }, undefined, { folder: "/w" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 14 }, sessions, { folder: "/w" });
+  const { frame, chat } = ready;
   frame.clipboard = PNG;
   const composer = composerOf(chat);
   frame.key("ctrl+v");
@@ -911,10 +902,9 @@ test("ctrl+k m after a failed open gives the notice of the open only", async () 
 });
 
 test("an image whose store finishes after an edit goes where the caret is then", async () => {
-  using frame = createFrame({ width: 40, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 6 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   frame.clipboard = PNG;
   const { promise, resolve } = Promise.withResolvers<void>();

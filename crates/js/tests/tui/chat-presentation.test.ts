@@ -5,7 +5,7 @@ import type { Block, StoredEvent, ToolCall } from "yuke:protocol";
 import { assert, assertEquals, createFrame, test, waitForSettled } from "yuke:test";
 import type { Transcript } from "yuke:transcript";
 import type { TextDocument } from "yuke:tui";
-import { commit, fakeSessions, fixedClock, loadChat, row, SETTINGS, transcriptRows } from "./chat.ts";
+import { commit, fakeSessions, fixedClock, loadChat, openChat, row, SETTINGS, transcriptRows } from "./chat.ts";
 
 const GROUP = "group";
 
@@ -92,9 +92,8 @@ test("a plugin shows three tools as one row, and a click opens and folds that ro
 });
 
 test("a plugin that loads after the chat mounts changes the open chat and keeps its folds, and its disposer gives the default look back", async () => {
-  using frame = createFrame({ width: 30, height: 12 }, undefined, { folder: "/w", sessionId: "s1" });
-  const chat = await loadChat(frame, fakeSessions(reads("a", "b")));
-  frame.start();
+  using ready = await openChat({ width: 30, height: 12 }, fakeSessions(reads("a", "b")));
+  const { frame, chat } = ready;
   await waitForSettled();
   frame.draw();
   frame.click(1, transcriptRows(frame).indexOf(" read a"));

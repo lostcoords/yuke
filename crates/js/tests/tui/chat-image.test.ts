@@ -1,16 +1,15 @@
 // The paste of a large image into the composer: the session stores and sends the scaled image.
 
-import { assertEquals, createFrame, test, waitForSettled } from "yuke:test";
+import { assertEquals, test, waitForSettled } from "yuke:test";
 import { TextEditor } from "yuke:tui";
-import { fakeSessions, loadChat, SETTINGS } from "./chat.ts";
+import { fakeSessions, openChat, SETTINGS } from "./chat.ts";
 import { grayPng } from "./png.ts";
 
 /** Paste the PNG `bytes` with ctrl+v into a chat, send it, and give the stored bytes and the inputs that the session got. */
 async function pasteAndSend(bytes: Uint8Array) {
-  using frame = createFrame({ width: 40, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 40, height: 6 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   frame.clipboard = { bytes, mimeType: "image/png" };
   frame.key("ctrl+v");
@@ -50,9 +49,8 @@ test("an image of a message shows under its label once its blob loads", async ()
   ]);
   // The digest d1 names the first blob of the fake.
   sessions.blobs.push([...png]);
-  using frame = createFrame({ width: 20, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
-  await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 20, height: 14 }, sessions);
+  const { frame } = ready;
   await waitForSettled();
   // The first frame with the handle of the session asks for the image, and a frame after its load shows it.
   frame.draw();

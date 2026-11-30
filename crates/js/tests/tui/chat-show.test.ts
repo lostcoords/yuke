@@ -2,16 +2,15 @@
 
 import type { ChatService } from "yuke:chat";
 import { apply } from "yuke:internal/bundled/chat";
-import { assertEquals, assertRejects, createFrame, test, waitForSettled } from "yuke:test";
-import { commit, composerOf, fakeSessions, loadChat, replies, row } from "./chat.ts";
+import { assertEquals, assertRejects, test, waitForSettled } from "yuke:test";
+import { commit, composerOf, fakeSessions, openChat, replies, row } from "./chat.ts";
 import { fakeContext } from "./context.ts";
 
 test("a show of another root ends the old handle, closes the old root, clears the draft, and tells each listener", async () => {
-  using frame = createFrame({ width: 30, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions(replies(2));
   sessions.rows.push(row("s1"), row("s2"));
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 6 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   const moves: (string | undefined)[] = [];
   chat.chat.addChangeListener(() => moves.push(chat.chat.sessionId()));
@@ -41,10 +40,9 @@ test("a show of another root ends the old handle, closes the old root, clears th
 });
 
 test("a failed show keeps the root, its handle, and the draft", async () => {
-  using frame = createFrame({ width: 30, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions(replies(2));
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 6 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   frame.paste("keep");
   const error = String(await assertRejects(() => chat.chat.show("missing")));
@@ -61,11 +59,10 @@ test("a failed show keeps the root, its handle, and the draft", async () => {
 });
 
 test("show rejects during a send and succeeds after the send ends", async () => {
-  using frame = createFrame({ width: 30, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions(replies(2));
   sessions.rows.push(row("s2"));
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 6 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   const { promise, resolve } = Promise.withResolvers<void>();
   sessions.state.accept = promise;
@@ -80,9 +77,8 @@ test("show rejects during a send and succeeds after the send ends", async () => 
 });
 
 test("show carries the draft of a chat without a session, and rejects while another plugin shows the main view", async () => {
-  using frame = createFrame({ width: 40, height: 6 }, undefined, { folder: "/w" });
-  const chat = await loadChat(frame, fakeSessions(replies(2)));
-  frame.start();
+  using ready = await openChat({ width: 40, height: 6 }, fakeSessions(replies(2)), { folder: "/w" });
+  const { frame, chat } = ready;
   frame.paste("first words");
   await chat.chat.show("s1");
   const kept = composerOf(chat).state.text;
@@ -95,10 +91,9 @@ test("show carries the draft of a chat without a session, and rejects while anot
 });
 
 test("a show of the shown session opens it again after a close by another client", async () => {
-  using frame = createFrame({ width: 30, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions(replies(2));
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 6 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   frame.paste("keep");
   sessions.close("s1");
@@ -124,10 +119,9 @@ test("without the terminal interface the service shows no chat", async () => {
 });
 
 test("the commands of the chat exist and run while the chat shows, and come back after another main view goes away", async () => {
-  using frame = createFrame({ width: 30, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions(replies(2));
-  const chat = await loadChat(frame, sessions);
-  frame.start();
+  using ready = await openChat({ width: 30, height: 6 }, sessions);
+  const { frame, chat } = ready;
   await waitForSettled();
   const names = (): string[] =>
     chat.tui.commands
