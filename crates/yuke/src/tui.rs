@@ -59,7 +59,7 @@ pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: Cance
         .map_err(|folder| format!("the current folder {} is not UTF-8", folder.display()))?;
     let mut terminal = Terminal::open().map_err(failed("the terminal did not open"))?;
     let (display, requests) = Display::new(
-        terminal.size().map_err(failed("the terminal size"))?,
+        terminal.size().map_err(failed("the terminal size"))?.cells,
         Box::new(terminal.writer().map_err(failed("the terminal output"))?),
         terminal.capabilities(),
     )

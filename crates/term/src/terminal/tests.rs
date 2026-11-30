@@ -199,13 +199,13 @@ fn input_during_the_probe_reaches_the_first_reader() {
     assert_eq!(events.recv_timeout(second).unwrap(), Event::Key(Key::new(Code::Up)));
 }
 
-/// Give the device of `controller` the size `columns` × `rows`.
-fn set_size(controller: &File, columns: u16, rows: u16) {
+/// Give the device of `controller` the size `columns` × `rows`, and `pixels` (width, height) for all cells.
+fn set_size(controller: &File, columns: u16, rows: u16, (width, height): (u16, u16)) {
     let size = Winsize {
         ws_row: rows,
         ws_col: columns,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
+        ws_xpixel: width,
+        ws_ypixel: height,
     };
     tcsetwinsize(controller, size).unwrap();
 }
@@ -213,7 +213,8 @@ fn set_size(controller: &File, columns: u16, rows: u16) {
 #[test]
 fn the_reader_gives_the_size_at_its_start_and_after_a_resize_or_a_resume() {
     let (mut controller, device) = pty();
-    set_size(&controller, 80, 24);
+    // A padding of 5 and 8 pixels does not count.
+    set_size(&controller, 80, 24, (725, 440));
     let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
     let (send, sizes) = mpsc::channel();
     terminal
@@ -224,13 +225,22 @@ fn the_reader_gives_the_size_at_its_start_and_after_a_resize_or_a_resume() {
         })
         .unwrap();
     let second = Duration::from_secs(1);
-    assert_eq!(sizes.recv_timeout(second), Ok(Size { columns: 80, rows: 24 }));
+    let first = WindowSize {
+        cells: Size { columns: 80, rows: 24 },
+        cell_pixels: Some(Pixels { width: 9, height: 18 }),
+    };
+    assert_eq!(sizes.recv_timeout(second), Ok(first));
 
-    // The process is no member of the session of the device, so the test sends the signals itself.
+    // The process is no member of the session of the device, so the test sends the signals itself. A device without
+    // pixels gives no cell size.
     for (signal, columns, rows) in [(Signal::WINCH, 100, 30), (Signal::CONT, 120, 40)] {
-        set_size(&controller, columns, rows);
+        set_size(&controller, columns, rows, (0, 0));
         kill_process(rustix::process::getpid(), signal).unwrap();
-        assert_eq!(sizes.recv_timeout(second), Ok(Size { columns, rows }), "{signal:?}");
+        let size = WindowSize {
+            cells: Size { columns, rows },
+            cell_pixels: None,
+        };
+        assert_eq!(sizes.recv_timeout(second), Ok(size), "{signal:?}");
     }
 }
 

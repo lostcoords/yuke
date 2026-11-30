@@ -27,7 +27,7 @@ let mut terminal = Terminal::open()?;
 let (send, inputs) = mpsc::channel();
 terminal.start_reader(move |input| _ = send.send(input))?;
 
-let mut screen = Screen::new(terminal.size()?);
+let mut screen = Screen::new(terminal.size()?.cells);
 let mut out = Vec::new();
 screen.text(0, 0, "Press a key", Style::default(), 0..u16::MAX);
 screen.render(&mut out);

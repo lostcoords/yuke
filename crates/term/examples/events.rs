@@ -23,7 +23,7 @@ fn main() -> io::Result<()> {
         _ = send.send(input);
     })?;
 
-    let mut screen = Screen::new(terminal.size()?);
+    let mut screen = Screen::new(terminal.size()?.cells);
     let capabilities = terminal.capabilities();
     let mut background = capabilities.background;
     let mut log = VecDeque::new();
@@ -46,7 +46,7 @@ fn main() -> io::Result<()> {
             // The colors of the terminal changed, so ask for the new background.
             Event::SchemeChanged => terminal.write_all(BACKGROUND_QUERY)?,
             Event::Background(color) => background = Some(*color),
-            Event::Resize(size) => screen.resize(*size),
+            Event::Resize(size) => screen.resize(size.cells),
             _ => {}
         }
 

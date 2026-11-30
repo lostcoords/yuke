@@ -51,6 +51,24 @@ pub struct Capabilities {
     pub images: bool,
 }
 
+/// The size of a terminal: its cells, and the size of one cell in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WindowSize {
+    /// The cells of the terminal.
+    pub cells: Size,
+    /// The size of one cell, or `None` when the device reports no pixels.
+    pub cell_pixels: Option<Pixels>,
+}
+
+/// A size in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Pixels {
+    /// The pixels from left to right.
+    pub width: u16,
+    /// The pixels from top to bottom.
+    pub height: u16,
+}
+
 /// What the environment variables say about the terminal. [`Terminal::open`] reads them once, so a test can give its
 /// own.
 #[derive(Debug, Clone, Copy, Default)]
@@ -145,7 +163,7 @@ impl Terminal {
     /// # Errors
     ///
     /// Returns the error of the system when the device does not report its size.
-    pub fn size(&self) -> io::Result<Size> {
+    pub fn size(&self) -> io::Result<WindowSize> {
         window_size(&self.file)
     }
 

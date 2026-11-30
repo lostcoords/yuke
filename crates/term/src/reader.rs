@@ -13,6 +13,7 @@ use rustix::termios;
 use crate::event::{Event, Input};
 use crate::parser::{Parsed, Parser};
 use crate::screen::Size;
+use crate::terminal::{Pixels, WindowSize};
 
 /// The longest wait for the rest of a cut sequence, from its first byte, as the default `ttimeoutlen` of Neovim. Kitty
 /// sends the escape key as a whole sequence, so a kitty escape key does not wait, and a legacy one waits this long.
@@ -149,12 +150,19 @@ pub(crate) fn wait(fds: &mut [PollFd<'_>], timeout: Option<Duration>) -> io::Res
     Ok(())
 }
 
-/// The size of the terminal device `device` in cells.
-pub(crate) fn window_size(device: &File) -> io::Result<Size> {
+/// The size of the terminal device `device`. The size of a cell is the floor of the pixels of the device over its
+/// cells, so the padding of a terminal does not count.
+pub(crate) fn window_size(device: &File) -> io::Result<WindowSize> {
     let size = termios::tcgetwinsize(device)?;
-    Ok(Size {
-        columns: size.ws_col,
-        rows: size.ws_row,
+    let cell = |pixels: u16, cells: u16| pixels.checked_div(cells).filter(|&cell| cell > 0);
+    Ok(WindowSize {
+        cells: Size {
+            columns: size.ws_col,
+            rows: size.ws_row,
+        },
+        cell_pixels: cell(size.ws_xpixel, size.ws_col)
+            .zip(cell(size.ws_ypixel, size.ws_row))
+            .map(|(width, height)| Pixels { width, height }),
     })
 }
 

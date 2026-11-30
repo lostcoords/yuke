@@ -12,7 +12,7 @@ mod width;
 
 pub use event::{Button, Code, Direction, Event, Input, Key, Modifiers, Mouse, MouseKind, Rgb};
 pub use screen::{Attributes, Color, Cursor, CursorShape, Screen, Size, Style};
-pub use terminal::{BACKGROUND_QUERY, Capabilities, Terminal};
+pub use terminal::{BACKGROUND_QUERY, Capabilities, Pixels, Terminal, WindowSize};
 pub use width::graphemes;
 
 // The doc tests compile the example of the README, so the example follows the API.

@@ -51,7 +51,7 @@ fn main() -> io::Result<()> {
         _ = send.send(input);
     })?;
 
-    let mut screen = Screen::new(terminal.size()?);
+    let mut screen = Screen::new(terminal.size()?.cells);
     let mut page = Page::default();
     let mut out = Vec::new();
 
@@ -64,7 +64,7 @@ fn main() -> io::Result<()> {
         let key = match inputs.recv() {
             Ok(Input::Event(Event::Key(key))) => key,
             Ok(Input::Event(Event::Resize(size))) => {
-                screen.resize(size);
+                screen.resize(size.cells);
                 continue;
             }
             Ok(Input::Event(_)) => continue,

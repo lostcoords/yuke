@@ -16,7 +16,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 use yuke_term::{
     Attributes, BACKGROUND_QUERY, Button, Code, Color, Cursor, CursorShape, Direction, Event, Modifiers, MouseKind,
-    Rgb, Screen, Style, graphemes,
+    Rgb, Screen, Style, WindowSize, graphemes,
 };
 
 use crate::display::{Display, DisplayInput, DisplayRequest, Interface, Scheme, scheme_of};
@@ -449,7 +449,7 @@ fn report(ctx: &Ctx<'_>, result: rquickjs::Result<()>, faults: &mpsc::UnboundedS
 /// The JavaScript event of `input`, or `None` for an input that gives none, such as an unchanged background.
 fn event_object<'js>(ctx: &Ctx<'js>, display: &Display, input: DisplayInput) -> Option<rquickjs::Result<Object<'js>>> {
     let value = match input {
-        DisplayInput::Event(Event::Resize(size)) => {
+        DisplayInput::Event(Event::Resize(WindowSize { cells: size, .. })) => {
             display.frame().screen.resize(size);
             kind(ctx, "resize").and_then(|object| {
                 object.set("w", size.columns)?;
