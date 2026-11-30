@@ -1,11 +1,10 @@
-// The facts of `ctx.addListener`: one watch of the host for the runtime while a listener exists. The host sends nothing while
-// no listener exists.
+// The facts of `ctx.addListener`: one watch of the host for each listener of a fact of the host. The host sends nothing
+// while no such listener exists.
 
 import { failureOf } from "yuke:internal/failure";
 import { type Fact, factsListen, factsRelease, factsWatch, notify } from "yuke:internal/native";
 import { frozen } from "yuke:internal/values";
 import type { HostEvents } from "yuke:plugins";
-import type { InteractionId, Job, SessionId, SessionState } from "yuke:protocol";
 
 type Event = keyof HostEvents;
 
@@ -19,46 +18,10 @@ interface Listener {
   readonly call: (data: never) => void;
 }
 
-const listeners = new Set<Listener>();
-/** The open sessions of the watch, so a later listener of `session.opened` gets them as they are now. */
-const open = new Map<
-  SessionId,
-  { readonly parent: SessionId | undefined; state: SessionState; jobs: Job[]; interactions: InteractionId[] }
->();
-/** The key of the watch now, or 0 without a watch. A fact of an older watch counts for nothing. */
-let key = 0;
+/** The listeners by watch key, in order of addition. A fact of a removed watch finds none. */
+const listeners = new Map<number, Listener>();
 let lastKey = 0;
 let listening = false;
-
-/** Keep the open sessions of the watch in step with `fact`. */
-function track(fact: Fact): void {
-  if (fact.event === "session.opened") {
-    const data = fact.data;
-    open.set(data.sessionId, {
-      parent: data.parent,
-      state: data.state,
-      jobs: [...data.jobs],
-      interactions: [...data.interactions],
-    });
-  } else if (fact.event === "session.closed") {
-    open.delete(fact.data.sessionId);
-  } else if (fact.event === "session.update") {
-    const session = open.get(fact.data.sessionId);
-    const update = fact.data.update;
-    if (session === undefined) return;
-    if (update.kind === "state") session.state = update.state;
-    else if (update.kind === "job") {
-      const job = update.job;
-      const known = session.jobs.some((entry) => entry.id === job.id);
-      if (job.state !== "running") session.jobs = session.jobs.filter((entry) => entry.id !== job.id);
-      else if (known) session.jobs = session.jobs.map((entry) => (entry.id === job.id ? job : entry));
-      else session.jobs.push(job);
-    } else if (update.kind === "interactionRequested") session.interactions.push(update.interactionId);
-    else if (update.kind === "interactionClosed") {
-      session.interactions = session.interactions.filter((id) => id !== update.interactionId);
-    }
-  }
-}
 
 /** Give `data` to `listener`. A throw gives a notice of its plugin, and the listener stays. */
 function call(listener: Listener, data: unknown): void {
@@ -69,15 +32,10 @@ function call(listener: Listener, data: unknown): void {
   }
 }
 
-/** Give `fact` to the listeners of its event, in order. */
-function deliver(from: number, fact: Fact): void {
-  if (from !== key) return;
-  track(fact);
-  const data = frozen(fact.data);
-  for (const listener of [...listeners]) {
-    // A listener that an earlier one removed gets nothing more.
-    if (listener.event === fact.event && listeners.has(listener)) call(listener, data);
-  }
+/** Give `fact` to the listener of the watch `key`, if it still exists. */
+function deliver(key: number, fact: Fact): void {
+  const listener = listeners.get(key);
+  if (listener !== undefined) call(listener, frozen(fact.data));
 }
 
 /**
@@ -86,17 +44,10 @@ function deliver(from: number, fact: Fact): void {
  */
 export function announce<K extends Event>(event: K, data: HostEvents[K]): void {
   const shown = frozen(data);
-  for (const listener of [...listeners]) {
-    if (listener.event === event && listeners.has(listener) && !listener.signal.aborted) call(listener, shown);
+  for (const [key, listener] of [...listeners]) {
+    // A listener that an earlier one removed gets nothing more.
+    if (listener.event === event && listeners.has(key) && !listener.signal.aborted) call(listener, shown);
   }
-}
-
-/** Remove `listener`. The last removal ends the watch. */
-function remove(listener: Listener): void {
-  if (!listeners.delete(listener) || key === 0 || [...listeners].some((other) => other.event !== LOCAL)) return;
-  factsRelease();
-  key = 0;
-  open.clear();
 }
 
 /** Add `listener` of the plugin `plugin` for `event`, until the remover runs or `signal` aborts. */
@@ -107,34 +58,21 @@ export function addListener<K extends Event>(
   listener: (data: HostEvents[K]) => void,
 ): () => void {
   if (signal.aborted) return () => {};
-  const entry: Listener = { plugin, event, signal, call: listener as (data: never) => void };
-  listeners.add(entry);
+  lastKey += 1;
+  const key = lastKey;
+  listeners.set(key, { plugin, event, signal, call: listener as (data: never) => void });
   if (event !== LOCAL) {
     if (!listening) {
       factsListen(deliver);
       listening = true;
     }
-    if (key === 0) {
-      lastKey += 1;
-      key = lastKey;
-      factsWatch(key);
-    }
+    // The watch gives the open sessions as `session.opened` facts, so a late listener sees them.
+    factsWatch(key, event);
   }
   const stop = (): void => {
     signal.removeEventListener("abort", stop);
-    remove(entry);
+    if (listeners.delete(key) && event !== LOCAL) factsRelease(key);
   };
   signal.addEventListener("abort", stop, { once: true });
-  // A new watch gives its open sessions as facts. A watch that runs already knows them.
-  if (event === "session.opened") {
-    for (const [sessionId, session] of open) {
-      if (listeners.has(entry)) {
-        call(
-          entry,
-          frozen({ sessionId, ...session, jobs: [...session.jobs], interactions: [...session.interactions] }),
-        );
-      }
-    }
-  }
   return stop;
 }

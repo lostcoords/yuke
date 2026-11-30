@@ -75,6 +75,20 @@ pub enum Fact {
     CatalogChanged,
 }
 
+impl Fact {
+    /// The name of the event of the fact, as `ctx.addListener` names it.
+    #[must_use]
+    pub const fn event(&self) -> &'static str {
+        match self {
+            Self::Update { .. } => "session.update",
+            Self::Opened { .. } => "session.opened",
+            Self::Closed { .. } => "session.closed",
+            Self::Notice(_) => "notice",
+            Self::CatalogChanged => "catalog.changed",
+        }
+    }
+}
+
 /// Receives the facts of one watch after the host state borrow ends. A call must not block.
 pub type FactSink = Rc<dyn Fn(Fact)>;
 

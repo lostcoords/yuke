@@ -100,6 +100,7 @@ test("an open during a turn gives its state and interactions, and a later listen
   await turn;
   // The watch runs already, so this listener gets the open as the facts of the turn left it.
   const after = opens();
+  await waitForSettled();
 
   assertEquals([during, after], [["running 1"], ["idle 0"]]);
 });
@@ -167,6 +168,7 @@ test("an open gives the parent and the running jobs, and a later listener gets t
   await waitForSettled();
   // The watch runs already, so this listener gets each open as the job updates left it.
   const after = opens();
+  await waitForSettled();
 
   assertEquals(
     [during.toSorted(), after.toSorted()],
@@ -250,7 +252,7 @@ test("a notice of a plugin reaches the notice listeners of another plugin, until
   );
 });
 
-test("the last removal ends the watch, and a new listener gets the open sessions again", async () => {
+test("a new listener gets the open sessions again after a removal", async () => {
   const plugin = watcher();
   await using host = await createHost({ plugins: [{ name: "watcher", apply: plugin.apply }] });
   await host.openSession();
@@ -265,4 +267,20 @@ test("the last removal ends the watch, and a new listener gets the open sessions
 
   assertEquals(first.length, 1);
   assertEquals(again, first);
+});
+
+test("a removal ends the watch of its listener only, and a listener gets the facts of its event only", async () => {
+  const plugin = watcher();
+  await using host = await createHost({ plugins: [{ name: "watcher", apply: plugin.apply }] });
+  const ctx = plugin.ctx();
+  const opened: string[] = [];
+  const closed: string[] = [];
+  const removeOpened = ctx.addListener("session.opened", (data) => opened.push(`opened ${data.sessionId}`));
+  ctx.addListener("session.closed", (data) => closed.push(`closed ${data.sessionId}`));
+  removeOpened();
+  const session = await host.openSession();
+  await session.close();
+  await waitForSettled();
+
+  assertEquals([opened, closed], [[], [`closed ${session.id}`]]);
 });

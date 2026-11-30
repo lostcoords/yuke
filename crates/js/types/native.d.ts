@@ -2,6 +2,7 @@
 // an `undefined` item reaches Rust as `null`, and an optional item can take `undefined`.
 
 declare module "yuke:internal/native" {
+  import type { HostEvents } from "yuke:plugins";
   import type {
     AddPluginsParams,
     AddPluginsResult,
@@ -35,7 +36,6 @@ declare module "yuke:internal/native" {
     SessionRow,
     SessionSettings,
     SessionSnapshot,
-    SessionState,
     SessionTitle,
     SessionUpdate,
     SetApiKeyParams,
@@ -543,31 +543,16 @@ declare module "yuke:internal/native" {
   export function sessionsOpen(request: readonly [key: number, id: SessionId, tail: number]): Promise<void>;
   /** End the hold and the view `key`. */
   export function sessionsRelease(key: number): void;
-  /** One fact of `ctx.addListener`: its event and its data. */
-  export type Fact =
-    | {
-        readonly event: "session.update";
-        readonly data: { readonly sessionId: SessionId; readonly update: SessionUpdate };
-      }
-    | {
-        readonly event: "session.opened";
-        readonly data: {
-          readonly sessionId: SessionId;
-          readonly parent?: SessionId;
-          readonly state: SessionState;
-          readonly jobs: Job[];
-          readonly interactions: InteractionId[];
-        };
-      }
-    | { readonly event: "session.closed"; readonly data: { readonly sessionId: SessionId } }
-    | { readonly event: "notice"; readonly data: NoticeParams }
-    | { readonly event: "catalog.changed"; readonly data?: undefined };
+  /** One fact of `ctx.addListener`: its event and its data. The terminal interface sends `theme.changed`, not the host. */
+  export type Fact = {
+    [K in Exclude<keyof HostEvents, "theme.changed">]: { readonly event: K; readonly data: HostEvents[K] };
+  }[Exclude<keyof HostEvents, "theme.changed">];
   /** Deliver the facts of this runtime to `deliver` with each watch key. Call it once. */
   export function factsListen(deliver: (key: number, fact: Fact) => void): void;
-  /** Watch the facts as the watch `key`. No watch runs when it is called. The open sessions come first. */
-  export function factsWatch(key: number): void;
-  /** End the watch of the facts. */
-  export function factsRelease(): void;
+  /** Watch the facts of `event` as the watch `key`. The open sessions come first, as `session.opened` facts. */
+  export function factsWatch(key: number, event: string): void;
+  /** End the watch `key`. */
+  export function factsRelease(key: number): void;
   export function sessionsCreate(
     request: readonly [settings: SessionSettings, parent: SessionId | undefined],
   ): Promise<SessionId>;

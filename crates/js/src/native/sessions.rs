@@ -97,25 +97,28 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn S
     add_calls(ctx, object, sessions)
 }
 
-/// Add `factsWatch(key)` and `factsRelease()` for the facts of `ctx.addListener`. One watch runs at a time, and the
-/// caller releases the old one first. The key of each fact names the watch that sent it.
+/// Add `factsWatch(key, event)` and `factsRelease(key)` for the facts of `ctx.addListener`. Each key is one watch that
+/// sends the facts of `event` only. The key of each fact names the watch that sent it.
 fn add_facts<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn Sessions>) -> rquickjs::Result<()> {
-    let watch: Rc<RefCell<Option<Box<dyn Any>>>> = Rc::default();
-    let (sessions, started) = (Rc::clone(sessions), Rc::clone(&watch));
+    let watches: Rc<RefCell<HashMap<u32, Box<dyn Any>>>> = Rc::default();
+    let (sessions, started) = (Rc::clone(sessions), Rc::clone(&watches));
     object.set(
         "factsWatch",
-        Function::new(ctx.clone(), move |ctx: Ctx<'js>, key: u32| {
+        Function::new(ctx.clone(), move |ctx: Ctx<'js>, key: u32, event: String| {
             let sender = Queue::of(&ctx).sender;
             let sink: FactSink = Rc::new(move |fact| {
-                // The engine stopped, so it takes no more facts.
-                _ = sender.send(Delivery::Fact(key, fact));
+                if fact.event() == event {
+                    // The engine stopped, so it takes no more facts.
+                    _ = sender.send(Delivery::Fact(key, fact));
+                }
             });
-            *started.borrow_mut() = Some(sessions.watch_facts(sink));
+            let watch = sessions.watch_facts(sink);
+            started.borrow_mut().insert(key, watch);
         })?,
     )?;
     object.set(
         "factsRelease",
-        Function::new(ctx.clone(), move || drop(watch.borrow_mut().take()))?,
+        Function::new(ctx.clone(), move |key: u32| drop(watches.borrow_mut().remove(&key)))?,
     )
 }
 
