@@ -10,15 +10,9 @@ function exec(session: TestSession, command: string, extra: object = {}) {
   return session.call("exec", { command, ...extra });
 }
 
-/** An open session of a host without plugins: the built-in tools only. */
-async function opened() {
-  const host = await createHost({ plugins: [] });
-  return { host, session: await host.openSession() };
-}
-
 test("exec answers the output in write order and the exit code", async () => {
-  const { host, session } = await opened();
-  await using _host = host;
+  await using host = await createHost({ plugins: [] });
+  const session = await host.openSession();
 
   const result = await exec(session, "printf 'a\\n'; printf 'b\\n' >&2; printf 'c\\n'; pwd; exit 3");
 
@@ -26,8 +20,8 @@ test("exec answers the output in write order and the exit code", async () => {
 });
 
 test("a command leads its own session without the terminal of yuke", async () => {
-  const { host, session } = await opened();
-  await using _host = host;
+  await using host = await createHost({ plugins: [] });
+  const session = await host.openSession();
 
   // The `ps` of Linux and of macOS both mark a session leader with `s` in the process state.
   const result = await exec(session, "ps -o stat= -p $$");
@@ -36,8 +30,8 @@ test("a command leads its own session without the terminal of yuke", async () =>
 });
 
 test("exec names the signal that ended the shell, and says when it has no output", async () => {
-  const { host, session } = await opened();
-  await using _host = host;
+  await using host = await createHost({ plugins: [] });
+  const session = await host.openSession();
 
   const killed = await exec(session, "kill -9 $$");
   const quiet = await exec(session, "true");
@@ -49,8 +43,8 @@ test("exec names the signal that ended the shell, and says when it has no output
 });
 
 test("a background exec and its stop show the user a short row and tell the model the log and the next step", async () => {
-  const { host, session } = await opened();
-  await using _host = host;
+  await using host = await createHost({ plugins: [] });
+  const session = await host.openSession();
 
   const started = await exec(session, "sleep 30", { background: true });
   const id = started.text.split(" ")[0] as string;
@@ -107,8 +101,8 @@ test("a moved exec shows the user a short row and tells the model the log and th
 });
 
 test("exec gives its output as live texts", async () => {
-  const { host, session } = await opened();
-  await using _host = host;
+  await using host = await createHost({ plugins: [] });
+  const session = await host.openSession();
 
   const result = await exec(session, "echo one; echo two");
 
@@ -116,8 +110,8 @@ test("exec gives its output as live texts", async () => {
 });
 
 test("exec stops its live output after the cap and answers the end", async () => {
-  const { host, session } = await opened();
-  await using _host = host;
+  await using host = await createHost({ plugins: [] });
+  const session = await host.openSession();
 
   const result = await exec(session, "seq 1 300000");
 
@@ -128,8 +122,8 @@ test("exec stops its live output after the cap and answers the end", async () =>
 });
 
 test("exec reports its deadline also when the shell exits 0 at the stop", async () => {
-  const { host, session } = await opened();
-  await using _host = host;
+  await using host = await createHost({ plugins: [] });
+  const session = await host.openSession();
 
   const result = await exec(session, "trap 'exit 0' TERM; sleep 30 & wait", { timeout_ms: 200 });
 
@@ -138,8 +132,8 @@ test("exec reports its deadline also when the shell exits 0 at the stop", async 
 });
 
 test("exec at its deadline stops the process group", async () => {
-  const { host, session } = await opened();
-  await using _host = host;
+  await using host = await createHost({ plugins: [] });
+  const session = await host.openSession();
   const started = Date.now();
 
   const result = await exec(session, "echo begun; sleep 30", { timeout_ms: 200 });
@@ -150,8 +144,8 @@ test("exec at its deadline stops the process group", async () => {
 
 // The shell ends at once on SIGTERM, but another process of its group needs time to clean up.
 test("each process of a stopped group gets the grace", async () => {
-  const { host, session } = await opened();
-  await using _host = host;
+  await using host = await createHost({ plugins: [] });
+  const session = await host.openSession();
 
   const group = `sh -c 'trap "sleep 0.3; echo done > cleaned; exit 0" TERM; while :; do sleep 0.05; done' & wait`;
 
@@ -161,8 +155,8 @@ test("each process of a stopped group gets the grace", async () => {
 });
 
 test("exec ends every process that it starts", async () => {
-  const { host, session } = await opened();
-  await using _host = host;
+  await using host = await createHost({ plugins: [] });
+  const session = await host.openSession();
   const started = Date.now();
 
   // The background sleep holds the output pipe. Only its end lets the read finish before the grace.
@@ -173,8 +167,8 @@ test("exec ends every process that it starts", async () => {
 });
 
 test("a character across the end of the head stays whole", async () => {
-  const { host, session } = await opened();
-  await using _host = host;
+  await using host = await createHost({ plugins: [] });
+  const session = await host.openSession();
 
   // The head holds 25600 bytes, so the four bytes of the emoji start one byte before its end.
   const result = await exec(session, "head -c 25599 /dev/zero | tr '\\0' a; printf '\\360\\237\\230\\200b'");
@@ -184,8 +178,8 @@ test("a character across the end of the head stays whole", async () => {
 });
 
 test("exec output over the cap keeps a head, a tail, and the full file", async () => {
-  const { host, session } = await opened();
-  await using _host = host;
+  await using host = await createHost({ plugins: [] });
+  const session = await host.openSession();
 
   const result = await exec(session, "seq 1 30000");
 
