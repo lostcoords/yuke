@@ -308,15 +308,19 @@ export interface HostEvents {
  */
 export type SendClientEvent = (event: string, data?: unknown) => void;
 
-/** What a `prompt.build` handler gets. */
-export interface PromptBuildEvent {
-  /** The system prompt sections of the turn, by key, in order, after the answers of the handlers before. */
-  readonly sections: Readonly<Record<string, string>>;
+/** What each handler of a turn gets. */
+interface TurnEvent {
   /**
    * The host aborts this signal when the turn is cancelled. After the abort, the host does not wait for the handler,
    * and it ignores the answer of the handler.
    */
   readonly signal: AbortSignal;
+}
+
+/** What a `prompt.build` handler gets. */
+export interface PromptBuildEvent extends TurnEvent {
+  /** The system prompt sections of the turn, by key, in order, after the answers of the handlers before. */
+  readonly sections: Readonly<Record<string, string>>;
 }
 
 /** The answer of a `prompt.build` handler that changes the system prompt. */
@@ -379,13 +383,8 @@ export interface ToolCallResult {
 }
 
 /** What a `tool.before` handler gets. */
-export interface ToolBeforeEvent {
+export interface ToolBeforeEvent extends TurnEvent {
   readonly call: ParsedToolCall;
-  /**
-   * The host aborts this signal when the turn is cancelled. After the abort, the host does not wait for the handler,
-   * and it ignores the answer of the handler.
-   */
-  readonly signal: AbortSignal;
 }
 
 /** The answer of a `tool.before` handler that stops the call. */
@@ -395,15 +394,10 @@ export interface ToolBeforeAnswer {
 }
 
 /** What a `tool.after` handler gets. */
-export interface ToolAfterEvent {
+export interface ToolAfterEvent extends TurnEvent {
   readonly call: ParsedToolCall;
   /** The result after the answers of the handlers before. */
   readonly result: ToolCallResult;
-  /**
-   * The host aborts this signal when the turn is cancelled. After the abort, the host does not wait for the handler,
-   * and it ignores the answer of the handler.
-   */
-  readonly signal: AbortSignal;
 }
 
 /** The answer of a `tool.after` handler that changes the result. A field that is not `undefined` replaces its value. */
@@ -423,7 +417,7 @@ export interface ToolAfterAnswer {
 }
 
 /** What a `round.before` handler gets. */
-export interface RoundBeforeEvent {
+export interface RoundBeforeEvent extends TurnEvent {
   /** The context window of the model of the round in tokens. It is absent when the catalog names none. */
   readonly contextWindow?: number;
   /**
@@ -456,11 +450,6 @@ export interface RoundBeforeEvent {
    * - A failed request rejects with an `Error`.
    */
   readonly sideRequest: (options: SideRequestOptions) => Promise<TextAnswer>;
-  /**
-   * The host aborts this signal when the turn is cancelled. After the abort, the host does not wait for the handler,
-   * and it ignores the answer of the handler.
-   */
-  readonly signal: AbortSignal;
 }
 
 /** The options of `sideRequest`. */
@@ -533,15 +522,13 @@ export interface RoundRetryEvent extends RoundBeforeEvent {
 export type RoundRetryAnswer = RoundBeforeAnswer;
 
 /** What an `input.before` handler gets. */
-export interface InputBeforeEvent {
+export interface InputBeforeEvent extends TurnEvent {
   /** Who sent the input. The inputs of yuke itself have plugin names that start with `host:`. */
   readonly source: InputSource;
   /** A message of a person, or a notification, for example the end of a job. */
   readonly kind: InputKind;
   /** The blocks that the model reads, after the replacements of the earlier handlers. */
   readonly blocks: readonly (Block | ToolMedia)[];
-  /** The host aborts this signal when the turn is cancelled. */
-  readonly signal: AbortSignal;
 }
 
 /**
@@ -561,7 +548,7 @@ export type InputBeforeAnswer =
   | { readonly handled: true; readonly deny?: never; readonly replace?: never };
 
 /** What a `round.after` handler gets. */
-export interface RoundAfterEvent {
+export interface RoundAfterEvent extends TurnEvent {
   /** The assistant text of the answer of this round. It can be empty, for example for an answer with calls only. */
   readonly text: string;
   /**
@@ -571,11 +558,6 @@ export interface RoundAfterEvent {
   readonly finishReason?: FinishReason;
   /** The `continue` answers of the `round.after` handlers in this turn. The host sets no limit, so guard a loop here. */
   readonly continues: number;
-  /**
-   * The host aborts this signal when the turn is cancelled. After the abort, the host does not wait for the handler,
-   * and it ignores the answer of the handler.
-   */
-  readonly signal: AbortSignal;
 }
 
 /**
