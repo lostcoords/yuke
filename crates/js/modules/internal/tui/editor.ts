@@ -395,12 +395,7 @@ export class TextEditor implements TextWidget<number, EditorChange> {
   #checked(state: EditorState): EditorState {
     const text = this.#line(state.text);
     const spans = checkSpans(text, state.spans);
-    const within = (value: number): number => {
-      if (!Number.isInteger(value) || value < 0 || value > text.length) {
-        throw new RangeError(`the offset ${value} is outside the text of ${text.length} units`);
-      }
-      return snap(text, spans, value);
-    };
+    const within = (value: number): number => snap(text, spans, checkedOffset(value, text.length));
     const selection = Object.freeze({ anchor: within(state.selection.anchor), head: within(state.selection.head) });
     return Object.freeze({ text, selection, spans });
   }
@@ -411,10 +406,7 @@ export class TextEditor implements TextWidget<number, EditorChange> {
   }
 
   #offset(value: number): number {
-    if (!Number.isInteger(value) || value < 0 || value > this.#state.text.length) {
-      throw new RangeError(`the offset ${value} is outside the text of ${this.#state.text.length} units`);
-    }
-    return value;
+    return checkedOffset(value, this.#state.text.length);
   }
 
   #snap(offset: number): number {
@@ -620,10 +612,10 @@ export class TextEditor implements TextWidget<number, EditorChange> {
       if (low < high || wholeRows) marks.push({ from: low, to: high, style, wholeRows });
     };
     if (anchor !== head) range(anchor, head, SELECTION, false);
+    const clamp = (value: number): number => Math.max(0, Math.min(layout.state.text.length, value));
     for (const decoration of this.#support.decorations()) {
       const { anchor: from, head: to } = decoration.range;
-      const length = layout.state.text.length;
-      range(clamp(from, length), clamp(to, length), decoration.style, decoration.wholeRows === true);
+      range(clamp(from), clamp(to), decoration.style, decoration.wholeRows === true);
     }
     return marks;
   }
@@ -748,6 +740,10 @@ function overlaps(mark: Mark, row: Row): boolean {
   return mark.from < row.to && mark.to > row.from;
 }
 
-function clamp(value: number, length: number): number {
-  return Math.max(0, Math.min(length, value));
+/** `value` when it is a whole offset in a text of `length` units. Else a `RangeError`. */
+function checkedOffset(value: number, length: number): number {
+  if (!Number.isInteger(value) || value < 0 || value > length) {
+    throw new RangeError(`the offset ${value} is outside the text of ${length} units`);
+  }
+  return value;
 }
