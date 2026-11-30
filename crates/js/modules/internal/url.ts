@@ -115,62 +115,6 @@ export class URL {
     return urlState(this).parts.origin;
   }
 
-  get protocol(): string {
-    return urlState(this).parts.protocol;
-  }
-
-  set protocol(value: string) {
-    setComponent(this, "protocol", value);
-  }
-
-  get username(): string {
-    return urlState(this).parts.username;
-  }
-
-  set username(value: string) {
-    setComponent(this, "username", value);
-  }
-
-  get password(): string {
-    return urlState(this).parts.password;
-  }
-
-  set password(value: string) {
-    setComponent(this, "password", value);
-  }
-
-  get host(): string {
-    return urlState(this).parts.host;
-  }
-
-  set host(value: string) {
-    setComponent(this, "host", value);
-  }
-
-  get hostname(): string {
-    return urlState(this).parts.hostname;
-  }
-
-  set hostname(value: string) {
-    setComponent(this, "hostname", value);
-  }
-
-  get port(): string {
-    return urlState(this).parts.port;
-  }
-
-  set port(value: string) {
-    setComponent(this, "port", value);
-  }
-
-  get pathname(): string {
-    return urlState(this).parts.pathname;
-  }
-
-  set pathname(value: string) {
-    setComponent(this, "pathname", value);
-  }
-
   get search(): string {
     return urlState(this).parts.search;
   }
@@ -189,13 +133,14 @@ export class URL {
     return state.query;
   }
 
-  get hash(): string {
-    return urlState(this).parts.hash;
-  }
-
-  set hash(value: string) {
-    setComponent(this, "hash", value);
-  }
+  declare protocol: string;
+  declare username: string;
+  declare password: string;
+  declare host: string;
+  declare hostname: string;
+  declare port: string;
+  declare pathname: string;
+  declare hash: string;
 
   toString(): string {
     return urlState(this).parts.href;
@@ -204,6 +149,19 @@ export class URL {
   toJSON(): string {
     return urlState(this).parts.href;
   }
+}
+
+// These components have the same accessors: the getter reads the part, and the setter runs the parser of the component.
+for (const component of ["protocol", "username", "password", "host", "hostname", "port", "pathname", "hash"] as const) {
+  Object.defineProperty(URL.prototype, component, {
+    get(this: URL): string {
+      return urlState(this).parts[component];
+    },
+    set(this: URL, value: string) {
+      setComponent(this, component, value);
+    },
+    configurable: true,
+  });
 }
 
 export class URLSearchParams {
