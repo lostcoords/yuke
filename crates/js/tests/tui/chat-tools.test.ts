@@ -512,14 +512,17 @@ test("an open call shows the image of its result under its label, and a folded c
   frame.start();
   await waitForSettled();
   const images = () => frame.rows().filter((row) => row.includes("\u{10eeee}")).length;
-  const folded = images();
+  // A folded call shows only the label, so it reads no blob.
+  frame.draw();
+  await waitForSettled();
+  const folded = [images(), sessions.reads.length];
   frame.key("ctrl+o");
   // The open asks for the image, and a frame after its load shows it.
   await waitForSettled();
   frame.draw();
   // 18 columns of a 4 × 2 image, with cells twice as high as wide, take 5 rows.
   const label = transcriptRows(frame).some((row) => row.includes("[image/png #1"));
-  assertEquals([folded, label, images()], [0, true, 5]);
+  assertEquals([folded, label, images(), sessions.reads], [[0, 0], true, 5, ["d1"]]);
 });
 
 test("the display blocks of a result share one preview, and a diff copies its lines without numbers", async () => {

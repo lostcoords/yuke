@@ -44,7 +44,8 @@ export function toolItem(
   images?: ChatImageSource,
 ): TextItem {
   const sections = heading(entry, open, duration);
-  const body = bodyOf(entry, images);
+  // A folded call shows the label of an image, so it loads no image.
+  const body = bodyOf(entry, open ? images : undefined);
   if (body !== undefined) {
     const preview = entry.result?.isError === true ? "head" : entry.hints.preview;
     // The output of a running call still grows, so its preview names no count of hidden lines.
@@ -56,12 +57,7 @@ export function toolItem(
       render: (width) => {
         if (open) return body.rows(width);
         if (preview === "none") return [];
-        // A preview cuts rows, so a folded call shows the label of an image and not a part of it.
-        if (!body.plain)
-          return previewRows(
-            body.rows(width).filter((row) => row.image === undefined),
-            preview,
-          );
+        if (!body.plain) return previewRows(body.rows(width), preview);
         return plainPreview(body.text, width, preview, live);
       },
     });
@@ -202,13 +198,13 @@ function bodyOf(entry: ToolEntry, images: ChatImageSource | undefined): Body | u
   for (const [index, media] of (result?.media ?? []).entries()) {
     const block = plainBlock(`[${media.mimeType} #${index + 1} · ${size(media.blob.len)}]`);
     const image = images?.image(media);
-    if (image === undefined || images === undefined) blocks.push(block);
-    else
-      blocks.push({
-        text: block.text,
-        rows: (width) => [...block.rows(width), ...imageTextRows(image, width, images)],
-      });
+    blocks.push(
+      images === undefined || image === undefined
+        ? block
+        : { text: block.text, rows: (width) => [...block.rows(width), ...imageTextRows(image, width, images)] },
+    );
   }
+
   if (blocks.length === 0) return undefined;
   // One source for all blocks, with a line end between two, so one preview budget counts all of them.
   const starts: number[] = [];

@@ -389,6 +389,8 @@ declare module "yuke:chat" {
     readonly signal: AbortSignal;
     /** Ask the chat to project the transcript again, after the state of the presentation changes. */
     readonly requestUpdate: () => void;
+    /** The images of the media of the shown session, for `new ChatDocument(id, folds, images)`. */
+    readonly images: ChatImageSource;
   }
 
   /** The side of the composer where a view shows. */

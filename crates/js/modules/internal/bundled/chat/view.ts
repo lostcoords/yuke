@@ -206,11 +206,12 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     scope.abort();
     scope = new AbortController();
     const signal = AbortSignal.any([mount.signal, scope.signal]);
-    if (presenter !== undefined) return presenter({ id: key, folds, signal, requestUpdate: changed });
-    // The images of a document close with it, as at a change of the shown session.
+    // The images of a presentation close with it, as at a change of the shown session. They load only when asked.
     const images = new ChatImages(tui, () => shown().handle, changed);
     signal.addEventListener("abort", () => images.close(), { once: true });
-    return new ChatDocument(key, folds, images);
+    return (
+      presenter?.({ id: key, folds, signal, requestUpdate: changed, images }) ?? new ChatDocument(key, folds, images)
+    );
   };
   /** The key of the document of the shown session. */
   const keyOf = (): string => `session:${shown().id ?? "new"}`;

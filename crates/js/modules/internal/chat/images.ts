@@ -11,8 +11,6 @@ export class ChatImages implements ChatImageSource {
   /** The image of each blob digest. `undefined` while it loads, and also after a failed load, which keeps the label. */
   readonly #images = new Map<string, ImageBitmap | undefined>();
   #revision = 0;
-  /** A media block came before the handle of its session, so it waits for the handle. */
-  #waiting = false;
   #closed = false;
 
   /** The images from the session of `handle`, drawn with `tui`. `changed` runs when an image comes. */
@@ -22,13 +20,9 @@ export class ChatImages implements ChatImageSource {
     this.#changed = changed;
   }
 
+  /** Grows when an image comes, and once when the handle of the session comes, so a media item asks again. */
   get revision(): number {
-    // A new revision once the handle is there makes the items that wait ask for their images again.
-    if (this.#waiting && this.#handle() !== undefined) {
-      this.#waiting = false;
-      this.#revision += 1;
-    }
-    return this.#revision;
+    return this.#revision + (this.#handle() === undefined ? 0 : 1);
   }
 
   image(media: Media): ImageBitmap | undefined {
@@ -36,10 +30,7 @@ export class ChatImages implements ChatImageSource {
     const digest = media.blob.digest;
     if (this.#images.has(digest)) return this.#images.get(digest);
     const handle = this.#handle();
-    if (handle === undefined) {
-      this.#waiting = true;
-      return undefined;
-    }
+    if (handle === undefined) return undefined;
     this.#images.set(digest, undefined);
     void handle
       .getBlob(media.blob)

@@ -78,6 +78,8 @@ export function fakeSessions(saved: StoredEvent[] = []) {
   const removals: number[] = [];
   const responses: [number, InteractionResponse][] = [];
   const blobs: number[][] = [];
+  // The digest of each blob read, in order.
+  const reads: string[] = [];
   // The saved sessions of `list` and `get`, newest first, and the params of each list.
   const rows: SessionRow[] = [];
   const lists: ListSessionsParams[] = [];
@@ -138,6 +140,7 @@ export function fakeSessions(saved: StoredEvent[] = []) {
     removals,
     responses,
     blobs,
+    reads,
     state,
     rows,
     lists,
@@ -217,6 +220,7 @@ export function fakeSessions(saved: StoredEvent[] = []) {
           return { digest: `d${blobs.length}`, len: bytes.length };
         },
         async getBlob(blob: Blob) {
+          reads.push(blob.digest);
           // The digest `dN` names the blob of the put `N`.
           const bytes = blobs[Number(blob.digest.slice(1)) - 1];
           if (bytes === undefined) throw new Error(`no blob ${blob.digest}`);
