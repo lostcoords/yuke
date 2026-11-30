@@ -17,12 +17,7 @@ import type {
 } from "yuke:plugins";
 import type { Block } from "yuke:protocol";
 import type { Infer, ObjectSchema, ToolExecuteResult } from "yuke:tools";
-
-/** `true` only when `A` and `B` are the same type. */
-type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
-
-/** A call that compiles only for `true`. */
-declare function assert<T extends true>(): void;
+import { check, type Equal } from "./equal.ts";
 
 declare const ctx: PluginContext;
 declare const s: SessionContext;
@@ -59,7 +54,7 @@ s.tools.add({
     required: ["path", "entries"],
   },
   execute(args) {
-    assert<
+    check<
       Equal<
         typeof args,
         { path: string; entries: { name: string; score?: number }[]; options?: { enabled: boolean; count?: number } }
@@ -77,19 +72,19 @@ const counted = {
   properties: { n: { type: "integer" } },
   required: ["n"],
 } as const satisfies ObjectSchema;
-assert<Equal<Infer<typeof counted>, { n: number }>>();
+check<Equal<Infer<typeof counted>, { n: number }>>();
 
 // A schema typed as `ObjectSchema` has lost its fields, and a `required` of type `string[]` makes no field required.
-assert<Equal<Infer<ObjectSchema>, Record<string, unknown>>>();
+check<Equal<Infer<ObjectSchema>, Record<string, unknown>>>();
 const widened: { type: "object"; properties: { n: { type: "integer" } }; required: string[] } = {
   type: "object",
   properties: { n: { type: "integer" } },
   required: ["n"],
 };
-assert<Equal<Infer<typeof widened>, { n?: number }>>();
+check<Equal<Infer<typeof widened>, { n?: number }>>();
 
 // A scalar schema with a union of types gives the union of values.
-assert<
+check<
   Equal<
     Infer<{ type: "object"; properties: { flag: { type: "string" | "boolean" } }; required: ["flag"] }>,
     { flag: string | boolean }
@@ -107,11 +102,11 @@ s.tools.add({
     required: ["order"],
   },
   execute(args) {
-    assert<Equal<typeof args, { order: "asc" | "desc"; size?: 1 | 2 }>>();
+    check<Equal<typeof args, { order: "asc" | "desc"; size?: 1 | 2 }>>();
     return "";
   },
 });
-assert<
+check<
   Equal<
     Infer<{ type: "object"; properties: { order: { type: "string"; enum: string[] } }; required: ["order"] }>,
     {
@@ -168,7 +163,7 @@ const valuedApply: PluginApply = () => 5;
 void [session, valued, plain, quiet, apply, cleaned, valuedApply];
 
 // A service name must come from a declaration of `Services`, and its value must not be null.
-assert<Equal<ReturnType<typeof ctx.get<"test.notes.v1">>, { readonly count: () => number }>>();
+check<Equal<ReturnType<typeof ctx.get<"test.notes.v1">>, { readonly count: () => number }>>();
 ctx.provide("test.notes.v1", { count: () => 1 });
 // @ts-expect-error: no declaration adds this service.
 ctx.get("test.unknown.v1");
@@ -176,8 +171,8 @@ ctx.get("test.unknown.v1");
 ctx.provide("test.notes.v1", null);
 
 // The sessions and the catalog of yuke are services that are never undefined, in each mode.
-assert<Equal<ReturnType<typeof ctx.get<"sessions">>, Sessions>>();
-assert<Equal<ReturnType<typeof ctx.get<"catalog">>, Catalog>>();
+check<Equal<ReturnType<typeof ctx.get<"sessions">>, Sessions>>();
+check<Equal<ReturnType<typeof ctx.get<"catalog">>, Catalog>>();
 // @ts-expect-error: the credentials are no service of the plugins.
 ctx.get("auth");
 // @ts-expect-error: no plugin provides a service of yuke.
@@ -199,7 +194,7 @@ async function models(): Promise<void> {
   const { generateText } = await import("yuke:ai");
   const prompt: Block[] = [{ kind: "userText", text: "Hi." }];
   const answer = await generateText({ model: s.settings.model, prompt, maxOutputTokens: 100, signal: s.signal });
-  assert<Equal<typeof answer.output, undefined>>();
+  check<Equal<typeof answer.output, undefined>>();
   const { Output } = await import("yuke:ai");
   const schema = {
     type: "object",
@@ -207,11 +202,11 @@ async function models(): Promise<void> {
     required: ["summary"],
   } as const;
   const shaped = await generateText({ model: s.settings.model, prompt, output: Output.object({ schema }) });
-  assert<Equal<typeof shaped.output, { summary: string; count?: number }>>();
+  check<Equal<typeof shaped.output, { summary: string; count?: number }>>();
   // Options of the wide type can hold an output, so the checked object has no known type.
   const wide: GenerateTextOptions = { model: s.settings.model, prompt, output: Output.object({ schema }) };
   const unknownOutput = await generateText(wide);
-  assert<Equal<typeof unknownOutput.output, unknown>>();
+  check<Equal<typeof unknownOutput.output, unknown>>();
   // @ts-expect-error: an output schema is an object schema.
   Output.object({ schema: { type: "string" } });
   // @ts-expect-error: only `Output.object` gives the type of `output`.
@@ -333,8 +328,8 @@ export const optionsSchema = {
 } as const satisfies ObjectSchema;
 type Options = Infer<typeof optionsSchema>;
 export const applyWithOptions: PluginApply<Options> = (context) => {
-  assert<Equal<typeof context.options.folder, string>>();
-  assert<Equal<typeof context.options.depth, number | undefined>>();
+  check<Equal<typeof context.options.folder, string>>();
+  check<Equal<typeof context.options.depth, number | undefined>>();
   // @ts-expect-error: the options are read-only.
   context.options.folder = "x";
   // @ts-expect-error: the nested values of the options are read-only too.
@@ -342,7 +337,7 @@ export const applyWithOptions: PluginApply<Options> = (context) => {
   return undefined;
 };
 export const sessionWithOptions: PluginSession<Options> = (session) => {
-  assert<Equal<typeof session.options, Frozen<Options>>>();
+  check<Equal<typeof session.options, Frozen<Options>>>();
   return undefined;
 };
 // @ts-expect-error: a plugin without options has no option field.

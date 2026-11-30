@@ -2,12 +2,7 @@
 
 import { assert, assertRejects, assertThrows, test } from "yuke:test";
 import type * as Runtime from "../modules/runtime/test.ts";
-
-/** `true` only when `A` and `B` are the same type. */
-type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
-
-/** A call that compiles only for `true`. */
-declare function check<T extends true>(): void;
+import { check, type Equal } from "./equal.ts";
 
 // The runtime module exports exactly the declared values, so the registry of the runner stays private.
 check<Equal<keyof typeof Runtime, keyof typeof import("yuke:test")>>();
