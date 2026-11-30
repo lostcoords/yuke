@@ -9,6 +9,16 @@ Each release has one section. The release job publishes the section of each tag 
 - `yuke:process`: the `stdout` and `stderr` of an output throw for a `"null"` stream, as in Deno.
 - `yuke:net` follows Deno: `transport: "unix"` is required, `write` gives a count, a listener has `addr`, and the
   types are `UnixConn`, `UnixConnectOptions`, and `UnixListenOptions`.
+- The web globals drop the parts that a target without a tree or a plugin does not use: the capture pass of events,
+  `composedPath`, `composed`, `passive`, `eventPhase`, `timeStamp`, and the phase constants of `Event`; the legacy
+  code constants of `DOMException`; `Response.error()`, `Response.redirect()`, and `Response.type`; the `size`
+  strategy, `desiredSize`, `closed`, and `preventCancel` of streams; and `TextEncoder.encodeInto`. A boolean or a
+  `capture` option of `addEventListener` stays valid and has no effect.
+- The iterators of `Headers` and `URLSearchParams` are generators.
+- `yuke:tui`: `Markdown.rows(width)` takes no row limit.
+- `yuke:test` no longer exports `ScriptedCall`, `ReplyOptions`, and `CallsOptions`.
+- `ctx.addListener("session.opened", …)` gives the open sessions to a late listener after the call that adds it, not
+  during that call.
 
 ### Plugin API
 
