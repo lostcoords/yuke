@@ -72,6 +72,19 @@ fn open(controller: &mut File, device: File, answers: &[u8]) -> Terminal {
 
 const DEVICE_ATTRIBUTES: &[u8] = b"\x1b[?62c";
 
+/// Start the reader of `terminal`, and give its events. An end of the input ends the events.
+fn events(terminal: &mut Terminal) -> mpsc::Receiver<Event> {
+    let (send, events) = mpsc::channel();
+    terminal
+        .start_reader(move |input| {
+            if let Input::Event(event) = input {
+                _ = send.send(event);
+            }
+        })
+        .unwrap();
+    events
+}
+
 /// The numbers of each `CSI ? numbers <last>` sequence in `bytes`, sorted.
 fn private_modes(bytes: &[u8], last: u8) -> Vec<u32> {
     let text = std::str::from_utf8(bytes).unwrap();
@@ -152,10 +165,7 @@ fn input_during_the_probe_reaches_the_first_reader() {
     let (mut controller, device) = pty();
     // A key, the last answer, and the start of an arrow key that the next read completes.
     let mut terminal = open(&mut controller, device, b"h\x1b[?62c\x1b[");
-    let (send, events) = mpsc::channel();
-    terminal
-        .start_reader(move |event| send.send(event).unwrap(), || {})
-        .unwrap();
+    let events = events(&mut terminal);
     controller.write_all(b"A").unwrap();
 
     let second = Duration::from_secs(1);
@@ -163,7 +173,6 @@ fn input_during_the_probe_reaches_the_first_reader() {
     h.text = "h".to_owned();
     assert_eq!(events.recv_timeout(second).unwrap(), Event::Key(h));
     assert_eq!(events.recv_timeout(second).unwrap(), Event::Key(Key::new(Code::Up)));
-    terminal.stop_reader().unwrap();
 }
 
 #[test]
@@ -187,10 +196,7 @@ fn the_size_is_the_size_of_the_device() {
 fn the_reader_passes_the_events_and_drops_a_late_probe_answer() {
     let (mut controller, device) = pty();
     let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
-    let (send, events) = mpsc::channel();
-    terminal
-        .start_reader(move |event| send.send(event).unwrap(), || {})
-        .unwrap();
+    let events = events(&mut terminal);
 
     // A key, a later background answer, a late probe answer that no one reads, and a key.
     controller
@@ -207,22 +213,15 @@ fn the_reader_passes_the_events_and_drops_a_late_probe_answer() {
     let mut x = Key::new(Code::Char('x'));
     x.text = "x".to_owned();
     assert_eq!(events.recv_timeout(second).unwrap(), Event::Key(x));
-    terminal.stop_reader().unwrap();
 }
 
 #[test]
-fn a_second_reader_fails_until_the_first_stops() {
+fn a_second_reader_fails_and_the_first_goes_on() {
     let (mut controller, device) = pty();
     let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
-    terminal.start_reader(|_| {}, || {}).unwrap();
-    let error = terminal.start_reader(|_| {}, || {}).unwrap_err();
+    let events = events(&mut terminal);
+    let error = terminal.start_reader(|_| {}).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
-
-    terminal.stop_reader().unwrap();
-    let (send, events) = mpsc::channel();
-    terminal
-        .start_reader(move |event| send.send(event).unwrap(), || {})
-        .unwrap();
     controller.write_all(b"\x1b[A").unwrap();
     assert_eq!(
         events.recv_timeout(Duration::from_secs(1)).unwrap(),
@@ -238,15 +237,12 @@ fn the_drop_stops_the_reader_before_it_restores_the_device() {
     let (entered, entry) = mpsc::channel();
     let (send, modes) = mpsc::channel();
     terminal
-        .start_reader(
-            move |_| {
-                entered.send(()).unwrap();
-                // The drop runs now. It must wait for this call before it restores the device.
-                thread::sleep(Duration::from_millis(100));
-                send.send(canonical(&probe)).unwrap();
-            },
-            || {},
-        )
+        .start_reader(move |_| {
+            entered.send(()).unwrap();
+            // The drop runs now. It must wait for this call before it restores the device.
+            thread::sleep(Duration::from_millis(100));
+            send.send(canonical(&probe)).unwrap();
+        })
         .unwrap();
     controller.write_all(b"a").unwrap();
     entry.recv_timeout(Duration::from_secs(1)).unwrap();
@@ -254,35 +250,56 @@ fn the_drop_stops_the_reader_before_it_restores_the_device() {
     assert_eq!(modes.recv_timeout(Duration::from_secs(1)), Ok(false));
 }
 
+/// Start the reader of `terminal`, and give the kind of each end of its input.
+fn ends(terminal: &mut Terminal) -> mpsc::Receiver<io::ErrorKind> {
+    let (send, ends) = mpsc::channel();
+    terminal
+        .start_reader(move |input| {
+            if let Input::Ended(error) = input {
+                _ = send.send(error.kind());
+            }
+        })
+        .unwrap();
+    ends
+}
+
 #[test]
-fn a_stop_does_not_call_ended_and_the_end_of_the_input_does() {
+fn the_end_of_the_input_ends_the_reader_and_the_drop_gives_no_end() {
     let (mut controller, device) = pty();
     let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
-    let (send, ends) = mpsc::channel();
-    let stop_end = send.clone();
-    terminal
-        .start_reader(|_| {}, move || stop_end.send(()).unwrap())
-        .unwrap();
-    terminal.stop_reader().unwrap();
-    assert_eq!(ends.try_recv(), Err(mpsc::TryRecvError::Empty));
-
-    terminal.start_reader(|_| {}, move || send.send(()).unwrap()).unwrap();
-    // The close of the controller ends the input of the device.
+    let ended = ends(&mut terminal);
+    // The close of the controller ends the input of the device. A busy macOS gives the hang-up after more than a
+    // second.
     drop(controller);
-    // A busy macOS gives the hang-up after more than a second.
-    assert_eq!(ends.recv_timeout(Duration::from_secs(5)), Ok(()));
+    assert_eq!(
+        ended.recv_timeout(Duration::from_secs(5)),
+        Ok(io::ErrorKind::UnexpectedEof)
+    );
+
+    let (mut controller, device) = pty();
+    let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
+    let ended = ends(&mut terminal);
+    drop(terminal);
+    // The thread ended without an end, so the channel closes empty.
+    assert_eq!(
+        ended.recv_timeout(Duration::from_secs(1)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
 }
 
 #[test]
 fn a_child_process_does_not_keep_the_reader_from_its_stop() {
     let (mut controller, device) = pty();
     let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
-    terminal.start_reader(|_| {}, || {}).unwrap();
+    terminal.start_reader(|_| {}).unwrap();
     let spawn = SPAWN.lock().unwrap();
     let mut child = Command::new("sleep").arg("5").spawn().unwrap();
     drop(spawn);
+    // A thread reads the output, so the drop does not wait for a reader of the device output.
+    let output = controller.try_clone().unwrap();
+    thread::spawn(move || while (&output).read(&mut [0; 1024]).is_ok_and(|read| read > 0) {});
     let started = Instant::now();
-    terminal.stop_reader().unwrap();
+    drop(terminal);
     let waited = started.elapsed();
     child.kill().unwrap();
     child.wait().unwrap();
@@ -296,7 +313,11 @@ fn more_bytes_of_a_cut_sequence_do_not_hold_back_its_flush() {
     let mut terminal = open(&mut controller, device, DEVICE_ATTRIBUTES);
     let (send, events) = mpsc::channel();
     terminal
-        .start_reader(move |event| send.send((event, Instant::now())).unwrap(), || {})
+        .start_reader(move |input| {
+            if let Input::Event(event) = input {
+                _ = send.send((event, Instant::now()));
+            }
+        })
         .unwrap();
     // A CSI that never ends: a byte each 20 ms for 400 ms. A busy wait, because a macOS sleep overshoots.
     controller.write_all(b"\x1b[").unwrap();
@@ -319,10 +340,7 @@ fn more_bytes_of_a_cut_sequence_do_not_hold_back_its_flush() {
 fn a_lone_escape_byte_of_the_probe_input_reaches_the_first_reader() {
     let (mut controller, device) = pty();
     let mut terminal = open(&mut controller, device, b"\x1b[?62c\x1b");
-    let (send, events) = mpsc::channel();
-    terminal
-        .start_reader(move |event| send.send(event).unwrap(), || {})
-        .unwrap();
+    let events = events(&mut terminal);
     assert_eq!(
         events.recv_timeout(Duration::from_secs(1)).unwrap(),
         Event::Key(Key::new(Code::Escape))

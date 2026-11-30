@@ -10,7 +10,8 @@ terminal ──► reader thread ──► Event ──► your code ──► S
 ```
 
 1. `Terminal::open` sets raw mode, turns on the modes, and probes the terminal for about 100 ms.
-2. `Terminal::start_reader` starts a thread. The thread parses the input and calls your callback with each `Event`.
+2. `Terminal::start_reader` starts a thread. The thread parses the input and calls your callback with each `Input`: an
+   `Event`, and last `Ended` if the input ends.
 3. Your code draws the next frame into a `Screen`.
 4. `Screen::render` gives the bytes that change the shown frame into the next frame.
 5. You write the bytes to the terminal, with `Terminal::write_all` or with the handle of `Terminal::writer`.
@@ -23,8 +24,8 @@ use std::sync::mpsc;
 use yuke_term::{Screen, Style, Terminal};
 
 let mut terminal = Terminal::open()?;
-let (send, events) = mpsc::channel();
-terminal.start_reader(move |event| _ = send.send(event), || {})?;
+let (send, inputs) = mpsc::channel();
+terminal.start_reader(move |input| _ = send.send(input))?;
 
 let mut screen = Screen::new(terminal.size()?);
 let mut out = Vec::new();
@@ -32,7 +33,7 @@ screen.text(0, 0, "Press a key", Style::default(), 0..u16::MAX);
 screen.render(&mut out);
 terminal.write_all(&out)?;
 
-events.recv()?;
+inputs.recv()?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 

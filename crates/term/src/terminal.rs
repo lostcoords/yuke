@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags};
 use rustix::termios::{self, OptionalActions, QueueSelector, Termios};
 
-use crate::event::{Event, Rgb};
+use crate::event::{Event, Input, Rgb};
 use crate::parser::{Answer, Parsed, Parser};
 use crate::reader::{Reader, read_input, wait};
 use crate::screen::Size;
@@ -155,15 +155,13 @@ impl Terminal {
 
     /// Give the device back to the shell and stop the process group, as ctrl+z does in a shell. The call returns when
     /// the shell resumes the process: then the device is raw again, the modes are on, and the background query is
-    /// out. The call stops the reader, so start a new one after it. The shell does not see the screen of the
-    /// terminal while it waits, so redraw every cell after the call.
+    /// out. The reader goes on, because the stop stops all threads of the process. The shell does not see the screen
+    /// of the terminal while it waits, so redraw every cell after the call.
     ///
     /// # Errors
     ///
-    /// Returns the error that ended the reader, or the error of the system when a setting, a write, or the signal
-    /// fails.
+    /// Returns the error of the system when a setting, a write, or the signal fails.
     pub fn suspend(&mut self) -> io::Result<()> {
-        self.stop_reader()?;
         self.leave()?;
         stop_process_group()?;
         self.enter()?;
@@ -198,21 +196,16 @@ impl Terminal {
         written.and(restored)
     }
 
-    /// Start a thread that reads the terminal and calls `events` with each event. The first events are the input that
-    /// came during the probe. A later reader starts with a new parser. The thread calls `ended` when the input ends or
-    /// a read fails; then [`Terminal::stop_reader`] gives the error. A stop that the thread sees first gives no call,
-    /// but a stop during the last read can. The thread sees a stop only between two calls, so a call that blocks for
-    /// ever blocks [`Terminal::stop_reader`] and the drop too.
+    /// Start a thread that reads the terminal and calls `callback` with each event. The first events are the input
+    /// that came during the probe. When the input ends or a read fails, the last call gives [`Input::Ended`]. The drop
+    /// of the terminal stops the thread and gives no such call. The thread sees the stop only between two calls, so a
+    /// call that blocks for ever blocks the drop too.
     ///
     /// # Errors
     ///
-    /// Returns an error of kind [`io::ErrorKind::AlreadyExists`] while the terminal has a reader, also one whose
-    /// thread ended. Other errors come from the system.
-    pub fn start_reader<F, G>(&mut self, events: F, ended: G) -> io::Result<()>
-    where
-        F: FnMut(Event) + Send + 'static,
-        G: FnOnce() + Send + 'static,
-    {
+    /// Returns an error of kind [`io::ErrorKind::AlreadyExists`] for a second reader, also when the first one ended.
+    /// Other errors come from the system.
+    pub fn start_reader(&mut self, callback: impl FnMut(Input) + Send + 'static) -> io::Result<()> {
         // Two readers would split the bytes of one key between them.
         if self.reader.is_some() {
             return Err(io::Error::new(
@@ -224,25 +217,17 @@ impl Terminal {
         // The pipe of the standard library closes on exec, so a child process does not keep the stop open.
         let pipe = io::pipe()?;
         let (parser, early) = self.early.take().unwrap_or_default();
-        self.reader = Some(Reader::spawn(input, pipe, parser, early, events, ended)?);
+        self.reader = Some(Reader::spawn(input, pipe, parser, early, callback)?);
         Ok(())
-    }
-
-    /// Stop the reader thread and wait for it. Without a reader it does nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error that ended the thread, if one did.
-    pub fn stop_reader(&mut self) -> io::Result<()> {
-        self.reader.take().map_or(Ok(()), Reader::stop)
     }
 }
 
 impl Drop for Terminal {
     fn drop(&mut self) {
         // The reader stops first, so it reads nothing after the settings come back.
-        // The drop cannot report how the thread ended.
-        _ = self.stop_reader();
+        if let Some(reader) = self.reader.take() {
+            reader.stop();
+        }
         // The drop cannot report the failure, and a terminal that refuses the write or the settings stays raw.
         _ = self.leave();
     }

@@ -7,7 +7,7 @@ use std::io;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
-use yuke_term::{Attributes, BACKGROUND_QUERY, Code, Color, Event, Modifiers, Rgb, Screen, Style, Terminal};
+use yuke_term::{Attributes, BACKGROUND_QUERY, Code, Color, Event, Input, Modifiers, Rgb, Screen, Style, Terminal};
 
 /// The events that the example keeps. The screen shows the newest ones that fit.
 const KEPT_EVENTS: usize = 500;
@@ -15,15 +15,12 @@ const KEPT_EVENTS: usize = 500;
 fn main() -> io::Result<()> {
     let mut terminal = Terminal::open()?;
 
-    // The reader thread sends each event to the main loop.
-    let (send, events) = mpsc::channel();
-    terminal.start_reader(
-        move |event| {
-            // A failed send means that the main loop ended.
-            _ = send.send(event);
-        },
-        || {},
-    )?;
+    // The reader thread sends each event to the main loop, and last the end of the input if it ends.
+    let (send, inputs) = mpsc::channel();
+    terminal.start_reader(move |input| {
+        // A failed send means that the main loop ended.
+        _ = send.send(input);
+    })?;
 
     let mut screen = Screen::new(terminal.size()?);
     let mut background = terminal.background();
@@ -43,8 +40,9 @@ fn main() -> io::Result<()> {
         terminal.write_all(&out)?;
 
         // The timeout gives a frame at least each 100 ms, so a resize shows soon.
-        let event = match events.recv_timeout(Duration::from_millis(100)) {
-            Ok(event) => event,
+        let event = match inputs.recv_timeout(Duration::from_millis(100)) {
+            Ok(Input::Event(event)) => event,
+            Ok(Input::Ended(error)) => return Err(error),
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         };
@@ -61,7 +59,8 @@ fn main() -> io::Result<()> {
         log.truncate(KEPT_EVENTS);
     }
 
-    terminal.stop_reader()
+    // The drop of the terminal stops the reader and gives the device back to the shell.
+    Ok(())
 }
 
 /// Draw a header, the background color, and the events below them.

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 
-use crate::event::Event;
+use crate::event::{Event, Input};
 use crate::parser::{Parsed, Parser};
 
 /// The longest wait for the rest of a cut sequence, from its first byte, as the default `ttimeoutlen` of Neovim. Kitty
@@ -21,63 +21,49 @@ const ASSEMBLY_TIMEOUT: Duration = Duration::from_millis(50);
 pub(crate) struct Reader {
     /// The write end of a pipe that the thread polls. Its close stops the thread.
     stop: PipeWriter,
-    thread: JoinHandle<io::Result<()>>,
+    thread: JoinHandle<()>,
 }
 
 impl Reader {
-    /// Start a thread that reads `input` with `parser`, and calls `events` first with `early` and then with each
-    /// event. The thread polls the read end of `pipe`, and a close of its write end stops the thread. The thread calls
-    /// `ended` when it ends for another reason. A stop and an end of the input at the same time give no call.
-    pub(crate) fn spawn<F, G>(
+    /// Start a thread that reads `input` with `parser`, and calls `callback` first with `early` and then with each
+    /// event. The thread polls the read end of `pipe`, and a close of its write end stops the thread. An end of the
+    /// input or a read error gives a last call with [`Input::Ended`]. A stop gives none.
+    pub(crate) fn spawn(
         input: File,
         (stopped, stop): (PipeReader, PipeWriter),
         parser: Parser,
         early: Vec<Event>,
-        mut events: F,
-        ended: G,
-    ) -> io::Result<Self>
-    where
-        F: FnMut(Event) + Send + 'static,
-        G: FnOnce() + Send + 'static,
-    {
+        mut callback: impl FnMut(Input) + Send + 'static,
+    ) -> io::Result<Self> {
         let thread = thread::Builder::new()
             .name("yuke-term input".to_owned())
             .spawn(move || {
                 for event in early {
-                    events(event);
+                    callback(Input::Event(event));
                 }
-                let result = read_events(&input, &stopped, parser, &mut events);
-                if !matches!(result, Ok(End::Stop)) {
-                    ended();
+                if let Err(error) = read_events(&input, &stopped, parser, &mut callback) {
+                    callback(Input::Ended(error));
                 }
-                result.map(drop)
             })?;
         Ok(Self { stop, thread })
     }
 
-    /// Stop the thread, wait for it, and return the error that ended it, if one did.
-    pub(crate) fn stop(self) -> io::Result<()> {
+    /// Stop the thread and wait for it.
+    pub(crate) fn stop(self) {
         drop(self.stop);
-        self.thread
-            .join()
-            .unwrap_or_else(|_| Err(io::Error::other("the input thread panicked")))
+        // A panic of the callback already ended the thread, and the stop has nothing to add.
+        _ = self.thread.join();
     }
 }
 
-/// Why the reading ended without an error.
-enum End {
-    /// The write end of the stop pipe closed.
-    Stop,
-    /// The input ended.
-    Input,
-}
-
+/// Read and parse `input` until a stop, which gives `Ok`. The end of the input is an error of kind
+/// [`io::ErrorKind::UnexpectedEof`].
 fn read_events(
     input: &File,
     stopped: &PipeReader,
     mut parser: Parser,
-    events: &mut impl FnMut(Event),
-) -> io::Result<End> {
+    callback: &mut impl FnMut(Input),
+) -> io::Result<()> {
     let mut buffer = [0; 4096];
     // The time when the kept bytes of the parser stop waiting for the rest of their sequence.
     let mut deadline = None;
@@ -101,7 +87,7 @@ fn read_events(
         for result in parsed.drain(..) {
             // An answer that comes after the probe has no reader.
             if let Parsed::Event(event) = result {
-                events(event);
+                callback(Input::Event(event));
             }
         }
         let mut fds = [PollFd::new(&input, PollFlags::IN), PollFd::new(stopped, PollFlags::IN)];
@@ -111,13 +97,13 @@ fn read_events(
         )?;
         // The close of the write end wakes the poll with a hang-up.
         if !fds[1].revents().is_empty() {
-            return Ok(End::Stop);
+            return Ok(());
         }
         if fds[0].revents().is_empty() {
             continue;
         }
         let Some(read) = read_input(input, &mut buffer)? else {
-            return Ok(End::Input);
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the terminal input ended"));
         };
         let kept = parser.kept();
         parsed = parser.feed(&buffer[..read]);

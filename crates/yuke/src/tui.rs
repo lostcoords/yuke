@@ -6,12 +6,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use tokio::signal::unix::{Signal, SignalKind, signal};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::mpsc;
 use yuke_agent::Store;
 use yuke_engine::{CancellationToken, chain_text};
 use yuke_js::{Display, DisplayInput, DisplayRequest, Interface, Startup};
 use yuke_protocol::{NoticeLevel, NoticeParams, ServerNotification};
-use yuke_term::Terminal;
+use yuke_term::{Input, Terminal};
 
 use crate::app::{App, Machine, Observer, RunMode, SOURCE, TokioTimer, open_store, warn};
 use crate::print::{SessionChoice, newest_session};
@@ -60,7 +60,7 @@ pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: Cance
         .map_err(|folder| format!("the current folder {} is not UTF-8", folder.display()))?;
     // The stream registers before the app starts, so a resize while the app starts wakes the loop later.
     let resizes = signal(SignalKind::window_change()).map_err(failed("SIGWINCH"))?;
-    let terminal = Terminal::open().map_err(failed("the terminal did not open"))?;
+    let mut terminal = Terminal::open().map_err(failed("the terminal did not open"))?;
     let truecolor = matches!(std::env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit"));
     let tmux = std::env::var_os("TMUX").is_some();
     let (display, requests) = Display::new(
@@ -71,12 +71,21 @@ pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: Cance
         tmux,
     )
     .map_err(failed("the display writer"))?;
+    let (end, input_end) = mpsc::unbounded_channel();
+    let events = Arc::clone(&display);
+    terminal
+        .start_reader(move |input| match input {
+            Input::Event(event) => events.send(DisplayInput::Event(event)),
+            // The host owns the receiver until the terminal drops, so the send does not fail.
+            Input::Ended(error) => _ = end.send(error),
+        })
+        .map_err(failed("the terminal input"))?;
     let mut host = Host {
         terminal,
         display: Arc::clone(&display),
         requests,
         resizes,
-        ended: Arc::new(Notify::new()),
+        input_end,
     };
     let startup = Startup {
         folder: cwd,
@@ -104,8 +113,6 @@ async fn serve(
     startup: Startup,
     shutdown: &CancellationToken,
 ) -> Result<Option<String>, String> {
-    host.start_reader()
-        .map_err(|error| format!("the terminal input: {error}"))?;
     let machine = Machine {
         interface: Some(Interface {
             display: Arc::clone(&host.display),
@@ -136,9 +143,8 @@ struct Host {
     display: Arc<Display>,
     requests: mpsc::UnboundedReceiver<DisplayRequest>,
     resizes: Signal,
-    /// The current reader wakes it when the input ends. Each reader gets a new one, so a late wake of a stopped reader
-    /// stops no later reader.
-    ended: Arc<Notify>,
+    /// The reader sends the error that ends the input.
+    input_end: mpsc::UnboundedReceiver<io::Error>,
 }
 
 impl Host {
@@ -166,9 +172,9 @@ impl Host {
                         }
                     }
                 },
-                () = self.ended.notified() => return Err(match self.terminal.stop_reader() {
-                    Ok(()) => "the terminal input ended".to_owned(),
-                    Err(error) => format!("the terminal input: {}", chain_text(&error)),
+                Some(error) = self.input_end.recv() => return Err(match error.kind() {
+                    io::ErrorKind::UnexpectedEof => "the terminal input ended".to_owned(),
+                    _ => format!("the terminal input: {}", chain_text(&error)),
                 }),
                 _ = self.resizes.recv() => self.terminal.size().map(|size| self.display.send(DisplayInput::Resize(size))),
             };
@@ -176,23 +182,12 @@ impl Host {
         }
     }
 
-    /// Give the terminal to the shell. When the shell resumes yuke, read the terminal again and redraw every cell: the
-    /// size can be new, because a stopped process gets no SIGWINCH.
+    /// Give the terminal to the shell. When the shell resumes yuke, redraw every cell: the size can be new, because a
+    /// stopped process gets no SIGWINCH.
     fn suspend(&mut self) -> io::Result<()> {
         self.display.hold(|| self.terminal.suspend())?;
-        self.start_reader()?;
         self.display.send(DisplayInput::Resize(self.terminal.size()?));
         Ok(())
-    }
-
-    fn start_reader(&mut self) -> io::Result<()> {
-        let display = Arc::clone(&self.display);
-        self.ended = Arc::new(Notify::new());
-        let ended = Arc::clone(&self.ended);
-        self.terminal.start_reader(
-            move |event| display.send(DisplayInput::Event(event)),
-            move || ended.notify_one(),
-        )
     }
 }
 

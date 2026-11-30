@@ -2,6 +2,16 @@
 
 use std::ops::{BitOr, BitOrAssign};
 
+/// What the reader of a [`Terminal`](crate::Terminal) gives its callback.
+#[derive(Debug)]
+pub enum Input {
+    /// An event of the terminal.
+    Event(Event),
+    /// The input ended, with an error of kind [`std::io::ErrorKind::UnexpectedEof`], or a read failed. The reader
+    /// calls the callback no more.
+    Ended(std::io::Error),
+}
+
 /// One input event of the terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
