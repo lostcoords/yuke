@@ -11,13 +11,14 @@
  */
 declare module "yuke:chat" {
   import type { Frozen, SessionHandle, Sessions } from "yuke:plugins";
-  import type { Input, InputId, SessionId, SessionSettings } from "yuke:protocol";
+  import type { Input, InputId, Media, SessionId, SessionSettings } from "yuke:protocol";
   import type { Transcript } from "yuke:transcript";
   import type {
     Canvas,
     CanvasStyle,
     CommandItem,
     EditorState,
+    ImageBitmap,
     Mount,
     OffsetRange,
     Rect,
@@ -335,8 +336,11 @@ declare module "yuke:chat" {
    * ```
    */
   export class ChatDocument implements ChatPresentation {
-    /** The document `id` with the fold choices `folds`: `true` is open. */
-    constructor(id: string, folds?: Iterable<readonly [string, boolean]>);
+    /**
+     * The document `id` with the fold choices `folds`: `true` is open. With `images`, a message shows the images of
+     * its attachments, and an open tool the images of its result. Without them, their labels show.
+     */
+    constructor(id: string, folds?: Iterable<readonly [string, boolean]>, images?: ChatImageSource);
     /** The fold choices, for a saved state. */
     get folds(): [string, boolean][];
     /** Open or fold the entry `id`, a tool or a thought with text. `false` when that entry has no fold. */
@@ -345,6 +349,16 @@ declare module "yuke:chat" {
     toggleTools(transcript: Transcript): void;
     /** The document of `transcript`. The same document object comes back while no item changed. */
     project(transcript: Transcript): TextDocument;
+  }
+
+  /** Where a `ChatDocument` gets the images of its media. */
+  export interface ChatImageSource {
+    /** The image of `media`, or `undefined` while there is none, as while it loads. Then its label shows. */
+    readonly image: (media: Media) => ImageBitmap | undefined;
+    /** The rows of `image` at `width` cells, as `tui.imageRows`. */
+    readonly rows: (image: ImageBitmap, width: number) => number;
+    /** A number that grows when an image comes, so the items with media show it. */
+    readonly revision: number;
   }
 
   /** The presentation of a transcript in the chat. `ChatDocument` is the default presentation. */

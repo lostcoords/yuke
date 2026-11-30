@@ -500,6 +500,32 @@ test("a result with only media shows a label with the type, the number, and the 
   ]);
 });
 
+test("an open call shows the image of its result under its label, and a folded call only the label", async () => {
+  // A PNG of 4 × 2 pixels.
+  const png = Uint8Array.from([
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 2, 8, 2, 0, 0, 0, 240, 202, 234,
+    52, 0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 71, 12, 72, 236, 255, 0, 103, 178, 7, 249, 38, 56,
+    227, 143, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+  ]);
+  const media = [{ mimeType: "image/png", blob: { digest: "d1", len: png.length } }];
+  const sessions = fakeSessions(calls({ name: "probe", args: {}, hints: PROBE, result: { ...ok(""), media } }));
+  // The digest d1 names the first blob of the fake.
+  sessions.blobs.push([...png]);
+  using frame = createFrame({ width: 20, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
+  await loadChat(frame, sessions);
+  frame.start();
+  await waitForSettled();
+  const images = () => frame.rows().filter((row) => row.includes("\u{10eeee}")).length;
+  const folded = images();
+  frame.key("ctrl+o");
+  // The open asks for the image, and a frame after its load shows it.
+  await waitForSettled();
+  frame.draw();
+  // 18 columns of a 4 × 2 image, with cells twice as high as wide, take 5 rows.
+  const label = transcriptRows(frame).some((row) => row.includes("[image/png #1"));
+  assertEquals([folded, label, images()], [0, true, 5]);
+});
+
 test("the display blocks of a result share one preview, and a diff copies its lines without numbers", async () => {
   using frame = createFrame({ width: 30, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
   const patch = "@@ -1,2 +1,2 @@\n-old\n+new\n same\n@@ -9 +9 @@\n-c\n+d";

@@ -3,9 +3,10 @@
  * row. It wraps a text with a style and a link for each range of its source.
  */
 
-import type { ComposerRow, ComposerView } from "yuke:chat";
+import type { ChatImageSource, ComposerRow, ComposerView } from "yuke:chat";
 import { wrap } from "yuke:internal/tui/text";
 import {
+  type ImageBitmap,
   measure,
   type OffsetRange,
   type Segment,
@@ -110,8 +111,28 @@ export function bandedRows(rows: readonly TextRow[], width: number, style: strin
     const used = row.segments.reduce((cells, segment) => cells + measure(segment.text), 0);
     const segments = row.segments.map((segment) => ({ ...segment, style: [segment.style ?? [], style].flat() }));
     const fill: Segment = { text: " ".repeat(Math.max(0, width - used)), style, copy: false };
-    return { segments: [...segments, fill], join: row.join };
+    return { ...row, segments: [...segments, fill] };
   });
+}
+
+/** The widest that an image of the chat shows, in cells. */
+const IMAGE_WIDTH = 40;
+
+/** The highest that an image of the chat shows, in rows. */
+const IMAGE_HEIGHT = 20;
+
+/**
+ * The rows of `image` in a chat of `width` cells, from the column 2. It takes at most 40 cells and 20 rows, and the
+ * terminal keeps its aspect in them.
+ */
+export function imageTextRows(image: ImageBitmap, width: number, images: ChatImageSource): TextRow[] {
+  const columns = Math.max(1, Math.min(width - 2, IMAGE_WIDTH));
+  const height = Math.min(images.rows(image, columns), IMAGE_HEIGHT);
+  return Array.from({ length: height }, (_, row) => ({
+    segments: [],
+    join: "\n",
+    image: { image, column: 2, row, width: columns, height },
+  }));
 }
 
 /** The rows of a message of the user: the text on a band. */
@@ -121,7 +142,7 @@ export function filledRows(text: string, width: number): TextRow[] {
 
 /** `row` with one more indent cell at its start. */
 export function indented(row: TextRow): TextRow {
-  return { segments: [INDENT, ...row.segments], join: row.join };
+  return { ...row, segments: [INDENT, ...row.segments] };
 }
 
 /** `row` with each source offset `by` units later, for a block inside a longer source. */
@@ -132,7 +153,7 @@ export function shifted(row: TextRow, by: number): TextRow {
       ? segment
       : { ...segment, source: { ...segment.source, from: segment.source.from + by, to: segment.source.to + by } },
   );
-  return { segments, join: row.join };
+  return { ...row, segments };
 }
 
 /**

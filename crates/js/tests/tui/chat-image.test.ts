@@ -2,7 +2,7 @@
 
 import { assertEquals, createFrame, test, waitForSettled } from "yuke:test";
 import { TextEditor } from "yuke:tui";
-import { fakeSessions, loadChat } from "./chat.ts";
+import { fakeSessions, loadChat, SETTINGS } from "./chat.ts";
 
 const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
   let crc = n;
@@ -98,5 +98,40 @@ test("ctrl+v stores a PNG above 2000 pixels scaled down and sends the scaled ima
       [[{ kind: "media", blob: { digest: "d1", len: result.stored.length }, mimeType: "image/png" }]],
       [],
     ],
+  );
+});
+
+test("an image of a message shows under its label once its blob loads", async () => {
+  const png = grayPng(8, 4, new Uint8Array(32).fill(7));
+  const media = { kind: "media", blob: { digest: "d1", len: png.length }, mimeType: "image/png" } as const;
+  const sessions = fakeSessions([
+    { seq: 1, kind: "settings", ...SETTINGS },
+    {
+      seq: 2,
+      kind: "commit",
+      commit: { blocks: [{ kind: "userText", text: "look " }, media] },
+      consumed: [{ id: 1, source: { kind: "user" }, kind: "message", blockCount: 2 }],
+    },
+  ]);
+  // The digest d1 names the first blob of the fake.
+  sessions.blobs.push([...png]);
+  using frame = createFrame({ width: 20, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
+  await loadChat(frame, sessions);
+  frame.start();
+  await waitForSettled();
+  // The first frame with the handle of the session asks for the image, and a frame after its load shows it.
+  frame.draw();
+  await waitForSettled();
+  frame.draw();
+  // 18 columns of an image of 8 × 4 pixels, with cells twice as high as wide, take 5 rows under the label.
+  const rows = frame.rows();
+  const images = rows.filter((row) => row.includes("\u{10eeee}"));
+  assertEquals(
+    [
+      rows.some((row) => row.includes("look [image 1]")),
+      images.length,
+      images[0]?.trim().startsWith("\u{10eeee}\u{0305}\u{0305}"),
+    ],
+    [true, 5, true],
   );
 });

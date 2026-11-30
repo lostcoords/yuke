@@ -4,6 +4,7 @@ import type { ChatService } from "yuke:chat";
 import { apply } from "yuke:internal/bundled/chat";
 import type { EventsPage, SessionHandle, SessionHandleEvent } from "yuke:plugins";
 import type {
+  Blob,
   Block,
   Commit,
   InteractionResponse,
@@ -214,6 +215,12 @@ export function fakeSessions(saved: StoredEvent[] = []) {
           blobs.push([...bytes]);
           await state.store;
           return { digest: `d${blobs.length}`, len: bytes.length };
+        },
+        async getBlob(blob: Blob) {
+          // The digest `dN` names the blob of the put `N`.
+          const bytes = blobs[Number(blob.digest.slice(1)) - 1];
+          if (bytes === undefined) throw new Error(`no blob ${blob.digest}`);
+          return Uint8Array.from(bytes);
         },
         respond(interactionId: number, response: InteractionResponse) {
           if (state.refuseAnswer) throw new Error(`no open question ${interactionId}`);

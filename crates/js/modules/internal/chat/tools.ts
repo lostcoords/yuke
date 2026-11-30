@@ -7,8 +7,9 @@
  * failure also gives the call its state and its band.
  */
 
+import type { ChatImageSource } from "yuke:chat";
 import { diffRows, diffSource } from "yuke:internal/chat/diff";
-import { bandedRows, indented, item, STYLE, shifted, styledRows } from "yuke:internal/chat/rows";
+import { bandedRows, imageTextRows, indented, item, STYLE, shifted, styledRows } from "yuke:internal/chat/rows";
 import { elapsed } from "yuke:internal/chat/working";
 import type { Entry } from "yuke:transcript";
 import { Markdown, measure, type Segment, type TextItem, type TextRow, type TextSection, truncate } from "yuke:tui";
@@ -36,9 +37,14 @@ export function shownDuration(entry: ToolEntry, now: number): string | undefined
 }
 
 /** The item of `entry`, with the result of `shownDuration`. An open call shows its whole body. */
-export function toolItem(entry: ToolEntry, open: boolean, duration: string | undefined): TextItem {
+export function toolItem(
+  entry: ToolEntry,
+  open: boolean,
+  duration: string | undefined,
+  images?: ChatImageSource,
+): TextItem {
   const sections = heading(entry, open, duration);
-  const body = bodyOf(entry);
+  const body = bodyOf(entry, images);
   if (body !== undefined) {
     const preview = entry.result?.isError === true ? "head" : entry.hints.preview;
     // The output of a running call still grows, so its preview names no count of hidden lines.
@@ -50,7 +56,12 @@ export function toolItem(entry: ToolEntry, open: boolean, duration: string | und
       render: (width) => {
         if (open) return body.rows(width);
         if (preview === "none") return [];
-        if (!body.plain) return previewRows(body.rows(width), preview);
+        // A preview cuts rows, so a folded call shows the label of an image and not a part of it.
+        if (!body.plain)
+          return previewRows(
+            body.rows(width).filter((row) => row.image === undefined),
+            preview,
+          );
         return plainPreview(body.text, width, preview, live);
       },
     });
@@ -169,7 +180,7 @@ function plainBlock(text: string): Block {
  * The body of `entry`: the live output before a result. After a result, the display, or the text without a display.
  * The media come last. A call without output, display, text, or media has no body.
  */
-function bodyOf(entry: ToolEntry): Body | undefined {
+function bodyOf(entry: ToolEntry, images: ChatImageSource | undefined): Body | undefined {
   const result = entry.result;
   const blocks: Block[] = [];
   if (result === undefined) {
@@ -189,7 +200,14 @@ function bodyOf(entry: ToolEntry): Body | undefined {
     }
   }
   for (const [index, media] of (result?.media ?? []).entries()) {
-    blocks.push(plainBlock(`[${media.mimeType} #${index + 1} · ${size(media.blob.len)}]`));
+    const block = plainBlock(`[${media.mimeType} #${index + 1} · ${size(media.blob.len)}]`);
+    const image = images?.image(media);
+    if (image === undefined || images === undefined) blocks.push(block);
+    else
+      blocks.push({
+        text: block.text,
+        rows: (width) => [...block.rows(width), ...imageTextRows(image, width, images)],
+      });
   }
   if (blocks.length === 0) return undefined;
   // One source for all blocks, with a line end between two, so one preview budget counts all of them.

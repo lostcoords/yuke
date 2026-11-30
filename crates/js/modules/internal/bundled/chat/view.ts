@@ -20,6 +20,7 @@ import { commandWordLength } from "yuke:internal/chat/commands";
 import { ChatCompletions } from "yuke:internal/chat/completions";
 import { ChatComposer, EMPTY } from "yuke:internal/chat/composer";
 import { ChatDocument, inputText } from "yuke:internal/chat/document";
+import { ChatImages } from "yuke:internal/chat/images";
 import { ChatQuestions } from "yuke:internal/chat/questions";
 import { STYLE } from "yuke:internal/chat/rows";
 import { ChatSession } from "yuke:internal/chat/session";
@@ -205,7 +206,11 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     scope.abort();
     scope = new AbortController();
     const signal = AbortSignal.any([mount.signal, scope.signal]);
-    return presenter?.({ id: key, folds, signal, requestUpdate: changed }) ?? new ChatDocument(key, folds);
+    if (presenter !== undefined) return presenter({ id: key, folds, signal, requestUpdate: changed });
+    // The images of a document close with it, as at a change of the shown session.
+    const images = new ChatImages(tui, () => shown().handle, changed);
+    signal.addEventListener("abort", () => images.close(), { once: true });
+    return new ChatDocument(key, folds, images);
   };
   /** The key of the document of the shown session. */
   const keyOf = (): string => `session:${shown().id ?? "new"}`;

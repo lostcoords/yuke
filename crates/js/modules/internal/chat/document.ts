@@ -4,11 +4,11 @@
  * stays the same object while its entry, its fold, and its shown duration stay, so the view keeps its rows.
  */
 
-import type { ChatPresentation } from "yuke:chat";
-import { filledRows, indented, item, label, plain, STYLE } from "yuke:internal/chat/rows";
+import type { ChatImageSource, ChatPresentation } from "yuke:chat";
+import { filledRows, imageTextRows, indented, item, label, plain, STYLE } from "yuke:internal/chat/rows";
 import { shownDuration, toolItem } from "yuke:internal/chat/tools";
 import { sourceName } from "yuke:internal/source-name";
-import type { Entry, ReasoningEntry, Transcript, TurnFailure } from "yuke:transcript";
+import type { Entry, InputEntry, ReasoningEntry, Transcript, TurnFailure } from "yuke:transcript";
 import { Markdown, type TextDocument, type TextItem, type TextSection } from "yuke:tui";
 
 /** The id of the item of a failure of the running turn. It comes after the entries. */
@@ -25,6 +25,8 @@ interface Cached {
   readonly item: TextItem;
   /** The parser of a text entry. A text that grows parses only its last two blocks again. */
   readonly markdown: Markdown | undefined;
+  /** The revision of the images at the build of an item with media. */
+  readonly revision: number | undefined;
 }
 
 /**
@@ -42,13 +44,15 @@ interface Cached {
 export class ChatDocument implements ChatPresentation {
   /** The fold choices of the chat: `true` is open. An entry without a choice has its default. */
   readonly #folds: Map<string, boolean>;
+  readonly #images: ChatImageSource | undefined;
   #cache = new Map<string, Cached>();
   #failure: { readonly failure: TurnFailure; readonly item: TextItem } | undefined;
   #document: TextDocument;
 
-  /** The document `id` with the fold choices `folds`: `true` is open. */
-  constructor(id: string, folds: Iterable<readonly [string, boolean]> = []) {
+  /** The document `id` with the fold choices `folds`: `true` is open. With `images`, media show their images. */
+  constructor(id: string, folds: Iterable<readonly [string, boolean]> = [], images?: ChatImageSource) {
     this.#folds = new Map(folds);
+    this.#images = images;
     this.#document = Object.freeze({ id, items: [] });
   }
 
@@ -83,15 +87,23 @@ export class ChatDocument implements ChatPresentation {
       if (!shown(entry)) continue;
       const open = this.#open(entry);
       const duration = entry.kind === "tool" ? shownDuration(entry, now) : undefined;
+      // An image that came since the last build shows in the item of its media.
+      const revision = hasMedia(entry) ? this.#images?.revision : undefined;
       let cached = this.#cache.get(entry.id);
-      if (cached?.entry !== entry || cached.open !== open || cached.duration !== duration) {
+      if (
+        cached?.entry !== entry ||
+        cached.open !== open ||
+        cached.duration !== duration ||
+        cached.revision !== revision
+      ) {
         // A text entry has no fold and no duration, so only a new entry brings it here.
         let markdown: Markdown | undefined;
         if (entry.kind === "text") {
           markdown = cached?.markdown ?? new Markdown();
           markdown.setText(entry.text);
         }
-        cached = { entry, open, duration, item: itemOf(entry, open, markdown, duration), markdown };
+        const item = itemOf(entry, open, markdown, duration, this.#images);
+        cached = { entry, open, duration, item, markdown, revision };
       }
       cache.set(entry.id, cached);
       items.push(cached.item);
@@ -124,17 +136,31 @@ function shown(entry: Entry): boolean {
   return !(entry.kind === "tool" && entry.name === SEARCH_TOOL_NAME && entry.result?.isError !== true);
 }
 
+/** Whether `entry` has media: an input with an attachment, or a tool with media in its result. */
+function hasMedia(entry: Entry): boolean {
+  if (entry.kind === "input") return entry.content.some((block) => block.kind === "media");
+  return entry.kind === "tool" && (entry.result?.media?.length ?? 0) > 0;
+}
+
 /** The item of `entry`. A text entry needs `markdown`, which holds its text. */
-function itemOf(entry: Entry, open: boolean, markdown: Markdown | undefined, duration: string | undefined): TextItem {
+function itemOf(
+  entry: Entry,
+  open: boolean,
+  markdown: Markdown | undefined,
+  duration: string | undefined,
+  images: ChatImageSource | undefined,
+): TextItem {
   switch (entry.kind) {
     case "input": {
       const text = inputText(entry.content);
+      const pictures = imageSections(entry.content, images);
       if (entry.source.kind === "user" && entry.inputKind === "message") {
-        return item(entry.id, { id: "text", kind: "text", text, render: (width) => filledRows(text, width) });
+        const body: TextSection = { id: "text", kind: "text", text, render: (width) => filledRows(text, width) };
+        return item(entry.id, body, ...pictures);
       }
       const sender = entry.source.kind === "plugin" ? sourceName(entry.source.name) : "you";
       const title = entry.inputKind === "notification" ? `Notification · ${sender}` : `Message · ${sender}`;
-      return item(entry.id, label(title, STYLE.meta), plain("text", text, undefined));
+      return item(entry.id, label(title, STYLE.meta), plain("text", text, undefined), ...pictures);
     }
     case "text": {
       const parser = markdown as Markdown;
@@ -154,7 +180,7 @@ function itemOf(entry: Entry, open: boolean, markdown: Markdown | undefined, dur
       return item(entry.id, title, open ? body : { ...body, render: () => [] });
     }
     case "tool":
-      return toolItem(entry, open, duration);
+      return toolItem(entry, open, duration, images);
     case "compaction":
       return item(entry.id, label("Context replaced", STYLE.meta));
     case "end": {
@@ -167,6 +193,23 @@ function itemOf(entry: Entry, open: boolean, markdown: Markdown | undefined, dur
       return { id: entry.id, sections: [] };
     }
   }
+}
+
+/** A section for each attachment of `content` whose image `images` has. */
+function imageSections(content: InputEntry["content"], images: ChatImageSource | undefined): TextSection[] {
+  if (images === undefined) return [];
+  const sections: TextSection[] = [];
+  for (const [at, block] of content.entries()) {
+    const image = block.kind === "media" ? images.image(block) : undefined;
+    if (image === undefined) continue;
+    sections.push({
+      id: `image ${at}`,
+      kind: "text",
+      text: "",
+      render: (width) => imageTextRows(image, width, images),
+    });
+  }
+  return sections;
 }
 
 /** Whether the thought `entry` has text other than white space. Without that text, the thought draws no rows. */
