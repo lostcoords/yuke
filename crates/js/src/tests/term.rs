@@ -178,12 +178,15 @@ async fn hidden(name: &str) -> Started {
     (runtime, reports, display, output, requests)
 }
 
-/// [`hidden`], shown with no snapshot. The call returns after the start frame.
+/// [`hidden`], shown with no snapshot. The call returns after the output wrote the start frame, so the next input draws
+/// at once.
 async fn started(name: &str) -> Started {
     let (mut runtime, reports, display, output, requests) = hidden(name).await;
     runtime.show(None);
     crate::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return frames === 1;").await.unwrap());
+    // The writer is a thread of its own, so a wait for the tasks does not wait for it.
+    display.hold(|| ());
     (runtime, reports, display, output, requests)
 }
 
