@@ -9,7 +9,7 @@ use std::time::Duration;
 use rquickjs::{Ctx, Module, Object, Value};
 use tokio::sync::mpsc;
 use yuke_protocol::{NoticeLevel, NoticeParams, SessionId};
-use yuke_term::{Button, Code, Event, Key, Modifiers, Mouse, MouseKind, Rgb, Size};
+use yuke_term::{Button, Code, Direction, Event, Key, Modifiers, Mouse, MouseKind, Rgb, Size};
 
 use super::{NAMES, evaluate, folder, next_fault, options, start};
 use crate::error::caught;
@@ -173,12 +173,11 @@ fn key(character: char) -> DisplayInput {
     DisplayInput::Event(Event::Key(key))
 }
 
-fn wheel(button: Button, column: u16) -> DisplayInput {
+fn wheel(direction: Direction, column: u16) -> DisplayInput {
     DisplayInput::Event(Event::Mouse(Mouse {
         column,
         row: 0,
-        button,
-        kind: MouseKind::Press,
+        kind: MouseKind::Scroll(direction),
         modifiers: Modifiers::NONE,
     }))
 }
@@ -461,7 +460,6 @@ async fn a_motion_with_no_button_reaches_the_handler_and_draws_only_when_it_asks
         DisplayInput::Event(Event::Mouse(Mouse {
             column: 3,
             row: 1,
-            button: Button::None,
             kind: MouseKind::Motion,
             modifiers: Modifiers::NONE,
         }))
@@ -493,8 +491,7 @@ async fn a_mouse_event_gives_column_row_button_action_and_modifiers() {
     display.send(DisplayInput::Event(Event::Mouse(Mouse {
         column: 3,
         row: 1,
-        button: Button::Left,
-        kind: MouseKind::Drag,
+        kind: MouseKind::Drag(Button::Left),
         modifiers: Modifiers::CTRL,
     })));
     crate::wait_for_settled().await;
@@ -549,8 +546,8 @@ async fn each_event_of_a_batch_comes_alone_with_the_state_of_its_time() {
     global_term(&runtime).await;
     // The inputs wait for `term.run`, so they come in one batch after the start event.
     for input in [
-        wheel(Button::WheelUp, 1),
-        wheel(Button::WheelUp, 1),
+        wheel(Direction::Up, 1),
+        wheel(Direction::Up, 1),
         DisplayInput::Resize(Size { columns: 30, rows: 4 }),
         DisplayInput::Resize(Size { columns: 40, rows: 5 }),
     ] {

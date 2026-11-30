@@ -15,8 +15,8 @@ use rquickjs::{Coerced, Ctx, Function, Object, Persistent, TypedArray, Value};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 use yuke_term::{
-    Attributes, BACKGROUND_QUERY, Button, Code, Color, Cursor, CursorShape, Event, Modifiers, MouseKind, Rgb, Screen,
-    Style, graphemes,
+    Attributes, BACKGROUND_QUERY, Button, Code, Color, Cursor, CursorShape, Direction, Event, Modifiers, MouseKind,
+    Rgb, Screen, Style, graphemes,
 };
 
 use crate::display::{Display, DisplayInput, DisplayRequest, Interface, Scheme, scheme_of};
@@ -511,25 +511,25 @@ fn mouse_object<'js>(ctx: &Ctx<'js>, mouse: yuke_term::Mouse) -> rquickjs::Resul
     let object = kind(ctx, "mouse")?;
     object.set("column", mouse.column)?;
     object.set("row", mouse.row)?;
-    let button = match mouse.button {
+    let name = |button: Button| match button {
         Button::Left => "left".to_owned(),
         Button::Middle => "middle".to_owned(),
         Button::Right => "right".to_owned(),
-        Button::None => "none".to_owned(),
-        Button::WheelUp => "wheelup".to_owned(),
-        Button::WheelDown => "wheeldown".to_owned(),
-        Button::WheelLeft => "wheelleft".to_owned(),
-        Button::WheelRight => "wheelright".to_owned(),
         Button::Extra(number) => format!("button{number}"),
     };
-    object.set("button", button)?;
-    let event = match mouse.kind {
-        MouseKind::Press => "press",
-        MouseKind::Release => "release",
-        MouseKind::Motion => "motion",
-        MouseKind::Drag => "drag",
+    // A wheel turn is a press of a wheel button in JS, as the terminal reports it.
+    let (button, action) = match mouse.kind {
+        MouseKind::Press(button) => (name(button), "press"),
+        MouseKind::Release(button) => (name(button), "release"),
+        MouseKind::Drag(button) => (name(button), "drag"),
+        MouseKind::Motion => ("none".to_owned(), "motion"),
+        MouseKind::Scroll(Direction::Up) => ("wheelup".to_owned(), "press"),
+        MouseKind::Scroll(Direction::Down) => ("wheeldown".to_owned(), "press"),
+        MouseKind::Scroll(Direction::Left) => ("wheelleft".to_owned(), "press"),
+        MouseKind::Scroll(Direction::Right) => ("wheelright".to_owned(), "press"),
     };
-    object.set("action", event)?;
+    object.set("button", button)?;
+    object.set("action", action)?;
     object.set("modifiers", modifiers_object(ctx, mouse.modifiers)?)?;
     Ok(object)
 }

@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use crate::event::{Button, Code, Event, Key, Modifiers, Mouse, MouseKind, Rgb};
+use crate::event::{Button, Code, Direction, Event, Key, Modifiers, Mouse, MouseKind, Rgb};
 
 const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
@@ -507,24 +507,28 @@ fn mouse(mask: u32, column: u32, row: u32, release: bool) -> Option<Mouse> {
     if mask & 0x100 != 0 {
         return None;
     }
-    let button = match mask & 0b1100_0011 {
-        0 => Button::Left,
-        1 => Button::Middle,
-        2 => Button::Right,
-        3 => Button::None,
-        64 => Button::WheelUp,
-        65 => Button::WheelDown,
-        66 => Button::WheelRight,
-        67 => Button::WheelLeft,
-        extra @ 128..=131 => Button::Extra(to_u8(extra - 120)),
-        _ => return None,
-    };
     let motion = mask & 32 != 0;
-    let kind = match (motion, button, release) {
-        (true, Button::None, _) => MouseKind::Motion,
-        (true, _, _) => MouseKind::Drag,
-        (false, _, true) => MouseKind::Release,
-        _ => MouseKind::Press,
+    let kind = match (mask & 0b1100_0011, motion, release) {
+        (64, false, false) => MouseKind::Scroll(Direction::Up),
+        (65, false, false) => MouseKind::Scroll(Direction::Down),
+        (66, false, false) => MouseKind::Scroll(Direction::Right),
+        (67, false, false) => MouseKind::Scroll(Direction::Left),
+        (3, true, _) => MouseKind::Motion,
+        (code, motion, release) => {
+            let button = match code {
+                0 => Button::Left,
+                1 => Button::Middle,
+                2 => Button::Right,
+                extra @ 128..=131 => Button::Extra(to_u8(extra - 120)),
+                // A wheel that moves or goes up, and no button without a motion, have no meaning.
+                _ => return None,
+            };
+            match (motion, release) {
+                (true, _) => MouseKind::Drag(button),
+                (false, true) => MouseKind::Release(button),
+                (false, false) => MouseKind::Press(button),
+            }
+        }
     };
     // The shift, alt, and ctrl bits of the mask are the first three modifier bits, moved left by 2.
     let modifiers = Modifiers(to_u8((mask >> 2) & 7));
@@ -532,7 +536,6 @@ fn mouse(mask: u32, column: u32, row: u32, release: bool) -> Option<Mouse> {
     Some(Mouse {
         column: place(column),
         row: place(row),
-        button,
         kind,
         modifiers,
     })

@@ -147,15 +147,28 @@ pub struct Mouse {
     pub column: u16,
     /// The row, from 0.
     pub row: u16,
-    /// The button. A motion with no button held reports [`Button::None`].
-    pub button: Button,
     /// What the mouse did.
     pub kind: MouseKind,
     /// Shift, alt, and ctrl, as far as the terminal reports them.
     pub modifiers: Modifiers,
 }
 
-/// A mouse button or a wheel direction.
+/// What a mouse report says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MouseKind {
+    /// A button went down.
+    Press(Button),
+    /// A button went up.
+    Release(Button),
+    /// The mouse moved with a button held.
+    Drag(Button),
+    /// The mouse moved with no button held.
+    Motion,
+    /// The wheel turned.
+    Scroll(Direction),
+}
+
+/// A mouse button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Button {
     /// The left button.
@@ -164,31 +177,21 @@ pub enum Button {
     Middle,
     /// The right button.
     Right,
-    /// No button.
-    None,
-    /// The wheel up.
-    WheelUp,
-    /// The wheel down.
-    WheelDown,
-    /// The wheel left.
-    WheelLeft,
-    /// The wheel right.
-    WheelRight,
     /// An extra button from 8 to 11.
     Extra(u8),
 }
 
-/// What a mouse report says.
+/// The direction of a turn of the wheel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MouseKind {
-    /// A button went down, or the wheel turned.
-    Press,
-    /// A button went up.
-    Release,
-    /// The mouse moved with no button held.
-    Motion,
-    /// The mouse moved with a button held.
-    Drag,
+pub enum Direction {
+    /// Up.
+    Up,
+    /// Down.
+    Down,
+    /// Left.
+    Left,
+    /// Right.
+    Right,
 }
 
 /// A 24-bit color.

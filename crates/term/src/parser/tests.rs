@@ -11,11 +11,10 @@ fn char_key(character: char) -> Event {
     key(Code::Char(character), Modifiers::NONE, &character.to_string())
 }
 
-fn mouse(column: u16, row: u16, button: Button, kind: MouseKind, modifiers: Modifiers) -> Event {
+fn mouse(column: u16, row: u16, kind: MouseKind, modifiers: Modifiers) -> Event {
     Event::Mouse(Mouse {
         column,
         row,
-        button,
         kind,
         modifiers,
     })
@@ -64,34 +63,39 @@ fn sequences() -> Vec<(&'static [u8], Vec<Event>)> {
         (b"\x1b[O", vec![Event::FocusLost]),
         (
             b"\x1b[<0;10;5M",
-            vec![mouse(9, 4, Button::Left, MouseKind::Press, none)],
+            vec![mouse(9, 4, MouseKind::Press(Button::Left), none)],
         ),
         (
             b"\x1b[<0;10;5m",
-            vec![mouse(9, 4, Button::Left, MouseKind::Release, none)],
+            vec![mouse(9, 4, MouseKind::Release(Button::Left), none)],
         ),
-        (b"\x1b[<32;3;4M", vec![mouse(2, 3, Button::Left, MouseKind::Drag, none)]),
-        (
-            b"\x1b[<35;3;4M",
-            vec![mouse(2, 3, Button::None, MouseKind::Motion, none)],
-        ),
+        (b"\x1b[<32;3;4M", vec![mouse(2, 3, MouseKind::Drag(Button::Left), none)]),
+        (b"\x1b[<35;3;4M", vec![mouse(2, 3, MouseKind::Motion, none)]),
         (
             b"\x1b[<64;1;1M",
-            vec![mouse(0, 0, Button::WheelUp, MouseKind::Press, none)],
+            vec![mouse(0, 0, MouseKind::Scroll(Direction::Up), none)],
+        ),
+        // Buttons 6 and 7 are a wheel turn to the right and to the left, as the xterm spec says.
+        (
+            b"\x1b[<66;1;1M",
+            vec![mouse(0, 0, MouseKind::Scroll(Direction::Right), none)],
+        ),
+        (
+            b"\x1b[<67;1;1M",
+            vec![mouse(0, 0, MouseKind::Scroll(Direction::Left), none)],
         ),
         (
             b"\x1b[<20;1;1M",
             vec![mouse(
                 0,
                 0,
-                Button::Left,
-                MouseKind::Press,
+                MouseKind::Press(Button::Left),
                 Modifiers::SHIFT | Modifiers::CTRL,
             )],
         ),
         (
             b"\x1b[<128;1;1M",
-            vec![mouse(0, 0, Button::Extra(8), MouseKind::Press, none)],
+            vec![mouse(0, 0, MouseKind::Press(Button::Extra(8)), none)],
         ),
         (
             b"\x1b]11;rgb:1e1e/1e1e/2e2e\x07",
@@ -298,6 +302,9 @@ fn sequences_with_no_event_read_as_no_key() {
     // gives a color.
     let strings = b"\x1bPa\x07b\x1b\\\x1bP11;rgb:ffff/ffff/ffff\x1b\\x";
     assert_eq!(parse_all(strings), [char_key('x')]);
+    // A wheel release, a wheel drag, and a press with no button have no meaning.
+    let mice = b"\x1b[<64;1;1m\x1b[<96;1;1M\x1b[<3;1;1Mx";
+    assert_eq!(parse_all(mice), [char_key('x')]);
     // Two key releases, a kitty report of text with no key, a kitty report of an unknown event, a modifier key alone,
     // a lock key, a media key, and the middle key of the keypad.
     let keys = b"\x1b[97;5:3u\x1b[1;1:3A\x1b[0;;233u\x1b[97;1:4u\x1b[57441;2u\x1b[57358u\x1b[57430u\x1b[E\x1b[57427~x";
