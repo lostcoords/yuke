@@ -4,10 +4,27 @@ Each release has one section. The release job publishes the section of each tag 
 
 ## Unreleased
 
+### Breaking changes
+
+- A new session is open at once, but the store saves it only with its first input, blob, or rename. Until then,
+  `session/list` and `sessions.list` do not show it, and its close leaves nothing. `session/get` and `sessions.get`
+  give the row of such a session while it is open. This applies to `session/new` and `sessions.create`.
+- `yuke-agent`: `Store::create_session`, `Store::fork_session`, and `Store::open_session` give a `SessionWriter`. Only
+  the writer changes the settings and commits. `Store::read_session` opens a session only to read it. `Lease`,
+  `Access`, `Store::open`, `Store::commit`, and `Store::set_settings` are gone. `Store::create_session` takes the
+  session id. `Session::new` keeps a new session in memory until `Session::save`.
+
+### Plugin API
+
 - `yuke:test` uses fixed `test/*` models for scripted tests. The default model is `test/messages`.
 - `yuke:tui`: `tui.createLiveImage` gives a `LiveImage` for a live pane. `update(bytes)` replaces its frame in place:
   the terminal keeps one image, the old frame stays until the new one shows, and only the newest waiting frame shows.
   With kitty images, a frame fits the pixels of its cells.
+
+### Features
+
+- With a saved model choice, the chat opens its session at the start and after `/new`. The MCP servers start, and
+  `/mcp` works, before the first message. A quit names the `yuke -r` command only when the session holds a message.
 
 ## 0.4.0
 

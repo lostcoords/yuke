@@ -73,7 +73,8 @@ export interface Services {
  */
 export interface Sessions {
   /**
-   * Create a session with `settings`, and open it. It closes by itself when nothing holds it and it has no work.
+   * Create a session with `settings`, and open it. The store saves it with its first input, blob, or rename, so a session
+   * that closes before has no row. It closes by itself when nothing holds it and it has no work.
    * With `options.parent`, the session works for that session. It stays out of the default list, and the removal of the
    * parent removes it. An unknown parent rejects.
    */
@@ -85,7 +86,7 @@ export interface Sessions {
    * the sessions without a parent. With `parent`, it holds the sessions of that parent.
    */
   readonly list: (params?: ListSessionsParams) => Promise<ListSessionsResult>;
-  /** The row of the saved session `id`, with its state now. */
+  /** The row of the session `id`, with its state now: a saved session, or an open one. */
   readonly get: (id: SessionId) => Promise<SessionRow>;
   /**
    * Rename an open or closed session without changing its history or activity times.
