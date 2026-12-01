@@ -339,7 +339,7 @@ impl SessionService {
     }
 
     /// Create a session with `settings`, and open it. The folder loses its links, and the app builds the system prompt
-    /// of that folder.
+    /// of that folder. The store gets the session with its first input, blob, or rename.
     ///
     /// # Errors
     ///
@@ -352,6 +352,7 @@ impl SessionService {
         parent: Option<SessionId>,
     ) -> Result<SessionId, AppError> {
         if let Some(parent) = parent {
+            self.save_open(parent).await?;
             self.shared.store.session_summary(parent).await?;
         }
         settings.folder = canonical(settings.folder).await?;
@@ -361,7 +362,7 @@ impl SessionService {
             self.shared.plugin_folders().to_vec(),
         )
         .await?;
-        let session = Session::create(Arc::clone(&self.shared.store), &settings, &prompt.sections, parent).await?;
+        let session = Session::new(Arc::clone(&self.shared.store), settings, prompt.sections, parent);
         let id = self.start_new(session).await?;
         for warning in prompt.warnings {
             self.shared.observer.notify(ServerNotification::Notice(NoticeParams {
@@ -425,13 +426,17 @@ impl SessionService {
         })
     }
 
-    /// The row of the saved session `id`, which can be closed.
+    /// The row of session `id`: a saved session, which can be closed, or an open one.
     ///
     /// # Errors
     ///
     /// Returns [`AppError::Store`] for an unknown session or when the store fails.
     pub(crate) async fn get(&self, id: SessionId) -> Result<SessionRow, AppError> {
-        let session = self.shared.store.session_summary(id).await?;
+        let session = match self.live(id) {
+            // An open session stays out of the store until its first save.
+            Ok(live) if !live.is_saved() => live.summary(),
+            _ => self.shared.store.session_summary(id).await?,
+        };
         Ok(self.row(session))
     }
 
@@ -443,7 +448,16 @@ impl SessionService {
     /// [`AppError::Stopped`].
     pub(crate) async fn rename(&self, id: SessionId, title: SessionTitle) -> Result<(), AppError> {
         admit(self.registry.borrow().phase)?;
+        self.save_open(id).await?;
         Ok(self.shared.store.rename_session(id, &title).await?)
+    }
+
+    /// Write session `id` to the store when it is open and unsaved, so a store call finds it.
+    async fn save_open(&self, id: SessionId) -> Result<(), AppError> {
+        if let Ok(live) = self.live(id) {
+            live.save().await?;
+        }
+        Ok(())
     }
 
     /// Delete the saved session `id` and its descendants, with their events, pending inputs, and blobs. Its forks stay. A
@@ -635,6 +649,7 @@ impl SessionService {
     ///
     /// Returns [`AppError::Store`] when the store fails, as for an unknown session.
     pub(crate) async fn put_blob(&self, id: SessionId, bytes: Vec<u8>) -> Result<yuke_ai::Blob, AppError> {
+        self.save_open(id).await?;
         Ok(self.shared.store.put_blob(id, bytes).await?)
     }
 
@@ -743,10 +758,11 @@ impl SessionService {
         self.live(id)?.answer(interaction_id, response)
     }
 
-    /// Open `session`, which this app saved just now. A session that cannot start is deleted again, so no session that
-    /// cannot run stays in the store.
+    /// Open `session`, which is new. A saved session that cannot start is deleted again, so no session that cannot run
+    /// stays in the store.
     async fn start_new(&self, session: Session) -> Result<SessionId, AppError> {
         let id = session.id();
+        let saved = session.is_saved();
         // The drop frees the writer of the session, and the delete refuses a session with a writer.
         let started = match self.check_model(session.settings()).and_then(|()| self.reserve(id)) {
             Ok(transition) => self.start_session(transition, session).await,
@@ -757,6 +773,7 @@ impl SessionService {
         };
         // The caller learns why the start failed. A failed delete is a warning beside it.
         if started.is_err()
+            && saved
             && let Err(error) = self.shared.store.delete_session(id).await
         {
             self.shared.warn(&format!(

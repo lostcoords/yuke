@@ -149,6 +149,8 @@ test("/new beside a running job of a plugin asks, and a stop closes the root and
     plugins: [{ bundled: "chat" }, probe(probed), { name: "reader", session: reader }],
   });
   const session = await host.openSession();
+  // The rename saves the new session, so its row stays after the close.
+  await (probed.sessions as Sessions).rename(session.id, "Reader");
   frame.start();
   await (probed.chat as ChatService).show(session.id);
   await waitForSettled();

@@ -35,7 +35,8 @@ pub struct SessionUpdateParams {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(untagged)]
 pub enum SessionUpdate {
-    /// An event whose durable write succeeded.
+    /// An event whose durable write succeeded, or a settings event of a new session that its first save writes with the
+    /// same number.
     Saved(StoredEvent),
     /// A live fact. A draft contributes no history until a saved commit confirms it.
     Live(LiveUpdate),

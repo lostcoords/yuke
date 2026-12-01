@@ -40,6 +40,8 @@ test("a create, a reopen, and a fork each run the session of a plugin once, and 
   const watch = { tail: 1, onEvent: () => undefined };
 
   const session = await host.openSession();
+  // The rename saves the new session, so it opens again after its close.
+  await sessions.rename(session.id, "Counted");
   await sessions.open(session.id, watch);
   await session.close();
   await sessions.open(session.id, watch);

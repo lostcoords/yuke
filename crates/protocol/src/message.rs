@@ -97,8 +97,8 @@ macro_rules! client_requests {
 client_requests!(
     /// Agree on the protocol version. The first request of a connection.
     "initialize" => Initialize(InitializeParams) -> InitializeResult,
-    /// Create a session with these settings. Each field of the settings is required. The server builds the system
-    /// prompt of the session from its folder.
+    /// Create a session with these settings, and open it. Each field of the settings is required. The server builds the
+    /// system prompt of the session from its folder. The store gets the session with its first input, blob, or rename.
     "session/new" => NewSession(NewSessionParams) -> SessionResult,
     /// Fork a session at the end of a completed turn.
     "session/fork" => ForkSession(ForkSessionParams) -> SessionResult,

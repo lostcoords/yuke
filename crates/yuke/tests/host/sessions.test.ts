@@ -103,6 +103,8 @@ test("a child session names its parent, stays out of the default list, and leave
   const session = await host.openSession();
   if (sessions === undefined) throw new Error("the plugin got no sessions service");
   const child = await sessions.create(session.settings, { parent: session.id });
+  // The rename saves the new child, as its first input does.
+  await sessions.rename(child, "Child");
 
   const roots = await sessions.list();
   const children = await sessions.list({ parent: session.id });
@@ -139,6 +141,8 @@ test("a child that opens again names its saved parent", async () => {
   if (sessions === undefined) throw new Error("the plugin got no sessions service");
 
   const child = await sessions.create(session.settings, { parent: session.id });
+  // The rename saves the new child, as its first input does.
+  await sessions.rename(child, "Child");
   await sessions.closeForAll(child);
   contexts.length = 0;
   await sessions.open(child, { tail: 0, onEvent: () => undefined });

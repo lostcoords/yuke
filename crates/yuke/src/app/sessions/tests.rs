@@ -3,7 +3,8 @@ use yuke_ai::scripted::{ScriptedTransport, Stalled, overloaded_reply, text_reply
 use yuke_ai::transport::Transport;
 use yuke_js::ViewEvent;
 use yuke_protocol::{
-    EventNumber, Input, InputKind, InputSource, ListSessionsParams, ModelReference, SessionSettings, SessionUpdate,
+    EventNumber, Input, InputKind, InputSource, ListSessionsParams, ModelReference, SessionEvent, SessionSettings,
+    SessionUpdate,
 };
 
 use super::*;
@@ -80,6 +81,13 @@ fn settings(place: &Place) -> SessionSettings {
     }
 }
 
+/// A new session with `parent` that the store holds, as after its first input.
+async fn saved_session(sessions: &SessionService, place: &Place, parent: Option<SessionId>) -> SessionId {
+    let id = sessions.create(settings(place), parent).await.unwrap();
+    sessions.live(id).unwrap().save().await.unwrap();
+    id
+}
+
 async fn saved(sessions: &SessionService) -> usize {
     sessions
         .list(ListSessionsParams {
@@ -135,7 +143,7 @@ async fn a_reserved_session_refuses_other_calls_until_the_reservation_drops() {
     );
     let app = started(&place).await;
     let sessions = app.sessions();
-    let id = sessions.create(settings(&place), None).await.unwrap();
+    let id = saved_session(sessions, &place, None).await;
     sessions.close(id).await.unwrap();
 
     let opening = sessions.reserve(id).unwrap();
@@ -155,8 +163,8 @@ async fn no_session_opens_or_closes_during_a_reload() {
     let place = Place::new("sessions", "no_session_opens_or_closes_during_a_reload");
     let app = started(&place).await;
     let sessions = app.sessions();
-    let id = sessions.create(settings(&place), None).await.unwrap();
-    let closed = sessions.create(settings(&place), None).await.unwrap();
+    let id = saved_session(sessions, &place, None).await;
+    let closed = saved_session(sessions, &place, None).await;
     sessions.close(closed).await.unwrap();
 
     let reload = sessions.start_reload().unwrap();
@@ -194,7 +202,7 @@ async fn after_the_shutdown_starts_no_session_opens() {
     let place = Place::new("sessions", "after_the_shutdown_starts_no_session_opens");
     let app = started(&place).await;
     let sessions = Rc::clone(app.sessions());
-    let id = sessions.create(settings(&place), None).await.unwrap();
+    let id = saved_session(&sessions, &place, None).await;
 
     sessions.close_all().await;
     let closed = sessions.jobs(id);
@@ -275,7 +283,7 @@ async fn a_view_ends_at_the_close_of_its_session_and_a_new_open_does_not_reach_i
     let transport = ScriptedTransport::new([text_reply("Hello.")]);
     let app = started_with(&place, Box::new(transport.clone())).await;
     let sessions = app.sessions();
-    let id = sessions.create(settings(&place), None).await.unwrap();
+    let id = saved_session(sessions, &place, None).await;
     let events = Rc::new(RefCell::new(Vec::new()));
     let kept = Rc::clone(&events);
     let view = sessions
@@ -352,7 +360,7 @@ async fn an_attachment_of_an_earlier_open_does_not_release_a_later_open() {
     );
     let app = started(&place).await;
     let sessions = app.sessions();
-    let id = sessions.create(settings(&place), None).await.unwrap();
+    let id = saved_session(sessions, &place, None).await;
     let earlier = sessions.attach(id).unwrap();
     sessions.close(id).await.unwrap();
     sessions.load(id, None).await.unwrap();
@@ -428,7 +436,7 @@ async fn a_countdown_starts_when_idle_is_reported_not_when_its_task_first_runs()
     );
     let app = started(&place).await;
     let sessions = app.sessions();
-    let id = sessions.create(settings(&place), None).await.unwrap();
+    let id = saved_session(sessions, &place, None).await;
     let attachment = sessions.attach(id).unwrap();
     tokio::time::pause();
     drop(attachment);
@@ -446,7 +454,7 @@ async fn a_repeated_idle_report_does_not_extend_the_countdown() {
     let place = Place::new("sessions", "a_repeated_idle_report_does_not_extend_the_countdown");
     let app = started(&place).await;
     let sessions = app.sessions();
-    let id = sessions.create(settings(&place), None).await.unwrap();
+    let id = saved_session(sessions, &place, None).await;
     let attachment = sessions.attach(id).unwrap();
     tokio::time::pause();
     release(sessions, id, attachment).await;
@@ -583,10 +591,10 @@ async fn a_removal_of_a_parent_removes_its_whole_tree() {
     let place = Place::new("sessions", "a_removal_of_a_parent_removes_its_whole_tree");
     let app = started(&place).await;
     let sessions = app.sessions();
-    let parent = sessions.create(settings(&place), None).await.unwrap();
-    let child = sessions.create(settings(&place), Some(parent)).await.unwrap();
-    let grandchild = sessions.create(settings(&place), Some(child)).await.unwrap();
-    let other = sessions.create(settings(&place), None).await.unwrap();
+    let parent = saved_session(sessions, &place, None).await;
+    let child = saved_session(sessions, &place, Some(parent)).await;
+    let grandchild = saved_session(sessions, &place, Some(child)).await;
+    let other = saved_session(sessions, &place, None).await;
     for id in [parent, child, grandchild, other] {
         sessions.close(id).await.unwrap();
     }
@@ -605,9 +613,9 @@ async fn a_removal_fails_while_a_session_of_the_tree_is_open_and_removes_nothing
     let place = Place::new("sessions", "a_removal_fails_while_a_session_of_the_tree_is_open");
     let app = started(&place).await;
     let sessions = app.sessions();
-    let parent = sessions.create(settings(&place), None).await.unwrap();
-    let first = sessions.create(settings(&place), Some(parent)).await.unwrap();
-    let open = sessions.create(settings(&place), Some(first)).await.unwrap();
+    let parent = saved_session(sessions, &place, None).await;
+    let first = saved_session(sessions, &place, Some(parent)).await;
+    let open = saved_session(sessions, &place, Some(first)).await;
     sessions.close(parent).await.unwrap();
     sessions.close(first).await.unwrap();
 
@@ -617,6 +625,64 @@ async fn a_removal_fails_while_a_session_of_the_tree_is_open_and_removes_nothing
     for id in [parent, first, open] {
         assert!(sessions.get(id).await.is_ok(), "{id}");
     }
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_view_of_a_new_session_shows_its_settings_events_from_memory() {
+    let place = Place::new("sessions", "a_view_of_a_new_session_shows_its_settings_events");
+    let app = started(&place).await;
+    let sessions = app.sessions();
+    let id = sessions.create(settings(&place), None).await.unwrap();
+    let other = place.work.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let changed = SessionSettings {
+        folder: other.clone(),
+        ..settings(&place)
+    };
+    sessions.set_settings(id, changed).await.unwrap();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let kept = Rc::clone(&events);
+
+    let view = sessions
+        .view(id, 10, Rc::new(move |event| kept.borrow_mut().push(event)))
+        .await
+        .unwrap();
+    drop(view);
+
+    let events = std::mem::take(&mut *events.borrow_mut());
+    let ViewEvent::Snapshot(snapshot) = &events[0] else {
+        panic!("the first view event is no snapshot: {events:?}");
+    };
+    let folders: Vec<_> = snapshot
+        .updates
+        .iter()
+        .filter_map(|update| match update {
+            SessionUpdate::Saved(StoredEvent {
+                event_number,
+                event: SessionEvent::Settings(settings),
+            }) => Some((*event_number, settings.folder.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(folders, [(EventNumber(1), place.work.clone()), (EventNumber(2), other)]);
+    assert_eq!(saved(sessions).await, 0);
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_child_of_a_new_open_session_saves_its_parent() {
+    let place = Place::new("sessions", "a_child_of_a_new_open_session_saves_its_parent");
+    let app = started(&place).await;
+    let sessions = app.sessions();
+    let parent = sessions.create(settings(&place), None).await.unwrap();
+
+    let child = sessions.create(settings(&place), Some(parent)).await.unwrap();
+
+    let roots = sessions.list(ListSessionsParams::default()).await.unwrap();
+    let ids: Vec<SessionId> = roots.sessions.iter().map(|row| row.session.session_id).collect();
+    assert_eq!(ids, [parent]);
+    assert_eq!(sessions.get(child).await.unwrap().session.parent, Some(parent));
     app.shutdown().await;
 }
 
@@ -642,9 +708,9 @@ async fn a_cursor_continues_the_list_and_a_text_that_is_no_position_fails() {
     let place = Place::new("sessions", "a_cursor_continues_the_list");
     let app = started(&place).await;
     let sessions = app.sessions();
-    let parent = sessions.create(settings(&place), None).await.unwrap();
-    let older = sessions.create(settings(&place), Some(parent)).await.unwrap();
-    let newer = sessions.create(settings(&place), Some(parent)).await.unwrap();
+    let parent = saved_session(sessions, &place, None).await;
+    let older = saved_session(sessions, &place, Some(parent)).await;
+    let newer = saved_session(sessions, &place, Some(parent)).await;
     let of_parent = |limit, cursor| ListSessionsParams {
         parent: Some(parent),
         limit,

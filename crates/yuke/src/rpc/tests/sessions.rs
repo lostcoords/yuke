@@ -1,6 +1,8 @@
 //! Sessions: turns, loads, settings, prompts, notices, lists, and removes.
 
 use super::*;
+use yuke_agent::EventPage;
+use yuke_protocol::{EventNumber, SessionEvent};
 
 #[tokio::test(flavor = "local")]
 async fn an_input_starts_a_turn_and_the_client_sees_its_updates_in_order() {
@@ -174,14 +176,15 @@ async fn a_removal_of_a_waiting_input_answers_removed_and_a_second_removal_answe
 #[tokio::test(flavor = "local")]
 async fn the_server_builds_the_prompt_of_a_new_session_from_its_folder() {
     let place = Place::new("rpc", "the_server_builds_the_prompt_of_a_new_session_from_its_folder");
-    let mut client = Client::initialized(&place, Box::new(ScriptedTransport::default())).await;
+    let transport = ScriptedTransport::new([text_reply("one")]);
+    let mut client = Client::initialized(&place, Box::new(transport.clone())).await;
 
     let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
+    client.request("session/input", input_params(&session, "first")).await;
+    client.until(is_idle).await;
 
-    let id: SessionId = serde_json::from_value(session).unwrap();
-    let prompt = place.store().await.read_session(id).await.unwrap().prompt;
-    let prompt = yuke_agent::prompt_text(&prompt);
-    assert!(prompt.contains(place.work.to_str().unwrap()), "{prompt}");
+    let request = &transport.requests()[0];
+    assert!(request.contains(place.work.to_str().unwrap()), "{request}");
     client.end().await;
 }
 
@@ -428,7 +431,6 @@ async fn the_prompt_hook_leaves_the_saved_prompt_of_the_session() {
     let mut client = Client::initialized(&place, Box::new(transport.clone())).await;
     let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
     let id: SessionId = serde_json::from_value(session.clone()).unwrap();
-    let created = place.store().await.read_session(id).await.unwrap().prompt;
 
     client.request("session/input", input_params(&session, "first")).await;
     client.until(is_idle).await;
@@ -438,7 +440,8 @@ async fn the_prompt_hook_leaves_the_saved_prompt_of_the_session() {
     // The TypeScript tests check the requests. The test host of `yuke:test` does not show the store.
     assert!(transport.requests()[1].contains("number 2"));
     let saved = place.store().await.read_session(id).await.unwrap().prompt;
-    assert_eq!(saved, created);
+    let saved = yuke_agent::prompt_text(&saved);
+    assert!(!saved.contains("number"), "{saved}");
     client.end().await;
 }
 
@@ -587,6 +590,64 @@ fn states(listed: &Value) -> BTreeMap<String, String> {
 }
 
 #[tokio::test(flavor = "local")]
+async fn a_closed_session_without_input_leaves_nothing_in_the_store() {
+    let place = Place::new("rpc", "a_closed_session_without_input_leaves_nothing_in_the_store");
+    let mut client = Client::initialized(&place, Box::new(ScriptedTransport::default())).await;
+    let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
+
+    client
+        .call("session/close", json!({ "sessionId": session }))
+        .await
+        .unwrap();
+
+    let listed = client.call("session/list", json!({})).await.unwrap();
+    let loaded = client.call("session/load", json!({ "sessionId": session })).await;
+    client.end().await;
+    assert_eq!(states(&listed), BTreeMap::new());
+    assert_eq!(loaded.unwrap_err()["code"], json!(ResponseError::SESSION_NOT_FOUND));
+    let folders = std::fs::read_dir(place.paths.data.join("sessions")).map_or(0, Iterator::count);
+    assert_eq!(folders, 0);
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_first_input_saves_the_settings_that_changed_before_it_with_their_numbers() {
+    let place = Place::new(
+        "rpc",
+        "the_first_input_saves_the_settings_that_changed_before_it_with_their_numbers",
+    );
+    let transport = ScriptedTransport::new([text_reply("one")]);
+    let mut client = Client::initialized(&place, Box::new(transport)).await;
+    let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
+    let id: SessionId = serde_json::from_value(session.clone()).unwrap();
+    let other = place.work.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let mut changed = settings(&place);
+    changed["sessionId"] = session.clone();
+    changed["folder"] = json!(other);
+
+    client.call("session/setSettings", changed).await.unwrap();
+    client.request("session/input", input_params(&session, "first")).await;
+    client.until(is_idle).await;
+    client.end().await;
+
+    let events = place
+        .store()
+        .await
+        .load(id, EventPage::After(None))
+        .await
+        .unwrap()
+        .events;
+    let folders: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.event {
+            SessionEvent::Settings(settings) => Some((event.event_number, settings.folder.clone())),
+            SessionEvent::Commit(_) => None,
+        })
+        .collect();
+    assert_eq!(folders, [(EventNumber(1), place.work.clone()), (EventNumber(2), other)]);
+}
+
+#[tokio::test(flavor = "local")]
 async fn the_list_and_a_get_give_each_saved_session_with_its_state() {
     let place = Place::new("rpc", "the_list_and_a_get_give_each_saved_session_with_its_state");
     let saved = saved_session(&place, "minimax", "MiniMax-M3").await;
@@ -600,6 +661,7 @@ async fn the_list_and_a_get_give_each_saved_session_with_its_state() {
 
     let listed = client.call("session/list", json!({})).await.unwrap();
     let row = client.call("session/get", json!({ "sessionId": saved })).await.unwrap();
+    let idle_row = client.call("session/get", json!({ "sessionId": idle })).await.unwrap();
     let unknown = client
         .call("session/get", json!({ "sessionId": SessionId::generate() }))
         .await;
@@ -607,12 +669,13 @@ async fn the_list_and_a_get_give_each_saved_session_with_its_state() {
     client.until(is_idle).await;
     client.end().await;
 
+    // The idle session has no input, so the store does not hold it.
     let expected = BTreeMap::from([
         (saved.to_string(), "closed".to_owned()),
         (running.as_str().unwrap().to_owned(), "running".to_owned()),
-        (idle.as_str().unwrap().to_owned(), "idle".to_owned()),
     ]);
     assert_eq!(states(&listed), expected);
+    assert_eq!(idle_row["state"], "idle");
     assert_eq!(row["state"], "closed");
     assert_eq!(row["title"], "waiting");
     assert_eq!(row["folder"], json!(place.work));
@@ -720,6 +783,11 @@ async fn a_remove_deletes_a_closed_session_keeps_its_fork_and_refuses_an_open_or
     let writer = store.open_session(held).await.unwrap();
     let mut client = Client::initialized(&place, Box::new(ScriptedTransport::default())).await;
     let open = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
+    // The rename saves the new session.
+    client
+        .call("session/rename", json!({ "sessionId": open, "title": "open" }))
+        .await
+        .unwrap();
 
     let removed = client.call("session/remove", json!({ "sessionId": source })).await;
     let again = client.call("session/remove", json!({ "sessionId": source })).await;
@@ -838,6 +906,11 @@ async fn a_blob_request_refuses_bad_base64_and_an_unknown_blob_or_session() {
     let mut client = Client::initialized(&place, Box::new(ScriptedTransport::default())).await;
     let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
     let unknown_blob = json!({ "digest": "00".repeat(32), "len": 3 });
+    // A blob saves the new session.
+    client
+        .call("blob/put", json!({ "sessionId": session, "data": "AQID" }))
+        .await
+        .unwrap();
 
     let not_base64 = client
         .call("blob/put", json!({ "sessionId": session, "data": "AQ*D" }))

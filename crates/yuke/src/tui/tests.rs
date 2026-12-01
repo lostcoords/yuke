@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use yuke_agent::{Session, Store};
 use yuke_ai::scripted::ScriptedTransport;
 use yuke_js::{Display, DisplayInput, Interface, Startup};
 use yuke_protocol::{ModelReference, SessionId, SessionSettings, SessionState, SessionTitle};
@@ -267,25 +268,16 @@ async fn a_bundled_plugin_checks_its_options_at_the_start_and_at_a_reload() {
 
 /// A saved session of `place` that no app holds open.
 async fn saved_session(place: &Place) -> SessionId {
-    let (display, _output) = display();
-    let app = started(place, &display).await;
-    let id = app
-        .sessions()
-        .create(
-            SessionSettings {
-                model: ModelReference {
-                    provider: "minimax".to_owned(),
-                    model: "MiniMax-M3".to_owned(),
-                },
-                settings: yuke_ai::RequestSettings::new(),
-                folder: place.work.clone(),
-            },
-            None,
-        )
-        .await
-        .unwrap();
-    app.shutdown().await;
-    id
+    let store: Arc<dyn Store> = Arc::new(place.store().await);
+    let settings = SessionSettings {
+        model: ModelReference {
+            provider: "minimax".to_owned(),
+            model: "MiniMax-M3".to_owned(),
+        },
+        settings: yuke_ai::RequestSettings::new(),
+        folder: place.work.clone(),
+    };
+    Session::create(store, &settings, &[], None).await.unwrap().id()
 }
 
 #[tokio::test(flavor = "local")]

@@ -11,7 +11,8 @@ use yuke_protocol::{
     CommitEvent, EventNumber, ExtensionRequestParams, Input, InputAccepted, InputId, InputRemoved, InteractionClosed,
     InteractionId, InteractionRequest, InteractionRequested, InteractionResponse, Job, JobId, JobUpdate, LiveUpdate,
     McpServer, McpServerState, ModelReference, NoticeLevel, NoticeParams, ServerNotification, SessionEvent, SessionId,
-    SessionSettings, SessionSnapshot, SessionState, SessionUpdate, SessionUpdateParams, StateUpdate, StoredEvent,
+    SessionSettings, SessionSnapshot, SessionState, SessionSummary, SessionUpdate, SessionUpdateParams, StateUpdate,
+    StoredEvent,
 };
 
 use async_trait::async_trait;
@@ -40,7 +41,7 @@ pub(super) struct LiveSession {
 /// The parts of an open session that the app and the task of the session share.
 struct Parts {
     /// A turn holds the lock for its whole run, so new settings never meet a turn.
-    session: tokio::sync::Mutex<Session>,
+    session: Rc<tokio::sync::Mutex<Session>>,
     /// The cancellation token of the running turn, or `None` while the session is idle.
     turn: RefCell<Option<CancellationToken>>,
     /// The host of the tools. The `closed` token of the host ends the task,
@@ -61,11 +62,18 @@ impl LiveSession {
         shared: Rc<Shared>,
         service: Weak<SessionService>,
     ) -> Result<LiveSession, AppError> {
+        let folder = session.settings().folder.clone();
+        let settings = RefCell::new(session.settings().clone());
+        let parent = session.parent();
+        let id = session.id();
+        let saved = Cell::new(session.is_saved());
+        let session = Rc::new(tokio::sync::Mutex::new(session));
         let host = Rc::new(Host {
-            settings: RefCell::new(session.settings().clone()),
-            parent: session.parent(),
+            settings,
+            parent,
+            saved,
             output: Rc::new(Output::new(
-                session.id(),
+                id,
                 Rc::clone(&shared.observer),
                 Rc::clone(&shared.last_question),
                 Rc::clone(&shared.facts),
@@ -76,14 +84,15 @@ impl LiveSession {
             accepted: Cell::new(0),
             handled: watch::Sender::new(0),
             closed: CancellationToken::new(),
+            session: Rc::downgrade(&session),
         });
         let script = runtime
             .open_session(Rc::clone(&host) as Rc<dyn SessionHost>)
             .await
             .map_err(|error| AppError::Internal(chain_text(&error)))?;
-        let servers = start_servers(&host, &session.settings().folder);
+        let servers = start_servers(&host, &folder);
         let parts = Rc::new(Parts {
-            session: tokio::sync::Mutex::new(session),
+            session,
             turn: RefCell::default(),
             host,
             script: RefCell::new(Rc::new(script)),
@@ -98,6 +107,34 @@ impl LiveSession {
     /// Save `input`, show it to the observer, and wake the task. The task runs a turn when the session is idle.
     pub(super) async fn accept(&self, input: Input) -> Result<InputId, StoreError> {
         self.parts.host.accept(input).await
+    }
+
+    /// Write the session to the store, unless the store holds it.
+    pub(super) async fn save(&self) -> Result<(), StoreError> {
+        self.parts.host.save().await
+    }
+
+    /// Whether the store holds the session.
+    pub(super) fn is_saved(&self) -> bool {
+        self.parts.host.saved.get()
+    }
+
+    /// The facts of the session from memory, as the store gives them. An unsaved session has no title, because a rename
+    /// saves it.
+    pub(super) fn summary(&self) -> SessionSummary {
+        let host = &self.parts.host;
+        let settings = host.settings.borrow();
+        let id = host.output.session;
+        SessionSummary {
+            session_id: id,
+            model: settings.model.clone(),
+            folder: settings.folder.clone(),
+            title: None,
+            created_at: id.created_at(),
+            updated_at: id.created_at(),
+            fork_of: None,
+            parent: host.parent,
+        }
     }
 
     /// Remove the pending input `input_id`, and tell the observer. Return `false` when the input is not pending.
@@ -222,23 +259,18 @@ impl LiveSession {
         }
     }
 
-    /// Send the session as updates: the saved events after `after`, the state, the pending inputs, and the running
-    /// jobs. The live updates that come during the load and that the snapshot does not hold follow them.
+    /// Send the session as updates: the events after `after`, the state, the pending inputs, and the running jobs. The live updates that come during the load and that the snapshot does not hold follow them.
     pub(super) async fn load(&self, after: Option<EventNumber>) -> Result<(), AppError> {
         let host = &self.parts.host;
         let hold = Hold::start(&host.output);
         let settings = host.settings.borrow().clone();
-        let loaded = host
-            .shared
-            .store
-            .load(host.output.session, EventPage::After(after))
-            .await?;
+        let loaded = host.load(EventPage::After(after)).await?;
         hold.release(settings, loaded, || (self.state(), self.jobs(), self.mcp_servers()));
         Ok(())
     }
 
-    /// Watch the session: `sink` receives its snapshot with its last `tail` saved events, then each later update that
-    /// the snapshot does not hold, until the drop of the result.
+    /// Watch the session: `sink` receives its snapshot with its last `tail` events, then each later update that the
+    /// snapshot does not hold, until the drop of the result.
     pub(super) async fn view(&self, tail: usize, sink: ViewSink) -> Result<View, AppError> {
         let host = &self.parts.host;
         // The drop of the view removes its listener, also after a failed read.
@@ -249,7 +281,7 @@ impl LiveSession {
             before: None,
             limit: tail,
         };
-        let loaded = host.shared.store.load(host.output.session, page).await?;
+        let loaded = host.load(page).await?;
         host.output.show(view.id, settings, loaded, || {
             (self.state(), self.jobs(), self.mcp_servers())
         });
@@ -1052,6 +1084,10 @@ fn check_answer(request: &InteractionRequest, response: &InteractionResponse) ->
 
 /// The session of the tools: its folder, its blob store, and the input of its background jobs.
 struct Host {
+    /// The session of [`Parts`]. The plugins can keep the host after the close, which must free the session.
+    session: Weak<tokio::sync::Mutex<Session>>,
+    /// Whether the store holds the session. Only [`Host::save`] sets it, so a call reads it without the lock.
+    saved: Cell<bool>,
     /// The parent session.
     parent: Option<SessionId>,
     /// The settings of the session now. A saved change of the settings and each turn set them.
@@ -1071,8 +1107,47 @@ struct Host {
 }
 
 impl Host {
-    /// Save `input`, show it to the observer, and wake the task. The task runs a turn when the session is idle.
+    /// Write the session to the store, unless the store holds it.
+    async fn save(&self) -> Result<(), StoreError> {
+        // A turn runs only in a saved session, so the lock waits for no turn. A second caller finds the session saved.
+        if !self.saved.get() {
+            // The session closed before its save, so nothing can save it.
+            let session = self.session.upgrade().ok_or(StoreError::NotFound)?;
+            session.lock().await.save().await?;
+            self.saved.set(true);
+        }
+        Ok(())
+    }
+
+    /// The events of `page` and the pending inputs. An unsaved session has its settings events in memory and no input.
+    async fn load(&self, page: EventPage) -> Result<Loaded, StoreError> {
+        if !self.saved.get()
+            && let Some(shared) = self.session.upgrade()
+        {
+            let session = shared.lock().await;
+            // A save can end while the lock waits.
+            if !session.is_saved() {
+                let mut events = session.unsaved_events();
+                match page {
+                    EventPage::After(after) => events.retain(|event| Some(event.event_number) > after),
+                    EventPage::Before { before, limit } => {
+                        events.retain(|event| before.is_none_or(|before| event.event_number < before));
+                        events.drain(..events.len().saturating_sub(limit));
+                    }
+                }
+                return Ok(Loaded {
+                    events,
+                    pending: Vec::new(),
+                });
+            }
+        }
+        self.shared.store.load(self.output.session, page).await
+    }
+
+    /// Save `input`, show it to the observer, and wake the task. The task runs a turn when the session is idle. The
+    /// first input saves the session.
     async fn accept(&self, input: Input) -> Result<InputId, StoreError> {
+        self.save().await?;
         let input_id = self
             .shared
             .store
@@ -1088,8 +1163,11 @@ impl Host {
         Ok(input_id)
     }
 
-    /// Whether an input of the session waits.
+    /// Whether an input of the session waits. An unsaved session has no input.
     async fn has_pending_input(&self) -> Result<bool, StoreError> {
+        if !self.saved.get() {
+            return Ok(false);
+        }
         Ok(!self.shared.store.pending(self.output.session).await?.is_empty())
     }
 }
@@ -1097,6 +1175,7 @@ impl Host {
 #[async_trait(?Send)]
 impl MediaStore for Host {
     async fn put_media(&self, bytes: Vec<u8>) -> Result<yuke_ai::Blob, Box<dyn std::error::Error + Send + Sync>> {
+        self.save().await?;
         Ok(self.shared.store.put_blob(self.output.session, bytes).await?)
     }
 }
