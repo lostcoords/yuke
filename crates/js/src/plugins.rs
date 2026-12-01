@@ -149,11 +149,14 @@ impl Handle {
             .await
     }
 
-    /// Load `plugins` in their order. Run each `apply`, and keep each `session` for the sessions that open later.
+    /// Load `plugins` in their order. Run each `apply`, and run each `session` in each open session and each later one.
+    /// A turn waits until the load ends, so no request misses a plugin.
+    ///
     /// Return each plugin that did not load. A failed plugin runs no `session`. A plugin runs only when each service
     /// that it uses has a provider that loaded before it in `plugins`. The services of a plugin that does not run fail
     /// with it.
     pub async fn load_plugins(&self, plugins: &[Plugin]) -> Vec<PluginFailure> {
+        self.loading.send_replace(true);
         let mut provided: HashSet<&str> = HashSet::new();
         let mut failed: HashMap<&str, &str> = HashMap::new();
         let mut failures = Vec::new();
@@ -189,6 +192,7 @@ impl Handle {
                 reason,
             });
         }
+        self.loading.send_replace(false);
         failures
     }
 

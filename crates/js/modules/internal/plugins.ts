@@ -2,6 +2,7 @@ import { checkArguments } from "yuke:internal/arguments";
 import { hostSignal } from "yuke:internal/events";
 import { addListener } from "yuke:internal/facts";
 import { failureOf } from "yuke:internal/failure";
+import { addSessionExport } from "yuke:internal/hooks";
 import { emit, notify } from "yuke:internal/native";
 import { catalog, sessionsOf } from "yuke:internal/sessions";
 import { surfaceOf } from "yuke:internal/tui/host";
@@ -64,13 +65,6 @@ const loaded: {
   readonly plugin: string;
   readonly abort: (reason: string) => void;
   readonly cleanup: Cleanup | undefined;
-}[] = [];
-
-/** The `session` export of each loaded plugin, in load order. A new session runs each export. */
-export const sessionExports: {
-  readonly plugin: string;
-  readonly session: PluginSession<Options>;
-  readonly options: Options;
 }[] = [];
 
 /** The exports that a test host gives as values. The key is the name of the plugin. */
@@ -142,7 +136,7 @@ export async function load(spec: PluginSpec): Promise<void> {
     };
     if (apply !== undefined) cleanup = await apply(ctx);
     for (const [name, value] of pending) services.set(name, value);
-    if (session !== undefined) sessionExports.push({ plugin: spec.name, session, options });
+    if (session !== undefined) addSessionExport({ plugin: spec.name, session, options });
     loaded.push({ plugin: spec.name, abort, cleanup });
   } catch (error) {
     abort(`Plugin ${spec.name} did not load`);

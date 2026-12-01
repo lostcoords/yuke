@@ -30,6 +30,8 @@ Each release has one section. The release job publishes the section of each tag 
 
 - With a saved model choice, the chat opens its session at the start and after `/new`. The MCP servers start, and
   `/mcp` works, before the first message. A quit names the `yuke -r` command only when the session holds a message.
+- A plugin that loads after a session opened runs its `session` in that session too, and a turn waits until each
+  plugin has loaded. The session of the start, of `--resume`, and of `--continue` has every plugin.
 
 ## 0.4.0
 

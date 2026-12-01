@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 
 use super::plugins::tool;
 use super::tools::{TestHost, Tools, call, error_of, text_of};
-use super::{evaluate, folder, load_entry, start, write};
+use super::{descriptor, evaluate, folder, load_entry, start, write};
 use crate::{Error, Report, Runtime, SessionHost};
 
 /// A runtime in a new folder `name` with the plugin `test` whose entry is `source`.
@@ -247,4 +247,75 @@ fn a_session_drop_without_a_local_executor_wakes_the_drive() {
         ));
         runtime.shutdown().await.unwrap();
     });
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_plugin_that_loads_after_the_open_of_a_session_runs_in_that_session() {
+    let folder = folder("a_plugin_that_loads_after_the_open_of_a_session_runs_in_that_session");
+    write(
+        &folder,
+        &[(
+            "late.ts",
+            &format!("export function session(s) {{ s.tools.add({}); }}", tool("late")),
+        )],
+    );
+    let (runtime, _reports) = start(&folder).await;
+    let session = runtime
+        .handle()
+        .open_session(Rc::new(TestHost::new(&folder)))
+        .await
+        .unwrap();
+
+    load_entry(&runtime, &folder.join("late.ts")).await.unwrap();
+
+    let tools = session.tools().await.unwrap();
+    let names: Vec<&str> = tools.iter().map(|(definition, _)| definition.name.as_str()).collect();
+    assert_eq!(names, ["late"]);
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_tools_of_an_open_session_wait_for_the_end_of_the_plugin_load() {
+    let folder = folder("the_tools_of_an_open_session_wait_for_the_end_of_the_plugin_load");
+    write(
+        &folder,
+        &[
+            (
+                "slow/main.ts",
+                "export async function apply() { await new Promise((resolve) => setTimeout(resolve, 200)); }",
+            ),
+            (
+                "late/main.ts",
+                &format!("export function session(s) {{ s.tools.add({}); }}", tool("late")),
+            ),
+        ],
+    );
+    let (runtime, _reports) = start(&folder).await;
+    let session = runtime
+        .handle()
+        .open_session(Rc::new(TestHost::new(&folder)))
+        .await
+        .unwrap();
+    let plugin = |name: &str| {
+        let root = folder.join(name);
+        descriptor(
+            name,
+            root.clone(),
+            root.join("data"),
+            Some(root.join("main.ts")),
+            &[],
+            &[],
+        )
+    };
+    let plugins = [plugin("slow"), plugin("late")];
+    let handle = runtime.handle();
+
+    // The load starts first, so the wait for the tools begins while the slow plugin loads.
+    let (failures, tools) = tokio::join!(handle.load_plugins(&plugins), session.tools());
+
+    let names: Vec<String> = tools
+        .unwrap()
+        .into_iter()
+        .map(|(definition, _)| definition.name)
+        .collect();
+    assert_eq!((failures.len(), names), (0, vec!["late".to_owned()]));
 }

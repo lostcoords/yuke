@@ -140,7 +140,7 @@ Use `apply` for services, host listeners, and UI. Use `session` for model tools,
 
 Without `optionsSchema`, a plugin accepts no options. With a schema, use `Infer<typeof optionsSchema>` from `yuke:tools` as the type parameter of both contexts. The host validates and freezes the options before setup.
 
-Opening a session does not wait for `session`. The first request for its tools waits.
+Opening a session does not wait for `session`. The first request for its tools waits. A plugin that loads after a session opened runs its `session` in that session too, and a turn waits until each plugin has loaded, so no model request misses a plugin. So `apply` must not wait for a turn.
 
 ## Lifecycle
 

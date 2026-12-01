@@ -11,7 +11,7 @@ use std::task::Poll;
 use std::time::Instant;
 
 use rquickjs::{AsyncContext, AsyncRuntime, Ctx, Module, Persistent, Value};
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 use crate::display::Interface;
 use crate::error::{Error, Report, ScriptError, caught};
@@ -89,6 +89,8 @@ pub struct Runtime {
     access: EngineAccess,
     /// The models of the plugins.
     pub(crate) models: Rc<dyn Models>,
+    /// True while [`Handle::load_plugins`] runs. A turn waits for its end.
+    loading: watch::Sender<bool>,
     /// Its drop asks the drive task to stop. Handles can still exist.
     stop: oneshot::Sender<()>,
     /// Its drop stops each later stretch of JavaScript, so the task ends at its next poll.
@@ -123,6 +125,7 @@ impl Drop for Stopping {
 pub struct Handle {
     pub(crate) access: EngineAccess,
     pub(crate) models: Rc<dyn Models>,
+    pub(crate) loading: watch::Sender<bool>,
 }
 
 impl fmt::Debug for Handle {
@@ -175,6 +178,7 @@ impl Runtime {
         let runtime = Self {
             access,
             models,
+            loading: watch::Sender::new(false),
             stop,
             stopping: Stopping(stopping),
             deadline,
@@ -222,6 +226,7 @@ impl Runtime {
         Handle {
             access: self.access(),
             models: Rc::clone(&self.models),
+            loading: self.loading.clone(),
         }
     }
 
@@ -245,6 +250,7 @@ impl Runtime {
         let Self {
             access: _,
             models: _,
+            loading: _,
             stop,
             stopping,
             deadline: _,

@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use rquickjs::{Ctx, FromJs, Function, IntoJs, Module, Object, Promise, Value};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use yuke_agent::{InputDecision, InputHook, PromptSection};
 use yuke_ai::{Block, Failure, FinishReason, ProviderKind, ToolCall, ToolResult};
 use yuke_engine::{
@@ -35,6 +35,8 @@ use crate::tools::{
 /// the session and does not wait. That close runs only while the engine runs, so close each session before a shutdown.
 pub struct ScriptSession {
     access: EngineAccess,
+    /// True while the plugins load.
+    loading: watch::Receiver<bool>,
     pub(crate) host: Rc<dyn SessionHost>,
     /// The open number of the registry. A new open of the same session gets a new number, so a late close of this
     /// handle never reaches it.
@@ -92,6 +94,7 @@ impl Handle {
             .await?;
         Ok(ScriptSession {
             access: self.access.clone(),
+            loading: self.loading.subscribe(),
             host,
             open,
             models: Rc::clone(&self.models),
@@ -100,7 +103,8 @@ impl Handle {
 }
 
 impl ScriptSession {
-    /// Wait for each plugin's session setup, then return the effective tool definitions and their handles.
+    /// Wait for the end of the plugin load and for each plugin's session setup, then return the effective tool
+    /// definitions and their handles.
     /// The last definition or name removal wins. Each handle retains its original registration.
     /// A closed session has no tools. A drop of the wait leaves the plugins active.
     ///
@@ -108,6 +112,8 @@ impl ScriptSession {
     ///
     /// Returns [`Error::Stopped`] when the engine task has ended.
     pub async fn tools(&self) -> Result<Vec<(yuke_ai::ToolDefinition, ScriptTool)>, Error> {
+        // An error comes only from a load that never ended in a runtime that is gone. The access below reports it.
+        _ = self.loading.clone().wait_for(|loading| !loading).await;
         let open = self.open;
         let entries = self
             .access

@@ -5,7 +5,7 @@ import { defineTool } from "yuke:internal/define";
 import { hostOperation, hostSignal, underSignal, underStop } from "yuke:internal/events";
 import { failureOf, stackOf } from "yuke:internal/failure";
 import { emit, notify, type Operation, type RoundNatives, removeTool, unregister } from "yuke:internal/native";
-import { type Options, sessionExports } from "yuke:internal/plugins";
+import type { Options } from "yuke:internal/plugins";
 import { frozen, jsonCopy, mediaCopy } from "yuke:internal/values";
 import type {
   AskOptions,
@@ -18,6 +18,7 @@ import type {
   JobReport,
   JobWork,
   ParsedToolCall,
+  PluginSession,
   ResultMedia,
   RoundAfterEvent,
   RoundBeforeEvent,
@@ -90,8 +91,18 @@ interface NativeJob {
 /** Start a job of the plugin `plugin`. A refusal throws. */
 type StartJob = (plugin: string, id: string, label: string, inCall: boolean) => NativeJob;
 
-/** The scopes of each open session, by the open number of the host. */
-const opens = new Map<number, { readonly scopes: readonly Scope[]; readonly ready: Promise<void> }>();
+/** The `session` export of a loaded plugin. */
+interface SessionExport {
+  readonly plugin: string;
+  readonly session: PluginSession<Options>;
+  readonly options: Options;
+}
+
+/** The `session` export of each loaded plugin, in load order. */
+const sessionExports: SessionExport[] = [];
+
+/** The request and the scopes of each open session, by the open number of the host. */
+const opens = new Map<number, { readonly request: OpenRequest; readonly scopes: Scope[] }>();
 
 /** Ask the user `request` for the plugin `source`. The promise gives the answers, or `undefined` without them. */
 type Ask = (
@@ -134,14 +145,18 @@ interface OpenRequest {
  * The open does not wait for them; `ready(open)` does.
  */
 export function openSession(request: OpenRequest): void {
-  const scopes = sessionExports.map((entry) => start(request, entry));
-  const ready = Promise.all(scopes.map((scope) => scope.settled)).then(() => undefined);
-  opens.set(request.open, { scopes, ready });
+  opens.set(request.open, { request, scopes: sessionExports.map((entry) => start(request, entry)) });
+}
+
+/** Keep the `session` export of a plugin that loaded, and start it in each open session. */
+export function addSessionExport(entry: SessionExport): void {
+  sessionExports.push(entry);
+  for (const state of opens.values()) state.scopes.push(start(state.request, entry));
 }
 
 /** Settles when `session` of each plugin of the open session `open` settles. It never rejects. */
-export function ready(open: number): Promise<void> {
-  return opens.get(open)?.ready ?? Promise.resolve();
+export async function ready(open: number): Promise<void> {
+  await Promise.all(opens.get(open)?.scopes.map((scope) => scope.settled) ?? []);
 }
 
 /** One system prompt section, as the host gives it and reads it. */
@@ -509,7 +524,7 @@ async function runHandlers<K extends keyof SessionHooks>(
 ): Promise<void> {
   const state = opens.get(open);
   if (state === undefined) return;
-  await state.ready;
+  await ready(open);
   // One copy of every list at the start, so an addition or a removal during the run changes only the next run.
   const lists = state.scopes.map((scope) => ({ scope, handlers: [...scope.hooks[point]] as SessionHooks[K][] }));
   for (const { scope, handlers } of lists) {
@@ -591,7 +606,7 @@ function requestFailureOf(error: unknown, signal: AbortSignal): unknown {
 }
 
 /** Run `session(s)` of the plugin of `entry` in its own scope, for the session of `opened`. */
-function start(opened: OpenRequest, entry: (typeof sessionExports)[number]): Scope {
+function start(opened: OpenRequest, entry: SessionExport): Scope {
   // `request` of the open is the native that sends a request, and `sendClientRequest` names its own `request`.
   const { open, sessionId, parent, folder, ask, request: send, settings, startJob } = opened;
   const { plugin, session, options } = entry;
