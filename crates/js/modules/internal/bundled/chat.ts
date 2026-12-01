@@ -12,6 +12,7 @@ import { emptyHeader } from "yuke:internal/bundled/chat/empty";
 import {
   type Chat,
   type ChatActions,
+  type ChatCommandName,
   type ComposerViewEntry,
   chatView,
   type SavedChat,
@@ -30,62 +31,49 @@ import { truncate } from "yuke:tui";
 /** The cells of the gauge of the token share of the last answer. */
 const GAUGE = 6;
 
-/** The commands of the chat: the name, the description, the keys, their context, and the action. */
+/** The commands of the chat: the name, the description, the keys, and their context. The chat view gives the action. */
 const COMMANDS: readonly {
   readonly slash?: string;
-  readonly name: string;
+  readonly name: ChatCommandName;
   readonly description: string;
   readonly keys: readonly string[];
   readonly in: "chat" | "composer" | "question";
-  readonly run: (chat: ChatActions) => false | void | Promise<void>;
-  readonly enabled?: (chat: ChatActions) => boolean;
 }[] = [
   {
     name: "send",
     description: "Send the message",
     keys: ["enter"],
     in: "composer",
-    run: (chat) => chat.send(),
-    enabled: (chat) => chat.composing(),
   },
   {
     name: "older-message",
     description: "Edit a waiting message of yours, or show an older message of yours",
     keys: ["up"],
     in: "composer",
-    run: (chat) => chat.olderMessage(),
-    enabled: (chat) => chat.composing() && chat.canOlderMessage(),
   },
   {
     name: "newer-message",
     description: "Show a newer message of yours",
     keys: ["down"],
     in: "composer",
-    run: (chat) => chat.newerMessage(),
-    enabled: (chat) => chat.composing() && chat.browsing(),
   },
   {
     name: "clear",
     description: "Clear the draft, or do what esc does",
     keys: ["ctrl+c"],
     in: "chat",
-    // With nothing to do, the key starts the quit sequence.
-    run: (chat) => (chat.clear() ? undefined : false),
   },
   {
     name: "background",
     description: "Move the waiting tool calls to the background",
     keys: ["ctrl+b"],
     in: "chat",
-    run: (chat) => chat.moveJobsToBackground(),
-    enabled: (chat) => !chat.showsChild(),
   },
   {
     name: "interrupt",
     description: "Drop the selection, go back to the root, or stop the turn",
     keys: ["esc"],
     in: "chat",
-    run: (chat) => chat.interrupt(),
   },
   {
     name: "model",
@@ -93,8 +81,6 @@ const COMMANDS: readonly {
     description: "Choose the model and the reasoning",
     keys: ["ctrl+k m"],
     in: "chat",
-    run: (chat) => chat.chooseModel(),
-    enabled: (chat) => chat.composing(),
   },
   {
     name: "new",
@@ -102,8 +88,6 @@ const COMMANDS: readonly {
     description: "Start a new session",
     keys: ["ctrl+k n"],
     in: "chat",
-    run: (chat) => chat.newSession(),
-    enabled: (chat) => chat.composing() && chat.view.rootId !== undefined,
   },
   {
     name: "rename",
@@ -111,53 +95,43 @@ const COMMANDS: readonly {
     description: "Rename the session",
     keys: [],
     in: "chat",
-    run: (chat) => chat.rename(),
-    enabled: (chat) => chat.canRename(),
   },
   {
     name: "paste-image",
     description: "Put the image of the clipboard in the message",
     keys: ["ctrl+v"],
     in: "composer",
-    run: (chat) => chat.pasteImage(),
-    enabled: (chat) => chat.composing(),
   },
   {
     name: "toggle-tools",
     description: "Open or fold the tools",
     keys: ["ctrl+o"],
     in: "chat",
-    run: (chat) => chat.toggleTools(),
   },
   {
     name: "page-up",
     description: "Scroll up one page",
     keys: ["pageup"],
     in: "chat",
-    run: (chat) => chat.scroll("pageUp"),
   },
   {
     name: "page-down",
     description: "Scroll down one page",
     keys: ["pagedown"],
     in: "chat",
-    run: (chat) => chat.scroll("pageDown"),
   },
-  { name: "top", description: "Scroll to the top", keys: ["ctrl+home"], in: "chat", run: (chat) => chat.scroll("top") },
+  { name: "top", description: "Scroll to the top", keys: ["ctrl+home"], in: "chat" },
   {
     name: "bottom",
     description: "Scroll to the bottom",
     keys: ["ctrl+end"],
     in: "chat",
-    run: (chat) => chat.scroll("bottom"),
   },
   {
     name: "cancel-question",
     description: "Cancel the question of a plugin",
     keys: ["esc", "ctrl+c"],
     in: "question",
-    run: (chat) => chat.cancelQuestion(),
-    enabled: (chat) => chat.asking(),
   },
 ];
 
@@ -423,21 +397,18 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
       statusRemovers.delete(id);
     } else statusRemovers.set(id, tui.status.set(id, entry));
   };
-  const setFolder = (text: string | undefined): void => {
-    // The folder gives way first in a narrow bar.
-    showStatus("folder", text === undefined ? undefined : { text, side: "left", order: 10, priority: -1 });
-  };
-  const setModel = (text: string | undefined): void => {
-    showStatus("model", text === undefined ? undefined : { text, side: "right", order: 10 });
-  };
   /** Show the folder, the model, the token share of the last answer, and the process jobs of the shown session. */
   const publish = (): void => {
     // A handle can end after the stop of the plugin, when its tui takes no more calls.
     if (ctx.signal.aborted) return;
     const status = current?.status();
     const target = status === undefined ? {} : targetOf(status);
-    setFolder(target.folder);
-    setModel(target.model);
+    // The folder gives way first in a narrow bar.
+    showStatus(
+      "folder",
+      target.folder === undefined ? undefined : { text: target.folder, side: "left", order: 10, priority: -1 },
+    );
+    showStatus("model", target.model === undefined ? undefined : { text: target.model, side: "right", order: 10 });
     const settings = status?.settings;
     if (status === undefined || settings === undefined) {
       for (const key of ["context", "jobs"]) showStatus(key, undefined);
@@ -507,8 +478,8 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
       slash: command.slash,
       description: command.description,
       // A command of the chat is enabled only while the chat shows, and a disabled command does not run.
-      run: () => command.run(current as ChatActions),
-      enabled: () => current !== undefined && (command.enabled?.(current) ?? true),
+      run: () => current?.commands[command.name].run(),
+      enabled: () => current !== undefined && (current.commands[command.name].enabled?.() ?? true),
     });
     for (const key of command.keys) tui.keys.add(key, command.name, { in: command.in });
   }

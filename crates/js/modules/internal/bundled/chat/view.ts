@@ -77,59 +77,46 @@ export interface SavedChat {
   readonly viewport?: Viewport | undefined;
 }
 
-/** What the commands of the plugin do in the chat. */
+/** The names of the commands of the chat. */
+export type ChatCommandName =
+  | "send"
+  | "older-message"
+  | "newer-message"
+  | "clear"
+  | "background"
+  | "interrupt"
+  | "model"
+  | "new"
+  | "rename"
+  | "paste-image"
+  | "toggle-tools"
+  | "page-up"
+  | "page-down"
+  | "top"
+  | "bottom"
+  | "cancel-question";
+
+/** What one command of the chat does. A disabled command does not run, and `false` lets its key go on. */
+export interface ChatCommand {
+  readonly run: () => false | void | Promise<void>;
+  readonly enabled?: () => boolean;
+}
+
+/** What the chat view gives the plugin. */
 export interface ChatActions {
   /** The chat as the `chat` service gives it to a plugin. */
   readonly view: ChatView;
   /** It aborts when the view of the chat closes. */
   readonly signal: AbortSignal;
-  readonly toggleTools: () => void;
-  readonly send: () => Promise<void>;
-  /** Let the user choose the model and the reasoning of the root. */
-  readonly chooseModel: () => Promise<void>;
-  /** Put the image of the clipboard at the caret of the composer. */
-  readonly pasteImage: () => Promise<void>;
-  /**
-   * Recall the newest waiting message of the user into an empty composer, and each next older one above the recalled
-   * text. When no message waits, show an older message of the user.
-   */
-  readonly olderMessage: () => Promise<void>;
-  readonly canOlderMessage: () => boolean;
-  /** Show a newer message of the user, or the empty composer after the newest one. */
-  readonly newerMessage: () => void;
-  readonly browsing: () => boolean;
-  /** Clear the draft, else interrupt. Gives `false` when nothing changes. */
-  readonly clear: () => boolean;
-  /** Drop the selection of the transcript, else show the root again, else cancel the running turn of the root. */
-  readonly interrupt: () => void;
-  /** Move the waiting tool calls of the root to the background. */
-  readonly moveJobsToBackground: () => void;
-  readonly scroll: (to: "pageUp" | "pageDown" | "top" | "bottom") => void;
-  /** A question of the root shows. */
-  readonly asking: () => boolean;
-  /** A child of the root shows. */
-  readonly showsChild: () => boolean;
+  /** The action of each command of the chat. */
+  readonly commands: Readonly<Record<ChatCommandName, ChatCommand>>;
   /** The root holds a message, so the store holds it and `yuke -r` opens it again. */
   readonly resumable: () => boolean;
-  /** The composer shows: no question and no child. */
-  readonly composing: () => boolean;
-  /** Whether the root can open the rename dialog. */
-  readonly canRename: () => boolean;
-  /** Rename the root in a dialog. */
-  readonly rename: () => Promise<void>;
-  /** Answer the shown question with a cancel. */
-  readonly cancelQuestion: () => void;
   /**
    * Show the session `id`: a child of the root read-only, else as the new root. A new root asks before it stops the
    * work of the tree, then closes the old root and clears the draft. It rejects when the open fails or the chat is busy.
    */
   readonly show: (id: SessionId) => Promise<void>;
-  /**
-   * Show no session, with an empty composer. It asks before it stops the work of the tree, then closes the root. A new
-   * root opens at once with the saved choice, else at the next message, in the folder of the root before. A busy chat
-   * does nothing.
-   */
-  readonly newSession: () => Promise<void>;
   /**
    * What the status bar shows of the shown session. `bound` is true when the chat has a root. `nextFolder` is the
    * folder of a root that the chat creates.
@@ -476,6 +463,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     }
   };
 
+  /** Drop the selection of the transcript, else show the root again, else cancel the running turn of the root. */
   const interrupt = (): boolean => {
     if (view.selection !== undefined) view.selection = undefined;
     else if (child.id !== undefined) child.leave();
@@ -484,6 +472,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     return true;
   };
 
+  /** Put the image of the clipboard at the caret of the composer. */
   const pasteImage = (): Promise<void> =>
     exclusive("yuke could not attach the image", async () => {
       const image = await tui.clipboard.readImage();
@@ -820,6 +809,11 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
       busy = false;
     }
   };
+  /**
+   * Show no session, with an empty composer. It asks before it stops the work of the tree, then closes the root. A new
+   * root opens at once with the saved choice, else at the next message, in the folder of the root before. A busy chat
+   * does nothing.
+   */
   const newSession = async (): Promise<void> => {
     const before = root.id;
     if (occupied() || before === undefined) return;
@@ -836,11 +830,11 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     close(before);
     start();
   };
+  const pageStep = (): number => Math.max(1, view.scroll.state.height - 1);
   const actions: ChatActions = {
     view: viewFields,
     signal: mount.signal,
     show,
-    newSession,
     status: () => ({
       bound: root.id !== undefined,
       nextFolder: nextFolder ?? tui.startup.folder,
@@ -853,43 +847,40 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
           ? 0
           : [...shown().transcript.jobs.values()].filter((job) => job.kind === "process").length,
     }),
-    toggleTools: () => {
-      document.toggleTools(shown().transcript);
-      changed();
+    commands: {
+      send: { run: send, enabled: composing },
+      // A waiting recall keeps ↑, so the key does not move the caret meanwhile.
+      "older-message": { run: olderMessage, enabled: () => composing() && chatComposer.canOlderMessage },
+      "newer-message": { run: () => chatComposer.newerMessage(), enabled: () => composing() && chatComposer.browsing },
+      // With nothing to do, the key starts the quit sequence.
+      clear: {
+        run: () => {
+          // A child hides the composer, so its draft waits for the root.
+          if (child.id !== undefined || composer.state.text === "") return interrupt() ? undefined : false;
+          chatComposer.setDraft(EMPTY);
+          return undefined;
+        },
+      },
+      background: { run: () => root.handle?.moveJobsToBackground(), enabled: () => child.id === undefined },
+      // The esc key takes the press also with nothing to do, so the focused view does not get it.
+      interrupt: { run: () => void interrupt() },
+      model: { run: chooseModel, enabled: composing },
+      new: { run: newSession, enabled: () => composing() && root.id !== undefined },
+      rename: { run: rename, enabled: canRename },
+      "paste-image": { run: pasteImage, enabled: composing },
+      "toggle-tools": {
+        run: () => {
+          document.toggleTools(shown().transcript);
+          changed();
+        },
+      },
+      "page-up": { run: () => view.scroll.scrollBy(-pageStep()) },
+      "page-down": { run: () => view.scroll.scrollBy(pageStep()) },
+      top: { run: () => view.scroll.scrollTo(0) },
+      bottom: { run: () => view.scroll.followTail() },
+      "cancel-question": { run: () => questions.cancel(), enabled: () => questions.current !== undefined },
     },
-    send,
-    chooseModel,
-    pasteImage,
-    browsing: () => chatComposer.browsing,
-    // A waiting recall keeps ↑, so the key does not move the caret meanwhile.
-    canOlderMessage: () => chatComposer.canOlderMessage,
-    olderMessage,
-    newerMessage: () => chatComposer.newerMessage(),
-    clear: () => {
-      // A child hides the composer, so its draft waits for the root.
-      if (child.id !== undefined || composer.state.text === "") return interrupt();
-      chatComposer.setDraft(EMPTY);
-      return true;
-    },
-    moveJobsToBackground: () => root.handle?.moveJobsToBackground(),
-    // The esc key takes the press also with nothing to do, so the focused view does not get it.
-    interrupt: () => {
-      interrupt();
-    },
-    scroll: (to) => {
-      const step = Math.max(1, view.scroll.state.height - 1);
-      if (to === "pageUp") view.scroll.scrollBy(-step);
-      else if (to === "pageDown") view.scroll.scrollBy(step);
-      else if (to === "top") view.scroll.scrollTo(0);
-      else view.scroll.followTail();
-    },
-    asking: () => questions.current !== undefined,
-    showsChild: () => child.id !== undefined,
     resumable: () => root.transcript.entries.length > 0 || root.transcript.pending.size > 0,
-    composing,
-    canRename,
-    rename,
-    cancelQuestion: () => questions.cancel(),
   };
   chat.opened(actions);
   return outer;

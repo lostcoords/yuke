@@ -157,6 +157,10 @@ export class ChatComposer {
     }
   }
 
+  /**
+   * Recall the newest waiting message of the user into an empty composer, and each next older one above the recalled
+   * text. When no message waits, show an older message of the user.
+   */
   async olderMessage(): Promise<"taken" | undefined> {
     if (this.#recalling) return undefined;
     const next = this.#recallable();
@@ -165,6 +169,7 @@ export class ChatComposer {
     return undefined;
   }
 
+  /** Show a newer message of the user, or the empty composer after the newest one. */
   newerMessage(): void {
     this.#browseBy(1);
   }
