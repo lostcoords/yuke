@@ -21,6 +21,7 @@ Type in the composer and press `enter`. The model answers in the transcript.
 - `shift+enter`, `alt+enter`, or `ctrl+j` adds a new line.
 - A paste of more than 300 characters shows as a label, such as `[Pasted text · 1200 chars]`. yuke sends the whole text.
 - `ctrl+v` puts the image of the clipboard in the message. The composer shows `[image 1]`. yuke scales the image before it stores the image.
+- With a saved model choice, the chat opens its session at the start and after `/new`, so the MCP servers start and `/mcp` works before the first message. yuke saves the session at its first message, so a session without a message leaves nothing.
 - If yuke has no saved model choice, it asks for a model and a reasoning level at the first message. It saves the choice for new sessions.
 
 You can send a message while the model works. The message waits, and it joins the turn at its next round. While a message waits, `up` takes it back into the composer, so you can edit it.

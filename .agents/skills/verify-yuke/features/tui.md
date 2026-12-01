@@ -58,6 +58,14 @@ The stub answers each `POST` with one Anthropic text stream, `Hello from the stu
 4. A split: `3:hi,0.3:enter,3:ctrl+k,0.2:v,1:there,0.3:enter,3:/new,0.5:enter,1.5:ctrl+q`. The left pane keeps `hi`,
    the right pane shows the header.
 
+A root of the start, with `--provider --size 120x30`. The chat opens its root at the start, and the store gets it with
+its first message:
+
+5. `4:ctrl+q`: `sessions` is empty.
+6. `4:hi,0.3:enter,3:/new,0.5:enter,2:ctrl+q`: `sessions` holds only `hi`. The root that `/new` opened leaves nothing.
+7. `4:/mcp,0.5:enter,1.5:ctrl+q`: the notice says `The session has no MCP servers`, the header shows `small default`,
+   and `sessions` is empty.
+
 ## Limits
 
 - The screen model knows cursor moves and text. It skips styles, so a check of a color needs a frame test.

@@ -31,7 +31,7 @@ function accepted(id: number, content: Block[]): SessionUpdate {
   };
 }
 
-test("a chat without a session shows the icon and, beside it, the version, the model, the folder, and the way to start", async () => {
+test("a new chat shows the icon and, beside it, the version, the model, the folder, and the way to start", async () => {
   await savedPick();
   using ready = await openChat({ width: 80, height: 20 }, undefined, { folder: "/w", version: "1.2.3" });
   const { frame } = ready;

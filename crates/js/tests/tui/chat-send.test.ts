@@ -410,7 +410,7 @@ test("a refusal while the user browses the messages ends the browse, so down kee
   assertEquals(composerOf(chat).state.text, "first\nold");
 });
 
-test("ctrl+k m in a new chat saves a new choice for the first send", async () => {
+test("ctrl+k m in a new chat saves a new choice and gives it to the root of the start", async () => {
   await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"off"}', { folder: folder() });
   const startup = { folder: "/launch" };
   using frame = createFrame({ width: 30, height: 14 }, undefined, startup);
@@ -435,7 +435,6 @@ test("ctrl+k m in a new chat saves a new choice for the first send", async () =>
     chat.tui.status.list().some((item) => item.id === "chat:model" && item.text === "n low"),
     true,
   );
-  assertEquals(sessions.created, []);
   assertEquals(JSON.parse(await readTextFile("choice.json", { folder: folder() })), {
     model: { provider: "p", model: "n" },
     reasoning: "low",
@@ -445,10 +444,15 @@ test("ctrl+k m in a new chat saves a new choice for the first send", async () =>
   await waitForSettled();
   assertEquals(
     [
-      sessions.created.map((settings) => [settings.model, settings.settings.reasoning, settings.folder]),
+      sessions.created.map((settings) => [settings.model, settings.folder]),
+      sessions.changes.map((settings) => [settings.model, settings.settings.reasoning, settings.folder]),
       sessions.inputs,
     ],
-    [[[{ provider: "p", model: "n" }, { effort: "low" }, "/launch"]], [[{ kind: "userText", text: "hi" }]]],
+    [
+      [[{ provider: "p", model: "m" }, "/launch"]],
+      [[{ provider: "p", model: "n" }, { effort: "low" }, "/launch"]],
+      [[{ kind: "userText", text: "hi" }]],
+    ],
   );
 });
 

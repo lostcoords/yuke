@@ -141,7 +141,7 @@ test("the first send of a new chat shows the jobs of its session once the handle
   );
 });
 
-test("a chat without a session shows the saved pick, and a new pick replaces it", async () => {
+test("a new chat shows the saved pick, and a new pick replaces it", async () => {
   await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
     folder: folder(),
   });

@@ -88,6 +88,8 @@ export function fakeSessions(saved: StoredEvent[] = []) {
   const closes: string[] = [];
   // The end of each handle, by its open. A close by another client ends the handles of its session.
   const ends = new Map<Opened, AbortController>();
+  // The settings of each session of `create`. As the host does, an open of one gives only its settings event.
+  const fresh = new Map<string, SessionSettings>();
   /**
    * `failing` fails each page. `accept` holds each input until it settles, and a rejection refuses the input.
    * `cancels` counts the cancels of the handles. `removal` holds each removal until it settles, and `removed` is its
@@ -169,6 +171,7 @@ export function fakeSessions(saved: StoredEvent[] = []) {
     },
     async create(settings: SessionSettings): Promise<string> {
       created.push(settings);
+      fresh.set("s-new", settings);
       return "s-new";
     },
     open(id: string, open: Opened): Promise<Partial<SessionHandle>> {
@@ -184,9 +187,12 @@ export function fakeSessions(saved: StoredEvent[] = []) {
       }
       // As the host does, the snapshot ends with the running jobs.
       const jobs = state.jobs.map((job): SessionUpdate => ({ kind: "job", job }));
+      const created = fresh.get(id);
+      const events: StoredEvent[] = created === undefined ? saved : [{ seq: 1, kind: "settings", ...created }];
+      let last = events.at(-1)?.seq ?? 0;
       open.onEvent({
         kind: "snapshot",
-        snapshot: { settings: SETTINGS, updates: [...saved.slice(-open.tail), ...jobs] },
+        snapshot: { settings: created ?? SETTINGS, updates: [...events.slice(-open.tail), ...jobs] },
       });
       return Promise.resolve({
         signal: end.signal,
@@ -203,9 +209,12 @@ export function fakeSessions(saved: StoredEvent[] = []) {
         cancelTurn() {
           state.cancels += 1;
         },
+        // As the host does, new settings come as the next saved event.
         async setSettings(settings: SessionSettings) {
           if (state.refuseSettings) throw new Error("a turn runs");
           changes.push(settings);
+          last += 1;
+          deliver(id, { seq: last, kind: "settings", ...settings });
         },
         // As the host does, a removal sends its update before its answer.
         async removeInput(inputId: number) {

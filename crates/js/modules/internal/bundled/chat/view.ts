@@ -1,8 +1,10 @@
 /**
  * The view of the chat: its transcript, its composer, its folds, and two `ChatSession`s. The root is the session that
  * the composer sends to, and the chat holds it also while a child of the root shows read-only. A chat without a root
- * creates one at the first send or image paste. `/new` lets go of the root, and the next root starts in the folder of
- * the root before. The model and the reasoning come from `choice.json`, else from a picker.
+ * opens one with the saved model choice, at its start and after `/new`, so the plugins and the MCP servers of the root
+ * run before the first message. The store gets the root with its first input. Without a saved choice, the first
+ * send or image paste creates the root, and a picker asks for the model. `/new` lets go of the root, and the next root
+ * starts in the folder of the root before.
  */
 
 import type {
@@ -107,6 +109,8 @@ export interface ChatActions {
   readonly asking: () => boolean;
   /** A child of the root shows. */
   readonly showsChild: () => boolean;
+  /** The root holds a message, so the store holds it and `yuke -r` opens it again. */
+  readonly resumable: () => boolean;
   /** The composer shows: no question and no child. */
   readonly composing: () => boolean;
   /** Whether the root can open the rename dialog. */
@@ -121,8 +125,9 @@ export interface ChatActions {
    */
   readonly show: (id: SessionId) => Promise<void>;
   /**
-   * Show no session, with an empty composer. It asks before it stops the work of the tree, then closes the root. The
-   * next message creates a root in the folder of the root before. A busy chat does nothing.
+   * Show no session, with an empty composer. It asks before it stops the work of the tree, then closes the root. A new
+   * root opens at once with the saved choice, else at the next message, in the folder of the root before. A busy chat
+   * does nothing.
    */
   readonly newSession: () => Promise<void>;
   /**
@@ -354,22 +359,24 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
   };
 
   /**
-   * Return the settings of the saved choice, else the settings that the user picks.
-   * With `pick`, the picker opens and the saved choice does not count.
+   * Return the settings of a model choice. `"saved"` takes the saved choice of a ready provider, else nothing.
+   * `"savedOrPicker"` opens the picker when the saved choice does not serve, and `"picker"` always opens it.
    */
-  const settingsOf = async (pick: boolean): Promise<SessionSettings | undefined> => {
+  const settingsOf = async (from: "saved" | "savedOrPicker" | "picker"): Promise<SessionSettings | undefined> => {
     const providers = (await ctx.get("catalog").list()).providers;
     const models = providers.flatMap((provider) => provider.models.map((model) => ({ provider: provider.id, model })));
     if (models.length === 0) {
-      ctx.notify("info", "No provider is ready: run /login");
+      // The header of an empty chat tells how to start, so a start without a provider gives no notice.
+      if (from !== "saved") ctx.notify("info", "No provider is ready: run /login");
       return undefined;
     }
-    const saved = pick ? undefined : chat.choice.current;
+    const saved = from === "picker" ? undefined : chat.choice.current;
     let chosen = models.find(
       (entry) => entry.provider === saved?.model.provider && entry.model.id === saved?.model.model,
     );
     let reasoning = chosen?.model.reasoning.find((choice) => choice.level === saved?.reasoning);
     if (chosen === undefined || reasoning === undefined) {
+      if (from === "saved") return undefined;
       chosen = await tui.select({
         items: models,
         label: (entry) => `${entry.provider}/${entry.model.id}`,
@@ -405,7 +412,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
    */
   const chooseModel = (): Promise<void> =>
     exclusive("yuke could not change the model", async () => {
-      const settings = await settingsOf(true);
+      const settings = await settingsOf("picker");
       if (settings === undefined || root.id === undefined) return;
       const target = await sessionHandle();
       if (target === undefined) return;
@@ -424,7 +431,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     try {
       return await root.ensure(async () => {
         try {
-          return await settingsOf(false);
+          return await settingsOf("savedOrPicker");
         } catch (error) {
           fail("The models did not load", error);
           return undefined;
@@ -436,6 +443,17 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
       fail(`The session ${id} did not open`, error);
       return undefined;
     }
+  };
+
+  /**
+   * Open a new root with the saved choice. Without it, the first send creates the root. A failure gives no notice: the
+   * first send tries again and tells its failure.
+   */
+  const start = (): void => {
+    // A send joins a running `ensure`, so the choice comes first: a send without a choice must get the picker.
+    settingsOf("saved")
+      .then((settings) => (settings === undefined ? undefined : root.ensure(async () => settings)))
+      .catch(() => {});
   };
 
   const send = (): Promise<void> => exclusive("yuke could not send the message", () => chatComposer.send());
@@ -513,7 +531,8 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
   // The open comes after the views, because its snapshot can show a question. A failure gives one notice, and the next
   // send opens the session again.
   const saved = root.id;
-  if (saved !== undefined) {
+  if (saved === undefined) start();
+  else {
     root.open(saved).catch((error: unknown) => {
       fail(`The session ${saved} did not open`, error);
     });
@@ -799,6 +818,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     child.leave();
     root.leave();
     close(before);
+    start();
   };
   const actions: ChatActions = {
     view: viewFields,
@@ -848,6 +868,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     },
     asking: () => questions.current !== undefined,
     showsChild: () => child.id !== undefined,
+    resumable: () => root.transcript.entries.length > 0 || root.transcript.pending.size > 0,
     composing,
     canRename,
     rename,

@@ -494,7 +494,7 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
   tui.addQuitGuard((quit) => {
     const root = current?.view.rootId;
     // The host writes this text after it restores the terminal, so the user can open the root again.
-    const resume = root === undefined ? undefined : `To resume this session, run: yuke -r ${root}`;
+    const resume = current?.resumable() ? `To resume this session, run: yuke -r ${root}` : undefined;
     // A quit with no work goes at once, and a second quit key during a confirmation quits.
     if (asked !== undefined || runningIn(root) === undefined) {
       quit(resume);

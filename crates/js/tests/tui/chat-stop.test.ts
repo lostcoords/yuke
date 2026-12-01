@@ -1,8 +1,9 @@
 // A stop of the session tree in the bundled chat: a quit, `/new`, and a switch of the root ask while the tree runs a
 // turn or a job, and they say what stops. `/new` and a switch close the old root.
 
+import { writeTextFile } from "yuke:fs";
 import type { Job, SessionUpdate } from "yuke:protocol";
-import { assertEquals, createFrame, test, waitForSettled } from "yuke:test";
+import { assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
 import { composerOf, fakeSessions, loadChat, replies, row } from "./chat.ts";
 
 const JOB: Job = { id: "j1", label: "npm run dev", state: "running", kind: "process", command: "npm", log: "/tmp/j" };
@@ -48,6 +49,20 @@ test("a quit with no work ends at once and writes the resume command", async () 
   frame.key("ctrl+q");
 
   assertEquals(frame.quits, [RESUME]);
+});
+
+test("a chat with a saved choice opens its root at the start, and a quit before a message writes no resume command", async () => {
+  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', { folder: folder() });
+  using frame = createFrame({ width: 50, height: 12 }, undefined, { folder: "/w" });
+  const chat = await loadChat(frame, fakeSessions());
+  chat.tui.keys.add("ctrl+q", "core:quit");
+  frame.start();
+  await waitForSettled();
+
+  frame.key("ctrl+q");
+  await waitForSettled();
+
+  assertEquals([chat.chat.sessionId(), frame.quits], ["s-new", [undefined]]);
 });
 
 test("a quit with jobs asks, and it names the keys and what runs", async () => {

@@ -30,7 +30,6 @@ export class ChatSession {
   // The running `ensure`, so a second call shares its first session.
   #ensuring: Promise<SessionHandle | undefined> | undefined;
   #loading = false;
-  #complete = false;
   #historyError: unknown;
 
   constructor(sessions: Sessions, options: ChatSessionOptions) {
@@ -52,7 +51,8 @@ export class ChatSession {
   }
 
   get historyComplete(): boolean {
-    return this.#complete;
+    // Event 1 starts each session.
+    return this.#transcript.firstEventNumber === 1;
   }
 
   get historyError(): unknown {
@@ -162,7 +162,7 @@ export class ChatSession {
     const firstEventNumber = transcript.firstEventNumber;
     let page: EventsPage;
     if (missing !== undefined) page = { ...missing, limit: Math.min(PAGE, missing.limit) };
-    else if (this.#complete || firstEventNumber === undefined) return;
+    else if (this.historyComplete || firstEventNumber === undefined) return;
     else page = { before: firstEventNumber, limit: PAGE };
     this.#loading = true;
     let failure: { readonly error: unknown } | undefined;
@@ -176,11 +176,7 @@ export class ChatSession {
     if (this.#transcript !== transcript || this.#signal.aborted) return;
     this.#loading = false;
     if (failure !== undefined) this.#historyError = failure.error;
-    else {
-      transcript.insert(events);
-      // A page that adds nothing older ends the history, so a load never repeats it.
-      if (missing === undefined && transcript.firstEventNumber === firstEventNumber) this.#complete = true;
-    }
+    else transcript.insert(events);
     this.#changed();
   }
 
@@ -189,7 +185,6 @@ export class ChatSession {
     // A page that loads now would add the dropped events again. The slack of one page keeps a trim rare.
     if (this.#loading || transcript.eventCount <= TAIL + PAGE) return;
     transcript.trim(TAIL);
-    this.#complete = false;
     this.#changed();
   }
 
@@ -205,7 +200,6 @@ export class ChatSession {
     this.#transcript = transcript;
     this.#release = release;
     this.#loading = false;
-    this.#complete = false;
     this.#historyError = undefined;
     old?.abort();
   }
