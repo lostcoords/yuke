@@ -228,7 +228,9 @@ impl Session {
         prompt: &[PromptSection],
         parent: Option<SessionId>,
     ) -> Result<Session, StoreError> {
-        let (opened, writer) = store.create_session(settings, prompt, parent).await?;
+        let (opened, writer) = store
+            .create_session(SessionId::generate(), settings, prompt, parent)
+            .await?;
         Ok(Session::from_opened(store, opened, writer))
     }
 

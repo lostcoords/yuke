@@ -21,14 +21,15 @@ use crate::PromptSection;
 /// input is no event: it enters the events with the commit that consumes it.
 #[async_trait]
 pub trait Store: Send + Sync {
-    /// Save a new session with `settings` and the system prompt sections `prompt`, and give its writer. Its first event
-    /// holds the settings. The sections never change.
+    /// Save the new session `id` with `settings` and the system prompt sections `prompt`, and give its writer. Its first
+    /// event holds the settings. The sections never change. [`SessionId::generate`] makes `id`, so no session has it.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Failed`] when the save fails.
     async fn create_session(
         &self,
+        id: SessionId,
         settings: &SessionSettings,
         prompt: &[PromptSection],
         parent: Option<SessionId>,

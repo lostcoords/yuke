@@ -330,7 +330,12 @@ mod tests {
             settings: yuke_ai::RequestSettings::new(),
             folder: std::env::temp_dir(),
         };
-        let (session, _) = app.shared.store.create_session(&settings, &[], None).await.unwrap();
+        let (session, _) = app
+            .shared
+            .store
+            .create_session(SessionId::generate(), &settings, &[], None)
+            .await
+            .unwrap();
         let blob = app
             .shared
             .store

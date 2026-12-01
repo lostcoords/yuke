@@ -208,11 +208,11 @@ impl MemoryStore {
 impl Store for MemoryStore {
     async fn create_session(
         &self,
+        id: SessionId,
         settings: &SessionSettings,
         prompt: &[PromptSection],
         parent: Option<SessionId>,
     ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError> {
-        let id = SessionId::generate();
         let mut state = lock(&self.state);
         let mut saved = Saved {
             prompt: prompt.to_vec(),

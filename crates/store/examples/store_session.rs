@@ -4,7 +4,7 @@
 
 use yuke_agent::{PromptSection, Store};
 use yuke_engine::{Commit, CommitDisplay, TurnEnd};
-use yuke_protocol::{Input, InputKind, InputSource, ModelReference, PendingInput, SessionSettings};
+use yuke_protocol::{Input, InputKind, InputSource, ModelReference, PendingInput, SessionId, SessionSettings};
 use yuke_store::FileStore;
 
 #[tokio::main(flavor = "current_thread")]
@@ -24,7 +24,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         folder: std::env::current_dir()?,
     };
     let (opened, writer) = store
-        .create_session(&settings, &[PromptSection::new("base", "the prompt")], None)
+        .create_session(
+            SessionId::generate(),
+            &settings,
+            &[PromptSection::new("base", "the prompt")],
+            None,
+        )
         .await?;
     let id = opened.id;
 

@@ -262,11 +262,11 @@ fn write_event(
 impl Store for FileStore {
     async fn create_session(
         &self,
+        id: SessionId,
         settings: &SessionSettings,
         prompt: &[PromptSection],
         parent: Option<SessionId>,
     ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError> {
-        let id = SessionId::generate();
         let folder = self.folder(id);
         let line = log::line(1, &log::settings_body(settings, Some(prompt)).map_err(failed)?);
         let meta = Meta {

@@ -142,11 +142,12 @@ impl SessionWriter for FailingWriter {
 impl Store for FailingStore {
     async fn create_session(
         &self,
+        id: SessionId,
         settings: &SessionSettings,
         prompt: &[PromptSection],
         parent: Option<SessionId>,
     ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError> {
-        Ok(self.wrap(self.store.create_session(settings, prompt, parent).await?))
+        Ok(self.wrap(self.store.create_session(id, settings, prompt, parent).await?))
     }
 
     async fn fork_session(

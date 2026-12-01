@@ -46,7 +46,10 @@ async fn main() {
 /// What each process does at the same time: new sessions with the model `model`, and inputs to one shared session.
 async fn work(store: &FileStore, shared: SessionId, model: &str) {
     for round in 0..EACH {
-        let opened = store.create_session(&settings(model), &prompt(), None).await.unwrap();
+        let opened = store
+            .create_session(SessionId::generate(), &settings(model), &prompt(), None)
+            .await
+            .unwrap();
         drop(opened);
         store
             .accept_input(shared, user_input(&format!("{model} {round}")))
@@ -59,15 +62,15 @@ async fn two_processes_share_one_store() {
     let folder = yuke_testing::folder("store-processes", "two_processes_share_one_store");
     let store = FileStore::open(&folder).await.unwrap();
     let (held, writer) = store
-        .create_session(&settings("parent"), &prompt(), None)
+        .create_session(SessionId::generate(), &settings("parent"), &prompt(), None)
         .await
         .unwrap();
     let (Opened { id: shared, .. }, _) = store
-        .create_session(&settings("shared"), &prompt(), None)
+        .create_session(SessionId::generate(), &settings("shared"), &prompt(), None)
         .await
         .unwrap();
     let (Opened { id: doomed, .. }, _) = store
-        .create_session(&settings("doomed"), &prompt(), None)
+        .create_session(SessionId::generate(), &settings("doomed"), &prompt(), None)
         .await
         .unwrap();
     // The parent reads the index before the child writes, so the next list must fold the lines of the child.

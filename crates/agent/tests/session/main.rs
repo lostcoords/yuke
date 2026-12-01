@@ -8,7 +8,8 @@ mod updates;
 
 use std::sync::Arc;
 use yuke_protocol::{
-    CommitEvent, ConsumedInput, Input, InputId, InputKind, InputSource, ModelReference, SessionEvent, SessionSettings,
+    CommitEvent, ConsumedInput, Input, InputId, InputKind, InputSource, ModelReference, SessionEvent, SessionId,
+    SessionSettings,
 };
 
 use std::pin::pin;
@@ -118,7 +119,10 @@ async fn a_session_keeps_its_writer_after_a_failed_request() {
 #[tokio::test]
 async fn an_open_turn_ends_with_an_error_result_for_each_call_without_a_result() {
     let store = Arc::new(MemoryStore::new());
-    let (Opened { id, .. }, writer) = store.create_session(&settings(), &prompt(), None).await.unwrap();
+    let (Opened { id, .. }, writer) = store
+        .create_session(SessionId::generate(), &settings(), &prompt(), None)
+        .await
+        .unwrap();
     let answered = [
         Block::user_text("one"),
         // A provider can give an id again in a later answer.
