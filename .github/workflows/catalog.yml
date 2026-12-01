@@ -27,8 +27,8 @@ jobs:
       - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         id: token
         with:
-          client-id: ${{ vars.CATALOG_BOT_CLIENT_ID }}
-          private-key: ${{ secrets.CATALOG_BOT_PRIVATE_KEY }}
+          client-id: ${{ vars.YUKE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.YUKE_BOT_PRIVATE_KEY }}
 
       # One fixed branch keeps one pull request. Without a diff, delete-branch closes it.
       - uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
