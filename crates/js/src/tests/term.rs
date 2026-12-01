@@ -1032,3 +1032,59 @@ async fn a_live_frame_whose_pixels_do_not_decode_resolves_without_a_size_and_a_l
     assert_eq!(results, r#"[null,{"width":4,"height":2}]"#);
     assert_eq!(output.text(&display).matches("\x1b_Ga=t").count(), 1);
 }
+
+#[tokio::test(flavor = "local")]
+async fn a_live_frame_that_shows_already_uploads_after_the_cells_of_its_frame() {
+    let images = Capabilities {
+        kitty_images: true,
+        ..TRUECOLOR
+    };
+    let (mut runtime, display, output) = image_runtime("a_live_frame_uploads_after_the_cells", images).await;
+    let id = evaluate::<u32>(
+        &runtime,
+        "globalThis.id = native.termCreateLiveImage();
+         globalThis.frames = 0;
+         // The number changes each frame, as a key that a frame shows does.
+         term.run({
+           event() {},
+           draw: () => {
+             frames += 1;
+             term.text(0, 2, `frame ${frames}`, undefined, 0, 20);
+             native.termImage(0, 0, id, 4, 1, [0, 0, 20, 3]);
+           },
+         });
+         return id;",
+    )
+    .await
+    .unwrap();
+    runtime.show(None);
+    output.until("frame 1", 1).await;
+    // No frame draws after the one that shows the second frame, so `frames` is the number of that frame.
+    let frames = evaluate::<u32>(
+        &runtime,
+        &format!(
+            "await native.termUpdateLiveImage(id, Uint8Array.from([{}]));
+             await native.termUpdateLiveImage(id, Uint8Array.from([{}]));
+             return frames;",
+            png_of(4, 2),
+            png_of(8, 4)
+        ),
+    )
+    .await
+    .unwrap();
+    let written = output.text(&display);
+    let upload = format!("\x1b[?2026h\x1b_Ga=t,f=100,q=2,i={id},");
+    let uploads: Vec<usize> = written.match_indices(&upload).map(|(at, _)| at).collect();
+    assert_eq!(uploads.len(), 2, "{written:?}");
+    // The first upload comes before the cells that show it. The second comes right after the cells of its frame.
+    let first_cells = written.find('\u{10eeee}').unwrap();
+    assert!(uploads[0] < first_cells, "{written:?}");
+    let before_second = &written[..uploads[1]];
+    assert!(before_second.ends_with("\x1b[?2026l"), "{written:?}");
+    // The cells before it are those of the frame that drew it: only its changed digit goes out, at the column 7.
+    let frame_start = before_second.rfind("\x1b[?2026h").unwrap();
+    assert!(
+        before_second[frame_start..].contains(&format!("\x1b[3;7H{frames}")),
+        "{written:?}"
+    );
+}

@@ -95,6 +95,9 @@ pub(crate) struct Frame {
     pub(crate) scheme: Scheme,
     /// The size of one cell, from the last resize, or `None` when the terminal reports no pixels.
     pub(crate) cell_pixels: Option<Pixels>,
+    /// The bytes that go after the cells of the next frame, such as the upload of a live image that shows already: a
+    /// key that the frame shows does not wait for them.
+    pub(crate) after: Vec<u8>,
 }
 
 /// How a terminal draws an image.
@@ -230,6 +233,7 @@ impl Display {
                 screen: Screen::new(size),
                 scheme: capabilities.background.map_or(Scheme::Dark, scheme_of),
                 cell_pixels: None,
+                after: Vec::new(),
             }),
             output: Arc::clone(&output),
             truecolor: capabilities.truecolor,
@@ -304,13 +308,15 @@ impl Display {
         false
     }
 
-    /// Render the next frame of `screen` for the writer. After a failed write the frame writes every cell.
-    pub(crate) fn render(&self, screen: &mut Screen) {
+    /// Render the next frame of `frame` for the writer, then the bytes that go after its cells. After a failed write
+    /// the frame writes every cell.
+    pub(crate) fn render(&self, frame: &mut Frame) {
         let mut state = lock(&self.output.state);
         if std::mem::take(&mut state.failed) {
-            screen.repaint();
+            frame.screen.repaint();
         }
-        screen.render(&mut state.waiting);
+        frame.screen.render(&mut state.waiting);
+        state.waiting.append(&mut frame.after);
         self.output.changed.notify_all();
     }
 

@@ -435,7 +435,7 @@ fn paint<'js>(ctx: &Ctx<'js>, display: &Display, draw: &Function<'js>, faults: &
     display.frame().screen.clear();
     report(ctx, draw.call::<_, ()>(()), faults);
     while ctx.execute_pending_job() {}
-    display.render(&mut display.frame().screen);
+    display.render(&mut display.frame());
 }
 
 /// Send the throw of a handler as a fault. The loop goes on, so one broken handler does not stop the interface.

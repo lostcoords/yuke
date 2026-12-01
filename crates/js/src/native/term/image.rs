@@ -208,6 +208,7 @@ fn draw(display: &Arc<Display>, id: u32, area: &Area) {
         return;
     };
     let mut out = Vec::new();
+    let mut after = Vec::new();
     let decoded = match image {
         Image::Waiting(bytes) => {
             let bytes = std::mem::take(bytes);
@@ -228,13 +229,15 @@ fn draw(display: &Arc<Display>, id: u32, area: &Area) {
             if let Some((mut next, update)) = live.next.take() {
                 if let Decoded::Kitty { png, placed } = &mut next {
                     // The upload removes the placement, and the block keeps the old frame on the screen until the new
-                    // placement arrives. The block ends itself: an unchanged grid renders no frame that ends it.
+                    // placement arrives. The block ends itself: an unchanged grid renders no frame that ends it. After
+                    // the first frame the cells show the image already, so the block goes after them.
+                    let block = if live.shown.is_some() { &mut after } else { &mut out };
                     let size = (area.columns, area.rows);
                     *placed = Some(size);
-                    out.extend_from_slice(b"\x1b[?2026h");
-                    kitty::upload(&mut out, id, png);
-                    kitty::place(&mut out, id, size.0, size.1);
-                    out.extend_from_slice(b"\x1b[?2026l");
+                    block.extend_from_slice(b"\x1b[?2026h");
+                    kitty::upload(block, id, png);
+                    kitty::place(block, id, size.0, size.1);
+                    block.extend_from_slice(b"\x1b[?2026l");
                 }
                 live.shown = Some(next);
                 // The update dropped its promise when nobody waits.
@@ -263,7 +266,9 @@ fn draw(display: &Arc<Display>, id: u32, area: &Area) {
     if !out.is_empty() {
         display.write(&out);
     }
-    write_image(&mut display.frame().screen, id, area);
+    let mut frame = display.frame();
+    frame.after.append(&mut after);
+    write_image(&mut frame.screen, id, area);
 }
 
 /// Give the live image `id` of `display` the frame `bytes`, and `update` to resolve when a draw shows it. The bytes
