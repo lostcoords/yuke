@@ -5,6 +5,9 @@ Each release has one section. The release job publishes the section of each tag 
 ## Unreleased
 
 - `yuke:test` uses fixed `test/*` models for scripted tests. The default model is `test/messages`.
+- `yuke:tui`: `tui.createLiveImage` gives a `LiveImage` for a live pane. `update(bytes)` replaces its frame in place:
+  the terminal keeps one image, the old frame stays until the new one shows, and only the newest waiting frame shows.
+  With kitty images, a frame fits the pixels of its cells.
 
 ## 0.4.0
 

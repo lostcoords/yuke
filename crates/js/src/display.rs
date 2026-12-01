@@ -9,7 +9,7 @@ use std::thread;
 
 use image::RgbaImage;
 use serde::Serialize;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, oneshot};
 use yuke_protocol::{NoticeParams, SessionId};
 use yuke_term::{Capabilities, Event, Pixels, Rgb, Screen, Size, kitty};
 
@@ -113,15 +113,48 @@ pub(crate) enum Image {
     /// The file, which the first draw decodes.
     Waiting(Vec<u8>),
     Decoding,
+    Decoded(Decoded),
+    /// The decode failed, so the image draws nothing.
+    Failed,
+    /// An image whose frames a plugin replaces.
+    Live(Live),
+}
+
+impl Image {
+    /// The decoded pixels that a draw shows, or `None` before a decode and before the first frame of a live image.
+    pub(crate) fn decoded_mut(&mut self) -> Option<&mut Decoded> {
+        match self {
+            Self::Decoded(decoded) => Some(decoded),
+            Self::Live(live) => live.shown.as_mut(),
+            Self::Waiting(_) | Self::Decoding | Self::Failed => None,
+        }
+    }
+}
+
+/// The pixels of an image in the form that the terminal draws.
+pub(crate) enum Decoded {
     /// A kitty image: its PNG, which a resume gives the terminal again, and the size in cells of its placement, which
-    /// is `None` until a frame draws it, and again after a resume.
+    /// is `None` until a frame draws it, and again after a resume and an upload.
     Kitty {
         png: Vec<u8>,
         placed: Option<(u16, u16)>,
     },
     HalfBlocks(HalfBlocks),
-    /// The decode failed, so the image draws nothing.
-    Failed,
+}
+
+/// The state of a live image. A kitty image keeps one id: each frame uploads again with it.
+#[derive(Default)]
+pub(crate) struct Live {
+    /// The frame that a draw shows, or `None` before the first frame.
+    pub(crate) shown: Option<Decoded>,
+    /// The decoded frame that the next draw shows, and the promise of its update.
+    pub(crate) next: Option<(Decoded, oneshot::Sender<()>)>,
+    /// The bytes of the newest update while a decode runs, and the promise of that update. A newer update replaces
+    /// them, and a drop of a sender resolves its promise as replaced.
+    pub(crate) waiting: Option<(Vec<u8>, oneshot::Sender<()>)>,
+    pub(crate) decoding: bool,
+    /// The pixels of the cells of the last draw, or `None` before a draw or without a cell size.
+    pub(crate) area_pixels: Option<(u32, u32)>,
 }
 
 /// The pixels of an image for half-blocks: a small copy, and the copy scaled to the last size that a frame drew.
@@ -287,7 +320,7 @@ impl Display {
     pub fn restore_images(&self) -> Vec<u8> {
         let mut out = Vec::new();
         for (&id, image) in lock(&self.images).iter_mut() {
-            if let Image::Kitty { png, placed } = image {
+            if let Some(Decoded::Kitty { png, placed }) = image.decoded_mut() {
                 *placed = None;
                 kitty::upload(&mut out, id, png);
             }

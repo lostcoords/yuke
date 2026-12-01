@@ -3,9 +3,11 @@ import {
   clipboardReadImage,
   termCellPixels,
   termCreateImage,
+  termCreateLiveImage,
   termDeleteImage,
   termImage,
   termImages,
+  termUpdateLiveImage,
 } from "yuke:internal/native";
 import { type TermEvent, term } from "yuke:internal/term";
 import { CORE, Core } from "yuke:internal/tui/core";
@@ -23,6 +25,8 @@ const core = new Core({
   cellPixels: termCellPixels,
   createImage: termCreateImage,
   deleteImage: termDeleteImage,
+  createLiveImage: termCreateLiveImage,
+  updateLiveImage: termUpdateLiveImage,
   image: termImage,
   cursor: (cursor) => term.cursor(cursor),
   title: (title) => term.title(title),

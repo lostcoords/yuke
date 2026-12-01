@@ -467,8 +467,20 @@ declare module "yuke:internal/native" {
    * rejects when the header does not read.
    */
   export function termCreateImage(bytes: Uint8Array): Promise<{ id: number; width: number; height: number }>;
-  /** Delete the image `id`, also in the terminal. */
+  /** Delete the image `id`, also in the terminal. A live image resolves the promises of its updates with `undefined`. */
   export function termDeleteImage(id: number): void;
+  /** Give a live image an id. It draws nothing until a draw after its first update. */
+  export function termCreateLiveImage(): number;
+  /**
+   * Decode the image `bytes` at once as the next frame of the live image `id`. The first draw after the decode shows
+   * the frame. It resolves with the size of the frame when a draw showed it, or with `undefined` when a newer update
+   * or a delete replaced it before that. Without a display it resolves with the size at once. It throws when the
+   * header does not read.
+   */
+  export function termUpdateLiveImage(
+    id: number,
+    bytes: Uint8Array,
+  ): Promise<{ width: number; height: number } | undefined>;
   /**
    * Write the kitty image `id` on the next frame in `columns` × `rows` placeholder cells from the cell (`x`, `y`). Only
    * the cells of `clip`, `[left, top, right, bottom]`, show. A new size gives the image a new placement. Another

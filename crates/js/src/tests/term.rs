@@ -898,3 +898,137 @@ async fn a_resume_gives_the_kitty_images_again_and_the_next_frame_places_them_ag
     output.until("\x1b_Ga=p,U=1", 1).await;
     assert_eq!(restored.matches("\x1b_Ga=t,f=100").count(), 1, "{restored:?}");
 }
+
+/// The bytes of a black PNG of `width` × `height` pixels, as a list for JavaScript.
+fn png_of(width: u32, height: u32) -> String {
+    let mut png = Vec::new();
+    image::RgbImage::new(width, height)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    png.iter().map(u8::to_string).collect::<Vec<_>>().join(", ")
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_live_image_uploads_each_frame_again_with_its_id_in_a_synchronized_block_that_places_it() {
+    let images = Capabilities {
+        kitty_images: true,
+        ..TRUECOLOR
+    };
+    let (mut runtime, display, output) = image_runtime("a_live_image_uploads_each_frame", images).await;
+    let id = evaluate::<u32>(
+        &runtime,
+        "globalThis.id = native.termCreateLiveImage();
+         // The grid does not change after the first frame, so no render of the screen closes a synchronized block.
+         term.run({
+           event() {},
+           draw: () => {
+             term.text(0, 2, 'static', undefined, 0, 20);
+             native.termImage(0, 0, id, 4, 1, [0, 0, 20, 3]);
+           },
+         });
+         return id;",
+    )
+    .await
+    .unwrap();
+    runtime.show(None);
+    output.until("static", 1).await;
+    // Before its first frame the image draws no cell and sends no command.
+    let empty = output.text(&display);
+    assert!(!empty.contains('\u{10eeee}') && !empty.contains("\x1b_G"), "{empty:?}");
+
+    let sizes = evaluate::<Vec<Vec<u32>>>(
+        &runtime,
+        &format!(
+            "const first = await native.termUpdateLiveImage(id, Uint8Array.from([{}]));
+             const second = await native.termUpdateLiveImage(id, Uint8Array.from([{}]));
+             return [[first.width, first.height], [second.width, second.height]];",
+            png_of(4, 2),
+            png_of(8, 4)
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sizes, [[4, 2], [8, 4]]);
+    let written = output.text(&display);
+    let upload = format!("\x1b[?2026h\x1b_Ga=t,f=100,q=2,i={id},");
+    let placement = format!("\x1b_Ga=p,U=1,q=2,i={id},p=1,c=4,r=1\x1b\\");
+    // Each upload is in a synchronized block that places it and ends. No delete goes.
+    let blocks: Vec<&str> = written.split(&upload).skip(1).collect();
+    assert_eq!(blocks.len(), 2, "{written:?}");
+    for block in &blocks {
+        let end = block.find("\x1b[?2026l").expect(block);
+        assert!(block.find(&placement).expect(block) < end, "{block:?}");
+    }
+    assert_eq!(written.matches("\x1b_Ga=t").count(), 2, "{written:?}");
+    assert!(!written.contains("\x1b_Ga=d"), "{written:?}");
+
+    // A resume gives the terminal the frame that shows.
+    let restored = String::from_utf8(display.restore_images()).unwrap();
+    assert_eq!(
+        restored.matches(&format!("\x1b_Ga=t,f=100,q=2,i={id},")).count(),
+        1,
+        "{restored:?}"
+    );
+
+    evaluate::<()>(&runtime, "native.termDeleteImage(id);").await.unwrap();
+    assert_eq!(output.text(&display).matches("\x1b_Ga=d,d=I").count(), 1);
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_live_image_shows_only_the_newest_frame_and_the_replaced_updates_resolve_without_a_size() {
+    let images = Capabilities {
+        kitty_images: true,
+        ..TRUECOLOR
+    };
+    let (mut runtime, display, output) = image_runtime("a_live_image_shows_only_the_newest", images).await;
+    runtime.show(None);
+    // No draw runs before `term.run`, so each later update replaces the frame of the update before.
+    let results = evaluate::<String>(
+        &runtime,
+        &format!(
+            "const id = native.termCreateLiveImage();
+             const first = native.termUpdateLiveImage(id, Uint8Array.from([{}]));
+             const second = native.termUpdateLiveImage(id, Uint8Array.from([{}]));
+             const third = native.termUpdateLiveImage(id, Uint8Array.from([{}]));
+             const replaced = [await second, await first];
+             term.run({{ event() {{}}, draw: () => native.termImage(0, 0, id, 4, 1, [0, 0, 20, 3]) }});
+             return JSON.stringify([...replaced, await third]);",
+            png_of(4, 2),
+            png_of(2, 4),
+            png_of(6, 2)
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(results, r#"[null,null,{"width":6,"height":2}]"#);
+    let written = output.text(&display);
+    assert_eq!(written.matches("\x1b_Ga=t").count(), 1, "{written:?}");
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_live_frame_whose_pixels_do_not_decode_resolves_without_a_size_and_a_later_frame_shows() {
+    let images = Capabilities {
+        kitty_images: true,
+        ..TRUECOLOR
+    };
+    let (mut runtime, display, output) = image_runtime("a_live_frame_whose_pixels_do_not_decode", images).await;
+    runtime.show(None);
+    // The cut PNG keeps its header, so the update starts, and the decode of its pixels fails.
+    let good = png_of(4, 2);
+    let bytes: Vec<&str> = good.split(", ").collect();
+    let cut = bytes[..bytes.len() - 20].join(", ");
+    let results = evaluate::<String>(
+        &runtime,
+        &format!(
+            "const id = native.termCreateLiveImage();
+             term.run({{ event() {{}}, draw: () => native.termImage(0, 0, id, 4, 1, [0, 0, 20, 3]) }});
+             const cut = await native.termUpdateLiveImage(id, Uint8Array.from([{cut}]));
+             const good = await native.termUpdateLiveImage(id, Uint8Array.from([{good}]));
+             return JSON.stringify([cut, good]);"
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(results, r#"[null,{"width":4,"height":2}]"#);
+    assert_eq!(output.text(&display).matches("\x1b_Ga=t").count(), 1);
+}

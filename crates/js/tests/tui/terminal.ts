@@ -55,6 +55,8 @@ export function fakeTerminal(): Terminal {
     cellPixels: () => undefined,
     createImage: async () => ({ id: 1, width: 1, height: 1 }),
     deleteImage: () => {},
+    createLiveImage: () => 1,
+    updateLiveImage: async () => ({ width: 1, height: 1 }),
     image: () => {},
     cursor: (point) => {
       cursors.push(point);

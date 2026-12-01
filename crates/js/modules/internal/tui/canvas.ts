@@ -3,7 +3,7 @@
  * A view uses a canvas during its draw call.
  */
 import type { TermStyle } from "yuke:internal/native";
-import { ImageBitmap } from "yuke:internal/tui/image";
+import { ImageBitmap, LiveImage } from "yuke:internal/tui/image";
 import type { Canvas, CanvasStyle, Rect, Segment } from "yuke:tui";
 
 /** What a canvas writes to: the screen in absolute cells. */
@@ -43,8 +43,8 @@ export function createCanvas(screen: Screen, rect: Rect, clip: Rect, base?: Canv
       }
     },
     drawImage(image, column: number, row: number, width: number, height: number): void {
-      // Only an image of `createImageBitmap` that is not closed has an id.
-      const id = image instanceof ImageBitmap ? image.id : undefined;
+      // Only an image of `createImageBitmap` or `createLiveImage` that is not closed has an id.
+      const id = image instanceof ImageBitmap || image instanceof LiveImage ? image.id : undefined;
       if (id === undefined) return;
       const bounds = [clip.column, clip.row, clip.column + clip.width, clip.row + clip.height] as const;
       screen.image(rect.column + column, rect.row + row, id, width, height, bounds);

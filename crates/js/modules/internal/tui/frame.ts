@@ -2,7 +2,7 @@
  * `createFrame` of `yuke:test`: the real core on a `TestScreen` instead of the terminal. Each input goes to
  * `Core.event`, and a frame follows each input. The timers of the core run on a manual clock that `advance` moves.
  */
-import { TestScreen, termCreateImage } from "yuke:internal/native";
+import { TestScreen, termCreateImage, termCreateLiveImage, termUpdateLiveImage } from "yuke:internal/native";
 import { ManualClock } from "yuke:internal/tui/clock";
 import { Core } from "yuke:internal/tui/core";
 import { parseKeys, splitStroke } from "yuke:internal/tui/keys";
@@ -40,9 +40,11 @@ export function createFrame(
     // The grid shows the placeholder cells of an image, as a terminal with kitty images gets them.
     images: () => true,
     cellPixels: () => undefined,
-    // Without a display the image only decodes, and no terminal keeps it.
+    // Without a display an image only reads its size, a live update resolves at once, and no terminal keeps them.
     createImage: termCreateImage,
     deleteImage: () => {},
+    createLiveImage: termCreateLiveImage,
+    updateLiveImage: termUpdateLiveImage,
     image: (column, row, id, columns, rows, clip) => screen.image(column, row, id, columns, rows, clip),
     cursor: (cursor) => screen.cursor(cursor),
     title: (text) => {

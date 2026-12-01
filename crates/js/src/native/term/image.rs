@@ -13,14 +13,16 @@ use image::imageops::FilterType as ScaleFilter;
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader, ImageResult, Rgba};
 use rquickjs::{Ctx, Function, IntoJs, Object, Promise, TypedArray};
+use tokio::sync::oneshot;
 use yuke_term::{Color, Rgb, Screen, Style, kitty};
 
 use super::{Frames, cell, edge, position, whole};
-use crate::display::{Display, DisplayInput, HalfBlocks, Image, ImageMode, lock};
+use crate::display::{Decoded, Display, DisplayInput, HalfBlocks, Image, ImageMode, Live, lock};
 use crate::error::{ErrorClass, throw};
 
 /// The longest side of an image that the terminal gets, as in Codex. The terminal scales the image to its cells, so more
-/// pixels cost upload time and memory of the terminal for no gain on a usual screen.
+/// pixels cost upload time and memory of the terminal for no gain on a usual screen. A live image fits the pixels of
+/// its cells in place of this, when the terminal reports them.
 const LONGEST_SIDE: u32 = 768;
 
 /// The longest side of the copy for half-blocks. A cell shows two pixels, so this covers an image of 256 cells.
@@ -41,8 +43,16 @@ struct Created {
     height: u32,
 }
 
+/// The size in pixels of a frame that `termUpdateLiveImage` showed.
+#[derive(IntoJs)]
+struct Shown {
+    width: u32,
+    height: u32,
+}
+
 /// Add the functions of the images to `object`, the export object of the native module.
 pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -> rquickjs::Result<()> {
+    add_live(ctx, object, frames)?;
     let held = Rc::clone(frames);
     object.set(
         "termCreateImage",
@@ -52,7 +62,7 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>
                 let bytes = crate::bytes::copy(&bytes)?;
                 let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
                 // Without a display, as in a test of frames, the image only reads its size.
-                let display = held.interface.as_ref().map(|interface| Arc::clone(&interface.display));
+                let display = held.image_display();
                 let error_ctx = ctx.clone();
                 Promise::wrap_future(&ctx, async move {
                     let read = tokio::task::spawn_blocking(move || match size(&bytes) {
@@ -65,7 +75,7 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>
                         .map_err(|error| error.to_string())
                         .and_then(|read| read)
                         .map_err(|error| throw(&error_ctx, ErrorClass::Error, &text(error)))?;
-                    if let Some(display) = display.filter(|display| display.image_mode != ImageMode::None) {
+                    if let Some(display) = display {
                         lock(&display.images).insert(id, Image::Waiting(bytes));
                     }
                     rquickjs::Result::Ok(Created { id, width, height })
@@ -82,8 +92,11 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>
             let Some(id) = image_id(id) else {
                 return Ok(());
             };
+            // A drop of a live image resolves the promises of its updates as replaced.
             let removed = lock(&display.images).remove(&id);
-            if matches!(removed, Some(Image::Kitty { .. })) {
+            if let Some(mut image) = removed
+                && matches!(image.decoded_mut(), Some(Decoded::Kitty { .. }))
+            {
                 let mut out = Vec::new();
                 kitty::delete(&mut out, id);
                 display.write(&out);
@@ -136,35 +149,178 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>
     )
 }
 
+impl Frames {
+    /// The display when its terminal draws images.
+    fn image_display(&self) -> Option<Arc<Display>> {
+        self.interface
+            .as_ref()
+            .map(|interface| Arc::clone(&interface.display))
+            .filter(|display| display.image_mode != ImageMode::None)
+    }
+}
+
+/// Add the functions of the live images to `object`.
+fn add_live<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -> rquickjs::Result<()> {
+    let held = Rc::clone(frames);
+    object.set(
+        "termCreateLiveImage",
+        Function::new(ctx.clone(), move || -> u32 {
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            if let Some(display) = held.image_display() {
+                lock(&display.images).insert(id, Image::Live(Live::default()));
+            }
+            id
+        })?,
+    )?;
+
+    let held = Rc::clone(frames);
+    object.set(
+        "termUpdateLiveImage",
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>, id: f64, bytes: TypedArray<'js, u8>| -> rquickjs::Result<Promise<'js>> {
+                let bytes = crate::bytes::copy(&bytes)?;
+                // The header gives the size, and bytes that are no image reject at once.
+                let (width, height) = size(&bytes)
+                    .map_err(|error| throw(&ctx, ErrorClass::Error, &format!("the image does not decode: {error}")))?;
+                let shown = Shown { width, height };
+                // Without a display, as in a test of frames, the image only reads its size.
+                let Some(display) = held.image_display() else {
+                    return Promise::wrap_future(&ctx, async move { rquickjs::Result::Ok(Some(shown)) });
+                };
+                let (update, receiver) = oneshot::channel();
+                if let Some(id) = image_id(id) {
+                    update_live(&display, id, bytes, update);
+                }
+                Promise::wrap_future(&ctx, async move {
+                    rquickjs::Result::Ok(receiver.await.is_ok().then_some(shown))
+                })
+            },
+        )?,
+    )
+}
+
 /// Draw the image `id` in `area` of the next frame of `display`. The first draw of an image starts its decode, and the
-/// frame after the decode shows it.
+/// frame after the decode shows it. A live image shows its next frame when it has one.
 fn draw(display: &Arc<Display>, id: u32, area: &Area) {
     let mut images = lock(&display.images);
     let Some(image) = images.get_mut(&id) else {
         return;
     };
-    match image {
+    let mut out = Vec::new();
+    let decoded = match image {
         Image::Waiting(bytes) => {
             let bytes = std::mem::take(bytes);
             *image = Image::Decoding;
             let (display, mode) = (Arc::clone(display), display.image_mode);
             tokio::task::spawn_blocking(move || decoded(&display, id, &bytes, mode));
+            return;
         }
-        Image::Decoding | Image::Failed => {}
-        Image::Kitty { placed, .. } => {
-            // A placement goes for each new size, before the frame that shows it. The write comes after the lock, so a
-            // hold of the output never waits for this lock.
-            let size = (area.columns, area.rows);
-            let new_size = placed.replace(size) != Some(size);
-            drop(images);
-            if new_size {
-                let mut out = Vec::new();
-                kitty::place(&mut out, id, area.columns, area.rows);
-                display.write(&out);
+        Image::Decoding | Image::Failed => return,
+        Image::Decoded(decoded) => decoded,
+        Image::Live(live) => {
+            live.area_pixels = display.frame().cell_pixels.map(|cell| {
+                (
+                    u32::from(area.columns) * u32::from(cell.width),
+                    u32::from(area.rows) * u32::from(cell.height),
+                )
+            });
+            if let Some((mut next, update)) = live.next.take() {
+                if let Decoded::Kitty { png, placed } = &mut next {
+                    // The upload removes the placement, and the block keeps the old frame on the screen until the new
+                    // placement arrives. The block ends itself: an unchanged grid renders no frame that ends it.
+                    let size = (area.columns, area.rows);
+                    *placed = Some(size);
+                    out.extend_from_slice(b"\x1b[?2026h");
+                    kitty::upload(&mut out, id, png);
+                    kitty::place(&mut out, id, size.0, size.1);
+                    out.extend_from_slice(b"\x1b[?2026l");
+                }
+                live.shown = Some(next);
+                // The update dropped its promise when nobody waits.
+                _ = update.send(());
             }
-            write_image(&mut display.frame().screen, id, area);
+            let Some(decoded) = &mut live.shown else {
+                return;
+            };
+            decoded
         }
-        Image::HalfBlocks(blocks) => write_half_blocks(&mut display.frame().screen, blocks, area),
+    };
+    let placed = match decoded {
+        Decoded::Kitty { placed, .. } => placed,
+        Decoded::HalfBlocks(blocks) => {
+            write_half_blocks(&mut display.frame().screen, blocks, area);
+            return;
+        }
+    };
+    // A placement goes for each new size, before the frame that shows it.
+    let size = (area.columns, area.rows);
+    if placed.replace(size) != Some(size) {
+        kitty::place(&mut out, id, area.columns, area.rows);
+    }
+    // The write comes after the lock, so a hold of the output never waits for this lock.
+    drop(images);
+    if !out.is_empty() {
+        display.write(&out);
+    }
+    write_image(&mut display.frame().screen, id, area);
+}
+
+/// Give the live image `id` of `display` the frame `bytes`, and `update` to resolve when a draw shows it. The bytes
+/// wait for a decode that runs, in place of older waiting bytes, so only the newest frame decodes next.
+fn update_live(display: &Arc<Display>, id: u32, bytes: Vec<u8>, update: oneshot::Sender<()>) {
+    let mut images = lock(&display.images);
+    let Some(Image::Live(live)) = images.get_mut(&id) else {
+        return;
+    };
+    if live.decoding {
+        live.waiting = Some((bytes, update));
+    } else {
+        live.decoding = true;
+        let (display, mode, fit) = (Arc::clone(display), display.image_mode, live.fit());
+        tokio::task::spawn_blocking(move || decode_live(&display, id, bytes, update, mode, fit));
+    }
+}
+
+/// Decode `bytes` to the next frame of the live image `id`, then the bytes that wait after it, until none wait or a
+/// close removes the image. A newer frame replaces a next frame that no draw showed, so a slow terminal gets the newest.
+fn decode_live(
+    display: &Display,
+    id: u32,
+    mut bytes: Vec<u8>,
+    mut update: oneshot::Sender<()>,
+    mode: ImageMode,
+    mut fit: (u32, u32),
+) {
+    loop {
+        let frame = {
+            let _one = DECODE.lock().unwrap_or_else(PoisonError::into_inner);
+            decode(&bytes, mode, fit)
+        };
+        let mut images = lock(&display.images);
+        let Some(Image::Live(live)) = images.get_mut(&id) else {
+            return;
+        };
+        // A frame whose pixels do not decode drops its update, and the frame before it stays.
+        if let Ok(frame) = frame {
+            live.next = Some((frame, update));
+        }
+        let waiting = live.waiting.take();
+        live.decoding = waiting.is_some();
+        fit = live.fit();
+        drop(images);
+        display.send(DisplayInput::Redraw);
+        match waiting {
+            Some(next) => (bytes, update) = next,
+            None => return,
+        }
+    }
+}
+
+impl Live {
+    /// The pixels that a frame fits in: those of the cells of the last draw, or [`LONGEST_SIDE`] before a draw.
+    fn fit(&self) -> (u32, u32) {
+        self.area_pixels.unwrap_or((LONGEST_SIDE, LONGEST_SIDE))
     }
 }
 
@@ -174,10 +330,10 @@ fn draw(display: &Arc<Display>, id: u32, area: &Area) {
 fn decoded(display: &Display, id: u32, bytes: &[u8], mode: ImageMode) {
     let image = {
         let _one = DECODE.lock().unwrap_or_else(PoisonError::into_inner);
-        decode(bytes, mode).unwrap_or(Image::Failed)
+        decode(bytes, mode, (LONGEST_SIDE, LONGEST_SIDE)).map_or(Image::Failed, Image::Decoded)
     };
-    let kitty = matches!(image, Image::Kitty { .. });
-    if let Image::Kitty { png, .. } = &image {
+    let kitty = matches!(image, Image::Decoded(Decoded::Kitty { .. }));
+    if let Image::Decoded(Decoded::Kitty { png, .. }) = &image {
         let mut out = Vec::new();
         kitty::upload(&mut out, id, png);
         display.write(&out);
@@ -290,9 +446,9 @@ fn size(bytes: &[u8]) -> ImageResult<(u32, u32)> {
     Ok(if turned { (height, width) } else { (width, height) })
 }
 
-/// Decode `bytes`, turn the pixels to the orientation of the camera, and scale them to at most [`LONGEST_SIDE`]. Give
-/// what a terminal of `mode` keeps: a PNG for kitty, or a copy of at most [`BLOCK_SIDE`] for half-blocks.
-fn decode(bytes: &[u8], mode: ImageMode) -> ImageResult<Image> {
+/// Decode `bytes`, turn the pixels to the orientation of the camera, and give what a terminal of `mode` keeps: for
+/// kitty, a PNG that fits in `fit` pixels; for half-blocks, a copy of at most [`BLOCK_SIDE`]. The scale only shrinks.
+fn decode(bytes: &[u8], mode: ImageMode, fit: (u32, u32)) -> ImageResult<Decoded> {
     let mut decoder = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()?
         .into_decoder()?;
@@ -301,23 +457,24 @@ fn decode(bytes: &[u8], mode: ImageMode) -> ImageResult<Image> {
     image.apply_orientation(orientation);
     Ok(match mode {
         ImageMode::Kitty => {
-            if image.width().max(image.height()) > LONGEST_SIDE {
-                image = image.thumbnail(LONGEST_SIDE, LONGEST_SIDE);
+            let (width, height) = (fit.0.max(1), fit.1.max(1));
+            if image.width() > width || image.height() > height {
+                image = image.thumbnail(width, height);
             }
-            // The fast compression keeps the wait short. The upload of a screenshot gets larger, but it goes once.
+            // The fast compression keeps the wait short, for a larger upload.
             let mut png = Vec::new();
             image.write_with_encoder(PngEncoder::new_with_quality(
                 &mut png,
                 CompressionType::Fast,
                 FilterType::Adaptive,
             ))?;
-            Image::Kitty { png, placed: None }
+            Decoded::Kitty { png, placed: None }
         }
         ImageMode::HalfBlocks | ImageMode::None => {
             if image.width().max(image.height()) > BLOCK_SIDE {
                 image = image.thumbnail(BLOCK_SIDE, BLOCK_SIDE);
             }
-            Image::HalfBlocks(HalfBlocks {
+            Decoded::HalfBlocks(HalfBlocks {
                 pixels: image.into_rgba8(),
                 scaled: None,
             })

@@ -12,7 +12,7 @@ import { Stack } from "yuke:internal/stack";
 import type { TermEvent } from "yuke:internal/term";
 import type { After } from "yuke:internal/tui/clock";
 import { Commands } from "yuke:internal/tui/commands";
-import type { CreatedImage } from "yuke:internal/tui/image";
+import type { CreatedImage, ImageSize } from "yuke:internal/tui/image";
 import { Keymap } from "yuke:internal/tui/keymap";
 import { strokeOf } from "yuke:internal/tui/keys";
 import { createMount, startView } from "yuke:internal/tui/mount";
@@ -73,6 +73,9 @@ export interface Driver {
   /** Decode the image `bytes` once, and give the terminal the image when it shows kitty images. */
   readonly createImage: (bytes: Uint8Array) => Promise<CreatedImage>;
   readonly deleteImage: (id: number) => void;
+  readonly createLiveImage: () => number;
+  /** Show `bytes` as the next frame of the live image `id`. See `termUpdateLiveImage`. */
+  readonly updateLiveImage: (id: number, bytes: Uint8Array) => Promise<ImageSize | undefined>;
   /** Write the image `id` in `columns` × `rows` cells from (`column`, `row`), cut to `clip`: left, top, right, bottom. */
   readonly image: (
     column: number,

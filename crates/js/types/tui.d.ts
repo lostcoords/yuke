@@ -303,9 +303,15 @@ declare module "yuke:tui" {
      * Draw `image` in `width` × `height` cells from (`column`, `row`), cut to the canvas. The terminal fits the image in
      * the cells and keeps its aspect, so `tui.imageRows` gives the `height` for a `width`. kitty and Ghostty show the
      * image itself; another terminal with 24-bit color shows half-blocks of two pixels for each cell. Without 24-bit
-     * color, and for a closed image, it draws nothing.
+     * color, for a closed image, and for a live image before its first frame, it draws nothing.
      */
-    readonly drawImage: (image: ImageBitmap, column: number, row: number, width: number, height: number) => void;
+    readonly drawImage: (
+      image: ImageBitmap | LiveImage,
+      column: number,
+      row: number,
+      width: number,
+      height: number,
+    ) => void;
     /** A canvas for a part of this one, cut to this one. */
     readonly region: (column: number, row: number, width: number, height: number) => Canvas;
   }
@@ -317,6 +323,27 @@ declare module "yuke:tui" {
     /** The height in pixels, or 0 after `close`. */
     readonly height: number;
     /** Free the image, also in the terminal. A second call does nothing. */
+    readonly close: () => void;
+  }
+
+  /**
+   * An image whose frames a plugin replaces, for a live pane such as a simulator. It keeps one image in the terminal,
+   * so each frame only uploads again. With kitty images, a draw scales a frame to the pixels of its cells.
+   */
+  export interface LiveImage {
+    /** The width in pixels of the frame that shows, or 0 before the first frame and after `close`. */
+    readonly width: number;
+    /** The height in pixels of the frame that shows, or 0 before the first frame and after `close`. */
+    readonly height: number;
+    /**
+     * Decode the image `bytes` (PNG, JPEG, GIF, or WebP) at once as the next frame. The frame before stays on the
+     * screen until a draw shows the new one. The promise resolves when a draw showed the frame, or when a newer update
+     * replaced it before that, so a loop that waits for it sends no frame faster than the screen shows them. A hidden
+     * image draws no frame, so the loop waits too. When `tui.images` is false, it resolves at once. The promise
+     * rejects when the bytes are no image. After `close` it does nothing.
+     */
+    readonly update: (bytes: Uint8Array) => Promise<void>;
+    /** Free the image, also in the terminal. The waiting updates resolve. A second call does nothing. */
     readonly close: () => void;
   }
 
@@ -1206,8 +1233,10 @@ declare module "yuke:tui" {
     readonly createImageBitmap: (bytes: Uint8Array) => Promise<ImageBitmap>;
     /** True when `Canvas.drawImage` draws: with kitty images, or with half-blocks in a terminal with 24-bit color. */
     readonly images: boolean;
-    /** The rows that `image` takes at `width` cells with its aspect. A closed image takes 0 rows. */
-    readonly imageRows: (image: ImageBitmap, width: number) => number;
+    /** An empty live image. It draws nothing until its first frame. */
+    readonly createLiveImage: () => LiveImage;
+    /** The rows that `image` takes at `width` cells with its aspect. A closed or empty image takes 0 rows. */
+    readonly imageRows: (image: ImageBitmap | LiveImage, width: number) => number;
     readonly clipboard: {
       /** Send `text` to the clipboard of the terminal. */
       readonly writeText: (text: string) => void;

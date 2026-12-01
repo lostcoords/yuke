@@ -2,7 +2,7 @@
 // the cells of a drawn image, its rows for a width, and a close.
 
 import { assert, assertEquals, assertRejects, createFrame, test } from "yuke:test";
-import type { ImageBitmap, View } from "yuke:tui";
+import type { ImageBitmap, LiveImage, View } from "yuke:tui";
 import { grayPng } from "./png.ts";
 
 /** A gray PNG of 4 × 2 pixels. */
@@ -41,4 +41,42 @@ test("a drawn image gives placeholder cells in one color, and a closed image dra
 test("bytes that are no image reject", async () => {
   using frame = createFrame({ width: 6, height: 2 });
   await assertRejects(() => frame.surface("demo").tui.createImageBitmap(Uint8Array.from([1, 2, 3])));
+});
+
+test("a live image takes the size of each frame, and after a close it has no size and draws nothing", async () => {
+  let image: LiveImage | undefined;
+  const view: View = {
+    draw: (canvas) => {
+      if (image !== undefined) canvas.drawImage(image, 1, 0, 4, 1);
+    },
+  };
+  using frame = createFrame({ width: 6, height: 2 }, () => view);
+  const tui = frame.surface("demo").tui;
+  image = tui.createLiveImage();
+  assertEquals([image.width, image.height, tui.imageRows(image, 4)], [0, 0, 0]);
+
+  await image.update(PNG);
+  assertEquals([image.width, image.height, tui.imageRows(image, 4)], [4, 2, 1]);
+  assertEquals(
+    frame.draw().cells[0]?.map((cell) => cell.text),
+    [" ", "\u{10eeee}\u{0305}\u{0305}", "\u{10eeee}", "\u{10eeee}", "\u{10eeee}", " "],
+  );
+  await image.update(grayPng(2, 4, new Uint8Array(8)));
+  assertEquals([image.width, image.height, tui.imageRows(image, 4)], [2, 4, 4]);
+
+  image.close();
+  await image.update(PNG);
+  assertEquals([image.width, image.height], [0, 0]);
+  assertEquals(
+    frame.draw().cells[0]?.map((cell) => cell.text),
+    [" ", " ", " ", " ", " ", " "],
+  );
+});
+
+test("a live update of bytes that are no image rejects, and the frame before stays", async () => {
+  using frame = createFrame({ width: 6, height: 2 });
+  const image = frame.surface("demo").tui.createLiveImage();
+  await image.update(PNG);
+  await assertRejects(() => image.update(Uint8Array.from([1, 2, 3])));
+  assertEquals([image.width, image.height], [4, 2]);
 });

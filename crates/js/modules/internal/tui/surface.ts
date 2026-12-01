@@ -5,7 +5,7 @@
 import type { Core } from "yuke:internal/tui/core";
 import { dialogView } from "yuke:internal/tui/dialog";
 import { TextEditor } from "yuke:internal/tui/editor";
-import { ImageBitmap, imageRows } from "yuke:internal/tui/image";
+import { ImageBitmap, imageRows, LiveImage } from "yuke:internal/tui/image";
 import { Picker } from "yuke:internal/tui/picker";
 import { measure } from "yuke:internal/tui/text";
 import { TextView } from "yuke:internal/tui/text-view";
@@ -18,6 +18,7 @@ import type {
   DialogOptions,
   FocusChange,
   InputEvent,
+  LiveImage as Live,
   MainFactory,
   Mount,
   Notice,
@@ -364,7 +365,8 @@ export function createSurface(core: Core, owner: string, signal: AbortSignal): T
       async (bytes: Uint8Array): Promise<Bitmap> =>
         new ImageBitmap(await core.driver.createImage(bytes), core.driver.deleteImage),
     ),
-    imageRows: live((image: Bitmap, width: number): number => imageRows(image, width, core.driver.cellPixels())),
+    createLiveImage: live((): Live => new LiveImage(core.driver.createLiveImage(), core.driver)),
+    imageRows: live((image: Bitmap | Live, width: number): number => imageRows(image, width, core.driver.cellPixels())),
     clipboard: {
       writeText: live((text: string): void => core.driver.copy(text)),
       readImage: live((): Promise<ClipboardImage | undefined> => core.driver.readImage()),
