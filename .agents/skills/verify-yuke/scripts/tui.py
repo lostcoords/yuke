@@ -95,9 +95,9 @@ def write_stub_profile(state: Path, port: int) -> None:
     config.mkdir(parents=True, exist_ok=True)
     provider = {
         "id": "stub",
-        "base_url": f"http://127.0.0.1:{port}/v1",
+        "baseUrl": f"http://127.0.0.1:{port}/v1",
         "endpoints": [{"protocol": "anthropic_messages"}],
-        "models": [{"id": "small", "limits": {"context_window": 64000, "max_output_tokens": 4096}}],
+        "models": [{"id": "small", "limits": {"contextWindow": 64000, "maxOutputTokens": 4096}}],
     }
     (config / "providers.json").write_text(json.dumps({"providers": [provider]}))
     chat = state / "data/yuke/plugins/chat"
@@ -123,7 +123,7 @@ def stored_sessions(state: Path) -> list[dict]:
     return [
         {
             "title": meta.get("title"),
-            "cwd": meta["cwd"],
+            "folder": meta["folder"],
             "events": (folder / "sessions" / session_id.replace("-", "") / "events.jsonl").read_text().count("\n"),
         }
         for session_id, meta in sorted(metas.items())
