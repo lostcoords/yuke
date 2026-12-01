@@ -218,6 +218,39 @@ test("a deeper single key runs before a shallower sequence and a disabled sequen
   assertEquals(keys.keymap.pending(), "");
 });
 
+test("a deeper single key that gives false starts the shallower sequence, and its wait runs the key no second time", () => {
+  const keys = bench();
+  const runs: string[] = [];
+  keys.add("quit");
+  keys.add("idle", {
+    run: () => {
+      runs.push("idle");
+      return false;
+    },
+  });
+  keys.keymap.add("ctrl+c ctrl+c", "quit");
+  keys.keymap.add("ctrl+c", "idle", { in: "list" });
+  const atoms = [...ROOT, "list"];
+  keys.keymap.key(key("c", { ctrl: true }), atoms);
+  const waiting = keys.keymap.pending();
+  keys.clock.advance(WAIT_MS);
+  const after = [keys.keymap.pending(), [...runs]];
+  keys.keymap.key(key("c", { ctrl: true }), atoms);
+  keys.keymap.key(key("c", { ctrl: true }), atoms);
+  assertEquals([waiting, after, runs, keys.ran], ["ctrl+c", ["", ["idle"]], ["idle", "idle"], ["quit"]]);
+});
+
+test("ctrl+c cancels a sequence that it does not continue", () => {
+  const keys = bench();
+  keys.add("save");
+  keys.add("quit");
+  keys.keymap.add("ctrl+x ctrl+s", "save");
+  keys.keymap.add("ctrl+c ctrl+c", "quit");
+  keys.keymap.key(key("x", { ctrl: true }), ROOT);
+  const taken = keys.keymap.key(key("c", { ctrl: true }), ROOT);
+  assertEquals([taken, keys.keymap.pending(), keys.ran], [true, "", []]);
+});
+
 test("a disposer during a wait cancels the wait", () => {
   const keys = bench();
   keys.add("save");
@@ -233,7 +266,7 @@ test("keys of a command and each disposer remove only their own binding", () => 
   const first = keymap.add("ctrl+o", "open");
   const second = keymap.add("ctrl+o", "open");
   keymap.add("alt+x  o", "open");
-  keymap.add("ctrl+q", "quit");
+  keymap.add("ctrl+w", "quit");
   assertEquals(keymap.list("open"), ["alt+x o", "ctrl+o"]);
   first();
   first();

@@ -224,6 +224,21 @@ test("a select gives undefined for esc, an abort, and a stop, and a call after t
   assertEquals(thrown, true);
 });
 
+test("ctrl+c in a modal is esc: it closes a dialog without an esc key, and it runs the esc key of another", () => {
+  using frame = createFrame({ width: 60, height: 10 });
+  const tui = frame.surface("test").tui;
+  const runs: string[] = [];
+  const keyed = tui.dialog({
+    body: body("keyed", ""),
+    keys: [{ key: "esc", label: "stay", run: () => runs.push("esc") }],
+  });
+  const plain = tui.dialog({ body: body("plain", "") });
+  frame.key("ctrl+c");
+  const first = [plain.signal.aborted, [...runs]];
+  frame.key("ctrl+c");
+  assertEquals([first, runs, keyed.signal.aborted], [[true, []], ["esc"], false]);
+});
+
 test("two keys in a row with one label share one footer entry, and a key on esc replaces the close", () => {
   using frame = createFrame({ width: 60, height: 10 });
   const runs: string[] = [];
@@ -249,18 +264,17 @@ test("two keys in a row with one label share one footer entry, and a key on esc 
 test("a guard decides on a quit, and its disposer ends it", () => {
   using frame = createFrame({ width: 60, height: 10 });
   const tui = frame.surface("test").tui;
-  tui.keys.add("ctrl+q", "core:quit");
   let held: ((text?: string) => void) | undefined;
   const end = tui.addQuitGuard((quit) => {
     held = quit;
   });
 
-  frame.key("ctrl+q");
+  tui.commands.run("core:quit");
   const asked = frame.quits.length;
   held?.("bye");
   const after = frame.quits.length;
   end();
-  frame.key("ctrl+q");
+  tui.commands.run("core:quit");
 
   assertEquals([asked, after, frame.quits], [0, 1, ["bye", undefined]]);
 });
@@ -269,7 +283,6 @@ test("each quit guard asks in add order, and the quit writes the text of each", 
   using frame = createFrame({ width: 60, height: 10 });
   const first = frame.surface("first").tui;
   const second = frame.surface("second").tui;
-  first.keys.add("ctrl+q", "core:quit");
   const asked: string[] = [];
   let held: ((text?: string) => void) | undefined;
   first.addQuitGuard((quit) => {
@@ -281,7 +294,7 @@ test("each quit guard asks in add order, and the quit writes the text of each", 
     quit("second text");
   });
 
-  frame.key("ctrl+q");
+  first.commands.run("core:quit");
   const waiting = [[...asked], frame.quits.length];
   held?.("first text");
 

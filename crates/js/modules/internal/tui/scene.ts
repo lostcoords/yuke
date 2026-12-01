@@ -242,6 +242,11 @@ export class Scene {
     capture.view.onMouse?.(delivered);
   }
 
+  /** A modal holds the input. */
+  modalOpen(): boolean {
+    return this.#inputLayer() !== this.#root;
+  }
+
   /** Close the top overlay when it is a modal, as for an Escape that nothing took. */
   closeTopModal(): void {
     const top = this.#overlays.at(-1);

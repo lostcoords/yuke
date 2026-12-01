@@ -48,7 +48,7 @@ const core = new Core({
   startup: () => term.startup,
 });
 
-core.keymap.add("ctrl+q", `${CORE}:quit`);
+core.keymap.add("ctrl+c ctrl+c", `${CORE}:quit`);
 core.keymap.add("ctrl+z", `${CORE}:suspend`);
 setSurfaces((owner, signal) => createSurface(core, owner, signal));
 

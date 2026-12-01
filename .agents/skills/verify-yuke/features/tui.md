@@ -6,12 +6,13 @@ The real `yuke` binary in a pseudo-terminal, with its own XDG folders and the re
 
 ```sh
 mise exec -- cargo build -p yuke
-python3 -I .agents/skills/verify-yuke/scripts/tui.py --cwd <folder> --size 100x20 --keys "3:ctrl+q"
+python3 -I .agents/skills/verify-yuke/scripts/tui.py --cwd <folder> --size 100x20 --keys "3:ctrl+c,0.2:ctrl+c"
 ```
 
 `--keys` is a comma-separated list of `WAIT:KEY` steps. The driver reads the output for `WAIT` seconds, then sends `KEY`.
-The last key must quit. Keys: `enter`, `esc`, `tab`, `ctrl+c`, `ctrl+k`, `ctrl+q`. Any other key sends its text, so
-`1:/new` types `/new` in one step. A text cannot hold a comma. A chord is two steps: `1:ctrl+k,0.2:n`.
+The last key must quit. Keys: `enter`, `esc`, `tab`, `ctrl+c`, `ctrl+k`. Any other key sends its text, so `1:/new`
+types `/new` in one step. A text cannot hold a comma. A chord is two steps: `1:ctrl+k,0.2:n`. A quit is the chord
+`ctrl+c,0.2:ctrl+c`.
 
 The driver prints the screen before the last key as JSON `rows`: the quit draws a blank frame, so a screen after it shows
 nothing. Run it from a folder outside the workspace, such as `/tmp`, so `python3 -I` loads nothing of the tree.
@@ -47,24 +48,26 @@ The stub answers each `POST` with one Anthropic text stream, `Hello from the stu
 
 `/new`, with `--provider --screens --size 120x30`:
 
-1. `3:hi,0.3:enter,3:/new,0.5:enter,1.5:again,0.3:enter,3:ctrl+q`: the reply shows, then the header after `/new`, then
-   only `again` and its reply. `sessions` holds two sessions, `hi` and `again`, with 4 events each.
-2. With `--reply-seconds 20`: `3:hi,0.3:enter,2:/new,0.5:enter,1:ctrl+q,1:ctrl+q`. After `/new`, the notice `the work
-   goes on: /sessions shows it`. The first `ctrl+q` asks `Stop everything and quit?` with `1 turn is running.`
+1. `3:hi,0.3:enter,3:/new,0.5:enter,1.5:again,0.3:enter,3:ctrl+c,0.2:ctrl+c`: the reply shows, then the header after
+   `/new`, then only `again` and its reply. `sessions` holds two sessions, `hi` and `again`, with 4 events each.
+2. With `--reply-seconds 20`: `3:hi,0.3:enter,2:/quit,0.5:enter,1:ctrl+c,1:/quit,0.5:enter,1:enter`. The quit asks
+   `Stop everything and quit?` with `1 turn is running.` and the keys `enter: stop and quit · esc: stay`. `ctrl+c`
+   stays, and the turn goes on. The second `/quit` asks again, and `enter` quits.
 3. The folder of the session that `/new` leaves. Two runs with one `--state`: the first in folder `a` sends `in a`. The
-   second starts in folder `b`: `3:/sessions,0.5:enter,1:tab,1:enter,2:/new,0.5:enter,1.5:in b,0.3:enter,3:ctrl+q`.
-   The header and the bar show `a` after `/new`, and both sessions have the folder `a`. On macOS, a folder below `/tmp`
+   second starts in folder `b`:
+   `3:/sessions,0.5:enter,1:tab,1:enter,2:/new,0.5:enter,1.5:in b,0.3:enter,3:ctrl+c,0.2:ctrl+c`. The header and the bar show `a` after `/new`, and both sessions have the folder `a`. On macOS, a folder below `/tmp`
    shows as `/private/tmp/...`, because `/tmp` is a link.
-4. A split: `3:hi,0.3:enter,3:ctrl+k,0.2:v,1:there,0.3:enter,3:/new,0.5:enter,1.5:ctrl+q`. The left pane keeps `hi`,
-   the right pane shows the header.
+4. A split: `3:hi,0.3:enter,3:ctrl+k,0.2:v,1:there,0.3:enter,3:/new,0.5:enter,1.5:ctrl+c,0.2:ctrl+c`. The left pane
+   keeps `hi`, the right pane shows the header.
 
 A root of the start, with `--provider --size 120x30`. The chat opens its root at the start, and the store gets it with
 its first message:
 
-5. `4:ctrl+q`: `sessions` is empty.
-6. `4:hi,0.3:enter,3:/new,0.5:enter,2:ctrl+q`: `sessions` holds only `hi`. The root that `/new` opened leaves nothing.
-7. `4:/mcp,0.5:enter,1.5:ctrl+q`: the notice says `The session has no MCP servers`, the header shows `small default`,
-   and `sessions` is empty.
+5. `4:ctrl+c,0.2:ctrl+c`: `sessions` is empty.
+6. `4:hi,0.3:enter,3:/new,0.5:enter,2:ctrl+c,0.2:ctrl+c`: `sessions` holds only `hi`. The root that `/new` opened
+   leaves nothing.
+7. `4:/mcp,0.5:enter,1.5:ctrl+c,0.2:ctrl+c`: the notice says `The session has no MCP servers`, the header shows
+   `small default`, and `sessions` is empty.
 
 ## Limits
 

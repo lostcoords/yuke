@@ -37,7 +37,7 @@ const COMMANDS: readonly {
   readonly description: string;
   readonly keys: readonly string[];
   readonly in: "chat" | "composer" | "question";
-  readonly run: (chat: ChatActions) => void | Promise<void>;
+  readonly run: (chat: ChatActions) => false | void | Promise<void>;
   readonly enabled?: (chat: ChatActions) => boolean;
 }[] = [
   {
@@ -66,11 +66,11 @@ const COMMANDS: readonly {
   },
   {
     name: "clear",
-    description: "Clear the draft, or stop the turn",
+    description: "Clear the draft, or do what esc does",
     keys: ["ctrl+c"],
     in: "chat",
-    run: (chat) => chat.clear(),
-    enabled: (chat) => !chat.showsChild(),
+    // With nothing to do, the key starts the quit sequence.
+    run: (chat) => (chat.clear() ? undefined : false),
   },
   {
     name: "background",
@@ -340,7 +340,6 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
       );
   // Activation finishes the read before the view can use the state.
   await readModels();
-  let asked: Mount | undefined;
   /** The text of the turn and the jobs that run in the tree of `root`, or `undefined` when nothing runs. */
   const runningIn = (root: SessionId | undefined): string | undefined => {
     if (root === undefined) return undefined;
@@ -361,32 +360,26 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
   };
   /**
    * Ask whether to stop the work of the tree of `root` before `kind`. Gives `true` at once when nothing runs, and
-   * `false` after a stay or while another confirmation shows.
+   * `false` after a stay.
    */
   const confirmStop = (root: SessionId | undefined, kind: "quit" | "switch"): Promise<boolean> => {
     const text = runningIn(root);
     if (text === undefined) return Promise.resolve(true);
-    if (asked !== undefined) return Promise.resolve(false);
     const { promise, resolve } = Promise.withResolvers<boolean>();
     const answer = (stop: boolean) => (): void => {
       resolve(stop);
-      asked?.close();
+      dialog.close();
     };
-    asked = tui.dialog({
+    const dialog = tui.dialog({
       title: kind === "quit" ? "Stop everything and quit?" : "Stop them and switch?",
       body: { draw: (canvas) => canvas.text(1, 0, truncate(text, Math.max(0, canvas.width - 1))) },
-      // The quit key quits through the keymap, and its entry names it in the footer.
       keys: [
         { key: "enter", label: `stop and ${kind}`, run: answer(true) },
-        ...(kind === "quit" ? [{ key: "ctrl+q", label: "stop and quit", run: answer(true) }] : []),
         { key: "esc", label: "stay", run: answer(false) },
       ],
       rows: 3,
     });
-    asked.signal.addEventListener("abort", () => {
-      asked = undefined;
-      resolve(false);
-    });
+    dialog.signal.addEventListener("abort", () => resolve(false));
     return promise;
   };
   const home = env.get("HOME");
@@ -495,8 +488,8 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
     const root = current?.view.rootId;
     // The host writes this text after it restores the terminal, so the user can open the root again.
     const resume = current?.resumable() ? `To resume this session, run: yuke -r ${root}` : undefined;
-    // A quit with no work goes at once, and a second quit key during a confirmation quits.
-    if (asked !== undefined || runningIn(root) === undefined) {
+    // A quit with no work goes at once.
+    if (runningIn(root) === undefined) {
       quit(resume);
       return;
     }

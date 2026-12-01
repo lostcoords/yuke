@@ -63,7 +63,7 @@ Some commands take text after the word, such as `/login anthropic`. A draft that
 | `/themes` | Choose a theme. The arrow keys show a theme, `enter` keeps it, and `esc` goes back. See [Themes](themes.md). |
 | `/messages` | Show the last notices, newest first. |
 | `/reload` | Read the configuration, the providers, and the plugins again. Wait for active turns to end first. |
-| `/quit` | Quit yuke, as `ctrl+q` does. |
+| `/quit` | Quit yuke. |
 
 A plugin can add more commands. See [TUI plugin API](ui.md#commands).
 
@@ -107,7 +107,9 @@ To work on more sessions at the same time, run yuke in more terminals, for examp
 
 ## Quit
 
-Press `ctrl+q` or type `/quit`. If a turn or a job runs, yuke asks "Stop everything and quit?". `enter` or `ctrl+q` stops the work and quits. `esc` stays.
+Press `ctrl+c` two times within one second, or type `/quit`. A `ctrl+c` that has other work to do does not count: it clears the draft, closes a dialog, drops the selection, goes back to the main session, or stops the turn.
+
+If a turn or a job runs, yuke asks "Stop everything and quit?". `enter` stops the work and quits. `esc` or `ctrl+c` stays.
 
 `ctrl+z` suspends yuke to the shell.
 
@@ -123,7 +125,7 @@ This list holds the default keys of yuke. A plugin can add more. See [TUI plugin
 | `shift+enter`, `alt+enter`, `ctrl+j` | Add a new line. |
 | `up`, `down` | Show an older or a newer message of yours, or take back a waiting message. |
 | `ctrl+v` | Put the image of the clipboard in the message. |
-| `ctrl+c` | Clear the draft, or stop the turn. |
+| `ctrl+c` | Clear the draft, or do what `esc` does. With nothing to do, a second `ctrl+c` quits. |
 | `esc` | Drop the selection, go back to the main session, or stop the turn. |
 | `ctrl+b` | Move the waiting tool calls to the background. |
 | `ctrl+o` | Open or fold the tool calls. |
@@ -136,10 +138,10 @@ This list holds the default keys of yuke. A plugin can add more. See [TUI plugin
 
 | Key | Action |
 |---|---|
-| `ctrl+q` | Quit. |
+| `ctrl+c ctrl+c` | Quit. |
 | `ctrl+z` | Suspend yuke to the shell. |
 | `ctrl+l` | Dismiss the notices on screen. |
-| `esc` | Close the dialog on top. |
+| `esc`, `ctrl+c` | Close the dialog on top. |
 
 ### Text field
 

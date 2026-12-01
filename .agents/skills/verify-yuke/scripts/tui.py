@@ -39,7 +39,6 @@ KEYS = {
     "tab": b"\t",
     "ctrl+c": b"\x03",
     "ctrl+k": b"\x0b",
-    "ctrl+q": b"\x11",
 }
 
 # The reply of the stub provider: one Anthropic text stream, the same events as `canned_reply` in
@@ -233,7 +232,7 @@ def main() -> None:
     parser.add_argument("--size", default="100x20", help="COLUMNSxROWS")
     parser.add_argument(
         "--keys",
-        default="2:ctrl+q",
+        default="2:ctrl+c,0.2:ctrl+c",
         help="Comma-separated WAIT:KEY steps; the last key must quit. Keys: one character, or " + ", ".join(KEYS),
     )
     parser.add_argument("--limit", type=float, default=5, help="Seconds to wait for the exit after the last key")

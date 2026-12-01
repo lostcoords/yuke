@@ -93,7 +93,7 @@ Read this project and explain how to run its tests. Do not change files.
 
 If yuke has no saved model choice, it asks for a model and a reasoning level. yuke saves the choice for new sessions. Use `/model` to change it.
 
-Send a follow-up message to continue the task. **Esc** drops a selection or stops the active turn. **Ctrl+Q** exits yuke. See [Use the TUI](use.md) for the other keys and the slash commands.
+Send a follow-up message to continue the task. **Esc** drops a selection or stops the active turn. Press **Ctrl+C** two times to exit yuke. See [Use the TUI](use.md) for the other keys and the slash commands.
 
 yuke reads `~/.agents/AGENTS.md` and the `AGENTS.md` of the project. See [AGENTS.md and skills](instructions.md). Its tools run with your user rights, so a task can read or change files and run commands. A request such as "Do not change files" is an instruction to the model, not a sandbox.
 

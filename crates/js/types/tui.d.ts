@@ -1168,7 +1168,8 @@ declare module "yuke:tui" {
        * Bind the key spec `spec`, as `parseKeys` reads it, to the command `command`. `options.in` is the context atom
        * of the keymap that the binding needs, and the default is `root`. A bare `command` gets the prefix `<plugin>:`
        * of this plugin, and a qualified one names a command of any plugin, also one that comes later. A binding of a
-       * missing or disabled command passes the key on.
+       * missing or disabled command passes the key on. When a binding of one key is deeper than a sequence that starts
+       * with that key, the binding runs first, and the sequence waits only when its command gives `false`.
        */
       readonly add: (spec: string, command: string, options?: { readonly in?: string | undefined }) => () => void;
       /** The keys of the pending sequence, such as `ctrl+k`, or "". */

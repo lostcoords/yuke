@@ -29,6 +29,7 @@ import type {
   FocusChange,
   InputEvent,
   JsonValue,
+  KeyEvent,
   MainFactory,
   Mount,
   Startup,
@@ -273,13 +274,18 @@ export class Core {
     switch (event.type) {
       case "key": {
         this.#layout();
-        if (this.#takenByHandler(event) || this.scene.beforeKeymap(event)) {
+        // In a modal, ctrl+c is esc, so each modal closes in its own way.
+        const key: KeyEvent =
+          strokeOf(event) === "ctrl+c" && this.scene.modalOpen()
+            ? { ...event, code: "esc", character: "", text: "", modifiers: { ...event.modifiers, ctrl: false } }
+            : event;
+        if (this.#takenByHandler(key) || this.scene.beforeKeymap(key)) {
           this.keymap.cancel();
           return;
         }
-        if (this.keymap.key(event, this.scene.atoms())) return;
-        if (this.scene.key(event)) return;
-        if (strokeOf(event) === "esc") this.scene.closeTopModal();
+        if (this.keymap.key(key, this.scene.atoms())) return;
+        if (this.scene.key(key)) return;
+        if (strokeOf(key) === "esc") this.scene.closeTopModal();
         return;
       }
       case "mouse":

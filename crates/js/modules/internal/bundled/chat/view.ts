@@ -98,8 +98,8 @@ export interface ChatActions {
   /** Show a newer message of the user, or the empty composer after the newest one. */
   readonly newerMessage: () => void;
   readonly browsing: () => boolean;
-  /** Clear the draft. An empty draft cancels the running turn of the root. */
-  readonly clear: () => void;
+  /** Clear the draft, else interrupt. Gives `false` when nothing changes. */
+  readonly clear: () => boolean;
   /** Drop the selection of the transcript, else show the root again, else cancel the running turn of the root. */
   readonly interrupt: () => void;
   /** Move the waiting tool calls of the root to the background. */
@@ -466,6 +466,14 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     } catch (error) {
       fail("yuke could not get the message back", error);
     }
+  };
+
+  const interrupt = (): boolean => {
+    if (view.selection !== undefined) view.selection = undefined;
+    else if (child.id !== undefined) child.leave();
+    else if (rootWorking.active) root.handle?.cancelTurn();
+    else return false;
+    return true;
   };
 
   const pasteImage = (): Promise<void> =>
@@ -850,14 +858,15 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     olderMessage,
     newerMessage: () => chatComposer.newerMessage(),
     clear: () => {
-      if (composer.state.text === "") root.handle?.cancelTurn();
-      else chatComposer.setDraft(EMPTY);
+      // A child hides the composer, so its draft waits for the root.
+      if (child.id !== undefined || composer.state.text === "") return interrupt();
+      chatComposer.setDraft(EMPTY);
+      return true;
     },
     moveJobsToBackground: () => root.handle?.moveJobsToBackground(),
+    // The esc key takes the press also with nothing to do, so the focused view does not get it.
     interrupt: () => {
-      if (view.selection !== undefined) view.selection = undefined;
-      else if (child.id !== undefined) child.leave();
-      else root.handle?.cancelTurn();
+      interrupt();
     },
     scroll: (to) => {
       const step = Math.max(1, view.scroll.state.height - 1);

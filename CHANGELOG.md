@@ -13,10 +13,15 @@ Each release has one section. The release job publishes the section of each tag 
   the writer changes the settings and commits. `Store::read_session` opens a session only to read it. `Lease`,
   `Access`, `Store::open`, `Store::commit`, and `Store::set_settings` are gone. `Store::create_session` takes the
   session id. `Session::new` keeps a new session in memory until `Session::save`.
+- The TUI quits with `ctrl+c` two times within one second. `ctrl+q` is gone. A `ctrl+c` that clears the draft, closes a
+  dialog, drops the selection, goes back to the main session, or stops the turn does not count. In the dialog "Stop
+  everything and quit?", `ctrl+c` stays.
 
 ### Plugin API
 
 - `yuke:test` uses fixed `test/*` models for scripted tests. The default model is `test/messages`.
+- `yuke:tui`: when a binding of one key is deeper than a sequence that starts with that key, the sequence waits after
+  the command of the binding gives `false`. In a modal, `ctrl+c` is `esc`.
 - `yuke:tui`: `tui.createLiveImage` gives a `LiveImage` for a live pane. `update(bytes)` replaces its frame in place:
   the terminal keeps one image, the old frame stays until the new one shows, and only the newest waiting frame shows.
   With kitty images, a frame fits the pixels of its cells.

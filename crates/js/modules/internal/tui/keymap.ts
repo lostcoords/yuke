@@ -9,7 +9,7 @@ import type { Commands } from "yuke:internal/tui/commands";
 import { parseKeys, strokeOf } from "yuke:internal/tui/keys";
 import type { KeyEvent } from "yuke:tui";
 
-/** The wait for the next stroke of a sequence. Then the prefix runs alone. */
+/** The wait for the next stroke of a sequence. Then the prefix runs alone, unless it ran before the wait. */
 const SEQUENCE_MS = 1000;
 
 interface Binding {
@@ -61,7 +61,8 @@ export class Keymap {
     if (this.#pending.length > 0) {
       const strokes = [...this.#pending, stroke];
       this.cancel();
-      if (stroke === "esc" || this.#press(strokes, atoms)) return true;
+      // Esc ends a sequence. Ctrl+c ends one that it does not continue, so `ctrl+c ctrl+c` can still match.
+      if (stroke === "esc" || this.#press(strokes, atoms) || stroke === "ctrl+c") return true;
       // An unmatched second stroke goes on as a new key.
     }
     return this.#press([stroke], atoms);
@@ -93,7 +94,8 @@ export class Keymap {
 
   /**
    * Wait for the next stroke when an available longer sequence starts with `strokes`, else run the binding of
-   * `strokes`. A deeper binding of exactly `strokes` runs at once.
+   * `strokes`. A deeper binding of exactly `strokes` runs at once, and the sequence waits only when no command takes
+   * the key. Such a wait runs no prefix at its end, because the prefix already ran.
    */
   #press(strokes: readonly string[], atoms: readonly string[]): boolean {
     let exact = -1;
@@ -105,18 +107,18 @@ export class Keymap {
       if (binding.strokes.length === strokes.length) exact = Math.max(exact, depth);
       else longer = Math.max(longer, depth);
     }
-    if (longer >= 0 && longer >= exact) {
-      this.#pending = strokes;
-      this.#atoms = [...atoms];
-      this.#cancelWait = this.#after(SEQUENCE_MS, () => {
-        const [prefix, prefixAtoms] = [this.#pending, this.#atoms];
-        this.cancel();
-        this.#run(prefix, prefixAtoms);
-      });
-      this.#changed();
-      return true;
-    }
-    return this.#run(strokes, atoms);
+    if (longer < 0) return this.#run(strokes, atoms);
+    const prefixFirst = exact > longer;
+    if (prefixFirst && this.#run(strokes, atoms)) return true;
+    this.#pending = strokes;
+    this.#atoms = [...atoms];
+    this.#cancelWait = this.#after(SEQUENCE_MS, () => {
+      const [prefix, prefixAtoms] = [this.#pending, this.#atoms];
+      this.cancel();
+      if (!prefixFirst) this.#run(prefix, prefixAtoms);
+    });
+    this.#changed();
+    return true;
   }
 
   /** Run the first enabled command of the bindings of exactly `strokes`, by rank. */

@@ -45,7 +45,6 @@ test("a child takes no message, no recall, no image, and no cancel, and the chat
   frame.key("enter");
   frame.key("up");
   frame.key("ctrl+v");
-  frame.key("ctrl+c");
   frame.key("ctrl+b");
   await waitForSettled();
   frame.draw();
@@ -69,10 +68,10 @@ test("a child turns off the commands that change the root, and keeps the command
   const enabled = (name: string) => chat.tui.commands.list().find((command) => command.name === name)?.enabled;
 
   assertEquals(
-    ["model", "send", "new", "clear", "background", "paste-image", "cancel-question", "page-up", "toggle-tools"].map(
-      (name) => enabled(`chat:${name}`),
+    ["model", "send", "new", "background", "paste-image", "cancel-question", "page-up", "toggle-tools"].map((name) =>
+      enabled(`chat:${name}`),
     ),
-    [false, false, false, false, false, false, false, true, true],
+    [false, false, false, false, false, false, true, true],
   );
 });
 
@@ -108,25 +107,27 @@ test("a question of a child shows no question", async () => {
   assertEquals(frame.text().includes("Delete?"), false);
 });
 
-test("the key back shows the root again and ends the handle of the child, and the composer gets the focus", async () => {
-  const { frame, sessions, chat } = await opened();
-  using _frame = frame;
+for (const key of ["esc", "ctrl+c"]) {
+  test(`${key} shows the root again and ends the handle of the child, and the composer gets the focus with its draft`, async () => {
+    const { frame, sessions, chat } = await opened();
+    using _frame = frame;
 
-  frame.click(2, 2);
-  frame.key("esc");
-  await waitForSettled();
-  frame.paste(" more");
-  frame.draw();
+    frame.click(2, 2);
+    frame.key(key);
+    await waitForSettled();
+    frame.paste(" more");
+    frame.draw();
 
-  assertEquals(
-    chat.opened.map((open) => [open.id, open.signal.aborted]),
-    [
-      ["p1", false],
-      ["s1", true],
-    ],
-  );
-  assertEquals([sessions.state.cancels, chat.chat.sessionId(), frame.rows().at(-2)], [0, "p1", "draft more"]);
-});
+    assertEquals(
+      chat.opened.map((open) => [open.id, open.signal.aborted]),
+      [
+        ["p1", false],
+        ["s1", true],
+      ],
+    );
+    assertEquals([sessions.state.cancels, chat.chat.sessionId(), frame.rows().at(-2)], [0, "p1", "draft more"]);
+  });
+}
 
 test("a selection in the transcript goes first, and the next key goes back", async () => {
   const { frame, chat } = await opened();

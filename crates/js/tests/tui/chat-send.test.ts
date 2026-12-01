@@ -351,6 +351,7 @@ test("ctrl+c clears the draft, then stops the turn, and esc drops the selection 
   using ready = await openChat({ width: 20, height: 6 }, sessions);
   const { frame, chat } = ready;
   await waitForSettled();
+  sessions.push({ kind: "state", state: "running" });
   frame.paste("draft");
   frame.key("ctrl+c");
   assertEquals([composerOf(chat).state.text, sessions.state.cancels], ["", 0]);
@@ -364,6 +365,23 @@ test("ctrl+c clears the draft, then stops the turn, and esc drops the selection 
   assertEquals([chat.transcript().selection, sessions.state.cancels], [undefined, 1]);
   frame.key("esc");
   assertEquals(sessions.state.cancels, 2);
+});
+
+test("ctrl+c twice with nothing to do quits, and a press that stops the turn or a late press does not", async () => {
+  const sessions = fakeSessions([{ seq: 1, kind: "settings", ...SETTINGS }]);
+  using ready = await openChat({ width: 40, height: 8 }, sessions);
+  const { frame, chat } = ready;
+  chat.tui.keys.add("ctrl+c ctrl+c", "core:quit");
+  await waitForSettled();
+  sessions.push({ kind: "state", state: "running" });
+  frame.key("ctrl+c");
+  sessions.push({ kind: "state", state: "idle" });
+  frame.key("ctrl+c");
+  frame.advance(1000);
+  frame.key("ctrl+c");
+  assertEquals([frame.quits.length, sessions.state.cancels, chat.tui.keys.pending()], [0, 1, "ctrl+c"]);
+  frame.key("ctrl+c");
+  assertEquals(frame.quits.length, 1);
 });
 
 test("page keys scroll the transcript, and a chat of one row keeps the composer", async () => {
