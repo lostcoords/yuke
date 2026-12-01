@@ -338,14 +338,13 @@ async fn saved_session(place: &Place, provider: &str, model: &str) -> SessionId 
         settings: yuke_ai::RequestSettings::new(),
         folder: place.work.clone(),
     };
-    let session = Session::create(
+    let mut session = Session::new(
         Arc::clone(&store),
-        &settings,
-        &[PromptSection::new("base", "the prompt")],
+        settings,
+        vec![PromptSection::new("base", "the prompt")],
         None,
-    )
-    .await
-    .unwrap();
+    );
+    session.save().await.unwrap();
     let input = Input::new(
         InputSource::User,
         InputKind::Message,

@@ -10,12 +10,12 @@ use yuke_protocol::{
 };
 
 use async_trait::async_trait;
-use yuke_engine::{Commit, TurnEnd};
+use yuke_engine::Commit;
 
 use crate::{PromptSection, lock};
 
 use crate::store::{
-    EventPage, ListPosition, Loaded, NewestTurn, Opened, SessionPage, SessionWriter, Store, StoreError, blob_of,
+    EventPage, ListPosition, Loaded, Opened, SessionPage, SessionWriter, Store, StoreError, blob_of, fork_cut,
     fork_title_of, title_of,
 };
 
@@ -113,63 +113,10 @@ impl Saved {
         })
     }
 
-    /// The session `id` as a load gives it. A replay of the events gives the settings and the context.
+    /// The session `id` as a load gives it.
     #[expect(clippy::expect_used, reason = "a create and a fork each save a settings event first")]
     fn to_opened(&self, id: SessionId) -> Opened {
-        let mut settings = None;
-        let mut context = Vec::new();
-        let mut newest_turn = NewestTurn::Empty;
-        let mut input_tokens = None;
-        for stored in &self.events {
-            match &stored.event {
-                SessionEvent::Settings(event_settings) => settings = Some(event_settings),
-                SessionEvent::Commit(CommitEvent { commit, .. }) => {
-                    commit.apply(&mut context);
-                    newest_turn = commit.end.clone().map_or(NewestTurn::Open, NewestTurn::Ended);
-                    input_tokens = commit.input_tokens(input_tokens);
-                }
-            }
-        }
-        Opened {
-            id,
-            settings: settings.expect("the session has a settings event").clone(),
-            prompt: self.prompt.clone(),
-            parent: self.parent,
-            context,
-            newest_turn,
-            input_tokens,
-        }
-    }
-}
-
-/// The number of events that a fork of `events` copies. `through` names the end of a completed turn. `None` takes the
-/// newest one, or the events before the first commit when no turn completed.
-fn fork_cut(events: &[StoredEvent], through: Option<EventNumber>) -> Result<usize, StoreError> {
-    let completed = |stored: &StoredEvent| {
-        matches!(
-            &stored.event,
-            SessionEvent::Commit(CommitEvent { commit, .. })
-                if matches!(commit.end, Some(TurnEnd::Completed { .. }))
-        )
-    };
-    match through {
-        Some(through) => {
-            let cut = usize::try_from(through.0).map_err(|_| StoreError::NotACompletedTurn)?;
-            match cut.checked_sub(1).and_then(|index| events.get(index)) {
-                Some(stored) if completed(stored) => Ok(cut),
-                _ => Err(StoreError::NotACompletedTurn),
-            }
-        }
-        None => Ok(events
-            .iter()
-            .rposition(completed)
-            .map(|index| index + 1)
-            .or_else(|| {
-                events
-                    .iter()
-                    .position(|stored| matches!(stored.event, SessionEvent::Commit(..)))
-            })
-            .unwrap_or(events.len())),
+        Opened::replay(id, self.parent, self.prompt.clone(), &self.events).expect("the session has a settings event")
     }
 }
 

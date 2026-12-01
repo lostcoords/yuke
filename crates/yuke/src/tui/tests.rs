@@ -277,7 +277,9 @@ async fn saved_session(place: &Place) -> SessionId {
         settings: yuke_ai::RequestSettings::new(),
         folder: place.work.clone(),
     };
-    Session::create(store, &settings, &[], None).await.unwrap().id()
+    let mut session = Session::new(store, settings, Vec::new(), None);
+    session.save().await.unwrap();
+    session.id()
 }
 
 #[tokio::test(flavor = "local")]

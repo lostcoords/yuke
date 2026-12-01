@@ -13,6 +13,7 @@ Each release has one section. The release job publishes the section of each tag 
   the writer changes the settings and commits. `Store::read_session` opens a session only to read it. `Lease`,
   `Access`, `Store::open`, `Store::commit`, and `Store::set_settings` are gone. `Store::create_session` takes the
   session id and gives only the writer. `Session::new` keeps a new session in memory until `Session::save`.
+  `Session::create` is gone.
 - The TUI quits with `ctrl+c` two times within one second. `ctrl+q` is gone. A `ctrl+c` that clears the draft, closes a
   dialog, drops the selection, goes back to the main session, or stops the turn does not count. In the dialog "Stop
   everything and quit?", `ctrl+c` stays.

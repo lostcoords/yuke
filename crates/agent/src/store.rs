@@ -6,8 +6,8 @@ use std::path::Path;
 use async_trait::async_trait;
 use yuke_engine::{Commit, TurnEnd};
 use yuke_protocol::{
-    ConsumedInput, EventNumber, Input, InputId, InputKind, PendingInput, SessionId, SessionSettings, SessionSummary,
-    SessionTitle, StoredEvent,
+    CommitEvent, ConsumedInput, EventNumber, Input, InputId, InputKind, PendingInput, SessionEvent, SessionId,
+    SessionSettings, SessionSummary, SessionTitle, StoredEvent,
 };
 
 use crate::PromptSection;
@@ -279,6 +279,76 @@ pub struct Opened {
     /// The input tokens of the newest answer. It is `None` without an answer, without a provider count, or after a newer
     /// replacement.
     pub input_tokens: Option<u64>,
+}
+
+impl Opened {
+    /// The session `id` from its saved `events`: the newest settings, and the context, the newest turn, and the input
+    /// tokens of a replay of the commits. `None` without a settings event.
+    pub fn replay(
+        id: SessionId,
+        parent: Option<SessionId>,
+        prompt: Vec<PromptSection>,
+        events: &[StoredEvent],
+    ) -> Option<Opened> {
+        let mut settings = None;
+        let mut context = Vec::new();
+        let mut newest_turn = NewestTurn::Empty;
+        let mut input_tokens = None;
+        for stored in events {
+            match &stored.event {
+                SessionEvent::Settings(event_settings) => settings = Some(event_settings),
+                SessionEvent::Commit(CommitEvent { commit, .. }) => {
+                    commit.apply(&mut context);
+                    newest_turn = commit.end.clone().map_or(NewestTurn::Open, NewestTurn::Ended);
+                    input_tokens = commit.input_tokens(input_tokens);
+                }
+            }
+        }
+        Some(Opened {
+            id,
+            settings: settings?.clone(),
+            prompt,
+            parent,
+            context,
+            newest_turn,
+            input_tokens,
+        })
+    }
+}
+
+/// The number of events that a fork of `events` copies. `through` names the end of a completed turn. `None` takes the
+/// newest one, or the events before the first commit when no turn completed.
+///
+/// # Errors
+///
+/// Returns [`StoreError::NotACompletedTurn`] when `through` names no end of a completed turn.
+pub fn fork_cut(events: &[StoredEvent], through: Option<EventNumber>) -> Result<usize, StoreError> {
+    let completed = |stored: &StoredEvent| {
+        matches!(
+            &stored.event,
+            SessionEvent::Commit(CommitEvent { commit, .. })
+                if matches!(commit.end, Some(TurnEnd::Completed { .. }))
+        )
+    };
+    match through {
+        Some(through) => {
+            let cut = usize::try_from(through.0).map_err(|_| StoreError::NotACompletedTurn)?;
+            match cut.checked_sub(1).and_then(|index| events.get(index)) {
+                Some(stored) if completed(stored) => Ok(cut),
+                _ => Err(StoreError::NotACompletedTurn),
+            }
+        }
+        None => Ok(events
+            .iter()
+            .rposition(completed)
+            .map(|index| index + 1)
+            .or_else(|| {
+                events
+                    .iter()
+                    .position(|stored| matches!(stored.event, SessionEvent::Commit(..)))
+            })
+            .unwrap_or(events.len())),
+    }
 }
 
 /// The newest turn of a session, as its newest commit shows it.

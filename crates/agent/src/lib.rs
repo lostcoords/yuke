@@ -21,7 +21,7 @@ pub use prompt::{PromptSection, prompt_text};
 pub use session::{Session, SessionError, SessionTurn};
 pub use store::{
     EventPage, ListPosition, Loaded, NewestTurn, Opened, SessionPage, SessionWriter, Store, StoreError, blob_of,
-    fork_title_of, title_of,
+    fork_cut, fork_title_of, title_of,
 };
 pub use updates::SessionObserver;
 

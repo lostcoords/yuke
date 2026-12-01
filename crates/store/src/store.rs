@@ -9,13 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use yuke_agent::{
-    EventPage, ListPosition, Loaded, Opened, PromptSection, SessionPage, SessionWriter, Store, StoreError,
+    EventPage, ListPosition, Loaded, Opened, PromptSection, SessionPage, SessionWriter, Store, StoreError, fork_cut,
     fork_title_of, title_of,
 };
 use yuke_engine::Commit;
 use yuke_protocol::{
     ConsumedInput, EventNumber, Input, InputId, PendingInput, SessionEvent, SessionId, SessionSettings, SessionSummary,
-    SessionTitle,
+    SessionTitle, StoredEvent,
 };
 
 use crate::failed;
@@ -300,15 +300,11 @@ impl Store for FileStore {
                 let source_meta = meta_of(state.index()?, source)?;
                 let title = source_meta.title.as_deref().and_then(fork_title_of);
                 let source_log = log::read(&source_folder).map_err(failed)?;
-                let cut = match through {
-                    Some(EventNumber(through)) if source_log.ends_completed_turn(through) => through,
-                    Some(_) => return Err(StoreError::NotACompletedTurn),
-                    None => source_log.fork_cut(),
-                };
-                let settings = settings_of(&source_log, cut)?;
+                let cut = fork_cut(&source_log.events, through)? as u64;
+                let opened = opened_of(id, None, source_log.prompt.clone(), source_log.through(cut))?;
                 let meta = Meta {
-                    model: settings.model.clone(),
-                    folder: settings.folder.clone(),
+                    model: opened.settings.model.clone(),
+                    folder: opened.settings.folder.clone(),
                     title,
                     fork_of: Some(source),
                     parent: None,
@@ -326,20 +322,7 @@ impl Store for FileStore {
                     },
                     meta,
                 )?;
-                let (context, newest_turn, input_tokens) = log::replay(source_log.through(cut));
-                Ok((
-                    Opened {
-                        id,
-                        settings,
-                        prompt: source_log.prompt,
-                        parent: None,
-                        context,
-                        newest_turn,
-                        input_tokens,
-                    },
-                    lock,
-                    cut,
-                ))
+                Ok((opened, lock, cut))
             })
             .await?;
         Ok((opened, self.writer(id, lock, cut + 1)))
@@ -467,7 +450,7 @@ impl Store for FileStore {
                 let log = log::read(&folder).map_err(failed)?;
                 repair(state, id, &folder, &log)?;
                 let next = log.events.len() as u64 + 1;
-                Ok((opened_of(id, parent, log)?, lock, next))
+                Ok((opened_of(id, parent, log.prompt, &log.events)?, lock, next))
             })
             .await?;
         Ok((opened, self.writer(id, lock, next)))
@@ -478,7 +461,8 @@ impl Store for FileStore {
         self.queue
             .call(move |state| {
                 let parent = meta_of(state.index()?, id)?.parent;
-                opened_of(id, parent, log::read(&folder).map_err(failed)?)
+                let log = log::read(&folder).map_err(failed)?;
+                opened_of(id, parent, log.prompt, &log.events)
             })
             .await
     }
@@ -586,17 +570,13 @@ fn repair(state: &mut State, id: SessionId, folder: &Path, log: &log::Log) -> Re
 }
 
 /// Session `id` with `parent` from its read `log`.
-fn opened_of(id: SessionId, parent: Option<SessionId>, log: log::Log) -> Result<Opened, StoreError> {
-    let (context, newest_turn, input_tokens) = log::replay(&log.events);
-    Ok(Opened {
-        id,
-        settings: settings_of(&log, u64::MAX)?,
-        prompt: log.prompt,
-        parent,
-        context,
-        newest_turn,
-        input_tokens,
-    })
+fn opened_of(
+    id: SessionId,
+    parent: Option<SessionId>,
+    prompt: Vec<PromptSection>,
+    events: &[StoredEvent],
+) -> Result<Opened, StoreError> {
+    Opened::replay(id, parent, prompt, events).ok_or_else(|| failed("the log has no settings event"))
 }
 
 #[async_trait]
@@ -658,13 +638,6 @@ impl SessionWriter for FileWriter {
             })
             .await
     }
-}
-
-/// The newest settings of `log` through event `cut`. The first line of each log is a settings event.
-fn settings_of(log: &log::Log, cut: u64) -> Result<SessionSettings, StoreError> {
-    log.settings_through(cut)
-        .cloned()
-        .ok_or_else(|| failed("the log has no settings event"))
 }
 
 /// The summary of session `id` from its facts.

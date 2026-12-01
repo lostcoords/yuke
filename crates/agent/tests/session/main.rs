@@ -15,7 +15,7 @@ use yuke_protocol::{
 use std::pin::pin;
 use std::task::{Context, Waker};
 
-use support::{FailingStore, SendsInput, StoreBehavior, consumed_inputs, prompt, settings, user_input};
+use support::{FailingStore, SendsInput, StoreBehavior, consumed_inputs, created, prompt, settings, user_input};
 use yuke_agent::{EventPage, MemoryStore, NewestTurn, PromptSection, Session, SessionError, Store, StoreError};
 use yuke_ai::scripted::{ScriptedTransport, Stalled, counted, failed_reply, text_reply, tool_reply};
 use yuke_ai::{Block, Header, Media, SessionHeader, ToolCall, ToolDefinition, ToolResult};
@@ -60,9 +60,7 @@ async fn a_session_that_opens_again_has_the_same_context() {
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([text_reply("two")]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("one")).await.unwrap();
 
     session
@@ -84,9 +82,7 @@ async fn a_turn_with_no_waiting_input_asks_the_model_nothing_and_saves_nothing()
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([text_reply("two")]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     let before = store.load(session.id(), EventPage::After(None)).await.unwrap().events;
 
     let ran = session.turn(Driver::new(&transport, &model, &NoWait)).run().await;
@@ -179,9 +175,7 @@ async fn a_session_keeps_its_writer_after_a_failed_request() {
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([failed_reply("cut")]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("one")).await.unwrap();
 
     let failed = session.turn(Driver::new(&transport, &model, &NoWait)).run().await;
@@ -242,9 +236,7 @@ async fn a_pending_input_waits_for_the_next_turn_after_an_open() {
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([text_reply("two")]);
     let model = model();
-    let session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let session = created(store.clone(), &settings(), &prompt(), None).await;
     let id = session.id();
     store.accept_input(session.id(), user_input("one")).await.unwrap();
     drop(session);
@@ -292,9 +284,7 @@ async fn a_dropped_settings_write_leaves_the_next_turn_with_the_saved_settings()
     let store = FailingStore::new(StoreBehavior::StallSettings);
     let transport = ScriptedTransport::new([text_reply("two")]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     let mut brief = settings();
     brief.settings = yuke_ai::RequestSettings::new().temperature(0.25);
     {
@@ -331,9 +321,7 @@ async fn a_turn_sends_the_prompt_the_settings_and_the_id_of_its_session() {
         PromptSection::new("empty", ""),
         PromptSection::new("environment", "Here."),
     ];
-    let mut session = Session::create(store.clone(), &session_settings, &sections, None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &session_settings, &sections, None).await;
     store.accept_input(session.id(), user_input("one")).await.unwrap();
 
     session
@@ -367,9 +355,7 @@ async fn a_turn_sends_the_bytes_of_its_media_from_the_store() {
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([text_reply("seen")]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     let blob = store.put_blob(session.id(), b"image-bytes".to_vec()).await.unwrap();
     let input = vec![Block::user_text("look"), Block::Media(Media::new(blob, "image/png"))];
     store
@@ -395,9 +381,7 @@ async fn input_that_arrives_during_a_turn_joins_the_next_request_and_stays_pendi
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([tool_reply(&[("c1", "send", "{}")]), text_reply("done")]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     let mut toolset = Toolset::new();
     let tool = SendsInput {
         store: store.clone(),
@@ -435,9 +419,7 @@ async fn a_failed_commit_leaves_the_session_stale_until_a_recovery_ends_the_open
     let store = FailingStore::new(StoreBehavior::FailCommit(2));
     let transport = ScriptedTransport::new([text_reply("lost"), text_reply("three")]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("one")).await.unwrap();
 
     let failed = session.turn(Driver::new(&transport, &model, &NoWait)).run().await;
@@ -490,9 +472,7 @@ async fn the_input_of_a_failed_commit_joins_the_next_turn_and_is_consumed_once()
     let store = FailingStore::new(StoreBehavior::FailCommit(1));
     let transport = ScriptedTransport::new([text_reply("two")]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     let input = store.accept_input(session.id(), user_input("one")).await.unwrap();
 
     let failed = session.turn(Driver::new(&transport, &model, &NoWait)).run().await;
@@ -525,9 +505,7 @@ async fn the_model_reads_the_model_content_and_the_saved_record_keeps_what_the_u
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([text_reply("noted")]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     let source = InputSource::Plugin {
         name: "host:jobs".to_owned(),
     };
@@ -582,9 +560,7 @@ async fn the_model_reads_the_model_content_and_the_saved_record_keeps_what_the_u
 async fn a_dropped_turn_frees_the_session_and_the_next_turn_reads_a_hidden_note_about_it() {
     let store = Arc::new(MemoryStore::new());
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("one")).await.unwrap();
 
     {
@@ -641,9 +617,7 @@ async fn new_settings_give_their_event_number_and_a_removed_input_never_reaches_
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([text_reply("two")]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     let removed = store.accept_input(session.id(), user_input("removed")).await.unwrap();
     store.accept_input(session.id(), user_input("kept")).await.unwrap();
 
@@ -665,9 +639,7 @@ async fn new_settings_give_their_event_number_and_a_removed_input_never_reaches_
 async fn a_stale_session_refuses_new_settings_and_its_recovery_gets_owned_while_another_writer_holds_it() {
     let store = Arc::new(MemoryStore::new());
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("one")).await.unwrap();
     {
         let mut run = pin!(session.turn(Driver::new(&Stalled, &model, &NoWait)).run());
@@ -699,9 +671,7 @@ async fn a_stale_session_refuses_new_settings_and_its_recovery_gets_owned_while_
 async fn a_cancelled_turn_gives_the_next_turn_a_hidden_note_after_its_input() {
     let store = Arc::new(MemoryStore::new());
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("one")).await.unwrap();
     cancel_a_stalled_turn(&mut session, &model).await;
     let transport = ScriptedTransport::new([text_reply("three")]);
@@ -734,9 +704,7 @@ async fn a_failed_turn_gives_the_next_turn_a_note_also_after_an_open_and_a_compl
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([failed_reply("cut"), text_reply("three"), text_reply("five")]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("one")).await.unwrap();
     let failed = session.turn(Driver::new(&transport, &model, &NoWait)).run().await;
     let id = session.id();
@@ -777,9 +745,7 @@ async fn a_failed_read_of_the_inbox_after_a_round_ends_the_turn_as_failed_and_ke
     let store = FailingStore::new(StoreBehavior::FailPendingAfterCommits(2));
     let transport = ScriptedTransport::new([text_reply("two")]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("one")).await.unwrap();
 
     let ran = session.turn(Driver::new(&transport, &model, &NoWait)).run().await;
@@ -803,9 +769,7 @@ async fn a_note_that_a_failed_first_commit_left_pending_goes_to_the_model_once()
     // The first turn saves its input and its cancelled end. The first commit of the second turn fails.
     let store = FailingStore::new(StoreBehavior::FailCommit(3));
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("one")).await.unwrap();
     cancel_a_stalled_turn(&mut session, &model).await;
     store.accept_input(session.id(), user_input("two")).await.unwrap();
@@ -830,9 +794,7 @@ async fn a_pending_note_alone_starts_no_turn() {
     // input and the note pending.
     let store = FailingStore::new(StoreBehavior::FailCommit(3));
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("one")).await.unwrap();
     cancel_a_stalled_turn(&mut session, &model).await;
     let two = store.accept_input(session.id(), user_input("two")).await.unwrap();
@@ -869,9 +831,7 @@ async fn a_pending_note_alone_starts_no_turn() {
 #[tokio::test]
 async fn a_recovery_of_a_session_with_its_writer_opens_nothing() {
     let store = FailingStore::new(StoreBehavior::RefuseOpen);
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
 
     let recovered = session.recover().await;
 
@@ -904,9 +864,7 @@ async fn a_turn_starts_from_the_input_tokens_of_the_newest_answer_also_after_an_
     ]);
     let model = model();
     let hooks = InputTokens::default();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     for text in ["one", "three"] {
         store.accept_input(session.id(), user_input(text)).await.unwrap();
         let driver = Driver::new(&transport, &model, &NoWait).hooks(&hooks);
@@ -961,9 +919,7 @@ async fn a_saved_replacement_clears_the_input_tokens_of_the_next_turn() {
     ]);
     let model = model();
     let hooks = ReplacesSecondRound::default();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     let mut results = Vec::new();
     for text in ["one", "three", "four"] {
         store.accept_input(session.id(), user_input(text)).await.unwrap();

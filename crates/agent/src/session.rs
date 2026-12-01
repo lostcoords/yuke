@@ -253,22 +253,6 @@ impl Session {
         }
     }
 
-    /// Create a session in `store` with `settings` and the system prompt sections `prompt`, save it, and own it.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error of [`Session::save`].
-    pub async fn create(
-        store: Arc<dyn Store>,
-        settings: &SessionSettings,
-        prompt: &[PromptSection],
-        parent: Option<SessionId>,
-    ) -> Result<Session, StoreError> {
-        let mut session = Session::new(store, settings.clone(), prompt.to_vec(), parent);
-        session.save().await?;
-        Ok(session)
-    }
-
     /// Write a new session to its store with its settings events and their numbers. A saved session writes nothing.
     ///
     /// # Errors

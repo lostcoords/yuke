@@ -6,14 +6,14 @@ use std::task::{Context, Waker};
 use yuke_protocol::{InputRemoved, LiveUpdate, PendingInput, SessionId, SessionUpdate};
 
 use async_trait::async_trait;
-use yuke_agent::{InputDecision, InputHook, MemoryStore, Session, SessionError, SessionObserver, Store};
+use yuke_agent::{InputDecision, InputHook, MemoryStore, SessionError, SessionObserver, Store};
 use yuke_ai::Block;
 use yuke_ai::scripted::{ScriptedTransport, Stalled, text_reply, tool_reply};
 use yuke_engine::NoWait;
 use yuke_engine::{CancellationToken, Driver, Outcome, Toolset, chain_text};
 use yuke_testing::{assert_in_order, definition, model};
 
-use crate::support::{SendsInput, consumed_inputs, prompt, settings, user_input};
+use crate::support::{SendsInput, consumed_inputs, created, prompt, settings, user_input};
 
 /// Keeps each text that it sees, and answers each input by its text.
 /// - "drop": remove. "/skill:pdf": the skill text. "fail": a failure. Other texts: keep.
@@ -55,9 +55,7 @@ async fn a_removed_input_leaves_the_store_and_starts_no_turn() {
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     let input_id = store.accept_input(session.id(), user_input("drop")).await.unwrap();
     let observer = Capture::default();
 
@@ -82,9 +80,7 @@ async fn a_replaced_input_gives_the_model_the_new_blocks_and_keeps_the_sent_cont
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([text_reply("done")]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store
         .accept_input(session.id(), user_input("/skill:pdf"))
         .await
@@ -113,9 +109,7 @@ async fn an_input_during_a_turn_passes_the_hook_at_the_take_after_the_round() {
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([tool_reply(&[("c1", "send", "{}")]), text_reply("done")]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("go")).await.unwrap();
     let mut toolset = Toolset::new();
     let send = SendsInput {
@@ -142,9 +136,7 @@ async fn a_failed_hook_fails_the_turn_and_the_input_stays_pending() {
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("fail")).await.unwrap();
 
     let ran = session
@@ -165,9 +157,7 @@ async fn a_failed_hook_fails_the_turn_and_the_input_stays_pending() {
 async fn the_note_of_the_session_passes_without_the_hook() {
     let store = Arc::new(MemoryStore::new());
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("one")).await.unwrap();
     let token = CancellationToken::new();
     {
@@ -216,9 +206,7 @@ async fn an_input_that_a_client_removes_during_the_hook_starts_no_turn() {
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([]);
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("hi")).await.unwrap();
     let hook = RemovedMeanwhile(store.clone(), session.id(), InputDecision::Keep);
 
@@ -238,9 +226,7 @@ async fn an_input_that_a_client_removes_during_the_hook_starts_no_turn() {
 async fn a_removal_of_the_hook_after_a_removal_of_the_client_sends_no_second_update() {
     let store = Arc::new(MemoryStore::new());
     let model = model();
-    let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     store.accept_input(session.id(), user_input("hi")).await.unwrap();
     let hook = RemovedMeanwhile(store.clone(), session.id(), InputDecision::Remove);
     let observer = Capture::default();

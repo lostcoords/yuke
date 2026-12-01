@@ -11,7 +11,8 @@ use yuke_protocol::{
 
 use async_trait::async_trait;
 use yuke_agent::{
-    EventPage, ListPosition, Loaded, MemoryStore, Opened, PromptSection, SessionPage, SessionWriter, Store, StoreError,
+    EventPage, ListPosition, Loaded, MemoryStore, Opened, PromptSection, Session, SessionPage, SessionWriter, Store,
+    StoreError,
 };
 use yuke_engine::{Commit, Tool, ToolContent, ToolContext};
 
@@ -20,6 +21,18 @@ pub(crate) use yuke_agent::testing::{prompt, user_input};
 /// Session settings for the shared test target.
 pub(crate) fn settings() -> SessionSettings {
     yuke_agent::testing::settings("test-model")
+}
+
+/// A session in `store` with `settings`, `prompt`, and `parent`, which the store holds.
+pub(crate) async fn created(
+    store: Arc<dyn Store>,
+    settings: &SessionSettings,
+    prompt: &[PromptSection],
+    parent: Option<SessionId>,
+) -> Session {
+    let mut session = Session::new(store, settings.clone(), prompt.to_vec(), parent);
+    session.save().await.unwrap();
+    session
 }
 
 /// The records of the inputs that the commits of session `id` consumed, in event order.

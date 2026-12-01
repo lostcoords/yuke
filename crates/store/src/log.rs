@@ -11,8 +11,8 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use yuke_agent::{EventPage, NewestTurn, PromptSection};
-use yuke_engine::{Commit, TurnEnd};
+use yuke_agent::{EventPage, PromptSection};
+use yuke_engine::Commit;
 use yuke_protocol::{ConsumedInput, InputId, SessionEvent, SessionSettings, StoredEvent};
 
 /// The name of the log file in a session folder. No blob has this name, because a blob name has 64 characters.
@@ -144,67 +144,6 @@ impl Log {
     pub(crate) fn prefix_len(&self, cut: u64) -> u64 {
         self.ends[..self.through(cut).len()].last().copied().unwrap_or(0)
     }
-
-    /// The newest settings event through event `cut`.
-    pub(crate) fn settings_through(&self, cut: u64) -> Option<&SessionSettings> {
-        self.through(cut).iter().rev().find_map(|event| match &event.event {
-            SessionEvent::Settings(settings) => Some(settings),
-            SessionEvent::Commit(_) => None,
-        })
-    }
-
-    /// Whether event `seq` is a commit that ends a completed turn.
-    pub(crate) fn ends_completed_turn(&self, seq: u64) -> bool {
-        let events = self.through(seq);
-        events.len() as u64 == seq
-            && matches!(
-                events.last().map(|event| &event.event),
-                Some(SessionEvent::Commit(commit)) if matches!(commit.commit.end, Some(TurnEnd::Completed { .. }))
-            )
-    }
-
-    /// The event that a fork with no `through` copies through: the end of the newest completed turn. With no completed
-    /// turn, the event before the first commit, or the newest event when the log has no commit.
-    pub(crate) fn fork_cut(&self) -> u64 {
-        let commits = || {
-            self.events.iter().filter_map(|event| match &event.event {
-                SessionEvent::Commit(commit) => Some((event.event_number.0, commit)),
-                SessionEvent::Settings(_) => None,
-            })
-        };
-        commits()
-            .filter(|(_, commit)| matches!(commit.commit.end, Some(TurnEnd::Completed { .. })))
-            .map(|(seq, _)| seq)
-            .next_back()
-            .or_else(|| commits().next().map(|(seq, _)| seq - 1))
-            .unwrap_or(self.events.len() as u64)
-    }
-}
-
-/// The model context, the newest turn, and the input tokens of the newest answer of `events`. Each commit applies its
-/// replacement, then appends its blocks.
-pub(crate) fn replay(events: &[StoredEvent]) -> (Vec<yuke_ai::Block>, NewestTurn, Option<u64>) {
-    let mut context: Vec<yuke_ai::Block> = Vec::new();
-    let mut newest_turn = NewestTurn::Empty;
-    let mut input_tokens = None;
-    for event in events {
-        let SessionEvent::Commit(commit) = &event.event else {
-            continue;
-        };
-        let commit = &commit.commit;
-        if let Some(replaced) = &commit.replaced {
-            let kept = context.split_off(context.len().saturating_sub(replaced.keep));
-            context = replaced.head.to_vec();
-            context.extend(kept);
-            input_tokens = None;
-        }
-        if let Some(answer) = &commit.answer {
-            input_tokens = answer.usage.input;
-        }
-        context.extend(commit.blocks.iter().cloned());
-        newest_turn = commit.end.clone().map_or(NewestTurn::Open, NewestTurn::Ended);
-    }
-    (context, newest_turn, input_tokens)
 }
 
 /// The fields of a settings event. The first settings event also holds the system prompt.
