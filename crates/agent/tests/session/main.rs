@@ -267,6 +267,28 @@ async fn a_pending_input_waits_for_the_next_turn_after_an_open() {
 }
 
 // A store can save new settings after the caller dropped the write, so the session must not trust its old copy.
+// The store can still create a session after its save drops, so a second create of the same id must never come.
+#[tokio::test]
+async fn a_dropped_save_leaves_the_session_stale_and_a_recovery_opens_what_the_store_holds() {
+    let store = FailingStore::new(StoreBehavior::StallSettings);
+    let mut session = Session::new(store.clone(), settings(), prompt(), None);
+    let mut brief = settings();
+    brief.settings = yuke_ai::RequestSettings::new().temperature(0.25);
+    session.set_settings(brief.clone()).await.unwrap();
+    {
+        let mut save = pin!(session.save());
+        let polled = save.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        assert!(polled.is_pending());
+    }
+    let stale = session.is_stale();
+
+    session.recover().await.unwrap();
+
+    assert!(stale);
+    assert!(!session.is_stale());
+    assert_eq!(session.settings(), &brief);
+}
+
 #[tokio::test]
 async fn a_dropped_settings_write_leaves_the_next_turn_with_the_saved_settings() {
     let store = FailingStore::new(StoreBehavior::StallSettings);

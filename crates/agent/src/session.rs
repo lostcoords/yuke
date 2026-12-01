@@ -396,7 +396,7 @@ impl Session {
 
     /// Open a stale session again from the store: its settings, its context, and its writer. A turn that the store
     /// holds as open ends as failed, and the commit of that end returns, because no observer saw it. A session that
-    /// holds its writer matches its store, so its recovery does nothing.
+    /// is not stale matches its store, so its recovery does nothing.
     ///
     /// # Errors
     ///
@@ -551,9 +551,8 @@ impl<'s> SessionTurn<'s> {
     ///
     /// # Errors
     ///
-    /// Returns [`SessionError::Stale`] for a stale session, and [`SessionError::NoInput`] when no input waits, as in an
-    /// unsaved session. Returns [`SessionError::Round`] when a round fails, and [`SessionError::Store`] when the store
-    /// fails.
+    /// Returns [`SessionError::Stale`] for a stale session, and [`SessionError::NoInput`] when no input waits. Returns
+    /// [`SessionError::Round`] when a round fails, and [`SessionError::Store`] when the store fails.
     pub async fn run(self) -> Result<Outcome, SessionError> {
         let SessionTurn {
             session,
