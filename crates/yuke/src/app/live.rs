@@ -119,6 +119,11 @@ impl LiveSession {
         self.parts.host.saved.get()
     }
 
+    /// The events of `page`, also of an unsaved session.
+    pub(super) async fn events(&self, page: EventPage) -> Result<Vec<StoredEvent>, StoreError> {
+        Ok(self.parts.host.load(page).await?.events)
+    }
+
     /// The facts of the session from memory, as the store gives them. An unsaved session has no title, because a rename
     /// saves it.
     pub(super) fn summary(&self) -> SessionSummary {

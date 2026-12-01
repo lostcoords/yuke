@@ -629,8 +629,8 @@ async fn a_removal_fails_while_a_session_of_the_tree_is_open_and_removes_nothing
 }
 
 #[tokio::test(flavor = "local")]
-async fn a_view_of_a_new_session_shows_its_settings_events_from_memory() {
-    let place = Place::new("sessions", "a_view_of_a_new_session_shows_its_settings_events");
+async fn a_view_and_a_page_of_a_new_session_give_its_settings_events_from_memory() {
+    let place = Place::new("sessions", "a_view_and_a_page_of_a_new_session");
     let app = started(&place).await;
     let sessions = app.sessions();
     let id = sessions.create(settings(&place), None).await.unwrap();
@@ -666,6 +666,13 @@ async fn a_view_of_a_new_session_shows_its_settings_events_from_memory() {
         })
         .collect();
     assert_eq!(folders, [(EventNumber(1), place.work.clone()), (EventNumber(2), other)]);
+    let numbers = |events: Vec<StoredEvent>| events.iter().map(|event| event.event_number).collect::<Vec<_>>();
+    let last = sessions.events_before(id, None, 1).await.unwrap();
+    let older = sessions.events_before(id, Some(EventNumber(2)), 10).await.unwrap();
+    assert_eq!(
+        (numbers(last), numbers(older)),
+        (vec![EventNumber(2)], vec![EventNumber(1)])
+    );
     assert_eq!(saved(sessions).await, 0);
     app.shutdown().await;
 }

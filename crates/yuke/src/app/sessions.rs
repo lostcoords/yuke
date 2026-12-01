@@ -561,8 +561,8 @@ impl SessionService {
         self.live(id)?.view(tail, sink).await
     }
 
-    /// At most `limit` saved events of session `id` with a number below `before`, or its last `limit` events, in
-    /// number order. The session can be closed.
+    /// At most `limit` events of session `id` with a number below `before`, or its last `limit` events, in number
+    /// order. The session can be closed, and an open session can be unsaved.
     ///
     /// # Errors
     ///
@@ -573,12 +573,11 @@ impl SessionService {
         before: Option<EventNumber>,
         limit: usize,
     ) -> Result<Vec<StoredEvent>, AppError> {
-        Ok(self
-            .shared
-            .store
-            .load(id, EventPage::Before { before, limit })
-            .await?
-            .events)
+        let page = EventPage::Before { before, limit };
+        Ok(match self.live(id) {
+            Ok(live) => live.events(page).await?,
+            Err(_) => self.shared.store.load(id, page).await?.events,
+        })
     }
 
     /// Close session `id`: its turn stops, its task ends, and its jobs stop. Waiting input stays saved.
