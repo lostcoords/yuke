@@ -30,21 +30,28 @@ struct Watcher {
 }
 
 impl Facts {
-    /// Give `update` of `session` to each watch that knows the session.
-    pub(super) fn update(&self, session: SessionId, update: &yuke_protocol::SessionUpdate) {
+    /// Send `fact()` to each watch for which `to` returns true. The sinks run after the borrow, so a sink can watch.
+    fn send(&self, mut to: impl FnMut(&mut Watcher) -> bool, fact: impl Fn() -> Fact) {
         let sinks: Vec<_> = self
             .watchers
-            .borrow()
-            .iter()
-            .filter(|watcher| watcher.known.contains(&session))
-            .map(|watcher| Rc::clone(&watcher.sink))
+            .borrow_mut()
+            .iter_mut()
+            .filter_map(|watcher| to(watcher).then(|| Rc::clone(&watcher.sink)))
             .collect();
         for sink in sinks {
-            sink(Fact::Update {
+            sink(fact());
+        }
+    }
+
+    /// Give `update` of `session` to each watch that knows the session.
+    pub(super) fn update(&self, session: SessionId, update: &yuke_protocol::SessionUpdate) {
+        self.send(
+            |watcher| watcher.known.contains(&session),
+            || Fact::Update {
                 session_id: session,
                 update: Box::new(update.clone()),
-            });
-        }
+            },
+        );
     }
 
     /// Tell each watch, or only the watch `only`, that `session` is open with `parent`, `state`, `jobs`, and
@@ -58,66 +65,34 @@ impl Facts {
         interactions: &[InteractionId],
         only: Option<u64>,
     ) {
-        let sinks: Vec<_> = self
-            .watchers
-            .borrow_mut()
-            .iter_mut()
-            .filter_map(|watcher| {
-                if only.is_some_and(|id| id != watcher.id) || !watcher.known.insert(session) {
-                    None
-                } else {
-                    Some(Rc::clone(&watcher.sink))
-                }
-            })
-            .collect();
-        for sink in sinks {
-            sink(Fact::Opened {
+        self.send(
+            |watcher| only.is_none_or(|id| id == watcher.id) && watcher.known.insert(session),
+            || Fact::Opened {
                 session_id: session,
                 parent,
                 state,
                 jobs: jobs.to_vec(),
                 interactions: interactions.to_vec(),
-            });
-        }
+            },
+        );
     }
 
     /// Tell each watch that knows `session` that it closed.
     pub(super) fn closed(&self, session: SessionId) {
-        let sinks: Vec<_> = self
-            .watchers
-            .borrow_mut()
-            .iter_mut()
-            .filter_map(|watcher| watcher.known.remove(&session).then(|| Rc::clone(&watcher.sink)))
-            .collect();
-        for sink in sinks {
-            sink(Fact::Closed { session_id: session });
-        }
+        self.send(
+            |watcher| watcher.known.remove(&session),
+            || Fact::Closed { session_id: session },
+        );
     }
 
     /// Give `notice` to each watch.
     fn notice(&self, notice: &NoticeParams) {
-        let sinks: Vec<_> = self
-            .watchers
-            .borrow()
-            .iter()
-            .map(|watcher| Rc::clone(&watcher.sink))
-            .collect();
-        for sink in sinks {
-            sink(Fact::Notice(notice.clone()));
-        }
+        self.send(|_| true, || Fact::Notice(notice.clone()));
     }
 
     /// Tell each watch that the catalog can list other models.
     pub(super) fn catalog_changed(&self) {
-        let sinks: Vec<_> = self
-            .watchers
-            .borrow()
-            .iter()
-            .map(|watcher| Rc::clone(&watcher.sink))
-            .collect();
-        for sink in sinks {
-            sink(Fact::CatalogChanged);
-        }
+        self.send(|_| true, || Fact::CatalogChanged);
     }
 
     /// Start a watch with `sink`. It knows no session yet; the caller gives it the open ones.

@@ -384,7 +384,18 @@ impl SessionService {
     /// [`AppError::Internal`] when the plugins do not open, [`AppError::Reloading`], and [`AppError::Stopped`].
     pub(crate) async fn fork(&self, id: SessionId, through: Option<EventNumber>) -> Result<SessionId, AppError> {
         let session = Session::fork(Arc::clone(&self.shared.store), id, through).await?;
-        self.start_new(session).await
+        let fork = session.id();
+        let started = self.start_new(session).await;
+        // A fork that cannot run does not stay in the store. A failed delete is a warning beside the error.
+        if started.is_err()
+            && let Err(error) = self.shared.store.delete_session(fork).await
+        {
+            self.shared.warn(&format!(
+                "The session {fork} that did not start stays: {}",
+                chain_text(&error)
+            ));
+        }
+        started
     }
 
     /// A page of the saved sessions, newest first, with the state of each one. `params.cursor` continues the list
@@ -606,14 +617,12 @@ impl SessionService {
 
     /// Move each job that a call of session `id` waits for out of its call. A session without such a job does nothing.
     pub(crate) fn background(&self, id: SessionId) {
-        if let Ok(live) = self.live(id) {
-            live.background();
-        }
+        self.shared.processes.jobs().move_to_background(id);
     }
 
     /// Whether [`SessionService::background`] moves a job of session `id` now.
     pub(crate) fn has_movable(&self, id: SessionId) -> bool {
-        self.live(id).is_ok_and(|live| live.has_movable())
+        self.shared.processes.jobs().has_movable(id)
     }
 
     /// Cancel the running turn of session `id`. A session that is not open or runs no turn has nothing to cancel.
@@ -698,7 +707,8 @@ impl SessionService {
     ///
     /// Returns [`AppError::NotOpen`], and [`AppError::NoJob`] when the session runs no such job.
     pub(crate) async fn stop_job(&self, id: SessionId, job_id: &JobId) -> Result<(), AppError> {
-        if self.live(id)?.stop_job(job_id).await {
+        self.live(id)?;
+        if self.shared.processes.jobs().stop(id, &job_id.0).await {
             Ok(())
         } else {
             Err(AppError::NoJob(job_id.clone()))
@@ -758,30 +768,12 @@ impl SessionService {
         self.live(id)?.answer(interaction_id, response)
     }
 
-    /// Open `session`, which is new. A saved session that cannot start is deleted again, so no session that cannot run
-    /// stays in the store.
+    /// Open `session`, which is new. A failed start drops the session, so its writer is free.
     async fn start_new(&self, session: Session) -> Result<SessionId, AppError> {
         let id = session.id();
-        let saved = session.is_saved();
-        // The drop frees the writer of the session, and the delete refuses a session with a writer.
-        let started = match self.check_model(session.settings()).and_then(|()| self.reserve(id)) {
-            Ok(transition) => self.start_session(transition, session).await,
-            Err(error) => {
-                drop(session);
-                Err(error)
-            }
-        };
-        // The caller learns why the start failed. A failed delete is a warning beside it.
-        if started.is_err()
-            && saved
-            && let Err(error) = self.shared.store.delete_session(id).await
-        {
-            self.shared.warn(&format!(
-                "The session {id} that did not start stays: {}",
-                chain_text(&error)
-            ));
-        }
-        started.map(|_| id)
+        self.check_model(session.settings())?;
+        self.start_session(self.reserve(id)?, session).await?;
+        Ok(id)
     }
 
     /// Mark session `id` as `Opening`.

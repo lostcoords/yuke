@@ -9,7 +9,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use yuke_protocol::{
     CommitEvent, EventNumber, ExtensionRequestParams, Input, InputAccepted, InputId, InputRemoved, InteractionClosed,
-    InteractionId, InteractionRequest, InteractionRequested, InteractionResponse, Job, JobId, JobUpdate, LiveUpdate,
+    InteractionId, InteractionRequest, InteractionRequested, InteractionResponse, Job, JobUpdate, LiveUpdate,
     McpServer, McpServerState, ModelReference, NoticeLevel, NoticeParams, ServerNotification, SessionEvent, SessionId,
     SessionSettings, SessionSnapshot, SessionState, SessionSummary, SessionUpdate, SessionUpdateParams, StateUpdate,
     StoredEvent,
@@ -237,26 +237,6 @@ impl LiveSession {
         self.parts.host.output.answer_question(id, response)
     }
 
-    /// Move each job that a call of the session waits for out of its call.
-    pub(super) fn background(&self) {
-        self.parts
-            .host
-            .shared
-            .processes
-            .jobs()
-            .move_to_background(self.parts.host.output.session);
-    }
-
-    /// Whether a background request moves a job now.
-    pub(super) fn has_movable(&self) -> bool {
-        self.parts
-            .host
-            .shared
-            .processes
-            .jobs()
-            .has_movable(self.parts.host.output.session)
-    }
-
     /// Cancel the running turn.
     pub(super) fn cancel(&self) {
         if let Some(token) = self.parts.turn.borrow().as_ref() {
@@ -267,10 +247,12 @@ impl LiveSession {
     /// Send the session as updates: the events after `after`, the state, the pending inputs, and the running jobs. The live updates that come during the load and that the snapshot does not hold follow them.
     pub(super) async fn load(&self, after: Option<EventNumber>) -> Result<(), AppError> {
         let host = &self.parts.host;
-        let hold = Hold::start(&host.output);
+        let _hold = Hold::start(&host.output);
         let settings = host.settings.borrow().clone();
         let loaded = host.load(EventPage::After(after)).await?;
-        hold.release(settings, loaded, || (self.state(), self.jobs(), self.mcp_servers()));
+        host.output.show(OBSERVER, settings, loaded, || {
+            (self.state(), self.jobs(), self.mcp_servers())
+        });
         Ok(())
     }
 
@@ -320,17 +302,6 @@ impl LiveSession {
             .processes
             .jobs()
             .running(self.parts.host.output.session)
-    }
-
-    /// Stop the running job `id`, and wait for its end. Answer `false` when no such job runs.
-    pub(super) async fn stop_job(&self, id: &JobId) -> bool {
-        self.parts
-            .host
-            .shared
-            .processes
-            .jobs()
-            .stop(self.parts.host.output.session, &id.0)
-            .await
     }
 
     /// Stop the running turn, and start no other.
@@ -735,8 +706,8 @@ impl SessionObserver for Output {
     }
 }
 
-/// Keeps the updates of a session for the observer while a load reads its saved events. A drop without a release sends
-/// the kept updates.
+/// Keeps the updates of a session for the observer while a load reads its saved events. Its drop sends the kept updates
+/// that no snapshot took.
 struct Hold<'a> {
     output: &'a Output,
 }
@@ -745,16 +716,6 @@ impl<'a> Hold<'a> {
     fn start(output: &'a Output) -> Self {
         output.sent.borrow_mut().observer().waiting.get_or_insert_with(Vec::new);
         Hold { output }
-    }
-
-    /// Send the snapshot of `settings`, `loaded` and `now`, then the kept updates that add to it.
-    fn release(
-        self,
-        settings: SessionSettings,
-        loaded: Loaded,
-        now: impl FnOnce() -> (SessionState, Vec<Job>, Vec<McpServer>),
-    ) {
-        self.output.show(OBSERVER, settings, loaded, now);
     }
 }
 
@@ -1128,16 +1089,8 @@ impl Host {
             let session = shared.lock().await;
             // A save can end while the lock waits.
             if !session.is_saved() {
-                let mut events = session.unsaved_events();
-                match page {
-                    EventPage::After(after) => events.retain(|event| Some(event.event_number) > after),
-                    EventPage::Before { before, limit } => {
-                        events.retain(|event| before.is_none_or(|before| event.event_number < before));
-                        events.drain(..events.len().saturating_sub(limit));
-                    }
-                }
                 return Ok(Loaded {
-                    events,
+                    events: page.select(&session.unsaved_events()).to_vec(),
                     pending: Vec::new(),
                 });
             }
@@ -1275,7 +1228,7 @@ mod tests {
 
     use crate::app::{TokioTimer, open_store};
     use yuke_ai::scripted::ScriptedTransport;
-    use yuke_protocol::{InputKind, InputSource, ModelReference, Question, QuestionAnswer, QuestionOption};
+    use yuke_protocol::{InputKind, InputSource, JobId, ModelReference, Question, QuestionAnswer, QuestionOption};
 
     use super::*;
     use crate::app::App;
@@ -1501,9 +1454,10 @@ mod tests {
                 input: input(),
             }],
         };
-        hold.release(settings(), loaded, || {
+        output.show(OBSERVER, settings(), loaded, || {
             (SessionState::Running, vec![running_job()], Vec::new())
         });
+        drop(hold);
         output.publish(removed(3));
 
         assert_eq!(
@@ -1706,7 +1660,10 @@ mod tests {
             events: Vec::new(),
             pending: Vec::new(),
         };
-        hold.release(settings(), loaded, || (SessionState::Idle, Vec::new(), Vec::new()));
+        output.show(OBSERVER, settings(), loaded, || {
+            (SessionState::Idle, Vec::new(), Vec::new())
+        });
+        drop(hold);
         output.close_question(first);
 
         assert_eq!(

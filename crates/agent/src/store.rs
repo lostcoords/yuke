@@ -236,6 +236,22 @@ pub enum EventPage {
     },
 }
 
+impl EventPage {
+    /// The events of the page in `events`, which holds the events from number 1 without a gap.
+    pub fn select<T>(self, events: &[T]) -> &[T] {
+        // Event number `n` sits at index `n - 1`, so the events after it start at index `n`, and the events before it
+        // end at index `n - 1`.
+        let index = |number: u64| usize::try_from(number).unwrap_or(usize::MAX).min(events.len());
+        match self {
+            EventPage::After(after) => &events[after.map_or(0, |after| index(after.0))..],
+            EventPage::Before { before, limit } => {
+                let end = before.map_or(events.len(), |before| index(before.0.saturating_sub(1)));
+                &events[end.saturating_sub(limit)..end]
+            }
+        }
+    }
+}
+
 /// The saved events and the pending inputs of a session at one moment, as [`Store::load`] gives them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Loaded {
