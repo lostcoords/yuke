@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use yuke_agent::{
-    EventPage, ListPosition, Loaded, NewestTurn, Opened, PromptSection, SessionPage, SessionWriter, Store, StoreError,
+    EventPage, ListPosition, Loaded, Opened, PromptSection, SessionPage, SessionWriter, Store, StoreError,
     fork_title_of, title_of,
 };
 use yuke_engine::Commit;
@@ -266,7 +266,7 @@ impl Store for FileStore {
         settings: &SessionSettings,
         prompt: &[PromptSection],
         parent: Option<SessionId>,
-    ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError> {
+    ) -> Result<Box<dyn SessionWriter>, StoreError> {
         let folder = self.folder(id);
         let line = log::line(1, &log::settings_body(settings, Some(prompt)).map_err(failed)?);
         let meta = Meta {
@@ -282,16 +282,7 @@ impl Store for FileStore {
             .queue
             .call(move |state| make_session(state, id, &folder, || log::append(&folder, &line, true), meta))
             .await?;
-        let opened = Opened {
-            id,
-            settings: settings.clone(),
-            prompt: prompt.to_vec(),
-            parent,
-            context: Vec::new(),
-            newest_turn: NewestTurn::Empty,
-            input_tokens: None,
-        };
-        Ok((opened, self.writer(id, lock, 2)))
+        Ok(self.writer(id, lock, 2))
     }
 
     async fn fork_session(

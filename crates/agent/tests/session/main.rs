@@ -16,7 +16,7 @@ use std::pin::pin;
 use std::task::{Context, Waker};
 
 use support::{FailingStore, SendsInput, StoreBehavior, consumed_inputs, prompt, settings, user_input};
-use yuke_agent::{EventPage, MemoryStore, NewestTurn, Opened, PromptSection, Session, SessionError, Store, StoreError};
+use yuke_agent::{EventPage, MemoryStore, NewestTurn, PromptSection, Session, SessionError, Store, StoreError};
 use yuke_ai::scripted::{ScriptedTransport, Stalled, counted, failed_reply, text_reply, tool_reply};
 use yuke_ai::{Block, Header, Media, SessionHeader, ToolCall, ToolDefinition, ToolResult};
 use yuke_engine::NoWait;
@@ -194,10 +194,8 @@ async fn a_session_keeps_its_writer_after_a_failed_request() {
 #[tokio::test]
 async fn an_open_turn_ends_with_an_error_result_for_each_call_without_a_result() {
     let store = Arc::new(MemoryStore::new());
-    let (Opened { id, .. }, writer) = store
-        .create_session(SessionId::generate(), &settings(), &prompt(), None)
-        .await
-        .unwrap();
+    let id = SessionId::generate();
+    let writer = store.create_session(id, &settings(), &prompt(), None).await.unwrap();
     let answered = [
         Block::user_text("one"),
         // A provider can give an id again in a later answer.

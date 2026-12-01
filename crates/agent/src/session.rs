@@ -285,7 +285,7 @@ impl Session {
             .create_session(self.id, &first, &self.prompt, self.parent)
             .await;
         let writer = match created {
-            Ok((_, writer)) => writer,
+            Ok(writer) => writer,
             Err(error) => {
                 // A failed create saves nothing.
                 self.storage = Storage::Unsaved { first, later };

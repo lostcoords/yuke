@@ -330,18 +330,13 @@ mod tests {
             settings: yuke_ai::RequestSettings::new(),
             folder: std::env::temp_dir(),
         };
-        let (session, _) = app
-            .shared
+        let session = SessionId::generate();
+        app.shared
             .store
-            .create_session(SessionId::generate(), &settings, &[], None)
+            .create_session(session, &settings, &[], None)
             .await
             .unwrap();
-        let blob = app
-            .shared
-            .store
-            .put_blob(session.id, b"png bytes".to_vec())
-            .await
-            .unwrap();
+        let blob = app.shared.store.put_blob(session, b"png bytes".to_vec()).await.unwrap();
         let request = SideRequest {
             model: model_of(&reference, &app.shared).unwrap(),
             system: "Be brief.".to_owned(),
@@ -352,7 +347,7 @@ mod tests {
                 defer_loading: false,
             }],
             settings: yuke_ai::RequestSettings::new(),
-            session_id: session.id,
+            session_id: session,
             blocks: vec![Block::Media(Media::new(blob, "image/png".to_owned()))],
             prompt: "Describe.".to_owned(),
         };

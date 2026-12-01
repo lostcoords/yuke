@@ -109,10 +109,9 @@ impl FailingStore {
         })
     }
 
-    fn wrap(&self, opened: (Opened, Box<dyn SessionWriter>)) -> (Opened, Box<dyn SessionWriter>) {
-        let (opened, writer) = opened;
+    fn wrap(&self, writer: Box<dyn SessionWriter>) -> Box<dyn SessionWriter> {
         let failure = Arc::clone(&self.failure);
-        (opened, Box::new(FailingWriter { writer, failure }))
+        Box::new(FailingWriter { writer, failure })
     }
 }
 
@@ -150,7 +149,7 @@ impl Store for FailingStore {
         settings: &SessionSettings,
         prompt: &[PromptSection],
         parent: Option<SessionId>,
-    ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError> {
+    ) -> Result<Box<dyn SessionWriter>, StoreError> {
         let first = self.failure.creates.fetch_add(1, Ordering::SeqCst) == 0;
         if first && matches!(self.failure.behavior, StoreBehavior::FailFirstCreate) {
             return Err(StoreError::Failed("the disk is full".into()));
@@ -163,7 +162,8 @@ impl Store for FailingStore {
         source: SessionId,
         through: Option<EventNumber>,
     ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError> {
-        Ok(self.wrap(self.store.fork_session(source, through).await?))
+        let (opened, writer) = self.store.fork_session(source, through).await?;
+        Ok((opened, self.wrap(writer)))
     }
 
     async fn rename_session(&self, id: SessionId, title: &yuke_protocol::SessionTitle) -> Result<(), StoreError> {
@@ -196,7 +196,8 @@ impl Store for FailingStore {
         if matches!(self.failure.behavior, StoreBehavior::RefuseOpen) {
             return Err(StoreError::Owned);
         }
-        Ok(self.wrap(self.store.open_session(id).await?))
+        let (opened, writer) = self.store.open_session(id).await?;
+        Ok((opened, self.wrap(writer)))
     }
 
     async fn read_session(&self, id: SessionId) -> Result<Opened, StoreError> {

@@ -23,15 +23,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         settings: yuke_ai::RequestSettings::new(),
         folder: std::env::current_dir()?,
     };
-    let (opened, writer) = store
-        .create_session(
-            SessionId::generate(),
-            &settings,
-            &[PromptSection::new("base", "the prompt")],
-            None,
-        )
+    let id = SessionId::generate();
+    let writer = store
+        .create_session(id, &settings, &[PromptSection::new("base", "the prompt")], None)
         .await?;
-    let id = opened.id;
 
     // Any caller can add input. The input stays pending until a commit consumes it.
     let input = Input::new(

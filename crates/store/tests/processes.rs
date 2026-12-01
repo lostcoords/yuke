@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use yuke_agent::testing::{prompt, settings, user_input};
-use yuke_agent::{Opened, Store, StoreError};
+use yuke_agent::{Store, StoreError};
 use yuke_protocol::{SessionId, SessionTitle};
 use yuke_store::FileStore;
 
@@ -46,11 +46,10 @@ async fn main() {
 /// What each process does at the same time: new sessions with the model `model`, and inputs to one shared session.
 async fn work(store: &FileStore, shared: SessionId, model: &str) {
     for round in 0..EACH {
-        let opened = store
+        store
             .create_session(SessionId::generate(), &settings(model), &prompt(), None)
             .await
             .unwrap();
-        drop(opened);
         store
             .accept_input(shared, user_input(&format!("{model} {round}")))
             .await
@@ -61,16 +60,19 @@ async fn work(store: &FileStore, shared: SessionId, model: &str) {
 async fn two_processes_share_one_store() {
     let folder = yuke_testing::folder("store-processes", "two_processes_share_one_store");
     let store = FileStore::open(&folder).await.unwrap();
-    let (held, writer) = store
-        .create_session(SessionId::generate(), &settings("parent"), &prompt(), None)
+    let held = SessionId::generate();
+    let writer = store
+        .create_session(held, &settings("parent"), &prompt(), None)
         .await
         .unwrap();
-    let (Opened { id: shared, .. }, _) = store
-        .create_session(SessionId::generate(), &settings("shared"), &prompt(), None)
+    let shared = SessionId::generate();
+    store
+        .create_session(shared, &settings("shared"), &prompt(), None)
         .await
         .unwrap();
-    let (Opened { id: doomed, .. }, _) = store
-        .create_session(SessionId::generate(), &settings("doomed"), &prompt(), None)
+    let doomed = SessionId::generate();
+    store
+        .create_session(doomed, &settings("doomed"), &prompt(), None)
         .await
         .unwrap();
     // The parent reads the index before the child writes, so the next list must fold the lines of the child.
@@ -80,7 +82,7 @@ async fn two_processes_share_one_store() {
     );
 
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args([held.id, shared, doomed].map(|id| serde_json::to_string(&id).unwrap()))
+        .args([held, shared, doomed].map(|id| serde_json::to_string(&id).unwrap()))
         .env(CHILD, &folder)
         .spawn()
         .unwrap();
@@ -146,5 +148,5 @@ async fn two_processes_share_one_store() {
     let other = FileStore::open(&folder).await.unwrap();
     assert_eq!(other.pending(shared).await.unwrap().len() as u64, 2 * EACH);
     drop(writer);
-    drop(other.open_session(held.id).await.unwrap());
+    drop(other.open_session(held).await.unwrap());
 }

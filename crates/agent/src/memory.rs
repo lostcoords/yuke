@@ -212,7 +212,7 @@ impl Store for MemoryStore {
         settings: &SessionSettings,
         prompt: &[PromptSection],
         parent: Option<SessionId>,
-    ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError> {
+    ) -> Result<Box<dyn SessionWriter>, StoreError> {
         let mut state = lock(&self.state);
         let mut saved = Saved {
             prompt: prompt.to_vec(),
@@ -226,10 +226,9 @@ impl Store for MemoryStore {
             updated_at: now_ms(),
         };
         saved.push_event(SessionEvent::Settings(settings.clone()), Some(state.next_write()));
-        let opened = saved.to_opened(id);
         let writer = self.writer(&mut state, id)?;
         state.sessions.insert(id, saved);
-        Ok((opened, writer))
+        Ok(writer)
     }
 
     async fn fork_session(

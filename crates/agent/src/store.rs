@@ -33,7 +33,7 @@ pub trait Store: Send + Sync {
         settings: &SessionSettings,
         prompt: &[PromptSection],
         parent: Option<SessionId>,
-    ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError>;
+    ) -> Result<Box<dyn SessionWriter>, StoreError>;
 
     /// Save a new session with the events of session `source` up to the end of a completed turn, and give its writer.
     /// `through` is the event number of that end. `None` takes the newest completed turn, and a source with no
