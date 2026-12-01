@@ -49,7 +49,7 @@ fn interruption_note(newest_turn: &NewestTurn) -> Option<Input> {
 }
 
 /// A session that one writer owns. Each turn runs on the context of the session. The session saves each commit of
-/// the turn in its store before the turn goes on.
+/// the turn in its store before the turn goes on. A new session stays in memory until [`Session::save`].
 pub struct Session {
     /// The parent session.
     parent: Option<SessionId>,
@@ -59,12 +59,24 @@ pub struct Session {
     context: Vec<yuke_ai::Block>,
     store: Arc<dyn Store>,
     id: SessionId,
-    /// `None` after a failed or dropped write: memory can be behind the store until [`Session::recover`].
-    writer: Option<Box<dyn SessionWriter>>,
+    storage: Storage,
     /// The newest saved turn. An open turn of the store ends at the open of the session, so it is never open here.
     newest_turn: NewestTurn,
     /// The input tokens of the newest saved answer, or `None` after a newer replacement. The next turn starts from them.
     input_tokens: Option<u64>,
+}
+
+/// What the store holds of a session.
+enum Storage {
+    /// The store has no session yet. `first` is settings event 1, and `later` holds the next settings events in order.
+    /// [`Session::save`] writes them with these numbers.
+    Unsaved {
+        first: Box<SessionSettings>,
+        later: Vec<SessionSettings>,
+    },
+    /// The store holds the session. `None` after a failed or dropped write: memory can be behind the store until
+    /// [`Session::recover`].
+    Saved(Option<Box<dyn SessionWriter>>),
 }
 
 impl fmt::Debug for Session {
@@ -217,21 +229,74 @@ impl yuke_ai::BlobStore for SessionBlobs<'_> {
 }
 
 impl Session {
-    /// Create a session in `store` with `settings` and the system prompt sections `prompt`, and own it.
+    /// A new session with a new id, `settings`, and the system prompt sections `prompt`, for `store`. The store gets
+    /// nothing until [`Session::save`].
+    pub fn new(
+        store: Arc<dyn Store>,
+        settings: SessionSettings,
+        prompt: Vec<PromptSection>,
+        parent: Option<SessionId>,
+    ) -> Session {
+        Session {
+            storage: Storage::Unsaved {
+                first: Box::new(settings.clone()),
+                later: Vec::new(),
+            },
+            parent,
+            settings,
+            prompt,
+            context: Vec::new(),
+            store,
+            id: SessionId::generate(),
+            newest_turn: NewestTurn::Empty,
+            input_tokens: None,
+        }
+    }
+
+    /// Create a session in `store` with `settings` and the system prompt sections `prompt`, save it, and own it.
     ///
     /// # Errors
     ///
-    /// Returns the error of [`Store::create_session`].
+    /// Returns the error of [`Session::save`].
     pub async fn create(
         store: Arc<dyn Store>,
         settings: &SessionSettings,
         prompt: &[PromptSection],
         parent: Option<SessionId>,
     ) -> Result<Session, StoreError> {
-        let (opened, writer) = store
-            .create_session(SessionId::generate(), settings, prompt, parent)
-            .await?;
-        Ok(Session::from_opened(store, opened, writer))
+        let mut session = Session::new(store, settings.clone(), prompt.to_vec(), parent);
+        session.save().await?;
+        Ok(session)
+    }
+
+    /// Write a new session to its store with its settings events and their numbers. A saved session writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`Store::create_session`], and the session stays unsaved. Returns the error of
+    /// [`SessionWriter::set_settings`], and the session is stale.
+    pub async fn save(&mut self) -> Result<(), StoreError> {
+        // The store can create the session after the caller drops this future, so a dropped save leaves it stale.
+        let Storage::Unsaved { first, later } = std::mem::replace(&mut self.storage, Storage::Saved(None)) else {
+            return Ok(());
+        };
+        let created = self
+            .store
+            .create_session(self.id, &first, &self.prompt, self.parent)
+            .await;
+        let writer = match created {
+            Ok((_, writer)) => writer,
+            Err(error) => {
+                // A failed create saves nothing.
+                self.storage = Storage::Unsaved { first, later };
+                return Err(error);
+            }
+        };
+        for settings in &later {
+            writer.set_settings(settings).await?;
+        }
+        self.storage = Storage::Saved(Some(writer));
+        Ok(())
     }
 
     /// Open session `id` of `store`, and own it. A turn that the store holds as open ends as [`TurnEnd::Failed`], and
@@ -272,7 +337,7 @@ impl Session {
             store,
             id: opened.id,
             parent: opened.parent,
-            writer: Some(writer),
+            storage: Storage::Saved(Some(writer)),
             newest_turn: opened.newest_turn,
             input_tokens: opened.input_tokens,
         }
@@ -303,10 +368,30 @@ impl Session {
         &self.context
     }
 
+    /// Whether the store holds the session.
+    pub fn is_saved(&self) -> bool {
+        matches!(self.storage, Storage::Saved(_))
+    }
+
+    /// The settings events of an unsaved session, numbered from 1. A saved session has none here: its store holds them.
+    pub fn unsaved_events(&self) -> Vec<StoredEvent> {
+        let Storage::Unsaved { first, later } = &self.storage else {
+            return Vec::new();
+        };
+        std::iter::once(&**first)
+            .chain(later)
+            .zip(1..)
+            .map(|(settings, number)| StoredEvent {
+                event_number: EventNumber(number),
+                event: SessionEvent::Settings(settings.clone()),
+            })
+            .collect()
+    }
+
     /// Whether a failed or dropped write left memory behind the store. A stale session runs no turn and saves no
     /// settings until [`Session::recover`].
     pub fn is_stale(&self) -> bool {
-        self.writer.is_none()
+        matches!(self.storage, Storage::Saved(None))
     }
 
     /// Open a stale session again from the store: its settings, its context, and its writer. A turn that the store
@@ -318,7 +403,7 @@ impl Session {
     /// Returns the error of [`Store::open_session`], for example [`StoreError::Owned`], or of the commit that ends an
     /// open turn. The session stays stale.
     pub async fn recover(&mut self) -> Result<Option<StoredEvent>, StoreError> {
-        if self.writer.is_some() {
+        if !self.is_stale() {
             return Ok(None);
         }
         let (mut opened, writer) = self.store.open_session(self.id).await?;
@@ -327,23 +412,31 @@ impl Session {
         self.context = opened.context;
         self.newest_turn = opened.newest_turn;
         self.input_tokens = opened.input_tokens;
-        self.writer = Some(writer);
+        self.storage = Storage::Saved(Some(writer));
         Ok(repair)
     }
 
-    /// Save `settings` as the current settings, and return the event number of the settings event.
+    /// Save `settings` as the current settings, and return the event number of the settings event. An unsaved session
+    /// keeps the event until [`Session::save`].
     ///
     /// # Errors
     ///
     /// Returns [`SessionError::Stale`] for a stale session, and [`SessionError::Store`] with the error of
     /// [`SessionWriter::set_settings`].
     pub async fn set_settings(&mut self, settings: SessionSettings) -> Result<EventNumber, SessionError> {
-        // The store can save after the caller drops this future. So the future holds the writer, and a dropped write
-        // leaves the session stale.
-        let writer = self.writer.take().ok_or(SessionError::Stale)?;
+        let writer = match &mut self.storage {
+            Storage::Unsaved { later, .. } => {
+                later.push(settings.clone());
+                self.settings = settings;
+                return Ok(EventNumber(later.len() as u64 + 1));
+            }
+            // The store can save after the caller drops this future. So the future holds the writer, and a dropped
+            // write leaves the session stale.
+            Storage::Saved(writer) => writer.take().ok_or(SessionError::Stale)?,
+        };
         let event_number = writer.set_settings(&settings).await?;
         self.settings = settings;
-        self.writer = Some(writer);
+        self.storage = Storage::Saved(Some(writer));
         Ok(event_number)
     }
 
@@ -458,8 +551,9 @@ impl<'s> SessionTurn<'s> {
     ///
     /// # Errors
     ///
-    /// Returns [`SessionError::Stale`] for a stale session, and [`SessionError::NoInput`] when no input waits. Returns
-    /// [`SessionError::Round`] when a round fails, and [`SessionError::Store`] when the store fails.
+    /// Returns [`SessionError::Stale`] for a stale session, and [`SessionError::NoInput`] when no input waits, as in an
+    /// unsaved session. Returns [`SessionError::Round`] when a round fails, and [`SessionError::Store`] when the store
+    /// fails.
     pub async fn run(self) -> Result<Outcome, SessionError> {
         let SessionTurn {
             session,
@@ -469,8 +563,11 @@ impl<'s> SessionTurn<'s> {
             prompt,
             input_hook,
         } = self;
-        if session.is_stale() {
-            return Err(SessionError::Stale);
+        match session.storage {
+            // An input saves its session first.
+            Storage::Unsaved { .. } => return Err(SessionError::NoInput),
+            Storage::Saved(None) => return Err(SessionError::Stale),
+            Storage::Saved(Some(_)) => {}
         }
         let inputs = TurnInputs {
             store: &*session.store,
@@ -497,7 +594,9 @@ impl<'s> SessionTurn<'s> {
             input.extend(inputs.take().await?);
         }
         // The future holds the writer while the turn runs, so a dropped future frees the session.
-        let writer = session.writer.take().ok_or(SessionError::Stale)?;
+        let Storage::Saved(Some(writer)) = std::mem::replace(&mut session.storage, Storage::Saved(None)) else {
+            return Err(SessionError::Stale);
+        };
         let updates = Updates::new(observer);
         let turn_journal = TurnJournal {
             writer: &*writer,
@@ -538,7 +637,7 @@ impl<'s> SessionTurn<'s> {
         };
         // The driver gives an outcome or a round error only after the store saved the end of the turn.
         session.newest_turn = NewestTurn::Ended(TurnEnd::from_result(ran.as_ref()));
-        session.writer = Some(writer);
+        session.storage = Storage::Saved(Some(writer));
         ran.map_err(SessionError::Round)
     }
 }
@@ -552,8 +651,8 @@ pub enum SessionError {
     Store(StoreError),
     /// A failed or dropped write left the session behind its store. [`Session::recover`] opens it again.
     Stale,
-    /// No input waits, so no turn ran. A note of the session is no input. A removal of the last input can come between
-    /// a check and the turn.
+    /// No input waits, so no turn ran. A note of the session is no input, and an unsaved session has no input. A removal
+    /// of the last input can come between a check and the turn.
     NoInput,
     /// The input hook failed. No turn ran, and the input stays pending.
     InputHook(Box<dyn std::error::Error + Send + Sync>),

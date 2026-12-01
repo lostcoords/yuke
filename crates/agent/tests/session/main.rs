@@ -8,8 +8,8 @@ mod updates;
 
 use std::sync::Arc;
 use yuke_protocol::{
-    CommitEvent, ConsumedInput, Input, InputId, InputKind, InputSource, ModelReference, SessionEvent, SessionId,
-    SessionSettings,
+    CommitEvent, ConsumedInput, EventNumber, Input, InputId, InputKind, InputSource, ModelReference, SessionEvent,
+    SessionId, SessionSettings, StoredEvent,
 };
 
 use std::pin::pin;
@@ -97,6 +97,81 @@ async fn a_turn_with_no_waiting_input_asks_the_model_nothing_and_saves_nothing()
         store.load(session.id(), EventPage::After(None)).await.unwrap().events,
         before
     );
+}
+
+#[tokio::test]
+async fn a_new_session_is_in_no_store_until_its_save() {
+    let store = Arc::new(MemoryStore::new());
+
+    let session = Session::new(store.clone(), settings(), prompt(), None);
+
+    let read = store.read_session(session.id()).await;
+    let listed = store.list_sessions(None, None, None, 10).await.unwrap().sessions;
+    assert!(matches!(read, Err(StoreError::NotFound)), "{read:?}");
+    assert_eq!(listed, []);
+    assert!(!session.is_saved());
+    assert!(!session.is_stale());
+}
+
+#[tokio::test]
+async fn the_save_writes_each_settings_event_with_the_number_that_the_new_session_gave() {
+    let store = Arc::new(MemoryStore::new());
+    let mut session = Session::new(store.clone(), settings(), prompt(), None);
+    let other = SessionSettings {
+        model: ModelReference {
+            provider: "test".to_owned(),
+            model: "other-model".to_owned(),
+        },
+        ..settings()
+    };
+
+    let number = session.set_settings(other.clone()).await.unwrap();
+    let unsaved = session.unsaved_events();
+    session.save().await.unwrap();
+
+    let saved = store.load(session.id(), EventPage::After(None)).await.unwrap().events;
+    let expected = [
+        StoredEvent {
+            event_number: EventNumber(1),
+            event: SessionEvent::Settings(settings()),
+        },
+        StoredEvent {
+            event_number: EventNumber(2),
+            event: SessionEvent::Settings(other),
+        },
+    ];
+    assert_eq!(number, EventNumber(2));
+    assert_eq!(unsaved, expected);
+    assert_eq!(saved, expected);
+    assert!(session.is_saved());
+    assert_eq!(session.unsaved_events(), []);
+}
+
+#[tokio::test]
+async fn a_turn_of_a_new_session_has_no_input_and_saves_nothing() {
+    let store = Arc::new(MemoryStore::new());
+    let mut session = Session::new(store.clone(), settings(), prompt(), None);
+    let transport = ScriptedTransport::default();
+
+    let ran = session.turn(Driver::new(&transport, &model(), &NoWait)).run().await;
+
+    assert!(matches!(ran, Err(SessionError::NoInput)), "{ran:?}");
+    let read = store.read_session(session.id()).await;
+    assert!(matches!(read, Err(StoreError::NotFound)), "{read:?}");
+}
+
+#[tokio::test]
+async fn a_failed_create_keeps_the_session_unsaved_and_the_next_save_writes_it() {
+    let store = FailingStore::new(StoreBehavior::FailFirstCreate);
+    let mut session = Session::new(store.clone(), settings(), prompt(), None);
+
+    let failed = session.save().await;
+    let unsaved = (session.is_saved(), session.is_stale());
+    session.save().await.unwrap();
+
+    assert!(matches!(failed, Err(StoreError::Failed(_))), "{failed:?}");
+    assert_eq!(unsaved, (false, false));
+    assert_eq!(store.read_session(session.id()).await.unwrap().settings, settings());
 }
 
 #[tokio::test]
@@ -560,7 +635,7 @@ async fn new_settings_give_their_event_number_and_a_removed_input_never_reaches_
         .await
         .unwrap();
 
-    assert_eq!(event_number, yuke_protocol::EventNumber(2));
+    assert_eq!(event_number, EventNumber(2));
     let request = &transport.requests()[0];
     assert_in_order(request, &["kept"]);
     assert!(!request.contains("removed"), "{request}");

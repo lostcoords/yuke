@@ -71,6 +71,8 @@ pub(crate) enum StoreBehavior {
     FailPendingAfterCommits(usize),
     /// Refuse each open, as if another writer held the session.
     RefuseOpen,
+    /// Fail the first create without a save.
+    FailFirstCreate,
 }
 
 /// A memory store with one selected failure mode.
@@ -85,6 +87,7 @@ pub(crate) struct FailingStore {
 struct Failure {
     behavior: StoreBehavior,
     commits: AtomicUsize,
+    creates: AtomicUsize,
 }
 
 /// A writer of a [`FailingStore`].
@@ -101,6 +104,7 @@ impl FailingStore {
             failure: Arc::new(Failure {
                 behavior,
                 commits: AtomicUsize::new(0),
+                creates: AtomicUsize::new(0),
             }),
         })
     }
@@ -147,6 +151,10 @@ impl Store for FailingStore {
         prompt: &[PromptSection],
         parent: Option<SessionId>,
     ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError> {
+        let first = self.failure.creates.fetch_add(1, Ordering::SeqCst) == 0;
+        if first && matches!(self.failure.behavior, StoreBehavior::FailFirstCreate) {
+            return Err(StoreError::Failed("the disk is full".into()));
+        }
         Ok(self.wrap(self.store.create_session(id, settings, prompt, parent).await?))
     }
 
