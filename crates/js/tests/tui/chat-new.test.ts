@@ -2,8 +2,8 @@
 // session in the folder of the session before.
 
 import { writeTextFile } from "yuke:fs";
-import { assertEquals, folder, test, waitForSettled } from "yuke:test";
-import { commit, fakeSessions, type loadChat, openChat, replies } from "./chat.ts";
+import { assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
+import { commit, fakeSessions, loadChat, openChat, replies } from "./chat.ts";
 
 /** Save the pick `p/m` at the level high, so a send needs no picker. */
 async function savedPick(): Promise<void> {
@@ -87,6 +87,30 @@ test("the next message after /new creates a session in the folder of the old ses
     [sessions.created.map((settings) => settings.folder), chat.opened.map((open) => open.id), sessions.inputs],
     [["/w"], ["s1", "s-new"], [[{ kind: "userText", text: "hi" }]]],
   );
+});
+
+test("a reload after /new without a saved choice keeps the folder of the old session", async () => {
+  using before = createFrame({ width: 80, height: 20 }, undefined, { folder: "/start", sessionId: "s1" });
+  await loadChat(before, fakeSessions(SAVED));
+  before.start();
+  await waitForSettled();
+  before.key("/ n e w enter");
+  await waitForSettled();
+  const snapshot = before.snapshot();
+  using after = createFrame({ width: 80, height: 20 }, undefined, { folder: "/start" });
+  const sessions = fakeSessions();
+  const chat = await loadChat(after, sessions);
+  after.start(snapshot);
+  await waitForSettled();
+  const shown = items(chat).find((item) => item[0] === "chat:folder");
+  after.key("h i enter");
+  await waitForSettled();
+  after.key("enter");
+  await waitForSettled();
+  after.key("h i g h enter");
+  await waitForSettled();
+
+  assertEquals([shown, sessions.created.map((settings) => settings.folder)], [["chat:folder", "/w"], ["/w"]]);
 });
 
 test("ctrl+k n empties a draft", async () => {

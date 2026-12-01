@@ -163,6 +163,26 @@ test("a new chat shows the saved pick, and a new pick replaces it", async () => 
   assertEquals([first, shownItems(chat)], [[["chat:model", "m high"]], [["chat:model", "n low"]]]);
 });
 
+test("a pick in a new chat without a saved choice opens the session with the pick", async () => {
+  using frame = createFrame({ width: 60, height: 12 }, undefined, { folder: "/w" });
+  const sessions = fakeSessions();
+  const chat = await loadChat(frame, sessions);
+  frame.start();
+  await waitForSettled();
+
+  chat.tui.commands.run("chat:model");
+  await waitForSettled();
+  frame.key("enter");
+  await waitForSettled();
+  frame.key("h i g h enter");
+  await waitForSettled();
+
+  assertEquals(
+    [sessions.created.map((settings) => [settings.model.model, settings.settings.reasoning?.effort]), sessions.changes],
+    [[["m", "high"]], []],
+  );
+});
+
 test("a saved pick that the catalog no longer has shows nothing", async () => {
   await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"low"}', { folder: folder() });
   using ready = await openChat({ width: 30, height: 14 }, undefined, { folder: "/w" });

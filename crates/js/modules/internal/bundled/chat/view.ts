@@ -407,15 +407,21 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
   };
 
   /**
-   * Let the user choose the model and the level, and save the choice for new sessions. A chat with a root also saves
-   * them in the root. The root keeps its folder and the rest of its settings.
+   * Let the user choose the model and the level, and save the choice for new sessions. A chat without a root opens
+   * one with the choice. A chat with a root also saves them in the root. The root keeps its folder and the rest of its
+   * settings.
    */
   const chooseModel = (): Promise<void> =>
     exclusive("yuke could not change the model", async () => {
       const settings = await settingsOf("picker");
-      if (settings === undefined || root.id === undefined) return;
-      const target = await sessionHandle();
-      if (target === undefined) return;
+      if (settings === undefined) return;
+      // A root that this pick creates has the pick, so it needs no settings change.
+      let created = false;
+      const target = await sessionHandle(async () => {
+        created = true;
+        return settings;
+      });
+      if (target === undefined || created) return;
       // A handle comes after the snapshot, and the snapshot gives the settings.
       const current = root.transcript.settings as Frozen<SessionSettings>;
       const reasoning = settings.settings.reasoning;
@@ -423,20 +429,22 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     });
 
   /**
-   * The handle of the root. A chat without a root uses the saved choice, else a picker. Return `undefined` after a
-   * cancel, or after a failure of the models or of the open that gave its notice.
+   * The handle of the root. A chat without a root creates it with `settings`: by default the saved choice, else a
+   * picker. Return `undefined` after a cancel, or after a failure of the models or of the open that gave its notice.
    */
-  const sessionHandle = async (): Promise<SessionHandle | undefined> => {
+  const sessionHandle = async (
+    settings = async (): Promise<SessionSettings | undefined> => {
+      try {
+        return await settingsOf("savedOrPicker");
+      } catch (error) {
+        fail("The models did not load", error);
+        return undefined;
+      }
+    },
+  ): Promise<SessionHandle | undefined> => {
     const id = root.id;
     try {
-      return await root.ensure(async () => {
-        try {
-          return await settingsOf("savedOrPicker");
-        } catch (error) {
-          fail("The models did not load", error);
-          return undefined;
-        }
-      });
+      return await root.ensure(settings);
     } catch (error) {
       // The failure of a new session goes to the caller.
       if (id === undefined) throw error;

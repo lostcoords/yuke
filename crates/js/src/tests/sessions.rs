@@ -281,7 +281,7 @@ async fn the_tools_of_an_open_session_wait_for_the_end_of_the_plugin_load() {
         &[
             (
                 "slow/main.ts",
-                "export async function apply() { await new Promise((resolve) => setTimeout(resolve, 200)); }",
+                "export async function apply() { await new Promise((resolve) => setTimeout(resolve, 50)); }",
             ),
             (
                 "late/main.ts",
