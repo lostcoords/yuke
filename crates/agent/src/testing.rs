@@ -19,7 +19,7 @@ use yuke_engine::{
 };
 
 use crate::PromptSection;
-use crate::store::{Access, EventPage, NewestTurn, Store, StoreError, blob_of};
+use crate::store::{EventPage, NewestTurn, Opened, Store, StoreError, blob_of};
 
 /// Write one `#[tokio::test]` for each behavior of this module. `$make_store` is an async function that takes the
 /// name of the test and returns a new store, such as an `Arc<impl Store>`. The calling crate needs `tokio` with the
@@ -40,7 +40,7 @@ macro_rules! store_tests {
             an_open_gives_the_input_tokens_of_the_newest_answer,
             a_replacement_after_the_newest_answer_clears_its_input_tokens,
             a_second_writer_gets_owned,
-            a_dropped_lease_lets_a_new_writer_open,
+            a_dropped_writer_lets_a_new_writer_open,
             a_reader_holds_no_lock,
             a_pending_input_stays_until_a_commit_consumes_it,
             a_consumed_input_id_is_not_given_again,
@@ -58,7 +58,7 @@ macro_rules! store_tests {
             a_deleted_session_is_not_found,
             a_delete_of_a_held_session_gets_owned,
             a_fork_has_the_settings_and_the_context_of_its_source_and_no_pending_input,
-            a_source_forks_while_its_writer_keeps_its_lease_and_the_fork_has_its_own_lease,
+            a_source_forks_while_its_writer_lives_and_the_fork_has_its_own_writer,
             a_commit_to_a_fork_or_its_source_does_not_change_the_other,
             a_fork_keeps_the_blobs_of_its_source_after_the_delete_of_the_source,
             a_fork_of_a_source_in_a_running_turn_ends_at_its_newest_completed_turn,
@@ -180,13 +180,9 @@ pub fn end(blocks: &[yuke_ai::Block]) -> Commit<'_> {
 
 /// A new session opens with its settings, an empty context, no pending input, and no open turn.
 pub async fn a_new_session_opens_with_its_settings_and_no_context(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
 
-    let opened = store.open(id, Access::Read).await.unwrap();
+    let opened = store.read_session(id).await.unwrap();
 
     assert_eq!(opened.settings, settings("one"));
     assert_eq!(opened.context, []);
@@ -201,36 +197,32 @@ pub async fn a_session_keeps_its_prompt_and_a_fork_copies_it(store: &dyn Store) 
         PromptSection::new("empty", ""),
         PromptSection::new("environment", "the place"),
     ];
-    let created = store.create_session(&settings("one"), &sections, None).await.unwrap();
+    let (created, created_writer) = store.create_session(&settings("one"), &sections, None).await.unwrap();
     let id = created.id;
-    store.set_settings(id, &settings("two")).await.unwrap();
+    created_writer.set_settings(&settings("two")).await.unwrap();
 
-    let forked = store.fork_session(id, None).await.unwrap();
+    let (forked, _) = store.fork_session(id, None).await.unwrap();
 
     assert_eq!(created.prompt, sections);
-    assert_eq!(store.open(id, Access::Read).await.unwrap().prompt, sections);
+    assert_eq!(store.read_session(id).await.unwrap().prompt, sections);
     assert_eq!(forked.prompt, sections);
-    assert_eq!(store.open(forked.id, Access::Read).await.unwrap().prompt, sections);
+    assert_eq!(store.read_session(forked.id).await.unwrap().prompt, sections);
 }
 
 /// Each commit adds its blocks after the blocks of the earlier commits.
 pub async fn a_commit_adds_its_blocks_to_the_context(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
 
-    store
-        .commit(id, &step(&[yuke_ai::Block::user_text("one")]), &[])
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("one")]), &[])
         .await
         .unwrap();
-    store
-        .commit(id, &end(&[yuke_ai::Block::assistant_text("two")]), &[])
+    writer
+        .commit(&end(&[yuke_ai::Block::assistant_text("two")]), &[])
         .await
         .unwrap();
 
-    let opened = store.open(id, Access::Read).await.unwrap();
+    let opened = store.read_session(id).await.unwrap();
     assert_eq!(
         opened.context,
         [yuke_ai::Block::user_text("one"), yuke_ai::Block::assistant_text("two")]
@@ -239,17 +231,13 @@ pub async fn a_commit_adds_its_blocks_to_the_context(store: &dyn Store) {
 
 /// A replacement makes its head the start of the context, keeps the last blocks, and the next commit adds after them.
 pub async fn a_replacement_keeps_its_head_and_the_last_blocks(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let first = [
         yuke_ai::Block::user_text("a"),
         yuke_ai::Block::assistant_text("b"),
         yuke_ai::Block::user_text("c"),
     ];
-    store.commit(id, &step(&first), &[]).await.unwrap();
+    writer.commit(&step(&first), &[]).await.unwrap();
     let head = [yuke_ai::Block::user_text("summary")];
 
     let replacement = Commit {
@@ -259,13 +247,13 @@ pub async fn a_replacement_keeps_its_head_and_the_last_blocks(store: &dyn Store)
         }),
         ..step(&[])
     };
-    store.commit(id, &replacement, &[]).await.unwrap();
-    store
-        .commit(id, &end(&[yuke_ai::Block::assistant_text("d")]), &[])
+    writer.commit(&replacement, &[]).await.unwrap();
+    writer
+        .commit(&end(&[yuke_ai::Block::assistant_text("d")]), &[])
         .await
         .unwrap();
 
-    let opened = store.open(id, Access::Read).await.unwrap();
+    let opened = store.read_session(id).await.unwrap();
     assert_eq!(
         opened.context,
         [
@@ -278,14 +266,9 @@ pub async fn a_replacement_keeps_its_head_and_the_last_blocks(store: &dyn Store)
 
 /// A replacement that keeps no block leaves only its head.
 pub async fn a_replacement_that_keeps_nothing_leaves_its_head(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    store
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    writer
         .commit(
-            id,
             &step(&[yuke_ai::Block::user_text("a"), yuke_ai::Block::assistant_text("b")]),
             &[],
         )
@@ -300,20 +283,16 @@ pub async fn a_replacement_that_keeps_nothing_leaves_its_head(store: &dyn Store)
         }),
         ..step(&[])
     };
-    store.commit(id, &replacement, &[]).await.unwrap();
+    writer.commit(&replacement, &[]).await.unwrap();
 
-    assert_eq!(store.open(id, Access::Read).await.unwrap().context, head);
+    assert_eq!(store.read_session(id).await.unwrap().context, head);
 }
 
 /// A second replacement can keep blocks that the first replacement kept and the end of the first head.
 pub async fn a_second_replacement_keeps_blocks_from_before_the_first(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let first = [yuke_ai::Block::user_text("a"), yuke_ai::Block::assistant_text("b")];
-    store.commit(id, &step(&first), &[]).await.unwrap();
+    writer.commit(&step(&first), &[]).await.unwrap();
     let first_head = [
         yuke_ai::Block::user_text("summary one"),
         yuke_ai::Block::assistant_text("noted"),
@@ -325,9 +304,9 @@ pub async fn a_second_replacement_keeps_blocks_from_before_the_first(store: &dyn
         }),
         ..step(&[])
     };
-    store.commit(id, &first_replacement, &[]).await.unwrap();
-    store
-        .commit(id, &step(&[yuke_ai::Block::user_text("c")]), &[])
+    writer.commit(&first_replacement, &[]).await.unwrap();
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("c")]), &[])
         .await
         .unwrap();
     let second_head = [yuke_ai::Block::user_text("summary two")];
@@ -339,13 +318,13 @@ pub async fn a_second_replacement_keeps_blocks_from_before_the_first(store: &dyn
         }),
         ..step(&[])
     };
-    store.commit(id, &second_replacement, &[]).await.unwrap();
-    store
-        .commit(id, &end(&[yuke_ai::Block::assistant_text("d")]), &[])
+    writer.commit(&second_replacement, &[]).await.unwrap();
+    writer
+        .commit(&end(&[yuke_ai::Block::assistant_text("d")]), &[])
         .await
         .unwrap();
 
-    let opened = store.open(id, Access::Read).await.unwrap();
+    let opened = store.read_session(id).await.unwrap();
     assert_eq!(
         opened.context,
         [
@@ -360,19 +339,15 @@ pub async fn a_second_replacement_keeps_blocks_from_before_the_first(store: &dyn
 
 /// A turn is open after a commit without an end, and closed after a commit with an end.
 pub async fn a_turn_is_open_until_its_end_commit(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
 
-    store
-        .commit(id, &step(&[yuke_ai::Block::user_text("one")]), &[])
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("one")]), &[])
         .await
         .unwrap();
-    let during = store.open(id, Access::Read).await.unwrap().newest_turn.is_open();
-    store.commit(id, &end(&[]), &[]).await.unwrap();
-    let after = store.open(id, Access::Read).await.unwrap().newest_turn.is_open();
+    let during = store.read_session(id).await.unwrap().newest_turn.is_open();
+    writer.commit(&end(&[]), &[]).await.unwrap();
+    let after = store.read_session(id).await.unwrap().newest_turn.is_open();
 
     assert!(during);
     assert!(!after);
@@ -380,12 +355,8 @@ pub async fn a_turn_is_open_until_its_end_commit(store: &dyn Store) {
 
 /// An open gives the end of the newest turn, so a session can tell the model how its last turn ended.
 pub async fn the_newest_turn_keeps_a_cancelled_or_failed_end(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    let newest = || async { store.open(id, Access::Read).await.unwrap().newest_turn };
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    let newest = || async { store.read_session(id).await.unwrap().newest_turn };
     let ending = |end: TurnEnd| Commit {
         replaced: None,
         blocks: Cow::Owned(vec![yuke_ai::Block::user_text("one")]),
@@ -395,11 +366,10 @@ pub async fn the_newest_turn_keeps_a_cancelled_or_failed_end(store: &dyn Store) 
     };
 
     let empty = newest().await;
-    store.commit(id, &ending(TurnEnd::Cancelled), &[]).await.unwrap();
+    writer.commit(&ending(TurnEnd::Cancelled), &[]).await.unwrap();
     let cancelled = newest().await;
-    store
+    writer
         .commit(
-            id,
             &ending(TurnEnd::Failed {
                 error: "the disk is gone".to_owned(),
             }),
@@ -419,54 +389,45 @@ pub async fn the_newest_turn_keeps_a_cancelled_or_failed_end(store: &dyn Store) 
     );
 }
 
-/// A second writer of a session gets [`StoreError::Owned`] while the first writer holds its lease.
+/// A second writer of a session gets [`StoreError::Owned`] while the first writer lives.
 pub async fn a_second_writer_gets_owned(store: &dyn Store) {
-    let opened = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    let (opened, _writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
 
-    let second = store.open(opened.id, Access::Write).await;
+    let second = store.open_session(opened.id).await;
 
     assert!(matches!(second, Err(StoreError::Owned)), "{second:?}");
 }
 
-/// The drop of a lease lets a new writer open the session.
-pub async fn a_dropped_lease_lets_a_new_writer_open(store: &dyn Store) {
-    let opened = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
-    let id = opened.id;
+/// The drop of a writer lets a new writer open the session.
+pub async fn a_dropped_writer_lets_a_new_writer_open(store: &dyn Store) {
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
 
-    drop(opened);
-    let again = store.open(id, Access::Write).await;
+    drop(writer);
+    let again = store.open_session(id).await;
 
     assert!(again.is_ok(), "{again:?}");
 }
 
 /// A read open holds no lock, so a writer opens while the reader holds its open session.
 pub async fn a_reader_holds_no_lock(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     #[expect(unused_variables, reason = "the read session stays open while the writer opens")]
-    let read = store.open(id, Access::Read).await.unwrap();
+    let read = store.read_session(id).await.unwrap();
 
-    let write = store.open(id, Access::Write).await;
+    let write = store.open_session(id).await;
 
     assert!(write.is_ok(), "{write:?}");
 }
 
 /// An accepted input is pending, in id order, until a commit consumes it.
 pub async fn a_pending_input_stays_until_a_commit_consumes_it(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let first = store.accept_input(id, user_input("one")).await.unwrap();
     let second = store.accept_input(id, user_input("two")).await.unwrap();
 
     let before = store.pending(id).await.unwrap();
-    store
-        .commit(id, &step(&[yuke_ai::Block::user_text("two")]), &[consumed(second, 1)])
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("two")]), &[consumed(second, 1)])
         .await
         .unwrap();
     let after = store.pending(id).await.unwrap();
@@ -480,14 +441,10 @@ pub async fn a_pending_input_stays_until_a_commit_consumes_it(store: &dyn Store)
 
 /// The id of a consumed input does not go to a new input, also when the consumed input was the newest one.
 pub async fn a_consumed_input_id_is_not_given_again(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let first = store.accept_input(id, user_input("one")).await.unwrap();
-    store
-        .commit(id, &step(&[yuke_ai::Block::user_text("one")]), &[consumed(first, 1)])
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("one")]), &[consumed(first, 1)])
         .await
         .unwrap();
 
@@ -499,14 +456,10 @@ pub async fn a_consumed_input_id_is_not_given_again(store: &dyn Store) {
 /// A commit that consumes an input that is not pending fails, and it saves nothing: no event, and no change of the
 /// pending inputs.
 pub async fn a_commit_of_an_input_that_is_not_pending_saves_nothing(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let first = store.accept_input(id, user_input("one")).await.unwrap();
-    store
-        .commit(id, &step(&[yuke_ai::Block::user_text("one")]), &[consumed(first, 1)])
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("one")]), &[consumed(first, 1)])
         .await
         .unwrap();
     let second = store.accept_input(id, user_input("two")).await.unwrap();
@@ -516,13 +469,12 @@ pub async fn a_commit_of_an_input_that_is_not_pending_saves_nothing(store: &dyn 
         .map(|loaded| loaded.events)
         .unwrap();
 
-    let again = store
-        .commit(id, &step(&[yuke_ai::Block::user_text("one")]), &[consumed(first, 1)])
+    let again = writer
+        .commit(&step(&[yuke_ai::Block::user_text("one")]), &[consumed(first, 1)])
         .await;
     // The pending input comes first, so a store that deletes as it goes would delete it before the failure.
-    let mixed = store
+    let mixed = writer
         .commit(
-            id,
             &step(&[yuke_ai::Block::user_text("two"), yuke_ai::Block::user_text("one")]),
             &[consumed(second, 1), consumed(first, 1)],
         )
@@ -551,15 +503,11 @@ pub async fn a_commit_of_an_input_that_is_not_pending_saves_nothing(store: &dyn 
 /// A load gives the events after a number and the inputs that no commit consumed. A consumed input is in the commit
 /// event, not in the pending inputs.
 pub async fn a_load_gives_the_events_with_the_inputs_that_are_still_pending(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let first = store.accept_input(id, user_input("one")).await.unwrap();
     let second = store.accept_input(id, user_input("two")).await.unwrap();
-    store
-        .commit(id, &step(&[yuke_ai::Block::user_text("one")]), &[consumed(first, 1)])
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("one")]), &[consumed(first, 1)])
         .await
         .unwrap();
 
@@ -587,13 +535,9 @@ pub async fn a_load_gives_the_events_with_the_inputs_that_are_still_pending(stor
 /// A page before an event gives at most `limit` of the events before it, the newest of them, in number order. A page
 /// with no event gives the last events.
 pub async fn a_page_before_an_event_gives_the_last_events_before_it_in_order(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     for _ in 0..4 {
-        store.commit(id, &step(&[]), &[]).await.unwrap();
+        writer.commit(&step(&[]), &[]).await.unwrap();
     }
     let numbers = |events: Vec<StoredEvent>| events.iter().map(|event| event.event_number.0).collect::<Vec<_>>();
     let page = async |before, limit| {
@@ -623,14 +567,10 @@ pub async fn a_page_before_an_event_gives_the_last_events_before_it_in_order(sto
 
 /// New settings give the number of the event that holds them.
 pub async fn new_settings_give_the_number_of_their_event(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    store.commit(id, &step(&[]), &[]).await.unwrap();
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    writer.commit(&step(&[]), &[]).await.unwrap();
 
-    let event_number = store.set_settings(id, &settings("two")).await.unwrap();
+    let event_number = writer.set_settings(&settings("two")).await.unwrap();
 
     assert_eq!(event_number, EventNumber(3));
     let events = store
@@ -650,21 +590,17 @@ pub async fn new_settings_give_the_number_of_their_event(store: &dyn Store) {
 /// A removed input leaves the pending inputs. A second removal fails, and so does a commit that consumes it. An input
 /// that a commit consumed cannot be removed.
 pub async fn a_removed_input_is_not_pending_and_cannot_be_removed_or_consumed_again(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let removed = store.accept_input(id, user_input("one")).await.unwrap();
     let kept = store.accept_input(id, user_input("two")).await.unwrap();
 
     store.remove_input(id, removed).await.unwrap();
     let again = store.remove_input(id, removed).await;
-    let consume = store
-        .commit(id, &step(&[yuke_ai::Block::user_text("one")]), &[consumed(removed, 1)])
+    let consume = writer
+        .commit(&step(&[yuke_ai::Block::user_text("one")]), &[consumed(removed, 1)])
         .await;
-    store
-        .commit(id, &step(&[yuke_ai::Block::user_text("two")]), &[consumed(kept, 1)])
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("two")]), &[consumed(kept, 1)])
         .await
         .unwrap();
     let consumed_then_removed = store.remove_input(id, kept).await;
@@ -687,11 +623,7 @@ pub async fn a_removed_input_is_not_pending_and_cannot_be_removed_or_consumed_ag
 /// An input keeps its source, its content, and its model content while it is pending. The commit that consumes it
 /// keeps the source and the content that the user saw.
 pub async fn an_input_keeps_its_source_and_both_contents_through_its_commit(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let source = InputSource::Plugin {
         name: "host:jobs".to_owned(),
     };
@@ -711,7 +643,7 @@ pub async fn an_input_keeps_its_source_and_both_contents_through_its_commit(stor
         input: input.clone(),
     }
     .into_consumed();
-    store.commit(id, &step(&blocks), &[record]).await.unwrap();
+    writer.commit(&step(&blocks), &[record]).await.unwrap();
 
     assert_eq!(pending, [PendingInput { id: input_id, input }]);
     let events = store
@@ -736,25 +668,19 @@ pub async fn an_input_keeps_its_source_and_both_contents_through_its_commit(stor
 
 /// New settings replace the settings that a session opens with.
 pub async fn new_settings_replace_the_old_settings(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
 
-    store.set_settings(id, &settings("two")).await.unwrap();
+    writer.set_settings(&settings("two")).await.unwrap();
 
-    assert_eq!(store.open(id, Access::Read).await.unwrap().settings, settings("two"));
+    assert_eq!(store.read_session(id).await.unwrap().settings, settings("two"));
 }
 
 /// Each method on a session that the store lacks gets [`StoreError::NotFound`].
 pub async fn an_unknown_session_is_not_found(store: &dyn Store) {
     let id = SessionId::generate();
 
-    let open = store.open(id, Access::Read).await;
-    let settings = store.set_settings(id, &settings("one")).await;
+    let open = store.read_session(id).await;
     let input = store.accept_input(id, user_input("one")).await;
-    let commit = store.commit(id, &step(&[]), &[]).await;
     let pending = store.pending(id).await;
     let put = store.put_blob(id, b"image".to_vec()).await;
     let read = store.read_blob(id, &blob_of(b"image").digest);
@@ -765,9 +691,7 @@ pub async fn an_unknown_session_is_not_found(store: &dyn Store) {
     let remove = store.remove_input(id, InputId(1)).await;
 
     assert!(matches!(open, Err(StoreError::NotFound)), "{open:?}");
-    assert!(matches!(settings, Err(StoreError::NotFound)), "{settings:?}");
     assert!(matches!(input, Err(StoreError::NotFound)), "{input:?}");
-    assert!(matches!(commit, Err(StoreError::NotFound)), "{commit:?}");
     assert!(matches!(pending, Err(StoreError::NotFound)), "{pending:?}");
     assert!(matches!(put, Err(StoreError::NotFound)), "{put:?}");
     assert!(matches!(read, Err(StoreError::NotFound)), "{read:?}");
@@ -780,11 +704,7 @@ pub async fn an_unknown_session_is_not_found(store: &dyn Store) {
 
 /// A put returns the digest and the length of the bytes, and the blob reads back.
 pub async fn a_put_blob_reads_back(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
 
     let blob = store.put_blob(id, b"image".to_vec()).await.unwrap();
 
@@ -802,11 +722,7 @@ pub async fn a_put_blob_reads_back(store: &dyn Store) {
 
 /// A second put of the same bytes gives the same blob, and the blob still reads back.
 pub async fn the_same_bytes_give_the_same_blob(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
 
     let first = store.put_blob(id, b"image".to_vec()).await.unwrap();
     let second = store.put_blob(id, b"image".to_vec()).await.unwrap();
@@ -820,16 +736,8 @@ pub async fn the_same_bytes_give_the_same_blob(store: &dyn Store) {
 
 /// A blob belongs to the session that put it. Another session has no blob with its digest.
 pub async fn a_blob_of_another_session_does_not_read(store: &dyn Store) {
-    let owner = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    let other = store
-        .create_session(&settings("two"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id: owner, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    let (Opened { id: other, .. }, _) = store.create_session(&settings("two"), &prompt(), None).await.unwrap();
 
     let blob = store.put_blob(owner, b"image".to_vec()).await.unwrap();
 
@@ -838,21 +746,18 @@ pub async fn a_blob_of_another_session_does_not_read(store: &dyn Store) {
 
 /// A deleted session is not found, and its pending inputs and its blobs are not found.
 pub async fn a_deleted_session_is_not_found(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    store
-        .commit(id, &end(&[yuke_ai::Block::user_text("one")]), &[])
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    writer
+        .commit(&end(&[yuke_ai::Block::user_text("one")]), &[])
         .await
         .unwrap();
     store.accept_input(id, user_input("two")).await.unwrap();
     let blob = store.put_blob(id, b"image".to_vec()).await.unwrap();
+    drop(writer);
 
     store.delete_session(id).await.unwrap();
 
-    let open = store.open(id, Access::Read).await;
+    let open = store.read_session(id).await;
     let pending = store.pending(id).await;
     let read = store.read_blob(id, &blob.digest);
     assert!(matches!(open, Err(StoreError::NotFound)), "{open:?}");
@@ -862,24 +767,20 @@ pub async fn a_deleted_session_is_not_found(store: &dyn Store) {
 
 /// A delete of a session that a writer holds gets [`StoreError::Owned`], and the session stays.
 pub async fn a_delete_of_a_held_session_gets_owned(store: &dyn Store) {
-    let opened = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    let (opened, _writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
 
     let delete = store.delete_session(opened.id).await;
 
     assert!(matches!(delete, Err(StoreError::Owned)), "{delete:?}");
-    assert!(store.open(opened.id, Access::Read).await.is_ok());
+    assert!(store.read_session(opened.id).await.is_ok());
 }
 
 /// A fork has a new id, and the settings and the context of its source. It has a closed turn and no pending input.
 pub async fn a_fork_has_the_settings_and_the_context_of_its_source_and_no_pending_input(store: &dyn Store) {
-    let source = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    store
+    let (Opened { id: source, .. }, source_writer) =
+        store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    source_writer
         .commit(
-            source,
             &step(&[yuke_ai::Block::user_text("a"), yuke_ai::Block::assistant_text("b")]),
             &[],
         )
@@ -894,9 +795,9 @@ pub async fn a_fork_has_the_settings_and_the_context_of_its_source_and_no_pendin
         }),
         ..step(&[])
     };
-    store.commit(source, &replacement, &[]).await.unwrap();
-    store
-        .commit(source, &end(&[yuke_ai::Block::assistant_text("c")]), &[])
+    source_writer.commit(&replacement, &[]).await.unwrap();
+    source_writer
+        .commit(&end(&[yuke_ai::Block::assistant_text("c")]), &[])
         .await
         .unwrap();
     store.accept_input(source, user_input("d")).await.unwrap();
@@ -906,7 +807,7 @@ pub async fn a_fork_has_the_settings_and_the_context_of_its_source_and_no_pendin
         yuke_ai::Block::assistant_text("c"),
     ];
 
-    let fork = store.fork_session(source, None).await.unwrap();
+    let (fork, _) = store.fork_session(source, None).await.unwrap();
 
     assert_ne!(fork.id, source);
     assert_eq!(fork.settings, settings("one"));
@@ -914,48 +815,44 @@ pub async fn a_fork_has_the_settings_and_the_context_of_its_source_and_no_pendin
     assert!(!fork.newest_turn.is_open());
     assert_eq!(store.pending(fork.id).await.unwrap(), []);
     assert_eq!(store.pending(source).await.unwrap().len(), 1);
-    let saved = store.open(fork.id, Access::Read).await.unwrap();
+    let saved = store.read_session(fork.id).await.unwrap();
     assert_eq!(saved.settings, settings("one"));
     assert_eq!(saved.context, blocks);
 }
 
-/// A source forks while its writer keeps its lease. The fork has its own lease, and the source keeps its lease.
-pub async fn a_source_forks_while_its_writer_keeps_its_lease_and_the_fork_has_its_own_lease(store: &dyn Store) {
-    let source = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+/// A source forks while its writer lives. The fork has its own writer, and the source keeps its writer.
+pub async fn a_source_forks_while_its_writer_lives_and_the_fork_has_its_own_writer(store: &dyn Store) {
+    let (source, _source_writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
 
-    let fork = store.fork_session(source.id, None).await.unwrap();
+    let (fork, _fork_writer) = store.fork_session(source.id, None).await.unwrap();
 
-    assert!(fork.lease.is_some());
-    let fork_writer = store.open(fork.id, Access::Write).await;
-    let source_writer = store.open(source.id, Access::Write).await;
+    let fork_writer = store.open_session(fork.id).await;
+    let source_writer = store.open_session(source.id).await;
     assert!(matches!(fork_writer, Err(StoreError::Owned)), "{fork_writer:?}");
     assert!(matches!(source_writer, Err(StoreError::Owned)), "{source_writer:?}");
 }
 
 /// A commit to a fork does not change its source, and a commit to the source does not change the fork.
 pub async fn a_commit_to_a_fork_or_its_source_does_not_change_the_other(store: &dyn Store) {
-    let source = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    store
-        .commit(source, &end(&[yuke_ai::Block::user_text("a")]), &[])
+    let (Opened { id: source, .. }, source_writer) =
+        store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    source_writer
+        .commit(&end(&[yuke_ai::Block::user_text("a")]), &[])
         .await
         .unwrap();
-    let fork = store.fork_session(source, None).await.unwrap().id;
+    let (Opened { id: fork, .. }, fork_writer) = store.fork_session(source, None).await.unwrap();
 
-    store
-        .commit(fork, &end(&[yuke_ai::Block::user_text("fork")]), &[])
+    fork_writer
+        .commit(&end(&[yuke_ai::Block::user_text("fork")]), &[])
         .await
         .unwrap();
-    store
-        .commit(source, &end(&[yuke_ai::Block::user_text("source")]), &[])
+    source_writer
+        .commit(&end(&[yuke_ai::Block::user_text("source")]), &[])
         .await
         .unwrap();
 
-    let fork = store.open(fork, Access::Read).await.unwrap().context;
-    let source = store.open(source, Access::Read).await.unwrap().context;
+    let fork = store.read_session(fork).await.unwrap().context;
+    let source = store.read_session(source).await.unwrap().context;
     assert_eq!(
         fork,
         [yuke_ai::Block::user_text("a"), yuke_ai::Block::user_text("fork")]
@@ -968,10 +865,10 @@ pub async fn a_commit_to_a_fork_or_its_source_does_not_change_the_other(store: &
 
 /// A fork reads each blob of its source, also after the delete of the source.
 pub async fn a_fork_keeps_the_blobs_of_its_source_after_the_delete_of_the_source(store: &dyn Store) {
-    let source = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    let (source, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let first = store.put_blob(source.id, b"image".to_vec()).await.unwrap();
     let second = store.put_blob(source.id, b"audio".to_vec()).await.unwrap();
-    let fork = store.fork_session(source.id, None).await.unwrap().id;
+    let (Opened { id: fork, .. }, _) = store.fork_session(source.id, None).await.unwrap();
     let source_id = source.id;
 
     drop(source);
@@ -990,22 +887,19 @@ pub async fn a_fork_keeps_the_blobs_of_its_source_after_the_delete_of_the_source
 /// A fork of a source in a running turn ends at the newest completed turn: it has neither the running turn nor the
 /// settings after the completed turn, and it has no open turn.
 pub async fn a_fork_of_a_source_in_a_running_turn_ends_at_its_newest_completed_turn(store: &dyn Store) {
-    let source = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    store
-        .commit(source, &end(&[yuke_ai::Block::assistant_text("a")]), &[])
+    let (Opened { id: source, .. }, source_writer) =
+        store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    source_writer
+        .commit(&end(&[yuke_ai::Block::assistant_text("a")]), &[])
         .await
         .unwrap();
-    store.set_settings(source, &settings("two")).await.unwrap();
-    store
-        .commit(source, &step(&[yuke_ai::Block::user_text("running")]), &[])
+    source_writer.set_settings(&settings("two")).await.unwrap();
+    source_writer
+        .commit(&step(&[yuke_ai::Block::user_text("running")]), &[])
         .await
         .unwrap();
 
-    let fork = store.fork_session(source, None).await.unwrap();
+    let (fork, _) = store.fork_session(source, None).await.unwrap();
 
     assert_eq!(fork.context, [yuke_ai::Block::assistant_text("a")]);
     assert_eq!(fork.settings, settings("one"));
@@ -1024,23 +918,20 @@ pub async fn a_fork_of_a_source_in_a_running_turn_ends_at_its_newest_completed_t
 
 /// A fork through an earlier completed turn has the context and the settings of that point.
 pub async fn a_fork_at_an_earlier_completed_turn_has_the_context_and_the_settings_of_that_point(store: &dyn Store) {
-    let source = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    store
-        .commit(source, &end(&[yuke_ai::Block::assistant_text("a")]), &[])
+    let (Opened { id: source, .. }, source_writer) =
+        store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    source_writer
+        .commit(&end(&[yuke_ai::Block::assistant_text("a")]), &[])
         .await
         .unwrap();
-    store.set_settings(source, &settings("two")).await.unwrap();
-    store
-        .commit(source, &end(&[yuke_ai::Block::assistant_text("b")]), &[])
+    source_writer.set_settings(&settings("two")).await.unwrap();
+    source_writer
+        .commit(&end(&[yuke_ai::Block::assistant_text("b")]), &[])
         .await
         .unwrap();
 
-    let first = store.fork_session(source, Some(EventNumber(2))).await.unwrap();
-    let second = store.fork_session(source, Some(EventNumber(4))).await.unwrap();
+    let (first, _) = store.fork_session(source, Some(EventNumber(2))).await.unwrap();
+    let (second, _) = store.fork_session(source, Some(EventNumber(4))).await.unwrap();
 
     assert_eq!(first.context, [yuke_ai::Block::assistant_text("a")]);
     assert_eq!(first.settings, settings("one"));
@@ -1055,11 +946,8 @@ pub async fn a_fork_at_an_earlier_completed_turn_has_the_context_and_the_setting
 /// commit in the middle of a turn, a turn that stopped, was cancelled, or failed, and a number after the newest event, also
 /// the largest number.
 pub async fn a_fork_point_that_does_not_end_a_completed_turn_gets_not_a_completed_turn(store: &dyn Store) {
-    let source = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id: source, .. }, source_writer) =
+        store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let ends = [
         Some(TurnEnd::Stopped),
         Some(TurnEnd::Cancelled),
@@ -1067,12 +955,12 @@ pub async fn a_fork_point_that_does_not_end_a_completed_turn_gets_not_a_complete
             error: "the request failed".to_owned(),
         }),
     ];
-    store
-        .commit(source, &step(&[yuke_ai::Block::user_text("a")]), &[])
+    source_writer
+        .commit(&step(&[yuke_ai::Block::user_text("a")]), &[])
         .await
         .unwrap();
     for end in ends {
-        store.commit(source, &Commit { end, ..step(&[]) }, &[]).await.unwrap();
+        source_writer.commit(&Commit { end, ..step(&[]) }, &[]).await.unwrap();
     }
 
     for through in [0, 1, 2, 3, 4, 5, 6, u64::MAX] {
@@ -1087,19 +975,16 @@ pub async fn a_fork_point_that_does_not_end_a_completed_turn_gets_not_a_complete
 
 /// A source with no completed turn forks to the settings before its first commit and an empty context.
 pub async fn a_source_without_a_completed_turn_forks_to_its_settings_and_an_empty_context(store: &dyn Store) {
-    let source = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    store.set_settings(source, &settings("two")).await.unwrap();
-    store
-        .commit(source, &step(&[yuke_ai::Block::user_text("running")]), &[])
+    let (Opened { id: source, .. }, source_writer) =
+        store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    source_writer.set_settings(&settings("two")).await.unwrap();
+    source_writer
+        .commit(&step(&[yuke_ai::Block::user_text("running")]), &[])
         .await
         .unwrap();
-    store.set_settings(source, &settings("three")).await.unwrap();
+    source_writer.set_settings(&settings("three")).await.unwrap();
 
-    let fork = store.fork_session(source, None).await.unwrap();
+    let (fork, _) = store.fork_session(source, None).await.unwrap();
 
     assert_eq!(fork.context, []);
     assert_eq!(fork.settings, settings("two"));
@@ -1122,11 +1007,7 @@ fn kinds(events: &[StoredEvent]) -> Vec<(u64, &'static str)> {
 
 /// A new session has one event: its settings, with the number 1.
 pub async fn a_new_session_has_its_settings_as_its_first_event(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
 
     let events = store
         .load(id, EventPage::After(None))
@@ -1146,11 +1027,7 @@ pub async fn a_new_session_has_its_settings_as_its_first_event(store: &dyn Store
 /// A commit and new settings each save the next event. An accepted input saves no event, and the commit that
 /// consumes it keeps its record.
 pub async fn each_commit_and_each_new_settings_is_the_next_event_and_an_input_is_no_event(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let blocks = [yuke_ai::Block::user_text("one")];
 
     let input = store.accept_input(id, user_input("one")).await.unwrap();
@@ -1159,8 +1036,8 @@ pub async fn each_commit_and_each_new_settings_is_the_next_event_and_an_input_is
         .await
         .map(|loaded| loaded.events)
         .unwrap();
-    store.commit(id, &step(&blocks), &[consumed(input, 1)]).await.unwrap();
-    store.set_settings(id, &settings("two")).await.unwrap();
+    writer.commit(&step(&blocks), &[consumed(input, 1)]).await.unwrap();
+    writer.set_settings(&settings("two")).await.unwrap();
 
     let events = store
         .load(id, EventPage::After(None))
@@ -1182,12 +1059,8 @@ pub async fn each_commit_and_each_new_settings_is_the_next_event_and_an_input_is
 /// An open gives the input tokens of the newest answer. A session without an answer has none. A later commit without an
 /// answer and without a replacement keeps them.
 pub async fn an_open_gives_the_input_tokens_of_the_newest_answer(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    let before = store.open(id, Access::Read).await.unwrap().input_tokens;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    let before = store.read_session(id).await.unwrap().input_tokens;
     let blocks = [yuke_ai::Block::assistant_text("answer")];
     let answer = Answer {
         origin: yuke_ai::Origin {
@@ -1204,10 +1077,10 @@ pub async fn an_open_gives_the_input_tokens_of_the_newest_answer(store: &dyn Sto
         answer: Some(answer),
         ..step(&blocks)
     };
-    store.commit(id, &answered, &[]).await.unwrap();
-    store.commit(id, &end(&[]), &[]).await.unwrap();
+    writer.commit(&answered, &[]).await.unwrap();
+    writer.commit(&end(&[]), &[]).await.unwrap();
 
-    let after = store.open(id, Access::Read).await.unwrap().input_tokens;
+    let after = store.read_session(id).await.unwrap().input_tokens;
 
     assert_eq!(before, None);
     assert_eq!(after, Some(1200));
@@ -1216,11 +1089,7 @@ pub async fn an_open_gives_the_input_tokens_of_the_newest_answer(store: &dyn Sto
 /// An open after a newer replacement gives no input tokens, because the count of the old context does not describe the
 /// new one. The next answer gives its own count again.
 pub async fn a_replacement_after_the_newest_answer_clears_its_input_tokens(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let blocks = [yuke_ai::Block::assistant_text("answer")];
     let answered = |input| Commit {
         answer: Some(Answer {
@@ -1236,7 +1105,7 @@ pub async fn a_replacement_after_the_newest_answer_clears_its_input_tokens(store
         }),
         ..step(&blocks)
     };
-    store.commit(id, &answered(1200), &[]).await.unwrap();
+    writer.commit(&answered(1200), &[]).await.unwrap();
     let head = [yuke_ai::Block::user_text("summary")];
     let replacement = Commit {
         replaced: Some(Replaced {
@@ -1245,11 +1114,11 @@ pub async fn a_replacement_after_the_newest_answer_clears_its_input_tokens(store
         }),
         ..step(&[])
     };
-    store.commit(id, &replacement, &[]).await.unwrap();
+    writer.commit(&replacement, &[]).await.unwrap();
 
-    let replaced = store.open(id, Access::Read).await.unwrap().input_tokens;
-    store.commit(id, &answered(300), &[]).await.unwrap();
-    let answered_again = store.open(id, Access::Read).await.unwrap().input_tokens;
+    let replaced = store.read_session(id).await.unwrap().input_tokens;
+    writer.commit(&answered(300), &[]).await.unwrap();
+    let answered_again = store.read_session(id).await.unwrap().input_tokens;
 
     assert_eq!(replaced, None);
     assert_eq!(answered_again, Some(300));
@@ -1257,11 +1126,7 @@ pub async fn a_replacement_after_the_newest_answer_clears_its_input_tokens(store
 
 /// A commit reads back equal to the saved one: its replacement, its blocks, its answer, and each kind of end.
 pub async fn a_saved_commit_reads_back_equal(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let head = [yuke_ai::Block::user_text("summary")];
     let blocks = [yuke_ai::Block::assistant_text("answer")];
     let answer = Answer {
@@ -1316,7 +1181,7 @@ pub async fn a_saved_commit_reads_back_equal(store: &dyn Store) {
         },
     ];
     for commit in &commits {
-        store.commit(id, commit, &[]).await.unwrap();
+        writer.commit(commit, &[]).await.unwrap();
     }
 
     let events = store
@@ -1341,16 +1206,12 @@ pub async fn a_saved_commit_reads_back_equal(store: &dyn Store) {
 /// The events after a number are the events with a larger number, in order. After the newest number, also after the
 /// largest number, there are none.
 pub async fn events_after_a_number_are_the_newer_events(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    store
-        .commit(id, &step(&[yuke_ai::Block::user_text("one")]), &[])
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("one")]), &[])
         .await
         .unwrap();
-    store.set_settings(id, &settings("two")).await.unwrap();
+    writer.set_settings(&settings("two")).await.unwrap();
 
     let after_one = store
         .load(id, EventPage::After(Some(EventNumber(1))))
@@ -1376,25 +1237,22 @@ pub async fn events_after_a_number_are_the_newer_events(store: &dyn Store) {
 /// A fork has the events of its source with their numbers. The next event of the fork takes the next number, and the
 /// source does not change.
 pub async fn a_fork_has_the_events_of_its_source_and_numbers_on_from_them(store: &dyn Store) {
-    let source = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id: source, .. }, source_writer) =
+        store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let blocks = [yuke_ai::Block::user_text("one")];
     let commit = Commit {
         display: display(),
         ..end(&blocks)
     };
-    store.commit(source, &commit, &[]).await.unwrap();
+    source_writer.commit(&commit, &[]).await.unwrap();
     let source_events = store
         .load(source, EventPage::After(None))
         .await
         .map(|loaded| loaded.events)
         .unwrap();
 
-    let fork = store.fork_session(source, None).await.unwrap().id;
-    store.set_settings(fork, &settings("two")).await.unwrap();
+    let (Opened { id: fork, .. }, fork_writer) = store.fork_session(source, None).await.unwrap();
+    fork_writer.set_settings(&settings("two")).await.unwrap();
 
     let fork_events = store
         .load(fork, EventPage::After(None))
@@ -1422,21 +1280,17 @@ pub async fn a_fork_has_the_events_of_its_source_and_numbers_on_from_them(store:
 /// The context holds the blocks of the commits only. Pending inputs and settings events before and after a replacement
 /// add no block.
 pub async fn the_context_holds_only_commit_blocks_across_pending_inputs_and_settings_events(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    store
-        .commit(id, &step(&[yuke_ai::Block::user_text("a")]), &[])
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("a")]), &[])
         .await
         .unwrap();
     store.accept_input(id, user_input("queued")).await.unwrap();
-    store
-        .commit(id, &step(&[yuke_ai::Block::assistant_text("b")]), &[])
+    writer
+        .commit(&step(&[yuke_ai::Block::assistant_text("b")]), &[])
         .await
         .unwrap();
-    store.set_settings(id, &settings("two")).await.unwrap();
+    writer.set_settings(&settings("two")).await.unwrap();
     let head = [yuke_ai::Block::user_text("summary")];
     let replacement = Commit {
         replaced: Some(Replaced {
@@ -1445,14 +1299,14 @@ pub async fn the_context_holds_only_commit_blocks_across_pending_inputs_and_sett
         }),
         ..step(&[])
     };
-    store.commit(id, &replacement, &[]).await.unwrap();
+    writer.commit(&replacement, &[]).await.unwrap();
     store.accept_input(id, user_input("queued later")).await.unwrap();
-    store
-        .commit(id, &step(&[yuke_ai::Block::user_text("c")]), &[])
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("c")]), &[])
         .await
         .unwrap();
 
-    let opened = store.open(id, Access::Read).await.unwrap();
+    let opened = store.read_session(id).await.unwrap();
 
     assert_eq!(
         opened.context,
@@ -1481,21 +1335,18 @@ fn listed(page: &crate::SessionPage) -> Vec<SessionId> {
 /// The list gives the session with the newest turn start, turn end, or settings change first. A step of a turn moves
 /// no session. A folder filter keeps only the sessions of that folder.
 pub async fn the_list_orders_sessions_by_their_newest_turn_or_settings_change(store: &dyn Store) {
-    let first = store
+    let (Opened { id: first, .. }, first_writer) = store
         .create_session(&settings_in("/work"), &prompt(), None)
         .await
-        .unwrap()
-        .id;
-    let second = store
+        .unwrap();
+    let (Opened { id: second, .. }, second_writer) = store
         .create_session(&settings_in("/work"), &prompt(), None)
         .await
-        .unwrap()
-        .id;
-    let other = store
+        .unwrap();
+    let (Opened { id: other, .. }, _) = store
         .create_session(&settings_in("/other"), &prompt(), None)
         .await
-        .unwrap()
-        .id;
+        .unwrap();
 
     let all = store.list_sessions(None, None, None, 10).await.unwrap();
     assert_eq!(listed(&all), [other, second, first]);
@@ -1507,15 +1358,15 @@ pub async fn the_list_orders_sessions_by_their_newest_turn_or_settings_change(st
                 .unwrap(),
         )
     };
-    store.commit(first, &end(&[]), &[]).await.unwrap();
+    first_writer.commit(&end(&[]), &[]).await.unwrap();
     assert_eq!(work().await, [first, second], "a turn end moves its session");
-    store.commit(second, &step(&[]), &[]).await.unwrap();
+    second_writer.commit(&step(&[]), &[]).await.unwrap();
     assert_eq!(work().await, [first, second], "a step moves no session");
-    store.set_settings(second, &settings_in("/work")).await.unwrap();
+    second_writer.set_settings(&settings_in("/work")).await.unwrap();
     assert_eq!(work().await, [second, first], "a settings change moves its session");
     let input = store.accept_input(first, user_input("a")).await.unwrap();
-    store
-        .commit(first, &step(&[yuke_ai::Block::user_text("a")]), &[consumed(input, 1)])
+    first_writer
+        .commit(&step(&[yuke_ai::Block::user_text("a")]), &[consumed(input, 1)])
         .await
         .unwrap();
     assert_eq!(work().await, [first, second], "a turn start moves its session");
@@ -1530,13 +1381,11 @@ pub async fn the_list_orders_sessions_by_their_newest_turn_or_settings_change(st
 pub async fn the_pages_of_a_list_follow_each_other(store: &dyn Store) {
     let mut ids = Vec::new();
     for _ in 0..3 {
-        ids.push(
-            store
-                .create_session(&settings_in("/work"), &prompt(), None)
-                .await
-                .unwrap()
-                .id,
-        );
+        let (opened, _) = store
+            .create_session(&settings_in("/work"), &prompt(), None)
+            .await
+            .unwrap();
+        ids.push(opened.id);
     }
     ids.reverse();
 
@@ -1553,29 +1402,13 @@ pub async fn the_pages_of_a_list_follow_each_other(store: &dyn Store) {
 
 /// A cursor keeps its meaning after the newest sessions go: a new session comes before it, never after it.
 pub async fn a_new_session_after_a_delete_does_not_come_after_an_older_cursor(store: &dyn Store) {
-    let first = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    let second = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    let third = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id: first, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    let (Opened { id: second, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    let (Opened { id: third, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let page = store.list_sessions(None, None, None, 1).await.unwrap();
     store.delete_session(third).await.unwrap();
     store.delete_session(second).await.unwrap();
-    let new = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id: new, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
 
     let older = store.list_sessions(None, None, page.next, 10).await.unwrap();
 
@@ -1589,17 +1422,16 @@ pub async fn a_new_session_after_a_delete_does_not_come_after_an_older_cursor(st
 
 /// A session lists in the folder of its newest settings, not in the folder of earlier settings.
 pub async fn a_session_lists_in_the_folder_of_its_newest_settings(store: &dyn Store) {
-    let id = store
+    let (Opened { id, .. }, writer) = store
         .create_session(&settings_in("/work"), &prompt(), None)
         .await
-        .unwrap()
-        .id;
+        .unwrap();
     store
         .create_session(&settings_in("/other"), &prompt(), None)
         .await
         .unwrap();
 
-    store.set_settings(id, &settings_in("/other")).await.unwrap();
+    writer.set_settings(&settings_in("/other")).await.unwrap();
 
     let work = store
         .list_sessions(Some(Path::new("/work")), None, None, 10)
@@ -1616,21 +1448,18 @@ pub async fn a_session_lists_in_the_folder_of_its_newest_settings(store: &dyn St
 
 /// The default list holds the sessions without a parent, and a list with a parent holds only its children.
 pub async fn a_child_stays_out_of_the_default_list_and_its_parent_lists_it(store: &dyn Store) {
-    let parent = store
+    let (Opened { id: parent, .. }, _) = store
         .create_session(&settings_in("/work"), &prompt(), None)
         .await
-        .unwrap()
-        .id;
-    let child = store
+        .unwrap();
+    let (Opened { id: child, .. }, _) = store
         .create_session(&settings_in("/work"), &prompt(), Some(parent))
         .await
-        .unwrap()
-        .id;
-    let other = store
+        .unwrap();
+    let (Opened { id: other, .. }, _) = store
         .create_session(&settings_in("/other"), &prompt(), Some(parent))
         .await
-        .unwrap()
-        .id;
+        .unwrap();
 
     let roots = store.list_sessions(None, None, None, 10).await.unwrap();
     let children = store.list_sessions(None, Some(parent), None, 10).await.unwrap();
@@ -1650,19 +1479,17 @@ pub async fn a_child_stays_out_of_the_default_list_and_its_parent_lists_it(store
 
 /// An open gives the parent back. A fork of a child has no parent, because a fork works for no session.
 pub async fn a_child_keeps_its_parent_at_an_open_and_its_fork_has_none(store: &dyn Store) {
-    let parent = store
+    let (Opened { id: parent, .. }, _) = store
         .create_session(&settings_in("/work"), &prompt(), None)
         .await
-        .unwrap()
-        .id;
-    let child = store
+        .unwrap();
+    let (Opened { id: child, .. }, _) = store
         .create_session(&settings_in("/work"), &prompt(), Some(parent))
         .await
-        .unwrap()
-        .id;
+        .unwrap();
 
-    let opened = store.open(child, Access::Read).await.unwrap();
-    let fork = store.fork_session(child, None).await.unwrap();
+    let opened = store.read_session(child).await.unwrap();
+    let (fork, _) = store.fork_session(child, None).await.unwrap();
 
     assert_eq!(opened.parent, Some(parent));
     assert_eq!(fork.parent, None);
@@ -1675,20 +1502,19 @@ pub async fn a_child_keeps_its_parent_at_an_open_and_its_fork_has_none(store: &d
 
 /// A fork is the newest session. It names its source, prefixes the title of the source, and has the settings of its cut.
 pub async fn a_fork_is_the_newest_session_and_names_its_source(store: &dyn Store) {
-    let source = store
+    let (Opened { id: source, .. }, source_writer) = store
         .create_session(&settings_in("/work"), &prompt(), None)
         .await
-        .unwrap()
-        .id;
+        .unwrap();
     store.accept_input(source, user_input("first task")).await.unwrap();
-    store.commit(source, &end(&[]), &[]).await.unwrap();
-    store.set_settings(source, &settings_in("/later")).await.unwrap();
+    source_writer.commit(&end(&[]), &[]).await.unwrap();
+    source_writer.set_settings(&settings_in("/later")).await.unwrap();
     store
         .create_session(&settings_in("/work"), &prompt(), None)
         .await
         .unwrap();
 
-    let fork = store.fork_session(source, None).await.unwrap().id;
+    let (Opened { id: fork, .. }, _) = store.fork_session(source, None).await.unwrap();
 
     let summary = store.session_summary(fork).await.unwrap();
     assert_eq!(listed(&store.list_sessions(None, None, None, 1).await.unwrap()), [fork]);
@@ -1700,11 +1526,7 @@ pub async fn a_fork_is_the_newest_session_and_names_its_source(store: &dyn Store
 
 /// The first message input with text gives a bounded title. A notification and a later message change nothing.
 pub async fn the_first_message_with_text_gives_the_title(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let notification = Input::new(
         InputSource::User,
         InputKind::Notification,
@@ -1736,11 +1558,7 @@ pub async fn the_first_message_with_text_gives_the_title(store: &dyn Store) {
 
 /// Each text block contributes to the initial title, with each whitespace run reduced to one space.
 pub async fn a_title_collapses_whitespace_from_each_text_block(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let input = Input::new(
         InputSource::User,
         InputKind::Message,
@@ -1761,11 +1579,7 @@ pub async fn a_title_collapses_whitespace_from_each_text_block(store: &dyn Store
 
 /// An explicit title before any input survives the first message.
 pub async fn a_rename_before_the_first_message_keeps_the_chosen_title(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     store
         .rename_session(id, &SessionTitle::new("  Login\nfix  ").unwrap())
         .await
@@ -1784,16 +1598,16 @@ pub async fn a_rename_before_the_first_message_keeps_the_chosen_title(store: &dy
 
 /// A rename changes only the title, also while a writer holds the session. Unknown sessions reject the write.
 pub async fn a_rename_changes_no_conversation_event_or_activity_time(store: &dyn Store) {
-    let session = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    let (session, session_writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let id = session.id;
     store.accept_input(id, user_input("First task")).await.unwrap();
-    store
-        .commit(id, &step(&[yuke_ai::Block::assistant_text("Working")]), &[])
+    session_writer
+        .commit(&step(&[yuke_ai::Block::assistant_text("Working")]), &[])
         .await
         .unwrap();
     let before = store.load(id, EventPage::After(None)).await.unwrap();
     let summary = store.session_summary(id).await.unwrap();
-    let other = store.create_session(&settings("two"), &prompt(), None).await.unwrap();
+    let (other, _) = store.create_session(&settings("two"), &prompt(), None).await.unwrap();
 
     store
         .rename_session(id, &SessionTitle::new("Token refresh").unwrap())
@@ -1823,17 +1637,13 @@ pub async fn a_rename_changes_no_conversation_event_or_activity_time(store: &dyn
 
 /// Forks prefix and bound their display titles. A rename of either session changes only that session.
 pub async fn a_fork_title_is_bounded_and_independent_of_its_source(store: &dyn Store) {
-    let source = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id: source, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     store
         .rename_session(source, &SessionTitle::new(&"é".repeat(200)).unwrap())
         .await
         .unwrap();
 
-    let fork = store.fork_session(source, None).await.unwrap().id;
+    let (Opened { id: fork, .. }, _) = store.fork_session(source, None).await.unwrap();
 
     assert_eq!(
         store.session_summary(fork).await.unwrap().title.as_deref(),
@@ -1859,12 +1669,8 @@ pub async fn a_fork_title_is_bounded_and_independent_of_its_source(store: &dyn S
 
 /// A fork with no title takes its own first text message, independently of its source.
 pub async fn a_fork_without_a_title_takes_its_first_text_message(store: &dyn Store) {
-    let source = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    let fork = store.fork_session(source, None).await.unwrap().id;
+    let (Opened { id: source, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    let (Opened { id: fork, .. }, _) = store.fork_session(source, None).await.unwrap();
     assert_eq!(store.session_summary(fork).await.unwrap().title, None);
 
     store.accept_input(fork, user_input("A fork task")).await.unwrap();
@@ -1886,15 +1692,11 @@ pub async fn a_fork_without_a_title_takes_its_first_text_message(store: &dyn Sto
 /// A summary gives the saved times: the creation time, and the time of the newest turn start, turn end, or settings
 /// change, which a turn end moves on. An unknown session gets not found.
 pub async fn a_summary_gives_the_saved_times_and_an_unknown_session_gets_not_found(store: &dyn Store) {
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let created = store.session_summary(id).await.unwrap();
     // The times count milliseconds, so the commit comes in a later millisecond.
     std::thread::sleep(std::time::Duration::from_millis(5));
-    store.commit(id, &end(&[]), &[]).await.unwrap();
+    writer.commit(&end(&[]), &[]).await.unwrap();
 
     let committed = store.session_summary(id).await.unwrap();
     assert_eq!(committed.created_at, created.created_at);
@@ -1910,14 +1712,14 @@ pub async fn a_summary_gives_the_saved_times_and_an_unknown_session_gets_not_fou
 
 /// A receipt gives the saved commit's session-local event number after settings changes, other-session writes, and a fork.
 pub async fn a_commit_receipt_names_its_saved_event_after_settings_and_a_fork(store: &dyn Store) {
-    let source = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
-    let other = store.create_session(&settings("other"), &prompt(), None).await.unwrap();
-    store.commit(other.id, &end(&[]), &[]).await.unwrap();
-    store.set_settings(source.id, &settings("two")).await.unwrap();
+    let (source, source_writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    let (_, other_writer) = store.create_session(&settings("other"), &prompt(), None).await.unwrap();
+    other_writer.commit(&end(&[]), &[]).await.unwrap();
+    source_writer.set_settings(&settings("two")).await.unwrap();
     let blocks = [yuke_ai::Block::user_text("task")];
     let input = store.accept_input(source.id, user_input("task")).await.unwrap();
-    let receipt = store
-        .commit(source.id, &end(&blocks), &[consumed(input, 1)])
+    let receipt = source_writer
+        .commit(&end(&blocks), &[consumed(input, 1)])
         .await
         .unwrap();
     assert_eq!(receipt, EventNumber(3));
@@ -1937,9 +1739,9 @@ pub async fn a_commit_receipt_names_its_saved_event_after_settings_and_a_fork(st
     );
     assert_eq!(store.pending(source.id).await.unwrap(), []);
 
-    let fork = store.fork_session(source.id, Some(receipt)).await.unwrap();
-    let fork_receipt = store.commit(fork.id, &end(&[]), &[]).await.unwrap();
-    let source_receipt = store.commit(source.id, &end(&[]), &[]).await.unwrap();
+    let (fork, fork_writer) = store.fork_session(source.id, Some(receipt)).await.unwrap();
+    let fork_receipt = fork_writer.commit(&end(&[]), &[]).await.unwrap();
+    let source_receipt = source_writer.commit(&end(&[]), &[]).await.unwrap();
     assert_eq!(fork_receipt, EventNumber(4));
     assert_eq!(source_receipt, EventNumber(4));
     assert_eq!(

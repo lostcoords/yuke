@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::time::Instant;
 use yuke_protocol::StateUpdate;
 
-use yuke_agent::{Access, EventPage, Store};
+use yuke_agent::{EventPage, Store};
 use yuke_ai::transport::{BoxBody, BoxFuture, Fault, Head, Outgoing, Transport};
 
 use super::*;
@@ -68,7 +68,7 @@ async fn a_new_run_saves_a_session_in_the_current_folder_and_answers_the_last_te
     let finished = finished.unwrap();
     assert_eq!(finished.end, completed());
     assert_eq!(finished.text, "Hello.");
-    let opened = place.store().await.open(finished.session, Access::Read).await.unwrap();
+    let opened = place.store().await.read_session(finished.session).await.unwrap();
     assert_eq!(opened.settings.folder, place.work);
     assert_eq!(
         opened.settings.model,
@@ -818,7 +818,7 @@ async fn a_run_cancelled_during_its_turn_saves_the_turn_as_cancelled() {
 
     let finished = finished.unwrap();
     assert_eq!(finished.end, TurnEnd::Cancelled);
-    let opened = place.store().await.open(finished.session, Access::Read).await.unwrap();
+    let opened = place.store().await.read_session(finished.session).await.unwrap();
     assert_eq!(opened.context.first(), Some(&Block::user_text("Hi.")));
 }
 

@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use yuke_engine::{CancellationToken, Commit, Driver, Inbox, Journal, Outcome, RoundError, TurnEnd, TurnError};
 
 use crate::input_hook::{InputDecision, InputHook, NoInputHook};
-use crate::store::{Access, Lease, NewestTurn, Opened, Store, StoreError};
+use crate::store::{NewestTurn, Opened, SessionWriter, Store, StoreError};
 use crate::updates::{SessionObserver, Updates};
 use crate::{PromptSection, prompt_text};
 
@@ -60,7 +60,7 @@ pub struct Session {
     store: Arc<dyn Store>,
     id: SessionId,
     /// `None` after a failed or dropped write: memory can be behind the store until [`Session::recover`].
-    lease: Option<Lease>,
+    writer: Option<Box<dyn SessionWriter>>,
     /// The newest saved turn. An open turn of the store ends at the open of the session, so it is never open here.
     newest_turn: NewestTurn,
     /// The input tokens of the newest saved answer, or `None` after a newer replacement. The next turn starts from them.
@@ -80,6 +80,7 @@ impl fmt::Debug for Session {
 /// The journal and the inbox of one turn. A dropped turn drops its input state, and the next turn takes the pending
 /// inputs again.
 struct TurnJournal<'a> {
+    writer: &'a dyn SessionWriter,
     inputs: TurnInputs<'a>,
     updates: &'a Updates<'a>,
     /// The input tokens of the newest saved answer: from before the turn, then from each answer that the turn saves. A
@@ -192,9 +193,8 @@ impl Journal for TurnJournal<'_> {
     async fn commit(&self, commit: &Commit<'_>) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // The first commit after a take starts with the taken model blocks, so it consumes their inputs. The records
         // leave `taken` before the save. After a failed save, the next turn takes the pending inputs again.
-        let TurnInputs { store, id, taken, .. } = &self.inputs;
-        let consumed = taken.take();
-        let event_number = store.commit(*id, commit, &consumed).await?;
+        let consumed = self.inputs.taken.take();
+        let event_number = self.writer.commit(commit, &consumed).await?;
         self.input_tokens.set(commit.input_tokens(self.input_tokens.get()));
         self.updates.committed(event_number, commit, consumed);
         Ok(())
@@ -228,8 +228,8 @@ impl Session {
         prompt: &[PromptSection],
         parent: Option<SessionId>,
     ) -> Result<Session, StoreError> {
-        let opened = store.create_session(settings, prompt, parent).await?;
-        Ok(Session::from_opened(store, opened))
+        let (opened, writer) = store.create_session(settings, prompt, parent).await?;
+        Ok(Session::from_opened(store, opened, writer))
     }
 
     /// Open session `id` of `store`, and own it. A turn that the store holds as open ends as [`TurnEnd::Failed`], and
@@ -238,11 +238,12 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// Returns the error of [`Store::open`], or of the commit that ends an open turn.
+    /// Returns the error of [`Store::open_session`], or of the commit that ends an open turn.
     pub async fn open(store: Arc<dyn Store>, id: SessionId) -> Result<Session, StoreError> {
+        let (mut opened, writer) = store.open_session(id).await?;
         // No observer saw the session yet, so a load of its events shows the end of an open turn.
-        let (opened, _) = open_and_end_turn(&*store, id, Access::Write).await?;
-        Ok(Session::from_opened(store, opened))
+        end_open_turn(&mut opened, &*writer).await?;
+        Ok(Session::from_opened(store, opened, writer))
     }
 
     /// Copy session `source` of `store` up to the end of a completed turn into a new session, and own the copy.
@@ -257,11 +258,11 @@ impl Session {
         source: SessionId,
         through: Option<EventNumber>,
     ) -> Result<Session, StoreError> {
-        let opened = store.fork_session(source, through).await?;
-        Ok(Session::from_opened(store, opened))
+        let (opened, writer) = store.fork_session(source, through).await?;
+        Ok(Session::from_opened(store, opened, writer))
     }
 
-    fn from_opened(store: Arc<dyn Store>, opened: Opened) -> Session {
+    fn from_opened(store: Arc<dyn Store>, opened: Opened, writer: Box<dyn SessionWriter>) -> Session {
         Session {
             settings: opened.settings,
             prompt: opened.prompt,
@@ -269,7 +270,7 @@ impl Session {
             store,
             id: opened.id,
             parent: opened.parent,
-            lease: opened.lease,
+            writer: Some(writer),
             newest_turn: opened.newest_turn,
             input_tokens: opened.input_tokens,
         }
@@ -303,27 +304,28 @@ impl Session {
     /// Whether a failed or dropped write left memory behind the store. A stale session runs no turn and saves no
     /// settings until [`Session::recover`].
     pub fn is_stale(&self) -> bool {
-        self.lease.is_none()
+        self.writer.is_none()
     }
 
-    /// Open the session again from the store: its settings, its context, and its lease. A turn that the store holds
-    /// as open ends as failed, and the commit of that end returns, because no observer saw it.
+    /// Open a stale session again from the store: its settings, its context, and its writer. A turn that the store
+    /// holds as open ends as failed, and the commit of that end returns, because no observer saw it. A session that
+    /// holds its writer matches its store, so its recovery does nothing.
     ///
     /// # Errors
     ///
-    /// Returns the error of [`Store::open`], for example [`StoreError::Owned`], or of the commit that ends an open
-    /// turn. A stale session stays stale.
+    /// Returns the error of [`Store::open_session`], for example [`StoreError::Owned`], or of the commit that ends an
+    /// open turn. The session stays stale.
     pub async fn recover(&mut self) -> Result<Option<StoredEvent>, StoreError> {
-        // A session that holds its lease reads under it, so no other writer can take the session in between.
-        let access = if self.is_stale() { Access::Write } else { Access::Read };
-        let (opened, repair) = open_and_end_turn(&*self.store, self.id, access).await?;
+        if self.writer.is_some() {
+            return Ok(None);
+        }
+        let (mut opened, writer) = self.store.open_session(self.id).await?;
+        let repair = end_open_turn(&mut opened, &*writer).await?;
         self.settings = opened.settings;
         self.context = opened.context;
         self.newest_turn = opened.newest_turn;
         self.input_tokens = opened.input_tokens;
-        if opened.lease.is_some() {
-            self.lease = opened.lease;
-        }
+        self.writer = Some(writer);
         Ok(repair)
     }
 
@@ -332,14 +334,14 @@ impl Session {
     /// # Errors
     ///
     /// Returns [`SessionError::Stale`] for a stale session, and [`SessionError::Store`] with the error of
-    /// [`Store::set_settings`].
+    /// [`SessionWriter::set_settings`].
     pub async fn set_settings(&mut self, settings: SessionSettings) -> Result<EventNumber, SessionError> {
-        // The store can save after the caller drops this future. So the future holds the lease, and a dropped write
+        // The store can save after the caller drops this future. So the future holds the writer, and a dropped write
         // leaves the session stale.
-        let lease = self.lease.take().ok_or(SessionError::Stale)?;
-        let event_number = self.store.set_settings(self.id, &settings).await?;
+        let writer = self.writer.take().ok_or(SessionError::Stale)?;
+        let event_number = writer.set_settings(&settings).await?;
         self.settings = settings;
-        self.lease = Some(lease);
+        self.writer = Some(writer);
         Ok(event_number)
     }
 
@@ -357,17 +359,11 @@ impl Session {
     }
 }
 
-/// Open session `id` with `access`, by a caller that owns the session after the open. A turn that the store holds as
-/// open ends as failed, and each of its calls without a result gets an error result. Return the saved commit of that
-/// end.
-async fn open_and_end_turn(
-    store: &dyn Store,
-    id: SessionId,
-    access: Access,
-) -> Result<(Opened, Option<StoredEvent>), StoreError> {
-    let mut opened = store.open(id, access).await?;
+/// End the turn that the store holds as open in `opened` with `writer`, the writer of the session. The turn ends as
+/// failed, and each of its calls without a result gets an error result. Return the saved commit of that end.
+async fn end_open_turn(opened: &mut Opened, writer: &dyn SessionWriter) -> Result<Option<StoredEvent>, StoreError> {
     if !opened.newest_turn.is_open() {
-        return Ok((opened, None));
+        return Ok(None);
     }
     let results = open_calls(&opened.context)
         .map(|call_id| yuke_ai::Block::ToolResult(yuke_ai::ToolResult::error(call_id, OUTCOME_UNKNOWN)))
@@ -379,17 +375,16 @@ async fn open_and_end_turn(
         end: Some(end.clone()),
         ..Commit::blocks(results)
     };
-    let event_number = store.commit(opened.id, &repair, &[]).await?;
+    let event_number = writer.commit(&repair, &[]).await?;
     opened.context.extend_from_slice(&repair.blocks);
     opened.newest_turn = NewestTurn::Ended(end);
-    let event = StoredEvent {
+    Ok(Some(StoredEvent {
         event_number,
         event: SessionEvent::Commit(CommitEvent {
             commit: repair,
             consumed: Vec::new(),
         }),
-    };
-    Ok((opened, Some(event)))
+    }))
 }
 
 /// The ids of the calls in `context` without a result, in call order. One commit saves all results of an answer, so
@@ -499,10 +494,11 @@ impl<'s> SessionTurn<'s> {
             session.store.accept_input(session.id, note).await?;
             input.extend(inputs.take().await?);
         }
-        // The future holds the lease while the turn runs, so a dropped future releases it.
-        let lease = session.lease.take();
+        // The future holds the writer while the turn runs, so a dropped future frees the session.
+        let writer = session.writer.take().ok_or(SessionError::Stale)?;
         let updates = Updates::new(observer);
         let turn_journal = TurnJournal {
+            writer: &*writer,
             inputs,
             updates: &updates,
             input_tokens: Cell::new(session.input_tokens),
@@ -530,7 +526,7 @@ impl<'s> SessionTurn<'s> {
         let ran = match ran {
             Ok(outcome) => Ok(outcome),
             Err(TurnError::Round(error)) => Err(error),
-            // The commit can have saved or not, so the lease drops, and the session is stale.
+            // The commit can have saved or not, so the writer drops, and the session is stale.
             Err(TurnError::Commit(error)) => {
                 return Err(SessionError::Store(match error.downcast::<StoreError>() {
                     Ok(error) => *error,
@@ -540,7 +536,7 @@ impl<'s> SessionTurn<'s> {
         };
         // The driver gives an outcome or a round error only after the store saved the end of the turn.
         session.newest_turn = NewestTurn::Ended(TurnEnd::from_result(ran.as_ref()));
-        session.lease = lease;
+        session.writer = Some(writer);
         ran.map_err(SessionError::Round)
     }
 }

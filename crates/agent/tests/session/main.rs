@@ -15,7 +15,7 @@ use std::pin::pin;
 use std::task::{Context, Waker};
 
 use support::{FailingStore, SendsInput, StoreBehavior, consumed_inputs, prompt, settings, user_input};
-use yuke_agent::{Access, EventPage, MemoryStore, NewestTurn, PromptSection, Session, SessionError, Store, StoreError};
+use yuke_agent::{EventPage, MemoryStore, NewestTurn, Opened, PromptSection, Session, SessionError, Store, StoreError};
 use yuke_ai::scripted::{ScriptedTransport, Stalled, counted, failed_reply, text_reply, tool_reply};
 use yuke_ai::{Block, Header, Media, SessionHeader, ToolCall, ToolDefinition, ToolResult};
 use yuke_engine::NoWait;
@@ -99,7 +99,7 @@ async fn a_turn_with_no_waiting_input_asks_the_model_nothing_and_saves_nothing()
 }
 
 #[tokio::test]
-async fn a_session_keeps_its_lease_after_a_failed_request() {
+async fn a_session_keeps_its_writer_after_a_failed_request() {
     let store = Arc::new(MemoryStore::new());
     let transport = ScriptedTransport::new([failed_reply("cut")]);
     let model = model();
@@ -109,7 +109,7 @@ async fn a_session_keeps_its_lease_after_a_failed_request() {
     store.accept_input(session.id(), user_input("one")).await.unwrap();
 
     let failed = session.turn(Driver::new(&transport, &model, &NoWait)).run().await;
-    let other_writer = store.open(session.id(), Access::Write).await;
+    let other_writer = store.open_session(session.id()).await;
 
     assert!(matches!(failed, Err(SessionError::Round(_))), "{failed:?}");
     assert!(matches!(other_writer, Err(StoreError::Owned)), "{other_writer:?}");
@@ -118,7 +118,7 @@ async fn a_session_keeps_its_lease_after_a_failed_request() {
 #[tokio::test]
 async fn an_open_turn_ends_with_an_error_result_for_each_call_without_a_result() {
     let store = Arc::new(MemoryStore::new());
-    let id = store.create_session(&settings(), &prompt(), None).await.unwrap().id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings(), &prompt(), None).await.unwrap();
     let answered = [
         Block::user_text("one"),
         // A provider can give an id again in a later answer.
@@ -141,8 +141,9 @@ async fn an_open_turn_ends_with_an_error_result_for_each_call_without_a_result()
             arguments: "{}".to_owned(),
         }),
     ];
-    store.commit(id, &step(&answered), &[]).await.unwrap();
-    store.commit(id, &step(&open), &[]).await.unwrap();
+    writer.commit(&step(&answered), &[]).await.unwrap();
+    writer.commit(&step(&open), &[]).await.unwrap();
+    drop(writer);
 
     let session = Session::open(store.clone(), id).await.unwrap();
 
@@ -154,7 +155,7 @@ async fn an_open_turn_ends_with_an_error_result_for_each_call_without_a_result()
         })
         .collect();
     assert_eq!(results, [("c1", true), ("c2", true)]);
-    let saved = store.open(id, Access::Read).await.unwrap();
+    let saved = store.read_session(id).await.unwrap();
     assert!(!saved.newest_turn.is_open());
     assert_eq!(saved.context, session.context());
 }
@@ -172,7 +173,7 @@ async fn a_pending_input_waits_for_the_next_turn_after_an_open() {
     drop(session);
 
     let mut session = Session::open(store.clone(), id).await.unwrap();
-    let before = store.open(id, Access::Read).await.unwrap();
+    let before = store.read_session(id).await.unwrap();
     let pending = store.pending(id).await.unwrap();
     session
         .turn(Driver::new(&transport, &model, &NoWait))
@@ -370,7 +371,7 @@ async fn a_failed_commit_leaves_the_session_stale_until_a_recovery_ends_the_open
     let second = &transport.requests()[1];
     assert_in_order(second, &["one", "two"]);
     assert!(!second.contains("lost"), "{second}");
-    let saved = store.open(session.id(), Access::Read).await.unwrap();
+    let saved = store.read_session(session.id()).await.unwrap();
     assert_eq!(
         saved.context,
         [
@@ -409,7 +410,7 @@ async fn the_input_of_a_failed_commit_joins_the_next_turn_and_is_consumed_once()
     let requests = transport.requests();
     assert_eq!(requests.len(), 1);
     assert_in_order(&requests[0], &["one"]);
-    let saved = store.open(session.id(), Access::Read).await.unwrap();
+    let saved = store.read_session(session.id()).await.unwrap();
     assert_eq!(saved.context, [Block::user_text("one"), Block::assistant_text("two")]);
     assert_eq!(store.pending(session.id()).await.unwrap(), []);
     let ids: Vec<InputId> = consumed_inputs(&*store, session.id())
@@ -479,7 +480,7 @@ async fn the_model_reads_the_model_content_and_the_saved_record_keeps_what_the_u
 }
 
 #[tokio::test]
-async fn a_dropped_turn_releases_the_lease_and_the_next_turn_reads_a_hidden_note_about_it() {
+async fn a_dropped_turn_frees_the_session_and_the_next_turn_reads_a_hidden_note_about_it() {
     let store = Arc::new(MemoryStore::new());
     let model = model();
     let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
@@ -493,7 +494,7 @@ async fn a_dropped_turn_releases_the_lease_and_the_next_turn_reads_a_hidden_note
         let poll = run.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         assert!(poll.is_pending());
     }
-    let other_writer = store.open(session.id(), Access::Write).await.map(drop);
+    let other_writer = store.open_session(session.id()).await.map(drop);
     session.recover().await.unwrap();
     let transport = ScriptedTransport::new([text_reply("three")]);
     // The interrupted turn ended at the recovery, so no turn runs before the next input.
@@ -531,7 +532,7 @@ async fn a_dropped_turn_releases_the_lease_and_the_next_turn_reads_a_hidden_note
     assert_eq!(note.kind, InputKind::Notification);
     assert_eq!(note.block_count, 1);
     assert_eq!(note.display_content, Some(Vec::new()));
-    let saved = store.open(session.id(), Access::Read).await.unwrap();
+    let saved = store.read_session(session.id()).await.unwrap();
     assert!(!saved.newest_turn.is_open());
     assert_eq!(saved.context.last(), Some(&Block::assistant_text("three")));
 }
@@ -577,7 +578,7 @@ async fn a_stale_session_refuses_new_settings_and_its_recovery_gets_owned_while_
         unused_variables,
         reason = "the other writer holds the lock while the session changes its settings"
     )]
-    let other_writer = store.open(session.id(), Access::Write).await.unwrap();
+    let other_writer = store.open_session(session.id()).await.unwrap();
     let other_model = SessionSettings {
         model: ModelReference {
             provider: "test".to_owned(),
@@ -592,10 +593,7 @@ async fn a_stale_session_refuses_new_settings_and_its_recovery_gets_owned_while_
     assert!(matches!(changed, Err(SessionError::Stale)), "{changed:?}");
     assert!(matches!(recovered, Err(StoreError::Owned)), "{recovered:?}");
     assert!(session.is_stale());
-    assert_eq!(
-        store.open(session.id(), Access::Read).await.unwrap().settings,
-        settings()
-    );
+    assert_eq!(store.read_session(session.id()).await.unwrap().settings, settings());
 }
 
 #[tokio::test]
@@ -692,7 +690,7 @@ async fn a_failed_read_of_the_inbox_after_a_round_ends_the_turn_as_failed_and_ke
         "{ran:?}"
     );
     assert!(!session.is_stale());
-    let saved = store.open(session.id(), Access::Read).await.unwrap();
+    let saved = store.read_session(session.id()).await.unwrap();
     assert_eq!(
         saved.newest_turn,
         NewestTurn::Ended(TurnEnd::Failed {
@@ -769,10 +767,9 @@ async fn a_pending_note_alone_starts_no_turn() {
     assert_eq!(request.matches("<system_notification").count(), 1, "{request}");
 }
 
-// A session that holds its lease reads the store under it, so no other writer can take the session during a recovery.
 #[tokio::test]
-async fn a_recovery_under_the_lease_needs_no_open_for_writing() {
-    let store = FailingStore::new(StoreBehavior::RefuseWriteOpen);
+async fn a_recovery_of_a_session_with_its_writer_opens_nothing() {
+    let store = FailingStore::new(StoreBehavior::RefuseOpen);
     let mut session = Session::create(store.clone(), &settings(), &prompt(), None)
         .await
         .unwrap();

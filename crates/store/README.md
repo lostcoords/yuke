@@ -69,8 +69,9 @@ about 500 MB per second, so a year of heavy use, about 25 to 40 MB, adds about 5
 
 ## Owner lock
 
-`open` with `Access::Write` locks `sessions/<id>/lock`. A second writer, in this process or another one, gets
-`StoreError::Owned`. The lock stays held until the `Lease` drops and each write that the lease started has ended.
+`open_session`, a create, and a fork lock `sessions/<id>/lock` and give the `SessionWriter`. A second open, in this
+process or another one, gets `StoreError::Owned`. The lock stays held until the writer drops and each write that it
+started has ended. `read_session` takes no lock.
 
 ## Blobs
 
@@ -87,5 +88,5 @@ about 500 MB per second, so a year of heavy use, about 25 to 40 MB, adds about 5
 - The fork locks its new folder, copies each blob file through a temporary file, writes the copied lines, and then
   appends its facts to the index. On a file system with reflinks, such as btrfs or APFS, a copy can share the blocks
   of the source file.
-- The fork takes no lock on the source, so a writer of the source can keep its lease during the fork.
+- The fork takes no lock on the source, so a writer of the source can keep writing during the fork.
 - When the copy fails, the store removes the folder of the fork and returns the error of the copy.

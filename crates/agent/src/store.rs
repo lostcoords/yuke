@@ -12,17 +12,17 @@ use yuke_protocol::{
 
 use crate::PromptSection;
 
-/// Saves and loads sessions. Each method is one atomic durable step. One writer at a time owns a session. A second
-/// [`Access::Write`] open gets [`StoreError::Owned`] until the [`Lease`] of the first writer drops and its writes end.
-/// Only the holder of the lease calls [`Store::set_settings`] and [`Store::commit`]. Any caller can accept input.
+/// Saves and loads sessions. Each method is one atomic durable step. One writer at a time owns a session: a create, a
+/// fork, and [`Store::open_session`] give its [`SessionWriter`]. A second [`Store::open_session`] gets
+/// [`StoreError::Owned`] until the first writer drops and its writes end. Any caller can accept input.
 ///
-/// Each commit and each settings change also save one [`SessionEvent`](yuke_protocol::SessionEvent) with the next event number of the session. A
-/// reader of [`Store::load`] sees each of them once and in order. An accepted input is no event: it enters the events
-/// with the commit that consumes it.
+/// Each commit and each settings change of the writer also save one [`SessionEvent`](yuke_protocol::SessionEvent) with
+/// the next event number of the session. A reader of [`Store::load`] sees each of them once and in order. An accepted
+/// input is no event: it enters the events with the commit that consumes it.
 #[async_trait]
 pub trait Store: Send + Sync {
-    /// Save a new session with `settings` and the system prompt sections `prompt`, and open it for writing. Its first
-    /// event holds the settings. The sections never change.
+    /// Save a new session with `settings` and the system prompt sections `prompt`, and give its writer. Its first event
+    /// holds the settings. The sections never change.
     ///
     /// # Errors
     ///
@@ -32,28 +32,24 @@ pub trait Store: Send + Sync {
         settings: &SessionSettings,
         prompt: &[PromptSection],
         parent: Option<SessionId>,
-    ) -> Result<Opened, StoreError>;
+    ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError>;
 
-    /// Save a new session with the events of session `source` up to the end of a completed turn, and open it for
-    /// writing. `through` is the event number of that end. `None` takes the newest completed turn, and a source with no
+    /// Save a new session with the events of session `source` up to the end of a completed turn, and give its writer.
+    /// `through` is the event number of that end. `None` takes the newest completed turn, and a source with no
     /// completed turn gives the settings before its first commit. The copy has the settings at that point and every
     /// blob of the source, no pending input, and no open turn. It also has the prompt of the source. A writer of
-    /// `source` can keep its lease during the fork.
+    /// `source` can keep writing during the fork.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] for an unknown source, [`StoreError::NotACompletedTurn`] when event `through`
     /// does not end a completed turn, and [`StoreError::Failed`] when the save fails. A failed save leaves no new
     /// session. When the delete of a partial copy fails, the error of that delete returns in place of the first one.
-    async fn fork_session(&self, source: SessionId, through: Option<EventNumber>) -> Result<Opened, StoreError>;
-
-    /// Replace the settings of session `id` with `settings`. Return the event number of the settings event only after
-    /// the durable write succeeds.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NotFound`] for an unknown session, and [`StoreError::Failed`] when the save fails.
-    async fn set_settings(&self, id: SessionId, settings: &SessionSettings) -> Result<EventNumber, StoreError>;
+    async fn fork_session(
+        &self,
+        source: SessionId,
+        through: Option<EventNumber>,
+    ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError>;
 
     /// Rename session `id` without changing its events, settings, or activity times.
     ///
@@ -102,29 +98,20 @@ pub trait Store: Send + Sync {
     /// Returns [`StoreError::NotFound`] for an unknown session, and [`StoreError::Failed`] when the load fails.
     async fn session_summary(&self, id: SessionId) -> Result<SessionSummary, StoreError>;
 
-    /// Load session `id`. [`Access::Write`] also takes the owner lock.
+    /// Load session `id`, and give its writer.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] for an unknown session, [`StoreError::Owned`] when another writer holds the
     /// session, and [`StoreError::Failed`] when the load fails.
-    async fn open(&self, id: SessionId, access: Access) -> Result<Opened, StoreError>;
+    async fn open_session(&self, id: SessionId) -> Result<(Opened, Box<dyn SessionWriter>), StoreError>;
 
-    /// Save `commit` after the commits of session `id`. Keep the records of its `consumed` inputs in the same event,
-    /// and remove those pending inputs in the same step. The commit starts with their model blocks. Replay the saved
-    /// commits in order: apply `replaced`, then append `blocks`. Return the event number of the commit only after the
-    /// durable write succeeds.
+    /// Load session `id` without its writer.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NotFound`] for an unknown session. Returns [`StoreError::InputNotPending`] when a consumed
-    /// input is not pending. Returns [`StoreError::Failed`] when the save fails. A failed commit saves nothing.
-    async fn commit(
-        &self,
-        id: SessionId,
-        commit: &Commit<'_>,
-        consumed: &[ConsumedInput],
-    ) -> Result<EventNumber, StoreError>;
+    /// Returns [`StoreError::NotFound`] for an unknown session, and [`StoreError::Failed`] when the load fails.
+    async fn read_session(&self, id: SessionId) -> Result<Opened, StoreError>;
 
     /// The inputs of session `id` that no commit consumed, in id order.
     ///
@@ -164,6 +151,30 @@ pub trait Store: Send + Sync {
     /// Returns [`StoreError::NotFound`] for an unknown session, [`StoreError::Owned`] while a writer holds the
     /// session, and [`StoreError::Failed`] when the delete fails.
     async fn delete_session(&self, id: SessionId) -> Result<(), StoreError>;
+}
+
+/// The one writer of a session. Only it saves settings and commits. Its drop frees the session after the writes that
+/// it started end.
+#[async_trait]
+pub trait SessionWriter: Send + Sync + fmt::Debug {
+    /// Replace the settings of the session with `settings`. Return the event number of the settings event only after
+    /// the durable write succeeds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Failed`] when the save fails.
+    async fn set_settings(&self, settings: &SessionSettings) -> Result<EventNumber, StoreError>;
+
+    /// Save `commit` after the commits of the session. Keep the records of its `consumed` inputs in the same event, and
+    /// remove those pending inputs in the same step. The commit starts with their model blocks. Replay the saved
+    /// commits in order: apply `replaced`, then append `blocks`. Return the event number of the commit only after the
+    /// durable write succeeds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InputNotPending`] when a consumed input is not pending, and [`StoreError::Failed`] when
+    /// the save fails. A failed commit saves nothing.
+    async fn commit(&self, commit: &Commit<'_>, consumed: &[ConsumedInput]) -> Result<EventNumber, StoreError>;
 }
 
 /// The position in [`Store::list_sessions`] after which a page starts. A store gives it, and a caller passes it back.
@@ -210,15 +221,6 @@ pub fn blob_of(bytes: &[u8]) -> yuke_ai::Blob {
     }
 }
 
-/// How [`Store::open`] opens a session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Access {
-    /// Load the session, with no lock.
-    Read,
-    /// Load the session, and take the owner lock.
-    Write,
-}
-
 /// The saved events that [`Store::load`] reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventPage {
@@ -260,8 +262,6 @@ pub struct Opened {
     /// The input tokens of the newest answer. It is `None` without an answer, without a provider count, or after a newer
     /// replacement.
     pub input_tokens: Option<u64>,
-    /// The owner lock of an [`Access::Write`] open. A read holds no lock.
-    pub lease: Option<Lease>,
 }
 
 /// The newest turn of a session, as its newest commit shows it.
@@ -279,25 +279,6 @@ impl NewestTurn {
     /// Whether a turn is open.
     pub fn is_open(&self) -> bool {
         matches!(self, NewestTurn::Open)
-    }
-}
-
-/// Holds the owner lock of a session. The drop releases the lock.
-pub struct Lease {
-    #[expect(dead_code, reason = "only the drop of the guard matters: it releases the lock")]
-    guard: Box<dyn Send + Sync>,
-}
-
-impl Lease {
-    /// A lease that releases its lock when `guard` drops.
-    pub fn new(guard: impl Send + Sync + 'static) -> Self {
-        Lease { guard: Box::new(guard) }
-    }
-}
-
-impl fmt::Debug for Lease {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Lease").finish_non_exhaustive()
     }
 }
 

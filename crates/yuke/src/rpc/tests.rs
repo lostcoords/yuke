@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use yuke_agent::{Access, PromptSection, Session, Store};
+use yuke_agent::{Opened, PromptSection, Session, Store};
 use yuke_ai::transport::Transport;
 use yuke_engine::CancellationToken;
 use yuke_protocol::{Input, InputKind, InputSource, ModelReference, SessionId, SessionSettings};

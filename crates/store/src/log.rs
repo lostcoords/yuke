@@ -1,9 +1,9 @@
 //! The event log of a session: `events.jsonl` in the session folder, one [`StoredEvent`] as JSON on each line. Each
 //! line also holds `at`, the millisecond of the write. The first line, the first settings event, also holds the system
 //! prompt in a `prompt` field, so a fork copies the prompt with the events and no other file holds it. Line `n` holds
-//! event `n`. Only the holder of the lease appends. A reader stops at the last newline, so a torn append of a crash reads
-//! as no event. The writer cuts such a tail when it takes the lease. A complete line that is not its event is an error,
-//! so a change of the event format does not cut the log.
+//! event `n`. Only the writer of the session appends. A reader stops at the last newline, so a torn append of a crash
+//! reads as no event. A new writer cuts such a tail. A complete line that is not its event is an error, so a change of
+//! the event format does not cut the log.
 
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};

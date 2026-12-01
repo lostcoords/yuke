@@ -747,7 +747,7 @@ impl SessionService {
     /// cannot run stays in the store.
     async fn start_new(&self, session: Session) -> Result<SessionId, AppError> {
         let id = session.id();
-        // The drop frees the lease of the session, and the delete refuses a session with a lease.
+        // The drop frees the writer of the session, and the delete refuses a session with a writer.
         let started = match self.check_model(session.settings()).and_then(|()| self.reserve(id)) {
             Ok(transition) => self.start_session(transition, session).await,
             Err(error) => {

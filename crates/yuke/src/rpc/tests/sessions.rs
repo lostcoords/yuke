@@ -179,7 +179,7 @@ async fn the_server_builds_the_prompt_of_a_new_session_from_its_folder() {
     let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
 
     let id: SessionId = serde_json::from_value(session).unwrap();
-    let prompt = place.store().await.open(id, Access::Read).await.unwrap().prompt;
+    let prompt = place.store().await.read_session(id).await.unwrap().prompt;
     let prompt = yuke_agent::prompt_text(&prompt);
     assert!(prompt.contains(place.work.to_str().unwrap()), "{prompt}");
     client.end().await;
@@ -428,7 +428,7 @@ async fn the_prompt_hook_leaves_the_saved_prompt_of_the_session() {
     let mut client = Client::initialized(&place, Box::new(transport.clone())).await;
     let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
     let id: SessionId = serde_json::from_value(session.clone()).unwrap();
-    let created = place.store().await.open(id, Access::Read).await.unwrap().prompt;
+    let created = place.store().await.read_session(id).await.unwrap().prompt;
 
     client.request("session/input", input_params(&session, "first")).await;
     client.until(is_idle).await;
@@ -437,7 +437,7 @@ async fn the_prompt_hook_leaves_the_saved_prompt_of_the_session() {
 
     // The TypeScript tests check the requests. The test host of `yuke:test` does not show the store.
     assert!(transport.requests()[1].contains("number 2"));
-    let saved = place.store().await.open(id, Access::Read).await.unwrap().prompt;
+    let saved = place.store().await.read_session(id).await.unwrap().prompt;
     assert_eq!(saved, created);
     client.end().await;
 }
@@ -715,9 +715,9 @@ async fn a_remove_deletes_a_closed_session_keeps_its_fork_and_refuses_an_open_or
     let source = saved_session(&place, "minimax", "MiniMax-M3").await;
     let held = saved_session(&place, "minimax", "MiniMax-M3").await;
     let store = place.store().await;
-    let fork = store.fork_session(source, None).await.unwrap().id;
-    // This lease stands for another process that writes the session.
-    let lease = store.open(held, Access::Write).await.unwrap();
+    let (Opened { id: fork, .. }, _) = store.fork_session(source, None).await.unwrap();
+    // This writer stands for another process that writes the session.
+    let writer = store.open_session(held).await.unwrap();
     let mut client = Client::initialized(&place, Box::new(ScriptedTransport::default())).await;
     let open = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
 
@@ -733,7 +733,7 @@ async fn a_remove_deletes_a_closed_session_keeps_its_fork_and_refuses_an_open_or
     let listed = client.call("session/list", json!({})).await.unwrap();
     let fork_row = client.call("session/get", json!({ "sessionId": fork })).await.unwrap();
     client.end().await;
-    drop(lease);
+    drop(writer);
 
     assert_eq!(removed.unwrap(), json!({}));
     assert_eq!(again.unwrap_err()["code"], json!(ResponseError::SESSION_NOT_FOUND));

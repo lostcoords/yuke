@@ -7,7 +7,7 @@ use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
 use yuke_agent::testing::{consumed, end, prompt, settings, step, user_input};
-use yuke_agent::{Access, EventPage, Store, StoreError};
+use yuke_agent::{EventPage, Opened, Store, StoreError};
 use yuke_engine::{Answer, Commit};
 use yuke_protocol::{EventNumber, SessionEvent, SessionTitle};
 use yuke_store::FileStore;
@@ -35,11 +35,10 @@ yuke_agent::store_tests!(make_store);
 async fn a_session_survives_a_close_and_an_open_of_the_file() {
     let folder = new_folder("a_session_survives_a_close_and_an_open_of_the_file");
     let first = FileStore::open(&folder).await.unwrap();
-    let opened = first.create_session(&settings("one"), &prompt(), None).await.unwrap();
-    let id = opened.id;
-    first.set_settings(id, &settings("two")).await.unwrap();
-    first
-        .commit(id, &step(&[yuke_ai::Block::user_text("a")]), &[])
+    let (Opened { id, .. }, writer) = first.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    writer.set_settings(&settings("two")).await.unwrap();
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("a")]), &[])
         .await
         .unwrap();
     let input = first.accept_input(id, user_input("b")).await.unwrap();
@@ -47,11 +46,11 @@ async fn a_session_survives_a_close_and_an_open_of_the_file() {
         .rename_session(id, &SessionTitle::new("Saved title").unwrap())
         .await
         .unwrap();
-    drop(opened);
+    drop(writer);
     drop(first);
 
     let second = FileStore::open(&folder).await.unwrap();
-    let opened = second.open(id, Access::Write).await.unwrap();
+    let (opened, _writer) = second.open_session(id).await.unwrap();
 
     assert_eq!(
         second.session_summary(id).await.unwrap().title.as_deref(),
@@ -72,8 +71,7 @@ async fn a_queued_write_finishes_before_the_lock_releases() {
     let folder = new_folder("a_queued_write_finishes_before_the_lock_releases");
     let first = FileStore::open(&folder).await.unwrap();
     let second = FileStore::open(&folder).await.unwrap();
-    let opened = first.create_session(&settings("one"), &prompt(), None).await.unwrap();
-    let id = opened.id;
+    let (Opened { id, .. }, writer) = first.create_session(&settings("one"), &prompt(), None).await.unwrap();
     // A writer outside the stores holds the store lock, so the commit of the first store waits on its thread.
     let blocker = std::fs::OpenOptions::new()
         .write(true)
@@ -85,19 +83,19 @@ async fn a_queued_write_finishes_before_the_lock_releases() {
     {
         // A turn end writes the index. A step of a turn writes only the log, so it would not wait.
         let commit = end(&blocks);
-        let mut future = pin!(first.commit(id, &commit, &[]));
+        let mut future = pin!(writer.commit(&commit, &[]));
         // The first poll sends the write to the store thread. The write stays in the queue after the future drops.
         let poll = future.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         assert!(matches!(poll, Poll::Pending), "{poll:?}");
     }
-    drop(opened);
-    let during = second.open(id, Access::Write).await;
-    // A lease from this open would hold the session, so check it before the next open.
+    drop(writer);
+    let during = second.open_session(id).await;
+    // A writer from this open would hold the session, so check it before the next open.
     assert!(matches!(during, Err(StoreError::Owned)), "{during:?}");
     blocker.unlock().unwrap();
     // A read runs after the queued write on the same store thread.
     first.pending(id).await.unwrap();
-    let after = second.open(id, Access::Write).await.unwrap();
+    let (after, _) = second.open_session(id).await.unwrap();
 
     assert_eq!(after.context, blocks);
 }
@@ -106,11 +104,7 @@ async fn a_queued_write_finishes_before_the_lock_releases() {
 async fn a_delete_removes_the_folder_of_the_session() {
     let folder = new_folder("a_delete_removes_the_folder_of_the_session");
     let store = FileStore::open(&folder).await.unwrap();
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     store.put_blob(id, b"image".to_vec()).await.unwrap();
     let sessions = || std::fs::read_dir(folder.join("sessions")).unwrap().count();
     let before = sessions();
@@ -122,12 +116,12 @@ async fn a_delete_removes_the_folder_of_the_session() {
 }
 
 #[tokio::test]
-async fn an_open_for_writing_of_an_unknown_session_makes_no_folder() {
-    let folder = new_folder("an_open_for_writing_of_an_unknown_session_makes_no_folder");
+async fn an_open_of_an_unknown_session_makes_no_folder() {
+    let folder = new_folder("an_open_of_an_unknown_session_makes_no_folder");
     let store = FileStore::open(&folder).await.unwrap();
     let id = yuke_protocol::SessionId::generate();
 
-    let open = store.open(id, Access::Write).await;
+    let open = store.open_session(id).await;
 
     assert!(matches!(open, Err(StoreError::NotFound)), "{open:?}");
     let folders = std::fs::read_dir(folder.join("sessions")).map_or(0, Iterator::count);
@@ -159,17 +153,13 @@ async fn the_sweep_removes_a_folder_without_a_log_and_keeps_a_locked_one() {
 async fn a_delete_of_a_session_without_its_log_removes_the_session() {
     let folder = new_folder("a_delete_of_a_session_without_its_log_removes_the_session");
     let store = FileStore::open(&folder).await.unwrap();
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     std::fs::remove_file(log_of(&folder, id)).unwrap();
 
     store.delete_session(id).await.unwrap();
 
     assert!(!log_of(&folder, id).parent().unwrap().exists());
-    assert!(matches!(store.open(id, Access::Read).await, Err(StoreError::NotFound)));
+    assert!(matches!(store.read_session(id).await, Err(StoreError::NotFound)));
 }
 
 // An index that this yuke cannot read, such as one of another version, must not cost the sessions.
@@ -177,11 +167,7 @@ async fn a_delete_of_a_session_without_its_log_removes_the_session() {
 async fn a_lost_index_removes_no_session_folder() {
     let folder = new_folder("a_lost_index_removes_no_session_folder");
     let store = FileStore::open(&folder).await.unwrap();
-    let id = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     drop(store);
     let log = std::fs::read(log_of(&folder, id)).unwrap();
     std::fs::remove_file(folder.join("sessions.jsonl")).unwrap();
@@ -196,22 +182,21 @@ async fn a_lost_index_removes_no_session_folder() {
 async fn a_complete_line_that_is_not_an_event_fails_the_open_and_keeps_the_log() {
     let folder = new_folder("a_complete_line_that_is_not_an_event_fails_the_open_and_keeps_the_log");
     let store = FileStore::open(&folder).await.unwrap();
-    let opened = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
-    let id = opened.id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     for text in ["a", "b"] {
-        store
-            .commit(id, &step(&[yuke_ai::Block::user_text(text)]), &[])
+        writer
+            .commit(&step(&[yuke_ai::Block::user_text(text)]), &[])
             .await
             .unwrap();
     }
-    drop(opened);
+    drop(writer);
     let log = log_of(&folder, id);
     let changed = std::fs::read_to_string(&log)
         .unwrap()
         .replacen(r#""kind":"commit""#, r#""kind":"newCommit""#, 1);
     std::fs::write(&log, &changed).unwrap();
 
-    let written = store.open(id, Access::Write).await;
+    let written = store.open_session(id).await;
 
     assert!(matches!(written, Err(StoreError::Failed(_))), "{written:?}");
     assert_eq!(std::fs::read_to_string(&log).unwrap(), changed);
@@ -221,11 +206,7 @@ async fn a_complete_line_that_is_not_an_event_fails_the_open_and_keeps_the_log()
 async fn a_fork_keeps_the_token_usage_of_each_copied_commit() {
     let folder = new_folder("a_fork_keeps_the_token_usage_of_each_copied_commit");
     let store = FileStore::open(&folder).await.unwrap();
-    let source = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id: source, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let blocks = [yuke_ai::Block::assistant_text("a")];
     let usage = yuke_ai::Usage {
         input: Some(10),
@@ -245,12 +226,12 @@ async fn a_fork_keeps_the_token_usage_of_each_copied_commit() {
         }),
         ..step(&blocks)
     };
-    store.commit(source, &answer, &[]).await.unwrap();
-    store
-        .commit(source, &end(&[yuke_ai::Block::user_text("b")]), &[])
+    writer.commit(&answer, &[]).await.unwrap();
+    writer
+        .commit(&end(&[yuke_ai::Block::user_text("b")]), &[])
         .await
         .unwrap();
-    let fork = store.fork_session(source, None).await.unwrap().id;
+    let (Opened { id: fork, .. }, _) = store.fork_session(source, None).await.unwrap();
 
     let forked = store.load(fork, EventPage::After(None)).await.unwrap().events;
     let usages: Vec<_> = forked
@@ -267,11 +248,7 @@ async fn a_fork_keeps_the_token_usage_of_each_copied_commit() {
 async fn a_failed_copy_of_the_blobs_leaves_no_fork() {
     let folder = new_folder("a_failed_copy_of_the_blobs_leaves_no_fork");
     let store = FileStore::open(&folder).await.unwrap();
-    let source = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id: source, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     store.put_blob(source, b"image".to_vec()).await.unwrap();
     let sessions = folder.join("sessions");
     let source_folder = std::fs::read_dir(&sessions).unwrap().next().unwrap().unwrap().path();
@@ -292,11 +269,7 @@ async fn a_failed_copy_of_the_blobs_leaves_no_fork() {
 async fn a_fork_copies_only_the_blob_files() {
     let folder = new_folder("a_fork_copies_only_the_blob_files");
     let store = FileStore::open(&folder).await.unwrap();
-    let source = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
+    let (Opened { id: source, .. }, _) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let blob = store.put_blob(source, b"image".to_vec()).await.unwrap();
     let sessions = folder.join("sessions");
     let source_folder = std::fs::read_dir(&sessions).unwrap().next().unwrap().unwrap().path();
@@ -324,13 +297,9 @@ async fn a_fork_copies_only_the_blob_files() {
 async fn a_refused_fork_point_leaves_no_session_and_no_folder() {
     let folder = new_folder("a_refused_fork_point_leaves_no_session_and_no_folder");
     let store = FileStore::open(&folder).await.unwrap();
-    let source = store
-        .create_session(&settings("one"), &prompt(), None)
-        .await
-        .unwrap()
-        .id;
-    store
-        .commit(source, &step(&[yuke_ai::Block::user_text("a")]), &[])
+    let (Opened { id: source, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("a")]), &[])
         .await
         .unwrap();
 
@@ -362,7 +331,7 @@ async fn a_create_that_cannot_make_its_folder_leaves_no_session() {
 async fn a_failed_append_to_the_index_returns_no_receipt_and_keeps_the_input() {
     let folder = new_folder("a_failed_append_to_the_index_returns_no_receipt_and_keeps_the_input");
     let store = FileStore::open(&folder).await.unwrap();
-    let session = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    let (session, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let blocks = [yuke_ai::Block::user_text("task")];
     let input = store.accept_input(session.id, user_input("task")).await.unwrap();
     let index = folder.join("sessions.jsonl");
@@ -371,10 +340,7 @@ async fn a_failed_append_to_the_index_returns_no_receipt_and_keeps_the_input() {
     std::fs::rename(&index, &saved).unwrap();
     std::fs::create_dir(&index).unwrap();
 
-    let error = store
-        .commit(session.id, &end(&blocks), &[consumed(input, 1)])
-        .await
-        .unwrap_err();
+    let error = writer.commit(&end(&blocks), &[consumed(input, 1)]).await.unwrap_err();
     assert!(matches!(error, StoreError::Failed(_)), "{error}");
     std::fs::remove_dir(&index).unwrap();
     std::fs::rename(&saved, &index).unwrap();
@@ -392,14 +358,11 @@ async fn a_failed_append_to_the_index_returns_no_receipt_and_keeps_the_input() {
     assert_eq!(pending[0].id, input);
     assert_eq!(pending[0].input, user_input("task"));
 
-    let receipt = store
-        .commit(session.id, &end(&blocks), &[consumed(input, 1)])
-        .await
-        .unwrap();
+    let receipt = writer.commit(&end(&blocks), &[consumed(input, 1)]).await.unwrap();
     assert_eq!(receipt, EventNumber(2));
     assert_eq!(store.pending(session.id).await.unwrap(), []);
     let id = session.id;
-    drop(session);
+    drop(writer);
     drop(store);
     let reopened = FileStore::open(&folder).await.unwrap();
     let events = reopened
@@ -422,10 +385,9 @@ async fn each_line_of_the_log_holds_the_millisecond_of_its_write() {
         u64::try_from(since.as_millis()).unwrap()
     };
     let before = now_ms();
-    let opened = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
-    let id = opened.id;
-    store
-        .commit(id, &step(&[yuke_ai::Block::user_text("a")]), &[])
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("a")]), &[])
         .await
         .unwrap();
     let after = now_ms();
@@ -441,20 +403,19 @@ async fn each_line_of_the_log_holds_the_millisecond_of_its_write() {
         .collect();
     assert_eq!(times.len(), 2);
     assert!(times.iter().all(|&at| (before..=after).contains(&at)));
-    drop(opened);
+    drop(writer);
 }
 
 #[tokio::test]
 async fn a_torn_line_of_a_crash_reads_as_no_event_and_the_next_writer_cuts_it() {
     let folder = new_folder("a_torn_line_of_a_crash_reads_as_no_event_and_the_next_writer_cuts_it");
     let store = FileStore::open(&folder).await.unwrap();
-    let opened = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
-    let id = opened.id;
-    store
-        .commit(id, &step(&[yuke_ai::Block::user_text("kept")]), &[])
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
+    writer
+        .commit(&step(&[yuke_ai::Block::user_text("kept")]), &[])
         .await
         .unwrap();
-    drop(opened);
+    drop(writer);
     let log = log_of(&folder, id);
     let complete = std::fs::metadata(&log).unwrap().len();
     let mut file = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
@@ -462,40 +423,38 @@ async fn a_torn_line_of_a_crash_reads_as_no_event_and_the_next_writer_cuts_it() 
     drop(file);
     let torn = std::fs::metadata(&log).unwrap().len();
 
-    let read = store.open(id, Access::Read).await.unwrap();
+    let read = store.read_session(id).await.unwrap();
     assert_eq!(read.context, [yuke_ai::Block::user_text("kept")]);
     assert_eq!(std::fs::metadata(&log).unwrap().len(), torn, "a reader cut the log");
-    let written = store.open(id, Access::Write).await.unwrap();
+    let (_, written) = store.open_session(id).await.unwrap();
     assert_eq!(std::fs::metadata(&log).unwrap().len(), complete);
-    let next = store
-        .commit(id, &step(&[yuke_ai::Block::user_text("next")]), &[])
+    let next = written
+        .commit(&step(&[yuke_ai::Block::user_text("next")]), &[])
         .await
         .unwrap();
     assert_eq!(next, EventNumber(3));
-    drop(written);
 }
 
 #[tokio::test]
 async fn an_input_that_a_crash_left_in_the_index_after_its_line_is_not_pending_and_the_next_writer_removes_it() {
     let folder = new_folder("an_input_left_in_the_index_by_a_crash");
     let store = FileStore::open(&folder).await.unwrap();
-    let opened = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
-    let id = opened.id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let input = store.accept_input(id, user_input("task")).await.unwrap();
     let index = folder.join("sessions.jsonl");
     let saved = std::fs::read(&index).unwrap();
-    store
-        .commit(id, &end(&[yuke_ai::Block::user_text("task")]), &[consumed(input, 1)])
+    writer
+        .commit(&end(&[yuke_ai::Block::user_text("task")]), &[consumed(input, 1)])
         .await
         .unwrap();
-    drop(opened);
+    drop(writer);
     // A crash between the line of the log and the line of the index leaves the input in the index.
     std::fs::write(&index, &saved).unwrap();
 
     assert_eq!(store.pending(id).await.unwrap().len(), 1);
     let loaded = store.load(id, EventPage::After(None)).await.unwrap();
     assert_eq!(loaded.pending, []);
-    let written = store.open(id, Access::Write).await.unwrap();
+    let written = store.open_session(id).await.unwrap();
     assert_eq!(store.pending(id).await.unwrap(), []);
     drop(written);
 }
@@ -504,8 +463,7 @@ async fn an_input_that_a_crash_left_in_the_index_after_its_line_is_not_pending_a
 async fn a_torn_line_of_the_index_reads_as_no_change_and_the_next_writer_cuts_it() {
     let folder = new_folder("a_torn_line_of_the_index_reads_as_no_change_and_the_next_writer_cuts_it");
     let store = FileStore::open(&folder).await.unwrap();
-    let opened = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
-    let id = opened.id;
+    let (Opened { id, .. }, writer) = store.create_session(&settings("one"), &prompt(), None).await.unwrap();
     let index = folder.join("sessions.jsonl");
     let complete = std::fs::metadata(&index).unwrap().len();
     let mut file = std::fs::OpenOptions::new().append(true).open(&index).unwrap();
@@ -526,5 +484,5 @@ async fn a_torn_line_of_the_index_reads_as_no_change_and_the_next_writer_cuts_it
     assert!(!bytes[usize::try_from(complete).unwrap()..].starts_with(br#"{"id":"0""#));
     let summary = store.session_summary(id).await.unwrap();
     assert_eq!(summary.title.unwrap().to_string(), "kept");
-    drop(opened);
+    drop(writer);
 }

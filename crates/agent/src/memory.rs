@@ -15,7 +15,7 @@ use yuke_engine::{Commit, TurnEnd};
 use crate::{PromptSection, lock};
 
 use crate::store::{
-    Access, EventPage, Lease, ListPosition, Loaded, NewestTurn, Opened, SessionPage, Store, StoreError, blob_of,
+    EventPage, ListPosition, Loaded, NewestTurn, Opened, SessionPage, SessionWriter, Store, StoreError, blob_of,
     fork_title_of, title_of,
 };
 
@@ -23,9 +23,7 @@ use crate::store::{
 /// writer of a session, as a store with a file lock does.
 #[derive(Debug, Default)]
 pub struct MemoryStore {
-    state: Mutex<State>,
-    /// The sessions that a writer holds. A lease removes its session when it drops.
-    writers: Arc<Mutex<HashSet<SessionId>>>,
+    state: Arc<Mutex<State>>,
 }
 
 #[derive(Debug, Default)]
@@ -36,6 +34,8 @@ struct State {
     /// The number of writes that moved a session in the list: a create, a fork, a settings change, and a turn start or
     /// end. It orders the list.
     writes: u64,
+    /// The sessions that a writer holds. A writer removes its session when it drops.
+    writers: HashSet<SessionId>,
 }
 
 impl State {
@@ -64,8 +64,6 @@ struct Saved {
     fork_of: Option<SessionId>,
     /// The parent session.
     parent: Option<SessionId>,
-    /// The creation time, in milliseconds since the Unix epoch.
-    created_at: u64,
     /// The time of the newest write that moved the session in the list, in milliseconds since the Unix epoch.
     updated_at: u64,
 }
@@ -100,7 +98,7 @@ impl Saved {
             model: settings.model.clone(),
             folder: settings.folder.clone(),
             title: self.title.clone(),
-            created_at: self.created_at,
+            created_at: id.created_at(),
             updated_at: self.updated_at,
             fork_of: self.fork_of,
             parent: self.parent,
@@ -115,9 +113,9 @@ impl Saved {
         })
     }
 
-    /// The session `id` as a load gives it, with `lease`. A replay of the events gives the settings and the context.
+    /// The session `id` as a load gives it. A replay of the events gives the settings and the context.
     #[expect(clippy::expect_used, reason = "a create and a fork each save a settings event first")]
-    fn to_opened(&self, id: SessionId, lease: Option<Lease>) -> Opened {
+    fn to_opened(&self, id: SessionId) -> Opened {
         let mut settings = None;
         let mut context = Vec::new();
         let mut newest_turn = NewestTurn::Empty;
@@ -140,7 +138,6 @@ impl Saved {
             context,
             newest_turn,
             input_tokens,
-            lease,
         }
     }
 }
@@ -176,15 +173,16 @@ fn fork_cut(events: &[StoredEvent], through: Option<EventNumber>) -> Result<usiz
     }
 }
 
-/// The lock of one writer.
-struct Writer {
-    writers: Arc<Mutex<HashSet<SessionId>>>,
+/// The one writer of a session of a [`MemoryStore`].
+#[derive(Debug)]
+struct MemoryWriter {
+    state: Arc<Mutex<State>>,
     id: SessionId,
 }
 
-impl Drop for Writer {
+impl Drop for MemoryWriter {
     fn drop(&mut self) {
-        lock(&self.writers).remove(&self.id);
+        lock(&self.state).writers.remove(&self.id);
     }
 }
 
@@ -194,13 +192,13 @@ impl MemoryStore {
         Self::default()
     }
 
-    /// The lease of the one writer of session `id`.
-    fn take_writer(&self, id: SessionId) -> Result<Lease, StoreError> {
-        if !lock(&self.writers).insert(id) {
+    /// The writer of session `id`, unless another writer holds it. The caller holds the lock of `state`.
+    fn writer(&self, state: &mut State, id: SessionId) -> Result<Box<dyn SessionWriter>, StoreError> {
+        if !state.writers.insert(id) {
             return Err(StoreError::Owned);
         }
-        Ok(Lease::new(Writer {
-            writers: Arc::clone(&self.writers),
+        Ok(Box::new(MemoryWriter {
+            state: Arc::clone(&self.state),
             id,
         }))
     }
@@ -213,10 +211,9 @@ impl Store for MemoryStore {
         settings: &SessionSettings,
         prompt: &[PromptSection],
         parent: Option<SessionId>,
-    ) -> Result<Opened, StoreError> {
+    ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError> {
         let id = SessionId::generate();
         let mut state = lock(&self.state);
-        let now = now_ms();
         let mut saved = Saved {
             prompt: prompt.to_vec(),
             events: Vec::new(),
@@ -226,21 +223,24 @@ impl Store for MemoryStore {
             title: None,
             fork_of: None,
             parent,
-            created_at: now,
-            updated_at: now,
+            updated_at: now_ms(),
         };
         saved.push_event(SessionEvent::Settings(settings.clone()), Some(state.next_write()));
-        let opened = saved.to_opened(id, Some(self.take_writer(id)?));
+        let opened = saved.to_opened(id);
+        let writer = self.writer(&mut state, id)?;
         state.sessions.insert(id, saved);
-        Ok(opened)
+        Ok((opened, writer))
     }
 
-    async fn fork_session(&self, source: SessionId, through: Option<EventNumber>) -> Result<Opened, StoreError> {
+    async fn fork_session(
+        &self,
+        source: SessionId,
+        through: Option<EventNumber>,
+    ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError> {
         let id = SessionId::generate();
         let mut state = lock(&self.state);
         let write = state.next_write();
         let saved = state.sessions.get(&source).ok_or(StoreError::NotFound)?;
-        let now = now_ms();
         let fork = Saved {
             prompt: saved.prompt.clone(),
             events: saved.events[..fork_cut(&saved.events, through)?].to_vec(),
@@ -250,19 +250,12 @@ impl Store for MemoryStore {
             title: saved.title.as_ref().and_then(|title| fork_title_of(title)),
             fork_of: Some(source),
             parent: None,
-            created_at: now,
-            updated_at: now,
+            updated_at: now_ms(),
         };
-        let opened = fork.to_opened(id, Some(self.take_writer(id)?));
+        let opened = fork.to_opened(id);
+        let writer = self.writer(&mut state, id)?;
         state.sessions.insert(id, fork);
-        Ok(opened)
-    }
-
-    async fn set_settings(&self, id: SessionId, settings: &SessionSettings) -> Result<EventNumber, StoreError> {
-        let mut state = lock(&self.state);
-        let write = state.next_write();
-        let saved = state.sessions.get_mut(&id).ok_or(StoreError::NotFound)?;
-        Ok(saved.push_event(SessionEvent::Settings(settings.clone()), Some(write)))
+        Ok((opened, writer))
     }
 
     async fn rename_session(&self, id: SessionId, title: &SessionTitle) -> Result<(), StoreError> {
@@ -333,44 +326,15 @@ impl Store for MemoryStore {
         Ok(state.sessions.get(&id).ok_or(StoreError::NotFound)?.summary(id))
     }
 
-    async fn open(&self, id: SessionId, access: Access) -> Result<Opened, StoreError> {
-        let state = lock(&self.state);
-        let saved = state.sessions.get(&id).ok_or(StoreError::NotFound)?;
-        let lease = match access {
-            Access::Read => None,
-            Access::Write => Some(self.take_writer(id)?),
-        };
-        Ok(saved.to_opened(id, lease))
+    async fn open_session(&self, id: SessionId) -> Result<(Opened, Box<dyn SessionWriter>), StoreError> {
+        let mut state = lock(&self.state);
+        let opened = state.sessions.get(&id).ok_or(StoreError::NotFound)?.to_opened(id);
+        Ok((opened, self.writer(&mut state, id)?))
     }
 
-    async fn commit(
-        &self,
-        id: SessionId,
-        commit: &Commit<'_>,
-        consumed: &[ConsumedInput],
-    ) -> Result<EventNumber, StoreError> {
-        let mut state = lock(&self.state);
-        let saved = state.sessions.get(&id).ok_or(StoreError::NotFound)?;
-        // Each check comes before the first change, so a refused commit changes nothing.
-        for input in consumed {
-            if !saved.pending.iter().any(|pending| pending.id == input.id) {
-                return Err(StoreError::InputNotPending(input.id));
-            }
-        }
-        // A step of a turn does not move the session in the list.
-        let write = (!consumed.is_empty() || commit.end.is_some()).then(|| state.next_write());
-        let saved = state.sessions.get_mut(&id).ok_or(StoreError::NotFound)?;
-        saved
-            .pending
-            .retain(|pending| !consumed.iter().any(|input| input.id == pending.id));
-        let event_number = saved.push_event(
-            SessionEvent::Commit(CommitEvent {
-                commit: commit.clone().into_owned(),
-                consumed: consumed.to_vec(),
-            }),
-            write,
-        );
-        Ok(event_number)
+    async fn read_session(&self, id: SessionId) -> Result<Opened, StoreError> {
+        let state = lock(&self.state);
+        Ok(state.sessions.get(&id).ok_or(StoreError::NotFound)?.to_opened(id))
     }
 
     async fn pending(&self, id: SessionId) -> Result<Vec<PendingInput>, StoreError> {
@@ -417,11 +381,47 @@ impl Store for MemoryStore {
         if !state.sessions.contains_key(&id) {
             return Err(StoreError::NotFound);
         }
-        if lock(&self.writers).contains(&id) {
+        if state.writers.contains(&id) {
             return Err(StoreError::Owned);
         }
         state.sessions.remove(&id);
         Ok(())
+    }
+}
+
+#[async_trait]
+impl SessionWriter for MemoryWriter {
+    async fn set_settings(&self, settings: &SessionSettings) -> Result<EventNumber, StoreError> {
+        let mut state = lock(&self.state);
+        let write = state.next_write();
+        let saved = state.sessions.get_mut(&self.id).ok_or(StoreError::NotFound)?;
+        Ok(saved.push_event(SessionEvent::Settings(settings.clone()), Some(write)))
+    }
+
+    async fn commit(&self, commit: &Commit<'_>, consumed: &[ConsumedInput]) -> Result<EventNumber, StoreError> {
+        let id = self.id;
+        let mut state = lock(&self.state);
+        let saved = state.sessions.get(&id).ok_or(StoreError::NotFound)?;
+        // Each check comes before the first change, so a refused commit changes nothing.
+        for input in consumed {
+            if !saved.pending.iter().any(|pending| pending.id == input.id) {
+                return Err(StoreError::InputNotPending(input.id));
+            }
+        }
+        // A step of a turn does not move the session in the list.
+        let write = (!consumed.is_empty() || commit.end.is_some()).then(|| state.next_write());
+        let saved = state.sessions.get_mut(&id).ok_or(StoreError::NotFound)?;
+        saved
+            .pending
+            .retain(|pending| !consumed.iter().any(|input| input.id == pending.id));
+        let event_number = saved.push_event(
+            SessionEvent::Commit(CommitEvent {
+                commit: commit.clone().into_owned(),
+                consumed: consumed.to_vec(),
+            }),
+            write,
+        );
+        Ok(event_number)
     }
 }
 

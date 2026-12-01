@@ -26,6 +26,12 @@ impl SessionId {
     pub fn from_bytes(bytes: [u8; 16]) -> Self {
         SessionId(uuid::Uuid::from_bytes(bytes))
     }
+
+    /// The millisecond since the Unix epoch when [`SessionId::generate`] made the id. A version 7 id starts with it.
+    pub fn created_at(&self) -> u64 {
+        let bytes = self.0.as_bytes();
+        u64::from_be_bytes([0, 0, bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]])
+    }
 }
 
 /// The text of the id, as its JSON gives it, for example `0192aaaa-0000-7000-8000-00000000c0ff`.

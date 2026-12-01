@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use yuke_agent::testing::{prompt, settings, user_input};
-use yuke_agent::{Access, Store, StoreError};
+use yuke_agent::{Opened, Store, StoreError};
 use yuke_protocol::{SessionId, SessionTitle};
 use yuke_store::FileStore;
 
@@ -27,9 +27,9 @@ async fn main() {
             .skip(1)
             .map(|arg| serde_json::from_str(&arg).unwrap())
             .collect();
-        let [leased, shared, doomed] = <[SessionId; 3]>::try_from(ids).unwrap();
+        let [held, shared, doomed] = <[SessionId; 3]>::try_from(ids).unwrap();
         let store = FileStore::open(Path::new(&folder)).await.unwrap();
-        let refused = store.open(leased, Access::Write).await;
+        let refused = store.open_session(held).await;
         assert!(matches!(refused, Err(StoreError::Owned)), "{refused:?}");
         work(&store, shared, "child").await;
         store
@@ -58,20 +58,18 @@ async fn work(store: &FileStore, shared: SessionId, model: &str) {
 async fn two_processes_share_one_store() {
     let folder = yuke_testing::folder("store-processes", "two_processes_share_one_store");
     let store = FileStore::open(&folder).await.unwrap();
-    let leased = store
+    let (held, writer) = store
         .create_session(&settings("parent"), &prompt(), None)
         .await
         .unwrap();
-    let shared = store
+    let (Opened { id: shared, .. }, _) = store
         .create_session(&settings("shared"), &prompt(), None)
         .await
-        .unwrap()
-        .id;
-    let doomed = store
+        .unwrap();
+    let (Opened { id: doomed, .. }, _) = store
         .create_session(&settings("doomed"), &prompt(), None)
         .await
-        .unwrap()
-        .id;
+        .unwrap();
     // The parent reads the index before the child writes, so the next list must fold the lines of the child.
     assert_eq!(
         store.list_sessions(None, None, None, 100).await.unwrap().sessions.len(),
@@ -79,7 +77,7 @@ async fn two_processes_share_one_store() {
     );
 
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args([leased.id, shared, doomed].map(|id| serde_json::to_string(&id).unwrap()))
+        .args([held.id, shared, doomed].map(|id| serde_json::to_string(&id).unwrap()))
         .env(CHILD, &folder)
         .spawn()
         .unwrap();
@@ -141,10 +139,9 @@ async fn two_processes_share_one_store() {
     ids.sort_unstable();
     assert_eq!(ids, (1..=2 * EACH).collect::<Vec<_>>());
 
-    // A second store reads the same state from the file alone, and the drop of the lease frees the session for it.
+    // A second store reads the same state from the file alone, and the drop of the writer frees the session for it.
     let other = FileStore::open(&folder).await.unwrap();
     assert_eq!(other.pending(shared).await.unwrap().len() as u64, 2 * EACH);
-    let leased_id = leased.id;
-    drop(leased);
-    drop(other.open(leased_id, Access::Write).await.unwrap());
+    drop(writer);
+    drop(other.open_session(held.id).await.unwrap());
 }

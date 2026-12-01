@@ -11,7 +11,7 @@ use yuke_protocol::{
 
 use async_trait::async_trait;
 use yuke_agent::{
-    Access, EventPage, ListPosition, Loaded, MemoryStore, Opened, PromptSection, SessionPage, Store, StoreError,
+    EventPage, ListPosition, Loaded, MemoryStore, Opened, PromptSection, SessionPage, SessionWriter, Store, StoreError,
 };
 use yuke_engine::{Commit, Tool, ToolContent, ToolContext};
 
@@ -69,25 +69,72 @@ pub(crate) enum StoreBehavior {
     FailPending,
     /// Fail each read of the pending inputs after this many commits.
     FailPendingAfterCommits(usize),
-    /// Refuse each open for writing, as if another writer held the session.
-    RefuseWriteOpen,
+    /// Refuse each open, as if another writer held the session.
+    RefuseOpen,
 }
 
 /// A memory store with one selected failure mode.
 #[derive(Debug)]
 pub(crate) struct FailingStore {
     store: MemoryStore,
+    failure: Arc<Failure>,
+}
+
+/// The failure mode of a [`FailingStore`] and the count of the commits of all its writers.
+#[derive(Debug)]
+struct Failure {
     behavior: StoreBehavior,
     commits: AtomicUsize,
+}
+
+/// A writer of a [`FailingStore`].
+#[derive(Debug)]
+struct FailingWriter {
+    writer: Box<dyn SessionWriter>,
+    failure: Arc<Failure>,
 }
 
 impl FailingStore {
     pub(crate) fn new(behavior: StoreBehavior) -> Arc<Self> {
         Arc::new(FailingStore {
             store: MemoryStore::new(),
-            behavior,
-            commits: AtomicUsize::new(0),
+            failure: Arc::new(Failure {
+                behavior,
+                commits: AtomicUsize::new(0),
+            }),
         })
+    }
+
+    fn wrap(&self, opened: (Opened, Box<dyn SessionWriter>)) -> (Opened, Box<dyn SessionWriter>) {
+        let (opened, writer) = opened;
+        let failure = Arc::clone(&self.failure);
+        (opened, Box::new(FailingWriter { writer, failure }))
+    }
+}
+
+#[async_trait]
+impl SessionWriter for FailingWriter {
+    async fn set_settings(&self, settings: &SessionSettings) -> Result<EventNumber, StoreError> {
+        let event_number = self.writer.set_settings(settings).await?;
+        if matches!(self.failure.behavior, StoreBehavior::StallSettings) {
+            std::future::pending::<()>().await;
+        }
+        Ok(event_number)
+    }
+
+    async fn commit(&self, commit: &Commit<'_>, consumed: &[ConsumedInput]) -> Result<EventNumber, StoreError> {
+        let number = self.failure.commits.fetch_add(1, Ordering::SeqCst) + 1;
+        if let StoreBehavior::FailCommit(fail_at) = self.failure.behavior
+            && number == fail_at
+        {
+            return Err(StoreError::Failed("the disk is full".into()));
+        }
+        if let StoreBehavior::StallCommit(stall_at) = self.failure.behavior
+            && number == stall_at
+        {
+            std::future::pending::<()>().await;
+        }
+        self.writer.commit(commit, consumed).await
     }
 }
 
@@ -98,20 +145,16 @@ impl Store for FailingStore {
         settings: &SessionSettings,
         prompt: &[PromptSection],
         parent: Option<SessionId>,
-    ) -> Result<Opened, StoreError> {
-        self.store.create_session(settings, prompt, parent).await
+    ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError> {
+        Ok(self.wrap(self.store.create_session(settings, prompt, parent).await?))
     }
 
-    async fn fork_session(&self, source: SessionId, through: Option<EventNumber>) -> Result<Opened, StoreError> {
-        self.store.fork_session(source, through).await
-    }
-
-    async fn set_settings(&self, id: SessionId, settings: &SessionSettings) -> Result<EventNumber, StoreError> {
-        let event_number = self.store.set_settings(id, settings).await?;
-        if matches!(self.behavior, StoreBehavior::StallSettings) {
-            std::future::pending::<()>().await;
-        }
-        Ok(event_number)
+    async fn fork_session(
+        &self,
+        source: SessionId,
+        through: Option<EventNumber>,
+    ) -> Result<(Opened, Box<dyn SessionWriter>), StoreError> {
+        Ok(self.wrap(self.store.fork_session(source, through).await?))
     }
 
     async fn rename_session(&self, id: SessionId, title: &yuke_protocol::SessionTitle) -> Result<(), StoreError> {
@@ -140,37 +183,21 @@ impl Store for FailingStore {
         self.store.session_summary(id).await
     }
 
-    async fn open(&self, id: SessionId, access: Access) -> Result<Opened, StoreError> {
-        if matches!(self.behavior, StoreBehavior::RefuseWriteOpen) && access == Access::Write {
+    async fn open_session(&self, id: SessionId) -> Result<(Opened, Box<dyn SessionWriter>), StoreError> {
+        if matches!(self.failure.behavior, StoreBehavior::RefuseOpen) {
             return Err(StoreError::Owned);
         }
-        self.store.open(id, access).await
+        Ok(self.wrap(self.store.open_session(id).await?))
     }
 
-    async fn commit(
-        &self,
-        id: SessionId,
-        commit: &Commit<'_>,
-        consumed: &[ConsumedInput],
-    ) -> Result<EventNumber, StoreError> {
-        let number = self.commits.fetch_add(1, Ordering::SeqCst) + 1;
-        if let StoreBehavior::FailCommit(fail_at) = self.behavior
-            && number == fail_at
-        {
-            return Err(StoreError::Failed("the disk is full".into()));
-        }
-        if let StoreBehavior::StallCommit(stall_at) = self.behavior
-            && number == stall_at
-        {
-            std::future::pending::<()>().await;
-        }
-        self.store.commit(id, commit, consumed).await
+    async fn read_session(&self, id: SessionId) -> Result<Opened, StoreError> {
+        self.store.read_session(id).await
     }
 
     async fn pending(&self, id: SessionId) -> Result<Vec<PendingInput>, StoreError> {
-        let failing = match self.behavior {
+        let failing = match self.failure.behavior {
             StoreBehavior::FailPending => true,
-            StoreBehavior::FailPendingAfterCommits(after) => self.commits.load(Ordering::SeqCst) >= after,
+            StoreBehavior::FailPendingAfterCommits(after) => self.failure.commits.load(Ordering::SeqCst) >= after,
             _ => false,
         };
         if failing {
