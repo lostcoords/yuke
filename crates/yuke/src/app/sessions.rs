@@ -351,10 +351,6 @@ impl SessionService {
         mut settings: SessionSettings,
         parent: Option<SessionId>,
     ) -> Result<SessionId, AppError> {
-        if let Some(parent) = parent {
-            self.save_open(parent).await?;
-            self.shared.store.session_summary(parent).await?;
-        }
         settings.folder = canonical(settings.folder).await?;
         let prompt = system_prompt(
             settings.folder.clone(),
@@ -362,6 +358,11 @@ impl SessionService {
             self.shared.plugin_folders().to_vec(),
         )
         .await?;
+        // A child's save needs its parent in the store, so a create that fails before here saves no parent.
+        if let Some(parent) = parent {
+            self.save_open(parent).await?;
+            self.shared.store.session_summary(parent).await?;
+        }
         let session = Session::new(Arc::clone(&self.shared.store), settings, prompt.sections, parent);
         let id = self.start_new(session).await?;
         for warning in prompt.warnings {

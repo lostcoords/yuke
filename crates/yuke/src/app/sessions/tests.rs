@@ -694,6 +694,23 @@ async fn a_child_of_a_new_open_session_saves_its_parent() {
 }
 
 #[tokio::test(flavor = "local")]
+async fn a_failed_child_create_does_not_save_its_new_parent() {
+    let place = Place::new("sessions", "a_failed_child_create_does_not_save_its_new_parent");
+    let app = started(&place).await;
+    let sessions = app.sessions();
+    let parent = sessions.create(settings(&place), None).await.unwrap();
+    let mut missing = settings(&place);
+    missing.folder = missing.folder.join("missing");
+
+    let refused = sessions.create(missing, Some(parent)).await;
+    let listed = sessions.list(ListSessionsParams::default()).await.unwrap();
+
+    assert!(matches!(refused, Err(AppError::Invalid(_))), "{refused:?}");
+    assert_eq!(listed.sessions.len(), 0);
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
 async fn a_create_with_an_unknown_parent_fails_and_saves_nothing() {
     let place = Place::new("sessions", "a_create_with_an_unknown_parent_fails");
     let app = started(&place).await;

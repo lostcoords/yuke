@@ -305,9 +305,7 @@ impl LiveSession {
         if host.has_pending_input().await? {
             return Err(AppError::Busy);
         }
-        if session.is_stale() {
-            recover(&mut session, output).await?;
-        }
+        recover(&mut session, output).await?;
         let saved = save_settings(&mut session, settings, &host.shared).await?;
         host.settings.borrow_mut().clone_from(session.settings());
         output.publish(SessionUpdate::Saved(saved));
@@ -853,9 +851,7 @@ impl Parts {
                 }
             }
             let mut session = self.session.lock().await;
-            if session.is_stale()
-                && let Err(error) = recover(&mut session, output).await
-            {
+            if let Err(error) = recover(&mut session, output).await {
                 output.notice(NoticeLevel::Error, &chain_text(&error));
                 return;
             }
@@ -929,7 +925,7 @@ impl Parts {
     }
 }
 
-/// Publish the end of a turn that the store held as open.
+/// Recover a stale session, and publish the end of a turn that the store held as open.
 async fn recover(session: &mut Session, output: &Output) -> Result<(), AppError> {
     if let Some(event) = session.recover().await? {
         output.publish(SessionUpdate::Saved(event));
