@@ -2,8 +2,8 @@
 import type { Answer } from "./Answer.ts";
 import type { Block } from "./Block.ts";
 import type { CommitDisplay } from "./CommitDisplay.ts";
+import type { Ended } from "./Ended.ts";
 import type { Replaced } from "./Replaced.ts";
-import type { TurnEnd } from "./TurnEnd.ts";
 
 /**
  * The change of the context since the last commit, and the facts of the turn. Replay each commit in order on a copy
@@ -23,9 +23,9 @@ blocks: Array<Block>,
  */
 answer?: Answer, 
 /**
- * How the turn ended. A commit in the middle of a turn has none.
+ * How the turn ended, and how long it took. A commit in the middle of a turn has none.
  */
-end?: TurnEnd, 
+end?: Ended, 
 /**
  * What a frontend shows for the tool calls and results in `blocks`. The model never sees it.
  */

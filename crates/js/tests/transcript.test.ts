@@ -75,7 +75,7 @@ const turn: SessionUpdate[] = [
   model("d2", { kind: "blockStopped", blockId: 0 }),
   commit(5, { blocks: [{ kind: "assistantText", text: "Fixed." }], answer: answer("stop") }),
   { kind: "draftCommitted", draftId: "d2", eventNumber: 5, blocks: [0] },
-  commit(6, { end: { kind: "completed", finishReason: "stop" } }),
+  commit(6, { end: { kind: "completed", finishReason: "stop", durationMs: 72_000 } }),
   { kind: "state", state: "idle" },
 ];
 const saved = turn.filter((update): update is StoredEvent => "seq" in update);
@@ -123,7 +123,7 @@ const turnEntries: Entry[] = [
   {
     kind: "end",
     id: "6:end",
-    end: { kind: "completed", finishReason: "stop" },
+    end: { kind: "completed", finishReason: "stop", durationMs: 72_000 },
     answer: answer("stop"),
   },
 ];
@@ -202,7 +202,7 @@ test("saved results pair with the calls of their answer in the same or a later c
     commit(2, { blocks: [{ kind: "toolCall", ...call }], answer: answer("toolCalls") }),
     commit(3, {
       blocks: [error("the turn stopped")],
-      end: { kind: "failed", error: "the turn stopped before it saved its end" },
+      end: { kind: "failed", error: "the turn stopped before it saved its end", durationMs: 0 },
     }),
   ]);
   const tools = transcript.entries.filter((entry) => entry.kind === "tool");
@@ -275,13 +275,13 @@ test("a gap fill removes the inputs that its commits consume", () => {
 test("a cancel mid-draft keeps only what its commit saved", () => {
   const transcript = fed(opened(), [
     ...turn.slice(0, 11),
-    commit(3, { blocks: [{ kind: "assistantText", text: "I run " }], end: { kind: "cancelled" } }),
+    commit(3, { blocks: [{ kind: "assistantText", text: "I run " }], end: { kind: "cancelled", durationMs: 0 } }),
     { kind: "draftDiscarded", draftId: "d1", reason: "failed" },
   ]);
   assertEquals(transcript.entries, [
     input,
     { kind: "text", id: "3:0", text: "I run ", refusal: false, draft: false },
-    { kind: "end", id: "3:end", end: { kind: "cancelled" }, answer: undefined },
+    { kind: "end", id: "3:end", end: { kind: "cancelled", durationMs: 0 }, answer: undefined },
   ]);
 });
 
@@ -291,8 +291,8 @@ test("an end keeps the last saved answer before it, and the next end without an 
   const transcript = opened([
     commit(1, { blocks: [{ kind: "toolCall", ...call }], answer: first }),
     commit(2, { blocks: [{ kind: "assistantText", text: "done" }], answer: last }),
-    commit(3, { end: { kind: "cancelled" } }),
-    commit(4, { end: { kind: "cancelled" } }),
+    commit(3, { end: { kind: "cancelled", durationMs: 0 } }),
+    commit(4, { end: { kind: "cancelled", durationMs: 0 } }),
   ]);
   const ends = transcript.entries.filter((entry) => entry.kind === "end");
   assertEquals(
@@ -303,7 +303,10 @@ test("an end keeps the last saved answer before it, and the next end without an 
 
 test("an older page gives an end its answer, and an end without a change keeps its object", () => {
   const saved = commit(1, { blocks: [{ kind: "assistantText", text: "done" }], answer: answer("stop") });
-  const transcript = opened([commit(2, { end: { kind: "cancelled" } }), commit(3, { end: { kind: "cancelled" } })]);
+  const transcript = opened([
+    commit(2, { end: { kind: "cancelled", durationMs: 0 } }),
+    commit(3, { end: { kind: "cancelled", durationMs: 0 } }),
+  ]);
   const [end, other] = transcript.entries;
   transcript.insert([saved]);
   const after = transcript.entries.filter((entry) => entry.kind === "end");

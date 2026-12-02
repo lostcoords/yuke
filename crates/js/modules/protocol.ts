@@ -200,9 +200,9 @@ blocks: Array<Block>,
  */
 answer?: Answer, 
 /**
- * How the turn ended. A commit in the middle of a turn has none.
+ * How the turn ended, and how long it took. A commit in the middle of a turn has none.
  */
-end?: TurnEnd, 
+end?: Ended, 
 /**
  * What a frontend shows for the tool calls and results in `blocks`. The model never sees it.
  */
@@ -347,6 +347,24 @@ draftId: DraftId, };
  * A named reasoning effort from the portable set.
  */
 export type Effort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+/**
+ * How a turn ended, and how long the whole turn took.
+ */
+export type Ended = { 
+/**
+ * The time from the start of the turn to this end in milliseconds, with tool calls and retries. It is 0 when the
+ * time is unknown, such as the end that a recovery writes. A record without it reads as 0.
+ */
+durationMs: number, } & ({ "kind": "completed", 
+/**
+ * The reason in the closed set.
+ */
+finishReason: FinishReason, } | { "kind": "stopped" } | { "kind": "cancelled" } | { "kind": "failed", 
+/**
+ * Why.
+ */
+error: string, });
 
 /**
  * The number of an event in its session. The events of a session have the numbers 1, 2, 3, and so on.
@@ -1724,19 +1742,6 @@ position: BlockPosition,
  * The call after yuke resolves a deferred tool. Its call id stays the id of the provider.
  */
 call: ToolCall, };
-
-/**
- * How a turn ended, in a form that a journal can save. A failure keeps the text of its error.
- */
-export type TurnEnd = { "kind": "completed", 
-/**
- * The reason in the closed set.
- */
-finishReason: FinishReason, } | { "kind": "stopped" } | { "kind": "cancelled" } | { "kind": "failed", 
-/**
- * Why.
- */
-error: string, };
 
 /**
  * Token counts of one attempt, in the convention of OpenAI: a total includes the parts named after it. A provider can

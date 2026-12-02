@@ -702,7 +702,7 @@ fn cancel_and_update_notifications_read_and_write_their_json() {
                 replaced: None,
                 blocks: Cow::Borrowed(&blocks),
                 answer: None,
-                end: Some(TurnEnd::Cancelled),
+                end: Some(TurnEnd::Cancelled.into()),
                 display: CommitDisplay::default(),
             }
             .into_owned(),
@@ -722,7 +722,7 @@ fn cancel_and_update_notifications_read_and_write_their_json() {
             "sessionId": SESSION, "update": {
                 "seq": 3, "kind": "commit",
                 "commit": { "blocks": [{ "kind": "userText", "text": "job-7 ended with exit code 0." }],
-                            "end": { "kind": "cancelled" } },
+                            "end": { "kind": "cancelled", "durationMs": 0 } },
                 "consumed": [{
                     "id": 7, "source": { "kind": "plugin", "name": "host:jobs" }, "kind": "notification",
                     "displayContent": [{ "kind": "userText", "text": "job-7 finished" }], "blockCount": 1

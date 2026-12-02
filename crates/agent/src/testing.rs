@@ -171,9 +171,12 @@ pub fn step(blocks: &[yuke_ai::Block]) -> Commit<'_> {
 /// A commit that ends a turn as completed.
 pub fn end(blocks: &[yuke_ai::Block]) -> Commit<'_> {
     Commit {
-        end: Some(TurnEnd::Completed {
-            finish_reason: yuke_ai::FinishReason::Stop,
-        }),
+        end: Some(
+            TurnEnd::Completed {
+                finish_reason: yuke_ai::FinishReason::Stop,
+            }
+            .into(),
+        ),
         ..step(blocks)
     }
 }
@@ -391,7 +394,7 @@ pub async fn the_newest_turn_keeps_a_cancelled_or_failed_end(store: &dyn Store) 
         replaced: None,
         blocks: Cow::Owned(vec![yuke_ai::Block::user_text("one")]),
         answer: None,
-        end: Some(end),
+        end: Some(end.into()),
         display: CommitDisplay::default(),
     };
 
@@ -1083,7 +1086,16 @@ pub async fn a_fork_point_that_does_not_end_a_completed_turn_gets_not_a_complete
         .await
         .unwrap();
     for end in ends {
-        source_writer.commit(&Commit { end, ..step(&[]) }, &[]).await.unwrap();
+        source_writer
+            .commit(
+                &Commit {
+                    end: end.map(Into::into),
+                    ..step(&[])
+                },
+                &[],
+            )
+            .await
+            .unwrap();
     }
 
     for through in [0, 1, 2, 3, 4, 5, 6, u64::MAX] {
@@ -1302,23 +1314,29 @@ pub async fn a_saved_commit_reads_back_equal(store: &dyn Store) {
             ..step(&blocks)
         },
         Commit {
-            end: Some(TurnEnd::Completed {
-                finish_reason: yuke_ai::FinishReason::ToolCalls,
-            }),
+            end: Some(
+                TurnEnd::Completed {
+                    finish_reason: yuke_ai::FinishReason::ToolCalls,
+                }
+                .into(),
+            ),
             ..step(&[])
         },
         Commit {
-            end: Some(TurnEnd::Stopped),
+            end: Some(TurnEnd::Stopped.into()),
             ..step(&[])
         },
         Commit {
-            end: Some(TurnEnd::Cancelled),
+            end: Some(TurnEnd::Cancelled.into()),
             ..step(&[])
         },
         Commit {
-            end: Some(TurnEnd::Failed {
-                error: "the request failed".to_owned(),
-            }),
+            end: Some(
+                TurnEnd::Failed {
+                    error: "the request failed".to_owned(),
+                }
+                .into(),
+            ),
             ..step(&[])
         },
         Commit {

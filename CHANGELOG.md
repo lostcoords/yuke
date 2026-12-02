@@ -2,6 +2,17 @@
 
 Each release has one section. The release job publishes the section of each tag as its release notes.
 
+## Unreleased
+
+### Breaking changes
+
+- The `end` of a commit holds `durationMs`, the time of the whole turn. The `Ended` type in `yuke:protocol` replaces
+  `TurnEnd` there, and a transcript `end` entry holds an `Ended`. A saved session without `durationMs` reads as 0.
+
+### Features
+
+- The chat shows how long a completed turn worked, as `Worked for 1m 12s`.
+
 ## 0.5.0
 
 ### Breaking changes

@@ -164,7 +164,7 @@ test("draft discard and replacement do not remove saved neighbors", () => {
     { kind: "draftStarted", draftId: "cancelled" },
     model("cancelled", { kind: "blockStarted", blockId: 0, content: { kind: "reasoning" } }),
     model("cancelled", { kind: "reasoningDelta", blockId: 0, text: "cancelled" }),
-    commit(2, { blocks: [{ kind: "reasoning", text: "cancelled" }], end: { kind: "cancelled" } }),
+    commit(2, { blocks: [{ kind: "reasoning", text: "cancelled" }], end: { kind: "cancelled", durationMs: 0 } }),
     { kind: "draftDiscarded", draftId: "cancelled", reason: "failed" },
   ]);
   assertEquals(
@@ -217,7 +217,7 @@ test("input, end, compaction, refusal, and tools keep reasoning runs apart", () 
         { kind: "reasoning", text: "after tool" },
       ],
       answer: answer("refusal"),
-      end: { kind: "cancelled" },
+      end: { kind: "cancelled", durationMs: 0 },
     }),
     commit(3, { replaced: { head: [{ kind: "userText", text: "summary" }], keep: 0 } }),
     commit(4, {

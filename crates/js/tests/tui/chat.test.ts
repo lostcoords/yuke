@@ -78,14 +78,14 @@ test("each kind of entry draws its rows, and a click on a thought opens it", asy
           { kind: "userText", text: "build done" },
           { kind: "toolResult", callId: "c1", content: "ok", isError: false },
         ],
-        end: { kind: "failed", error: "boom" },
+        end: { kind: "failed", error: "boom", durationMs: 0 },
       },
       consumed: [{ id: 2, source: { kind: "plugin", name: "ci" }, kind: "notification", blockCount: 1 }],
     },
     {
       seq: 4,
       kind: "commit",
-      commit: { replaced: { head: [], keep: 0 }, blocks: [], end: { kind: "stopped" } },
+      commit: { replaced: { head: [], keep: 0 }, blocks: [], end: { kind: "stopped", durationMs: 0 } },
       consumed: [],
     },
   ];
@@ -145,7 +145,7 @@ test("a hidden note draws no row, and an interrupted turn tells the user what to
     {
       seq: 2,
       kind: "commit",
-      commit: { blocks: [{ kind: "userText", text: "one" }], end: { kind: "cancelled" } },
+      commit: { blocks: [{ kind: "userText", text: "one" }], end: { kind: "cancelled", durationMs: 0 } },
       consumed: [{ id: 1, source: { kind: "user" }, kind: "message", blockCount: 1 }],
     },
     {
@@ -157,7 +157,7 @@ test("a hidden note draws no row, and an interrupted turn tells the user what to
           { kind: "userText", text: note },
           { kind: "assistantText", text: "done" },
         ],
-        end: { kind: "completed", finishReason: "stop" },
+        end: { kind: "completed", finishReason: "stop", durationMs: 0 },
       },
       consumed: [
         { id: 2, source: { kind: "user" }, kind: "message", blockCount: 1 },
@@ -171,13 +171,33 @@ test("a hidden note draws no row, and an interrupted turn tells the user what to
       ],
     },
   ];
-  using ready = await openChat({ width: 60, height: 12 }, fakeSessions(saved));
+  using ready = await openChat({ width: 60, height: 16 }, fakeSessions(saved));
   const { frame } = ready;
 
   assertEquals(
     transcriptRows(frame).filter((text) => text.trim() !== ""),
-    [" one", " Interrupted · tell yuke what to do instead", " two", " done"],
+    [" one", " Interrupted · tell yuke what to do instead", " two", " done", " Worked for 0s"],
   );
+});
+
+test("a completed turn shows how long it worked, live and after a reopen", async () => {
+  const worked = (durationMs: number) =>
+    commit(2, [{ kind: "assistantText", text: "done" }], {
+      end: { kind: "completed", finishReason: "stop", durationMs },
+    });
+  const sessions = fakeSessions([{ seq: 1, kind: "settings", ...SETTINGS } as const]);
+  using live = await openChat({ width: 40, height: 8 }, sessions);
+  sessions.push(worked(72_000));
+  live.frame.draw();
+  const reopened = fakeSessions([{ seq: 1, kind: "settings", ...SETTINGS } as const, worked(72_000)]);
+  using again = await openChat({ width: 40, height: 8 }, reopened);
+  const unknown = fakeSessions([{ seq: 1, kind: "settings", ...SETTINGS } as const, worked(0)]);
+  using old = await openChat({ width: 40, height: 8 }, unknown);
+
+  const shown = (frame: typeof live.frame) => transcriptRows(frame).filter((text) => text.trim() !== "");
+  assertEquals(shown(live.frame), [" done", " Worked for 1m 12s"]);
+  assertEquals(shown(again.frame), [" done", " Worked for 1m 12s"]);
+  assertEquals(shown(old.frame), [" done", " Worked for 0s"]);
 });
 
 test("the top loads older pages, keeps the shown rows, and stops at the first event", async () => {

@@ -15,6 +15,7 @@ declare module "yuke:transcript" {
     Answer,
     Block,
     DisplayBlock,
+    Ended,
     EventNumber,
     Input,
     InputId,
@@ -29,7 +30,6 @@ declare module "yuke:transcript" {
     StoredEvent,
     ToolHints,
     ToolResult,
-    TurnEnd,
     Usage,
   } from "yuke:protocol";
 
@@ -92,11 +92,11 @@ declare module "yuke:transcript" {
   export type CompactionEntry = Frozen<{ kind: "compaction"; id: string }>;
 
   /**
-   * The end of a turn. `answer` is the last saved answer of the turn: the model that gave it, its usage, and its finish
-   * reason. The usage is of that answer, not of the whole turn. `answer` is `undefined` for a turn without an answer, or
-   * until an older page adds the answer.
+   * The end of a turn, with its duration `end.durationMs`: 0 when the time is unknown. `answer` is the last saved
+   * answer of the turn: the model that gave it, its usage, and its finish reason. The usage is of that answer, not of
+   * the whole turn. `answer` is `undefined` for a turn without an answer, or until an older page adds the answer.
    */
-  export type EndEntry = Frozen<{ kind: "end"; id: string; end: TurnEnd; answer: Answer | undefined }>;
+  export type EndEntry = Frozen<{ kind: "end"; id: string; end: Ended; answer: Answer | undefined }>;
 
   /** One entry of the conversation. `id` is unique in the transcript and has no meaning beyond that. */
   export type Entry = InputEntry | TextEntry | ReasoningEntry | ToolEntry | CompactionEntry | EndEntry;

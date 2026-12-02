@@ -216,7 +216,7 @@ test("an accepted input followed by a failed turn does not come back", async () 
   frame.key("enter");
   await waitForSettled();
   assertEquals([sessions.inputs, composerOf(chat).state.text], [[[{ kind: "userText", text: "go" }]], ""]);
-  sessions.push(commit(2, [], { end: { kind: "failed", error: "boom" } }));
+  sessions.push(commit(2, [], { end: { kind: "failed", error: "boom", durationMs: 0 } }));
   await waitForSettled();
   frame.draw();
   assertEquals([composerOf(chat).state.text, chat.notices], ["", []]);

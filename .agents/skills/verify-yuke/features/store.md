@@ -36,7 +36,7 @@ turn open: false
 
 The helper reads `sessions.jsonl` and `sessions/<id>/events.jsonl` with its own JSONL parser.
 The observation must contain one session and no pending inputs.
-Its title must be `hello`. It must contain one settings event, then one stopped commit with blocks `[{"kind":"userText","text":"hello"}]`.
+Its title must be `hello`. It must contain one settings event, then one stopped commit with duration 0 and blocks `[{"kind":"userText","text":"hello"}]`.
 The commit must consume one user-message input with id `1` and block count `1`.
 The helper saves that observation and a copy of the store folder before it removes the temporary store.
 

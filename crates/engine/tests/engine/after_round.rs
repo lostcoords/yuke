@@ -125,7 +125,10 @@ fn a_failed_take_of_the_inbox_ends_the_turn_and_saves_the_failure() {
         "{outcome:?}"
     );
     assert_eq!(
-        journal.saved().last().and_then(|commit| commit.end.clone()),
+        journal
+            .saved()
+            .last()
+            .and_then(|commit| commit.end.clone().map(|ended| ended.end)),
         Some(TurnEnd::Failed {
             error: "the store is gone".to_owned()
         })

@@ -451,7 +451,7 @@ async fn end_open_turn(opened: &mut Opened, writer: &dyn SessionWriter) -> Resul
         error: TURN_STOPPED.to_owned(),
     };
     let repair = Commit {
-        end: Some(end.clone()),
+        end: Some(end.clone().into()),
         ..Commit::blocks(results)
     };
     let event_number = writer.commit(&repair, &[]).await?;

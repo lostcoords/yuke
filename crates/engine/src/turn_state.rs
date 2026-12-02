@@ -54,7 +54,8 @@ pub(crate) enum Action<'a> {
     },
 
     /// The turn ended. `Err` holds the failure of a round, and the context keeps the blocks from before the failure.
-    /// The commit holds the final blocks and the turn end.
+    /// The commit holds the final blocks and the turn end. The state reads no clock, so the duration of the end is 0:
+    /// the driver sets it.
     Done {
         /// The final blocks, the turn end, and the display of the tool results.
         commit: Commit<'a>,
@@ -81,9 +82,9 @@ pub struct Commit<'a> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<Answer>,
 
-    /// How the turn ended. A commit in the middle of a turn has none.
+    /// How the turn ended, and how long it took. A commit in the middle of a turn has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub end: Option<TurnEnd>,
+    pub end: Option<Ended>,
 
     /// What a frontend shows for the tool calls and results in `blocks`. The model never sees it.
     #[serde(default, skip_serializing_if = "CommitDisplay::is_empty")]
@@ -182,6 +183,28 @@ impl<'a> Commit<'a> {
             end: self.end,
             display: self.display,
         }
+    }
+}
+
+/// How a turn ended, and how long the whole turn took.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Ended {
+    /// How the turn ended.
+    #[serde(flatten)]
+    pub end: TurnEnd,
+
+    /// The time from the start of the turn to this end in milliseconds, with tool calls and retries. It is 0 when the
+    /// time is unknown, such as the end that a recovery writes. A record without it reads as 0.
+    #[serde(default)]
+    pub duration_ms: u64,
+}
+
+impl From<TurnEnd> for Ended {
+    /// The end with an unknown duration.
+    fn from(end: TurnEnd) -> Self {
+        Ended { end, duration_ms: 0 }
     }
 }
 
@@ -465,7 +488,7 @@ impl<'c> TurnState<'c> {
         let start = self.take_unsaved();
         Action::Done {
             commit: Commit {
-                end: Some(TurnEnd::from_result(result.as_ref())),
+                end: Some(TurnEnd::from_result(result.as_ref()).into()),
                 display: CommitDisplay {
                     calls: Vec::new(),
                     results: std::mem::take(&mut self.results),

@@ -462,7 +462,7 @@ async fn a_failed_stream_discards_visible_text_without_a_saved_answer() {
     let updates = capture.0.lock().unwrap();
     assert!(matches!(updates.last(),
         Some(SessionUpdate::Saved(event)) if event.event_number == EventNumber(3)
-            && matches!(&event.event, SessionEvent::Commit(CommitEvent { commit, .. }) if matches!(commit.end, Some(yuke_engine::TurnEnd::Failed { .. })))));
+            && matches!(&event.event, SessionEvent::Commit(CommitEvent { commit, .. }) if matches!(&commit.end, Some(yuke_engine::Ended { end: yuke_engine::TurnEnd::Failed { .. }, .. })))));
 }
 
 /// A refused login. Its text names no cause, so only `source` gives the cause.

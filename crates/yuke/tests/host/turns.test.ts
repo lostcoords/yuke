@@ -76,7 +76,7 @@ test("a cancel and a close end a turn that waits for the plugins of its session"
   // The close ends the waiting turn, so the second send settles too.
   await Promise.allSettled([again]);
 
-  assertEquals(cancelled?.kind === "end" && cancelled.end, { kind: "cancelled" });
+  assertEquals(cancelled?.kind === "end" && cancelled.end.kind, "cancelled");
 });
 
 test("the prompt hook edits the request of each turn from the saved sections", async () => {
@@ -148,7 +148,7 @@ test("a plugin denies one of two tool calls in an answer, and the other tool cal
   );
   assertEquals(denied?.kind === "tool" && denied.result?.isError, true);
   const end = session.transcript.entries.at(-1);
-  assertEquals(end?.kind === "end" && end.end, { kind: "completed", finishReason: "stop" });
+  assertEquals(end?.kind === "end" && end.end.kind === "completed" && end.end.finishReason, "stop");
 });
 
 // The model and the transcript both get the patched result. Only the hook sees the original text.

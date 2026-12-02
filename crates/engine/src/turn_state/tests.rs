@@ -6,7 +6,7 @@ use yuke_ai::{
 use yuke_testing::origin;
 
 use super::{
-    Action, Answer, CallDisplay, Commit, CommitDisplay, Outcome, Replaced, ResultDisplay, TurnEnd, TurnState,
+    Action, Answer, CallDisplay, Commit, CommitDisplay, Ended, Outcome, Replaced, ResultDisplay, TurnEnd, TurnState,
     answer_text,
 };
 use crate::model::RoundError;
@@ -286,7 +286,7 @@ fn a_failed_turn_saves_the_causes_of_its_error() {
         "the blob store failed to read the attachment blob {}: the disk is gone",
         "0".repeat(64)
     );
-    assert_eq!(commit.end, Some(TurnEnd::Failed { error: expected }));
+    assert_eq!(commit.end, Some(TurnEnd::Failed { error: expected }.into()));
 }
 
 #[test]
@@ -315,34 +315,40 @@ fn a_commit_reads_back_from_its_json() {
                     },
                     finish_reason: FinishReason::Stop,
                 }),
-                end: Some(TurnEnd::Completed {
-                    finish_reason: FinishReason::ToolCalls,
+                end: Some(Ended {
+                    end: TurnEnd::Completed {
+                        finish_reason: FinishReason::ToolCalls,
+                    },
+                    duration_ms: 1500,
                 }),
                 display: CommitDisplay::default(),
             },
-            r#"{"replaced":{"head":[{"kind":"userText","text":"summary"}],"keep":2},"blocks":[{"kind":"assistantText","text":"a"}],"answer":{"origin":{"model":"m","baseUrl":"https://h"},"usage":{"input":1,"output":2,"reasoning":3,"cacheRead":4,"cacheWrite":5},"finishReason":"stop"},"end":{"kind":"completed","finishReason":"toolCalls"}}"#,
+            r#"{"replaced":{"head":[{"kind":"userText","text":"summary"}],"keep":2},"blocks":[{"kind":"assistantText","text":"a"}],"answer":{"origin":{"model":"m","baseUrl":"https://h"},"usage":{"input":1,"output":2,"reasoning":3,"cacheRead":4,"cacheWrite":5},"finishReason":"stop"},"end":{"kind":"completed","finishReason":"toolCalls","durationMs":1500}}"#,
         ),
         (
             Commit {
                 replaced: None,
                 blocks: Cow::Borrowed(&[]),
                 answer: None,
-                end: Some(TurnEnd::Failed {
-                    error: "the request failed".to_owned(),
-                }),
+                end: Some(
+                    TurnEnd::Failed {
+                        error: "the request failed".to_owned(),
+                    }
+                    .into(),
+                ),
                 display: CommitDisplay::default(),
             },
-            r#"{"blocks":[],"end":{"kind":"failed","error":"the request failed"}}"#,
+            r#"{"blocks":[],"end":{"kind":"failed","error":"the request failed","durationMs":0}}"#,
         ),
         (
             Commit {
                 replaced: None,
                 blocks: Cow::Borrowed(&[]),
                 answer: None,
-                end: Some(TurnEnd::Cancelled),
+                end: Some(TurnEnd::Cancelled.into()),
                 display: CommitDisplay::default(),
             },
-            r#"{"blocks":[],"end":{"kind":"cancelled"}}"#,
+            r#"{"blocks":[],"end":{"kind":"cancelled","durationMs":0}}"#,
         ),
         (
             Commit {
@@ -380,6 +386,14 @@ fn a_commit_reads_back_from_its_json() {
         assert_eq!(serde_json::to_string(&commit).unwrap(), json);
         assert_eq!(serde_json::from_str::<Commit<'static>>(json).unwrap(), commit);
     }
+}
+
+#[test]
+fn a_saved_end_without_a_duration_reads_as_zero() {
+    let commit: Commit<'static> =
+        serde_json::from_str(r#"{"blocks":[],"end":{"kind":"completed","finishReason":"stop"}}"#).unwrap();
+
+    assert_eq!(commit.end.map(|ended| ended.duration_ms), Some(0));
 }
 
 #[test]

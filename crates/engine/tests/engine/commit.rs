@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use yuke_ai::scripted::{ScriptedTransport, failed_reply, text_reply, tool_reply};
@@ -201,11 +201,8 @@ fn a_cancel_during_the_stream_commits_the_partial_output_with_the_end() {
 
     assert!(matches!(outcome, Ok(Outcome::Cancelled)));
     assert_eq!(
-        journal.saved()[1],
-        Commit {
-            end: Some(cancelled()),
-            ..Commit::blocks(vec![Block::assistant_text("cut")])
-        }
+        journal.shapes()[1],
+        (vec![Block::assistant_text("cut")], Some(cancelled()))
     );
     assert_eq!(journal.context(), context);
 }
@@ -249,6 +246,43 @@ fn a_cancel_during_a_tool_commits_the_results_with_the_end() {
     assert_eq!(shapes[2].0.len(), 2, "both calls get a result: {shapes:?}");
     assert_eq!(shapes[2].1, Some(cancelled()));
     assert_eq!(journal.context(), context);
+}
+
+/// A tool that takes 40 ms to run.
+struct Slow;
+
+#[async_trait(?Send)]
+impl Tool for Slow {
+    async fn call(&self, _: &str, _: &ToolContext<'_>) -> Result<ToolContent, Box<dyn Error + Send + Sync>> {
+        std::thread::sleep(Duration::from_millis(40));
+        Ok("done".into())
+    }
+}
+
+#[test]
+fn the_end_of_a_turn_holds_its_whole_duration_with_its_tool_calls() {
+    let transport = ScriptedTransport::new([tool_reply(&[("c1", "slow", "{}")]), text_reply("done")]);
+    let model = model();
+    let mut toolset = Toolset::new();
+    toolset.add(definition("slow"), Slow).unwrap();
+    let journal = Replay::default();
+    let driver = Driver::new(&transport, &model, &NoWait).toolset(&toolset);
+    let mut context = Vec::new();
+
+    let outcome = block_on(
+        driver
+            .turn(&mut context, vec![Block::user_text("go")])
+            .journal(&journal)
+            .run(),
+    );
+
+    assert!(matches!(outcome, Ok(Outcome::Completed { .. })));
+    let duration = journal
+        .saved()
+        .last()
+        .and_then(|commit| commit.end.as_ref().map(|ended| ended.duration_ms));
+    // The sleep of the tool is a lower bound. A slow machine can only make the duration longer.
+    assert!(duration.is_some_and(|ms| ms >= 40), "{duration:?}");
 }
 
 /// A tool that checks whether the journal saved its call before the tool ran.

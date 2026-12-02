@@ -70,6 +70,7 @@ Plugins load in this mode without the `tui` service.
 - An input has a kind: `message` for a text of a person, or `notification` for a notice that no person wrote. A client shows a notification as a notice. The model reads a notification in `<system_notification plugin="name">`.
 - An input holds the content that the user saw. It holds model content only when the model reads other blocks.
 - A saved commit starts with the model blocks of its consumed inputs. `consumed` gives the id, the source, the kind, and the block count of each input. It gives the content that the user saw only when that content differs.
+- The last commit of a turn has an `end`: its `kind` (`completed`, `stopped`, `cancelled`, or `failed`), the fields of that kind, and `durationMs`, the time of the whole turn in milliseconds. `durationMs` is 0 when the time is unknown, such as for the end that the server writes for a turn that was open when the process stopped.
 
 ## Questions
 

@@ -292,8 +292,8 @@ impl Observer for Watcher {
                             watched.blocks.clear();
                         }
                         watched.blocks.extend(commit.blocks.into_owned());
-                        if commit.end.is_some() {
-                            watched.end = commit.end;
+                        if let Some(ended) = commit.end {
+                            watched.end = Some(ended.end);
                         }
                     }),
                     SessionUpdate::Live(LiveUpdate::State(StateUpdate {

@@ -476,15 +476,12 @@ async fn a_plugin_sends_the_model_on_once_after_its_final_answer() {
         .filter(|update| update["kind"] == "commit")
         .collect();
     let ends: Vec<&Value> = commits.iter().map(|commit| &commit["commit"]["end"]).collect();
+    let (last, middle) = ends.split_last().unwrap();
+    assert_eq!(middle, [&Value::Null; 4]);
+    // The duration depends on the clock, so only its type is fixed.
     assert_eq!(
-        ends,
-        [
-            &Value::Null,
-            &Value::Null,
-            &Value::Null,
-            &Value::Null,
-            &json!({ "kind": "completed", "finishReason": "stop" })
-        ]
+        (&last["kind"], &last["finishReason"], last["durationMs"].is_u64()),
+        (&json!("completed"), &json!("stop"), true)
     );
     assert_eq!(
         commits[2]["consumed"],

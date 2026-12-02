@@ -7,7 +7,7 @@ use std::future::poll_fn;
 use std::num::NonZeroU32;
 use std::pin::pin;
 use std::task::Poll;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures_util::future::join_all;
@@ -508,6 +508,7 @@ impl<'a> Turn<'a> {
             parts,
         } = self;
         let driver = parts.driver;
+        let started = Instant::now();
         let mut turn_state = TurnState::new(context, input_tokens);
         let empty = Toolset::new();
         let declared = Declared::new(driver.toolset.unwrap_or(&empty));
@@ -567,7 +568,10 @@ impl<'a> Turn<'a> {
                     };
                 }
 
-                Action::Done { commit, result } => {
+                Action::Done { mut commit, result } => {
+                    if let Some(ended) = &mut commit.end {
+                        ended.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    }
                     parts.save(&commit).await?;
                     return result.map_err(TurnError::Round);
                 }

@@ -139,7 +139,7 @@ def verify_store(evidence, environment, scratch):
         "events": [
             [1, "settings", None, None, None],
             [2, "commit", [{"kind": "userText", "text": "hello"}],
-             [{"id": 1, "source": {"kind": "user"}, "kind": "message", "blockCount": 1}], {"kind": "stopped"}],
+             [{"id": 1, "source": {"kind": "user"}, "kind": "message", "blockCount": 1}], {"kind": "stopped", "durationMs": 0}],
         ],
     }, "The persisted session differs from the expected settings, input consumption, or commit.")
 

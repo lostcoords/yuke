@@ -7,6 +7,7 @@
 import type { ChatImageSource, ChatPresentation } from "yuke:chat";
 import { filledRows, imageTextRows, indented, item, label, plain, STYLE } from "yuke:internal/chat/rows";
 import { shownDuration, toolItem } from "yuke:internal/chat/tools";
+import { elapsed } from "yuke:internal/chat/working";
 import { sourceName } from "yuke:internal/source-name";
 import type { Entry, InputEntry, ReasoningEntry, Transcript, TurnFailure } from "yuke:transcript";
 import { Markdown, type TextDocument, type TextItem, type TextSection } from "yuke:tui";
@@ -174,8 +175,7 @@ function itemOf(
       if (end.kind === "stopped") return item(entry.id, label("Stopped", STYLE.meta));
       if (end.kind === "cancelled")
         return item(entry.id, label("Interrupted · tell yuke what to do instead", STYLE.meta));
-      // A completed turn shows no row.
-      return { id: entry.id, sections: [] };
+      return item(entry.id, label(`Worked for ${elapsed(end.durationMs)}`, STYLE.meta));
     }
   }
 }

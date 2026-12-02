@@ -276,7 +276,7 @@ impl Replay {
     pub(crate) fn shapes(&self) -> Vec<(Vec<Block>, Option<TurnEnd>)> {
         self.saved()
             .into_iter()
-            .map(|saved| (saved.blocks.into_owned(), saved.end))
+            .map(|saved| (saved.blocks.into_owned(), saved.end.map(|ended| ended.end)))
             .collect()
     }
 }

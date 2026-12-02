@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::Path;
 
 use async_trait::async_trait;
-use yuke_engine::{Commit, TurnEnd};
+use yuke_engine::{Commit, Ended, TurnEnd};
 use yuke_protocol::{
     CommitEvent, ConsumedInput, EventNumber, Input, InputId, InputKind, PendingInput, SessionEvent, SessionId,
     SessionSettings, SessionSummary, SessionTitle, StoredEvent,
@@ -299,7 +299,10 @@ impl Opened {
                 SessionEvent::Settings(event_settings) => settings = Some(event_settings),
                 SessionEvent::Commit(CommitEvent { commit, .. }) => {
                     commit.apply(&mut context);
-                    newest_turn = commit.end.clone().map_or(NewestTurn::Open, NewestTurn::Ended);
+                    newest_turn = commit
+                        .end
+                        .as_ref()
+                        .map_or(NewestTurn::Open, |ended| NewestTurn::Ended(ended.end.clone()));
                     input_tokens = commit.input_tokens(input_tokens);
                 }
             }
@@ -327,7 +330,7 @@ pub fn fork_cut(events: &[StoredEvent], through: Option<EventNumber>) -> Result<
         matches!(
             &stored.event,
             SessionEvent::Commit(CommitEvent { commit, .. })
-                if matches!(commit.end, Some(TurnEnd::Completed { .. }))
+                if matches!(&commit.end, Some(Ended { end: TurnEnd::Completed { .. }, .. }))
         )
     };
     match through {

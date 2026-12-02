@@ -75,7 +75,7 @@ test("an abort of the signal cancels a turn that waits for the replies, and send
 
   assertEquals(error instanceof Error ? error.message : error, "stop");
   const last = session.transcript.entries.at(-1);
-  assertEquals([last?.kind === "end" && last.end], [{ kind: "cancelled" }]);
+  assertEquals([last?.kind === "end" && last.end.kind], ["cancelled"]);
 });
 
 test("send with an aborted signal rejects and sends nothing", async () => {

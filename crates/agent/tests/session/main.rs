@@ -442,9 +442,12 @@ async fn a_failed_commit_leaves_the_session_stale_until_a_recovery_ends_the_open
     };
     assert_eq!(
         commit.end,
-        Some(TurnEnd::Failed {
-            error: TURN_STOPPED.to_owned()
-        })
+        Some(
+            TurnEnd::Failed {
+                error: TURN_STOPPED.to_owned()
+            }
+            .into()
+        )
     );
     // The duration of a call that the stop cut is unknown, so its result has no duration.
     assert!(commit.display.is_empty(), "{:?}", commit.display);

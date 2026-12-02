@@ -44,7 +44,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         replaced: None,
         blocks: std::borrow::Cow::Owned(blocks),
         answer: None,
-        end: Some(TurnEnd::Stopped),
+        end: Some(TurnEnd::Stopped.into()),
         display: CommitDisplay::default(),
     };
     let event_number = writer.commit(&commit, &[consumed]).await?;
