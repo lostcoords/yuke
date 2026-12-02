@@ -44,25 +44,18 @@ export class ImageBitmap implements Bitmap {
   }
 }
 
-export class LiveImage implements Live {
+/** A live image is an image handle whose frames `update` replaces, so it starts with no size. */
+export class LiveImage extends ImageBitmap implements Live {
   readonly #driver: Pick<Driver, "updateLiveImage" | "deleteImage" | "requestFrame">;
-  #id: number | undefined;
-  width = 0;
-  height = 0;
 
   constructor(id: number, driver: Pick<Driver, "updateLiveImage" | "deleteImage" | "requestFrame">) {
-    this.#id = id;
+    super({ id, width: 0, height: 0 }, driver.deleteImage);
     this.#driver = driver;
   }
 
-  /** The id of the image in the terminal, or `undefined` after a close. */
-  get id(): number | undefined {
-    return this.#id;
-  }
-
   async update(bytes: Uint8Array): Promise<void> {
-    if (this.#id === undefined) return;
-    const shown = await this.#driver.updateLiveImage(this.#id, bytes);
+    if (this.id === undefined) return;
+    const shown = await this.#driver.updateLiveImage(this.id, bytes);
     if (shown === undefined) return;
     if (shown.width !== this.width || shown.height !== this.height) {
       this.width = shown.width;
@@ -70,14 +63,6 @@ export class LiveImage implements Live {
       // A new aspect can change the rows of the image.
       this.#driver.requestFrame();
     }
-  }
-
-  close(): void {
-    if (this.#id === undefined) return;
-    this.#driver.deleteImage(this.#id);
-    this.#id = undefined;
-    this.width = 0;
-    this.height = 0;
   }
 }
 
