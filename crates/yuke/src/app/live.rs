@@ -142,11 +142,15 @@ impl LiveSession {
         }
     }
 
-    /// Remove the pending input `input_id`, and tell the observer. Return `false` when the input is not pending.
+    /// Remove the pending input `input_id`, and tell the observer. Return `false` when the input is not pending. An
+    /// unsaved session has no input.
     // A removal between the take of a turn and the commit of its input fails that commit. The window is a few store
     // reads, or an `input.before` hook of a later input, so the session recovers instead of a lock.
     pub(super) async fn remove_input(&self, input_id: InputId) -> Result<bool, StoreError> {
         let host = &self.parts.host;
+        if !host.saved.get() {
+            return Ok(false);
+        }
         match host.shared.store.remove_input(host.output.session, input_id).await {
             Ok(()) => {}
             Err(StoreError::InputNotPending(_)) => return Ok(false),
@@ -244,7 +248,8 @@ impl LiveSession {
         }
     }
 
-    /// Send the session as updates: the events after `after`, the state, the pending inputs, and the running jobs. The live updates that come during the load and that the snapshot does not hold follow them.
+    /// Send the session as updates: the events after `after`, the state, the pending inputs, and the running jobs. The
+    /// live updates that come during the load and that the snapshot does not hold follow them.
     pub(super) async fn load(&self, after: Option<EventNumber>) -> Result<(), AppError> {
         let host = &self.parts.host;
         let _hold = Hold::start(&host.output);

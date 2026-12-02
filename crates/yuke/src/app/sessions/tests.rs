@@ -711,6 +711,61 @@ async fn a_failed_child_create_does_not_save_its_new_parent() {
 }
 
 #[tokio::test(flavor = "local")]
+async fn a_child_create_with_an_unknown_model_does_not_save_its_new_parent() {
+    let place = Place::new(
+        "sessions",
+        "a_child_create_with_an_unknown_model_does_not_save_its_new_parent",
+    );
+    let app = started(&place).await;
+    let sessions = app.sessions();
+    let parent = sessions.create(settings(&place), None).await.unwrap();
+    let mut unknown = settings(&place);
+    unknown.model.model = "no-such-model".to_owned();
+
+    let refused = sessions.create(unknown, Some(parent)).await;
+    let listed = sessions.list(ListSessionsParams::default()).await.unwrap();
+
+    assert!(matches!(refused, Err(AppError::Invalid(_))), "{refused:?}");
+    assert_eq!(listed.sessions.len(), 0);
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_fork_of_an_open_unsaved_session_saves_the_source_and_the_fork() {
+    let place = Place::new(
+        "sessions",
+        "a_fork_of_an_open_unsaved_session_saves_the_source_and_the_fork",
+    );
+    let app = started(&place).await;
+    let sessions = app.sessions();
+    let source = sessions.create(settings(&place), None).await.unwrap();
+
+    let fork = sessions.fork(source, None).await.unwrap();
+    let listed = sessions.list(ListSessionsParams::default()).await.unwrap();
+
+    let mut ids: Vec<_> = listed.sessions.iter().map(|row| row.session.session_id).collect();
+    ids.sort();
+    let mut expected = [source, fork];
+    expected.sort();
+    assert_eq!(ids, expected);
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_removal_of_an_input_of_an_unsaved_session_answers_not_removed() {
+    let place = Place::new("sessions", "the_removal_of_an_input_of_an_unsaved_session");
+    let app = started(&place).await;
+    let sessions = app.sessions();
+    let id = sessions.create(settings(&place), None).await.unwrap();
+
+    let removed = sessions.remove_input(id, InputId(1)).await;
+
+    assert!(matches!(removed, Ok(false)), "{removed:?}");
+    assert_eq!(saved(sessions).await, 0);
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
 async fn a_create_with_an_unknown_parent_fails_and_saves_nothing() {
     let place = Place::new("sessions", "a_create_with_an_unknown_parent_fails");
     let app = started(&place).await;

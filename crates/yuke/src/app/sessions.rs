@@ -352,6 +352,8 @@ impl SessionService {
         parent: Option<SessionId>,
     ) -> Result<SessionId, AppError> {
         settings.folder = canonical(settings.folder).await?;
+        // The check comes before the parent save, so a refused child leaves the parent unsaved.
+        self.check_model(&settings)?;
         let prompt = system_prompt(
             settings.folder.clone(),
             self.shared.machine.home.clone(),
@@ -376,16 +378,22 @@ impl SessionService {
         Ok(id)
     }
 
-    /// Fork session `id` through event `through`, and open the fork.
+    /// Fork session `id` through event `through`, and open the fork. An open session that the store does not hold gets
+    /// saved first.
     ///
     /// # Errors
     ///
     /// Returns [`AppError::Store`] when the store fails, [`AppError::Invalid`] for a model that cannot run,
     /// [`AppError::Internal`] when the plugins do not open, [`AppError::Reloading`], and [`AppError::Stopped`].
     pub(crate) async fn fork(&self, id: SessionId, through: Option<EventNumber>) -> Result<SessionId, AppError> {
+        self.save_open(id).await?;
         let session = Session::fork(Arc::clone(&self.shared.store), id, through).await?;
         let fork = session.id();
-        let started = self.start_new(session).await;
+        let started = async {
+            self.check_model(session.settings())?;
+            self.start_new(session).await
+        }
+        .await;
         // A fork that cannot run does not stay in the store. A failed delete is a warning beside the error.
         if started.is_err()
             && let Err(error) = self.shared.store.delete_session(fork).await
@@ -768,10 +776,10 @@ impl SessionService {
         self.live(id)?.answer(interaction_id, response)
     }
 
-    /// Open `session`, which is new. A failed start drops the session, so its writer is free.
+    /// Open `session`, which is new, and whose model the caller checked. A failed start drops the session, so its
+    /// writer is free.
     async fn start_new(&self, session: Session) -> Result<SessionId, AppError> {
         let id = session.id();
-        self.check_model(session.settings())?;
         self.start_session(self.reserve(id)?, session).await?;
         Ok(id)
     }
