@@ -220,12 +220,15 @@ fn draw(display: &Arc<Display>, id: u32, area: &Area) {
         Image::Decoding | Image::Failed => return,
         Image::Decoded(decoded) => decoded,
         Image::Live(live) => {
-            live.area_pixels = display.frame().cell_pixels.map(|cell| {
-                (
-                    u32::from(area.columns) * u32::from(cell.width),
-                    u32::from(area.rows) * u32::from(cell.height),
-                )
-            });
+            // An empty area, as a pane of no width gives, has no pixels to fit, so the area before it stays.
+            if area.columns > 0 && area.rows > 0 {
+                live.area_pixels = display.frame().cell_pixels.map(|cell| {
+                    (
+                        u32::from(area.columns) * u32::from(cell.width),
+                        u32::from(area.rows) * u32::from(cell.height),
+                    )
+                });
+            }
             if let Some((mut next, update)) = live.next.take() {
                 if let Decoded::Kitty { png, placed } = &mut next {
                     // The upload removes the placement, and the block keeps the old frame on the screen until the new

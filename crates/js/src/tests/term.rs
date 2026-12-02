@@ -6,11 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use base64::Engine;
 use rquickjs::{Ctx, Module, Object, Value};
 use tokio::sync::mpsc;
 use yuke_protocol::{NoticeLevel, NoticeParams, SessionId};
 use yuke_term::{
-    Button, Capabilities, Code, Direction, Event, Key, Modifiers, Mouse, MouseKind, Rgb, Size, WindowSize,
+    Button, Capabilities, Code, Direction, Event, Key, Modifiers, Mouse, MouseKind, Pixels, Rgb, Size, WindowSize,
 };
 
 /// The size of a terminal of `columns` × `rows` cells that reports no pixels.
@@ -1087,4 +1088,69 @@ async fn a_live_frame_that_shows_already_uploads_after_the_cells_of_its_frame() 
         before_second[frame_start..].contains(&format!("\x1b[3;7H{frames}")),
         "{written:?}"
     );
+}
+
+/// The size in pixels of the last PNG that `written` uploads as the image `id`.
+fn last_upload_size(written: &str, id: u32) -> (u32, u32) {
+    let upload = format!("\x1b_Ga=t,f=100,q=2,i={id},m=0;");
+    let start = written.rfind(&upload).expect(written) + upload.len();
+    let data = &written[start..];
+    let png = base64::prelude::BASE64_STANDARD
+        .decode(&data[..data.find("\x1b\\").unwrap()])
+        .unwrap();
+    let image = image::load_from_memory(&png).unwrap();
+    (image.width(), image.height())
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_live_frame_fits_the_last_draw_with_cells_and_an_empty_draw_does_not_shrink_it() {
+    let images = Capabilities {
+        kitty_images: true,
+        ..TRUECOLOR
+    };
+    let (mut runtime, display, output) = image_runtime("a_live_frame_fits_the_last_draw", images).await;
+    display.frame().cell_pixels = Some(Pixels { width: 10, height: 10 });
+    let id = evaluate::<u32>(
+        &runtime,
+        "globalThis.id = native.termCreateLiveImage();
+         globalThis.frames = 0;
+         globalThis.rows = 0;
+         term.run({
+           event() {},
+           draw: () => {
+             frames += 1;
+             term.text(0, 2, `frame ${frames}`, undefined, 0, 20);
+             native.termImage(0, 0, id, 2, rows, [0, 0, 20, 3]);
+           },
+         });
+         return id;",
+    )
+    .await
+    .unwrap();
+    runtime.show(None);
+    output.frames(&runtime, 1).await;
+    let update = format!(
+        "await native.termUpdateLiveImage(id, Uint8Array.from([{}]));",
+        png_of(100, 50)
+    );
+
+    // No draw had cells, so the frame fits the longest side and stays whole.
+    evaluate::<()>(&runtime, &update).await.unwrap();
+    assert_eq!(last_upload_size(&output.text(&display), id), (100, 50));
+
+    // A draw of 2 × 1 cells of 10 × 10 pixels fits the next frame in 20 × 10 pixels.
+    let drawn = evaluate::<i32>(&runtime, "rows = 1; term.requestFrame(); return frames;")
+        .await
+        .unwrap();
+    output.frames(&runtime, drawn + 1).await;
+    evaluate::<()>(&runtime, &update).await.unwrap();
+    assert_eq!(last_upload_size(&output.text(&display), id), (20, 10));
+
+    // A draw with no row keeps that fit.
+    let drawn = evaluate::<i32>(&runtime, "rows = 0; term.requestFrame(); return frames;")
+        .await
+        .unwrap();
+    output.frames(&runtime, drawn + 1).await;
+    evaluate::<()>(&runtime, &update).await.unwrap();
+    assert_eq!(last_upload_size(&output.text(&display), id), (20, 10));
 }
