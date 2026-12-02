@@ -3236,7 +3236,7 @@ dependencies = [
 
 [[package]]
 name = "yuke"
-version = "0.5.1"
+version = "0.6.0-dev"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3259,7 +3259,7 @@ dependencies = [
 
 [[package]]
 name = "yuke-agent"
-version = "0.5.1"
+version = "0.6.0-dev"
 dependencies = [
  "async-trait",
  "serde",
@@ -3274,7 +3274,7 @@ dependencies = [
 
 [[package]]
 name = "yuke-ai"
-version = "0.5.1"
+version = "0.6.0-dev"
 dependencies = [
  "base64",
  "bytes",
@@ -3288,7 +3288,7 @@ dependencies = [
 
 [[package]]
 name = "yuke-credentials"
-version = "0.5.1"
+version = "0.6.0-dev"
 dependencies = [
  "serde",
  "serde_json",
@@ -3296,7 +3296,7 @@ dependencies = [
 
 [[package]]
 name = "yuke-engine"
-version = "0.5.1"
+version = "0.6.0-dev"
 dependencies = [
  "async-trait",
  "fastrand",
@@ -3313,7 +3313,7 @@ dependencies = [
 
 [[package]]
 name = "yuke-http"
-version = "0.5.1"
+version = "0.6.0-dev"
 dependencies = [
  "bytes",
  "http",
@@ -3328,7 +3328,7 @@ dependencies = [
 
 [[package]]
 name = "yuke-js"
-version = "0.5.1"
+version = "0.6.0-dev"
 dependencies = [
  "async-trait",
  "base64",
@@ -3359,7 +3359,7 @@ dependencies = [
 
 [[package]]
 name = "yuke-mcp"
-version = "0.5.1"
+version = "0.6.0-dev"
 dependencies = [
  "async-trait",
  "base64",
@@ -3383,7 +3383,7 @@ dependencies = [
 
 [[package]]
 name = "yuke-protocol"
-version = "0.5.1"
+version = "0.6.0-dev"
 dependencies = [
  "base64",
  "serde",
@@ -3396,7 +3396,7 @@ dependencies = [
 
 [[package]]
 name = "yuke-store"
-version = "0.5.1"
+version = "0.6.0-dev"
 dependencies = [
  "async-trait",
  "serde",
@@ -3411,7 +3411,7 @@ dependencies = [
 
 [[package]]
 name = "yuke-term"
-version = "0.5.1"
+version = "0.6.0-dev"
 dependencies = [
  "base64",
  "libc",
@@ -3423,7 +3423,7 @@ dependencies = [
 
 [[package]]
 name = "yuke-testing"
-version = "0.5.1"
+version = "0.6.0-dev"
 dependencies = [
  "serde_json",
  "yuke-ai",
