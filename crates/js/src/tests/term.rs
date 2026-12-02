@@ -898,11 +898,10 @@ async fn after_a_suspend_only_a_drawn_kitty_image_uploads_again_before_its_place
     runtime.show(None);
     // Each image shows: a cell of each carries its row and its column.
     output.until("\u{10eeee}\u{0305}\u{0305}", 2).await;
-    display.forget_kitty_images();
+    evaluate::<()>(&runtime, "both = false;").await.unwrap();
     output.clear(&display);
-    evaluate::<()>(&runtime, "both = false; term.requestFrame();")
-        .await
-        .unwrap();
+    display.forget_kitty_images();
+    evaluate::<()>(&runtime, "term.requestFrame();").await.unwrap();
     output.until("\x1b_Ga=p,U=1", 1).await;
     let written = output.text(&display);
     // The hidden image does not draw, so it does not upload.
