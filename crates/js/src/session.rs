@@ -112,8 +112,12 @@ impl ScriptSession {
     ///
     /// Returns [`Error::Stopped`] when the engine task has ended.
     pub async fn tools(&self) -> Result<Vec<(yuke_ai::ToolDefinition, ScriptTool)>, Error> {
-        // An error comes only from a load that never ended in a runtime that is gone. The access below reports it.
-        _ = self.loading.clone().wait_for(|loading| !loading).await;
+        // The sender drops only with the runtime.
+        self.loading
+            .clone()
+            .wait_for(|loading| !loading)
+            .await
+            .map_err(|_| Error::Stopped)?;
         let open = self.open;
         let entries = self
             .access
