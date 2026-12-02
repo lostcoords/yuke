@@ -2,42 +2,34 @@
 
 Each release has one section. The release job publishes the section of each tag as its release notes.
 
-## Unreleased
+## 0.5.0
 
 ### Breaking changes
 
-- A new session is open at once, but the store saves it only with its first input, blob, rename, or the create of a
-  child. Until then, `session/list` and `sessions.list` do not show it, and its close leaves nothing. A session that
-  nothing holds still closes by itself after 30 seconds, so an unused new session is gone after that.
-  `session/get` and `sessions.get` give the row of such a session while it is open. A fork of such a session saves it
-  first. This applies to `session/new` and `sessions.create`.
-- `yuke-agent`: a `SessionWriter` changes the settings and commits. `Store::create_session` takes the session id and
-  gives only the writer. `Store::fork_session` and `Store::open_session` give the `Opened` session and its writer.
-  `Store::read_session` opens a session only to read it. `Lease`, `Access`, `Opened::lease`, `Store::open`,
-  `Store::commit`, `Store::set_settings`, and `Session::create` are gone. `Session::new` keeps a new session in memory,
-  and `Session::save` writes it. `Opened::replay` and `fork_cut` give the replay and the fork cut that each store
-  shares. `yuke-protocol` adds `SessionId::created_at`.
-- The TUI quits with `ctrl+c` two times within one second. `ctrl+q` is gone. A `ctrl+c` that clears the draft, closes a
-  dialog, drops the selection, goes back to the main session, or stops the turn does not count. In the dialog "Stop
-  everything and quit?", `ctrl+c` stays.
+- A new session stays out of the store until its first input, blob, rename, fork, or child. Until then,
+  `session/list` and `sessions.list` do not show it, and `session/get` and `sessions.get` show it only while it is
+  open. A close before the save leaves nothing. This includes the close of an idle session after 30 seconds.
+- The TUI quits with `ctrl+c` two times within one second. `ctrl+q` is gone. A `ctrl+c` that does something else, such
+  as clearing the draft, closing a dialog, or stopping the turn, does not count.
+- `yuke:test`: scripted tests use fixed `test/*` models. The default model is `test/messages`, not
+  `minimax/MiniMax-M3`.
 
 ### Plugin API
 
-- `yuke:test` uses fixed `test/*` models for scripted tests. The default model is `test/messages`.
-- `yuke:tui`: when a binding of one key is deeper than a sequence that starts with that key, the sequence waits after
-  the command of the binding gives `false`. In a modal, `ctrl+c` is `esc`. A plugin binding of `ctrl+c` in `root` or
-  `global` runs after the one second of the quit sequence.
-- `yuke:tui`: `tui.createLiveImage` gives a `LiveImage` for a live pane. `update(bytes)` replaces its frame in place:
-  the terminal keeps one image, the old frame stays until the new one shows, and only the newest waiting frame shows.
-  With kitty images and a terminal that gives its cell size, a frame fits the pixels of the cells of the draw before
-  it. Before the first draw, a frame fits 768 by 768 pixels.
+- `yuke:tui`: `tui.createLiveImage` gives a `LiveImage` for a live pane, such as a simulator. `update(bytes)` replaces
+  the frame in place, and the old frame stays until the new one shows. When frames come faster than the terminal
+  shows them, only the newest one shows.
+- `yuke:tui`: in a modal, `ctrl+c` does what `esc` does. A plugin binding of `ctrl+c` in `root` or `global` runs one
+  second late, after the quit sequence ends.
+- `yuke:tui`: when a binding of one key is deeper than a sequence that starts with the same key, the binding runs
+  first. When its command gives `false`, the sequence waits for its next key.
 
 ### Features
 
-- With a saved model choice, the chat opens its session at the start and after `/new`. The MCP servers start, and
-  `/mcp` works, before the first message. A quit names the `yuke -r` command only when the session holds a message.
-- A plugin that loads after a session opened runs its `session` in that session too, and a turn waits until each
-  plugin has loaded. The session of the start, of `--resume`, and of `--continue` has every plugin.
+- With a saved model choice, the chat opens its session at the start and after `/new`, so the MCP servers start and
+  `/mcp` works before the first message. A quit shows the `yuke -r` command only when the session holds a message.
+- A plugin that loads late also runs in the sessions that are already open, and a turn waits until every plugin has
+  loaded.
 
 ## 0.4.0
 
