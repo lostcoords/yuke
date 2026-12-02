@@ -11,7 +11,7 @@ use image::RgbaImage;
 use serde::Serialize;
 use tokio::sync::{Notify, mpsc, oneshot};
 use yuke_protocol::{NoticeParams, SessionId};
-use yuke_term::{Capabilities, Event, Pixels, Rgb, Screen, Size, kitty};
+use yuke_term::{Capabilities, Event, Pixels, Rgb, Screen, Size};
 
 /// The terminal interface of a runtime: the display, and how yuke started. Give each runtime of a reload the same
 /// display.
@@ -136,8 +136,8 @@ impl Image {
 
 /// The pixels of an image in the form that the terminal draws.
 pub(crate) enum Decoded {
-    /// A kitty image: its PNG, which a resume gives the terminal again, and the size in cells of its placement, which
-    /// is `None` until a frame draws it, and again after a resume and an upload.
+    /// A kitty image: its PNG, and the size in cells of its placement. The placement is `None` while the terminal
+    /// does not hold the image: before its first draw, and after a suspend. The next draw then uploads it.
     Kitty {
         png: Vec<u8>,
         placed: Option<(u16, u16)>,
@@ -174,10 +174,6 @@ struct Output {
     changed: Condvar,
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is a separate fact of the writer"
-)]
 struct OutputState {
     /// A write runs.
     busy: bool,
@@ -185,8 +181,6 @@ struct OutputState {
     waiting: Vec<u8>,
     /// The frame loop skipped a frame for a busy output. The end of the write asks for a redraw.
     skipped: bool,
-    /// A write failed, so the terminal shows an unknown part of a frame.
-    failed: bool,
     /// The display dropped. The writer writes the bytes that wait, then ends.
     closed: bool,
 }
@@ -223,7 +217,6 @@ impl Display {
                 busy: false,
                 waiting: Vec::new(),
                 skipped: false,
-                failed: false,
                 closed: false,
             }),
             changed: Condvar::new(),
@@ -308,30 +301,22 @@ impl Display {
         false
     }
 
-    /// Render the next frame of `frame` for the writer, then the bytes that go after its cells. After a failed write
-    /// the frame writes every cell.
+    /// Render the next frame of `frame` for the writer, then the bytes that go after its cells.
     pub(crate) fn render(&self, frame: &mut Frame) {
         let mut state = lock(&self.output.state);
-        if std::mem::take(&mut state.failed) {
-            frame.screen.repaint();
-        }
         frame.screen.render(&mut state.waiting);
         state.waiting.append(&mut frame.after);
         self.output.changed.notify_all();
     }
 
-    /// The bytes that give the terminal its kitty images again after a suspend: the entry of the alternate screen clears
-    /// them. Each image gets its placement again at its next draw. Write them in the hold of the suspend, before a
-    /// frame.
-    pub fn restore_images(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        for (&id, image) in lock(&self.images).iter_mut() {
-            if let Some(Decoded::Kitty { png, placed }) = image.decoded_mut() {
+    /// Forget the kitty images of the terminal, as after a suspend: the entry of the alternate screen clears them. The
+    /// next draw of each image uploads it again.
+    pub fn forget_kitty_images(&self) {
+        for image in lock(&self.images).values_mut() {
+            if let Some(Decoded::Kitty { placed, .. }) = image.decoded_mut() {
                 *placed = None;
-                kitty::upload(&mut out, id, png);
             }
         }
-        out
     }
 
     /// Give `bytes` to the writer after the bytes that wait, such as a copy. A failed write repaints the next frame.
@@ -368,9 +353,15 @@ fn write_output(output: &Output, display: &Weak<Display>, mut device: Box<dyn Wr
         bytes.clear();
         // The upgrade comes before the lock: the drop of the last display locks the state too.
         let display = display.upgrade();
+        // The terminal shows an unknown part of the frame, so the next frame writes every cell. A render locks the
+        // frame before the state, so this lock comes before the lock of the state.
+        if written.is_err()
+            && let Some(display) = &display
+        {
+            display.frame().screen.repaint();
+        }
         let mut state = lock(&output.state);
         state.busy = false;
-        state.failed |= written.is_err();
         // The redraw goes in before the output is idle, so a `hold` that ends finds it in the queue.
         if std::mem::take(&mut state.skipped)
             && let Some(display) = &display

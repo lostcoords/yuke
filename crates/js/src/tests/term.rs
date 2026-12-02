@@ -868,36 +868,50 @@ async fn an_image_without_kitty_images_draws_half_blocks_of_two_pixels_for_each_
 }
 
 #[tokio::test(flavor = "local")]
-async fn a_resume_gives_the_kitty_images_again_and_the_next_frame_places_them_again() {
+async fn after_a_suspend_only_a_drawn_kitty_image_uploads_again_before_its_placement() {
     let images = Capabilities {
         kitty_images: true,
         ..TRUECOLOR
     };
-    let (mut runtime, display, output) = image_runtime("a_resume_gives_the_kitty_images_again", images).await;
-    evaluate::<()>(
+    let (mut runtime, display, output) = image_runtime("after_a_suspend_only_a_drawn_image", images).await;
+    let shown = evaluate::<u32>(
         &runtime,
         &format!(
-            "const image = await native.termCreateImage(Uint8Array.from([{PNG}]));
+            "const shown = await native.termCreateImage(Uint8Array.from([{PNG}]));
+             const hidden = await native.termCreateImage(Uint8Array.from([{PNG}]));
+             globalThis.both = true;
              globalThis.frames = 0;
              term.run({{
                event() {{}},
                draw: () => {{
                  frames += 1;
                  term.text(0, 2, String(frames), undefined, 0, 20);
-                 native.termImage(0, 0, image.id, 4, 1, [0, 0, 20, 3]);
+                 native.termImage(0, 0, shown.id, 4, 1, [0, 0, 20, 3]);
+                 if (both) native.termImage(5, 0, hidden.id, 4, 1, [0, 0, 20, 3]);
                }},
-             }});"
+             }});
+             return shown.id;"
         ),
     )
     .await
     .unwrap();
     runtime.show(None);
-    output.until("\u{10eeee}", 1).await;
-    let restored = String::from_utf8(display.restore_images()).unwrap();
+    // Each image shows: a cell of each carries its row and its column.
+    output.until("\u{10eeee}\u{0305}\u{0305}", 2).await;
+    display.forget_kitty_images();
     output.clear(&display);
-    evaluate::<()>(&runtime, "term.requestFrame();").await.unwrap();
+    evaluate::<()>(&runtime, "both = false; term.requestFrame();")
+        .await
+        .unwrap();
     output.until("\x1b_Ga=p,U=1", 1).await;
-    assert_eq!(restored.matches("\x1b_Ga=t,f=100").count(), 1, "{restored:?}");
+    let written = output.text(&display);
+    // The hidden image does not draw, so it does not upload.
+    let upload = format!("\x1b_Ga=t,f=100,q=2,i={shown},");
+    assert_eq!(written.matches("\x1b_Ga=t,f=100").count(), 1, "{written:?}");
+    assert!(
+        written.find(&upload).expect(&written) < written.find("\x1b_Ga=p").unwrap(),
+        "{written:?}"
+    );
 }
 
 /// The bytes of a black PNG of `width` × `height` pixels, as a list for JavaScript.
@@ -963,13 +977,10 @@ async fn a_live_image_uploads_each_frame_again_with_its_id_in_a_synchronized_blo
     assert_eq!(written.matches("\x1b_Ga=t").count(), 2, "{written:?}");
     assert!(!written.contains("\x1b_Ga=d"), "{written:?}");
 
-    // A resume gives the terminal the frame that shows.
-    let restored = String::from_utf8(display.restore_images()).unwrap();
-    assert_eq!(
-        restored.matches(&format!("\x1b_Ga=t,f=100,q=2,i={id},")).count(),
-        1,
-        "{restored:?}"
-    );
+    // After a suspend, the next draw gives the terminal the frame that shows.
+    display.forget_kitty_images();
+    evaluate::<()>(&runtime, "term.requestFrame();").await.unwrap();
+    output.until(&format!("\x1b_Ga=t,f=100,q=2,i={id},"), 3).await;
 
     evaluate::<()>(&runtime, "native.termDeleteImage(id);").await.unwrap();
     assert_eq!(output.text(&display).matches("\x1b_Ga=d,d=I").count(), 1);

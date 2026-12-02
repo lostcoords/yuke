@@ -95,7 +95,7 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>
             // A drop of a live image resolves the promises of its updates as replaced.
             let removed = lock(&display.images).remove(&id);
             if let Some(mut image) = removed
-                && matches!(image.decoded_mut(), Some(Decoded::Kitty { .. }))
+                && matches!(image.decoded_mut(), Some(Decoded::Kitty { placed: Some(_), .. }))
             {
                 let mut out = Vec::new();
                 kitty::delete(&mut out, id);
@@ -207,8 +207,9 @@ fn draw(display: &Arc<Display>, id: u32, area: &Area) {
     let Some(image) = images.get_mut(&id) else {
         return;
     };
-    let mut out = Vec::new();
-    let mut after = Vec::new();
+    // A live frame that replaces a shown one uploads after the cells, which show the image already, so a frame of a key
+    // does not wait for the upload.
+    let mut replaces = false;
     let decoded = match image {
         Image::Waiting(bytes) => {
             let bytes = std::mem::take(bytes);
@@ -232,19 +233,8 @@ fn draw(display: &Arc<Display>, id: u32, area: &Area) {
             if area.columns > 0 && area.rows > 0 {
                 live.area_pixels = display.frame().cell_pixels.and_then(|cell| area.pixels(cell));
             }
-            if let Some((mut next, update)) = live.next.take() {
-                if let Decoded::Kitty { png, placed } = &mut next {
-                    // The upload removes the placement, and the block keeps the old frame on the screen until the new
-                    // placement arrives. The block ends itself: an unchanged grid renders no frame that ends it. After
-                    // the first frame the cells show the image already, so the block goes after them.
-                    let block = if live.shown.is_some() { &mut after } else { &mut out };
-                    let size = (area.columns, area.rows);
-                    *placed = Some(size);
-                    block.extend_from_slice(b"\x1b[?2026h");
-                    kitty::upload(block, id, png);
-                    kitty::place(block, id, size.0, size.1);
-                    block.extend_from_slice(b"\x1b[?2026l");
-                }
+            if let Some((next, update)) = live.next.take() {
+                replaces = live.shown.is_some();
                 live.shown = Some(next);
                 // The update dropped its promise when nobody waits.
                 _ = update.send(());
@@ -255,26 +245,37 @@ fn draw(display: &Arc<Display>, id: u32, area: &Area) {
             decoded
         }
     };
-    let placed = match decoded {
-        Decoded::Kitty { placed, .. } => placed,
+    let (png, placed) = match decoded {
+        Decoded::Kitty { png, placed } => (png, placed),
         Decoded::HalfBlocks(blocks) => {
             write_half_blocks(&mut display.frame().screen, blocks, area);
             return;
         }
     };
-    // A placement goes for each new size, before the frame that shows it.
+    // The terminal gets the image when it lacks it, and a placement for each new size, before the cells that show it.
     let size = (area.columns, area.rows);
-    if placed.replace(size) != Some(size) {
-        kitty::place(&mut out, id, area.columns, area.rows);
+    let mut out = Vec::new();
+    match *placed {
+        Some(shown) if shown == size => {}
+        Some(_) => kitty::place(&mut out, id, size.0, size.1),
+        None => {
+            // The upload removes the placement, and the block keeps the old frame on the screen until the new placement
+            // arrives. The block ends itself: an unchanged grid renders no frame that ends it.
+            out.extend_from_slice(b"\x1b[?2026h");
+            kitty::upload(&mut out, id, png);
+            kitty::place(&mut out, id, size.0, size.1);
+            out.extend_from_slice(b"\x1b[?2026l");
+        }
     }
+    *placed = Some(size);
     // The write comes after the lock, so a hold of the output never waits for this lock.
     drop(images);
-    if !out.is_empty() {
+    if replaces {
+        display.frame().after.append(&mut out);
+    } else if !out.is_empty() {
         display.write(&out);
     }
-    let mut frame = display.frame();
-    frame.after.append(&mut after);
-    write_image(&mut frame.screen, id, area);
+    write_image(&mut display.frame().screen, id, area);
 }
 
 /// Give the live image `id` of `display` the frame `bytes`, and `update` to resolve when a draw shows it. The bytes
@@ -336,33 +337,15 @@ impl Live {
 }
 
 /// Decode the image `id` from `bytes` to fit in `fit` pixels for a terminal of `mode`, one decode at a time, and ask
-/// `display` for a frame that shows it. A kitty image goes to the terminal before a draw can place it. An image that a close removed meanwhile
-/// stays removed, also in the terminal.
+/// `display` for a frame that shows it. An image that a close removed meanwhile stays removed.
 fn decoded(display: &Display, id: u32, bytes: &[u8], mode: ImageMode, fit: (u32, u32)) {
     let image = {
         let _one = DECODE.lock().unwrap_or_else(PoisonError::into_inner);
         decode(bytes, mode, fit).map_or(Image::Failed, Image::Decoded)
     };
-    let kitty = matches!(image, Image::Decoded(Decoded::Kitty { .. }));
-    if let Image::Decoded(Decoded::Kitty { png, .. }) = &image {
-        let mut out = Vec::new();
-        kitty::upload(&mut out, id, png);
-        display.write(&out);
-    }
-    // The lock ends with the statement, so no write waits for it.
-    let kept = match lock(&display.images).get_mut(&id) {
-        Some(entry) => {
-            *entry = image;
-            true
-        }
-        None => false,
-    };
-    if kept {
+    if let Some(entry) = lock(&display.images).get_mut(&id) {
+        *entry = image;
         display.send(DisplayInput::Redraw);
-    } else if kitty {
-        let mut out = Vec::new();
-        kitty::delete(&mut out, id);
-        display.write(&out);
     }
 }
 
