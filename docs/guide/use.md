@@ -69,7 +69,7 @@ A plugin can add more commands. See [TUI plugin API](ui.md#commands).
 
 ## Stop work
 
-- `ctrl+c` clears the draft. With an empty composer, it stops the turn.
+- `ctrl+c` clears the draft, or does what `esc` does. With nothing to do, a second `ctrl+c` within one second quits.
 - `esc` drops the selection in the transcript. Without a selection, it stops the turn.
 - `ctrl+b` moves the tool calls that wait for a command, such as a running `exec`, to the background. The turn goes on.
 

@@ -73,8 +73,8 @@ export interface Services {
  */
 export interface Sessions {
   /**
-   * Create a session with `settings`, and open it. The store saves it with its first input, blob, or rename, so a session
-   * that closes before has no row. It closes by itself when nothing holds it and it has no work.
+   * Create a session with `settings`, and open it. The store saves it with its first input, blob, rename, fork, or child,
+   * so a session that closes before has no row. It closes by itself when nothing holds it and it has no work.
    * With `options.parent`, the session works for that session. It stays out of the default list, and the removal of the
    * parent removes it. An unknown parent rejects.
    */

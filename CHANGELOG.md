@@ -6,14 +6,17 @@ Each release has one section. The release job publishes the section of each tag 
 
 ### Breaking changes
 
-- A new session is open at once, but the store saves it only with its first input, blob, or rename. Until then,
-  `session/list` and `sessions.list` do not show it, and its close leaves nothing. `session/get` and `sessions.get`
-  give the row of such a session while it is open. This applies to `session/new` and `sessions.create`.
-- `yuke-agent`: `Store::create_session`, `Store::fork_session`, and `Store::open_session` give a `SessionWriter`. Only
-  the writer changes the settings and commits. `Store::read_session` opens a session only to read it. `Lease`,
-  `Access`, `Store::open`, `Store::commit`, and `Store::set_settings` are gone. `Store::create_session` takes the
-  session id and gives only the writer. `Session::new` keeps a new session in memory until `Session::save`.
-  `Session::create` is gone.
+- A new session is open at once, but the store saves it only with its first input, blob, rename, or the create of a
+  child. Until then, `session/list` and `sessions.list` do not show it, and its close leaves nothing. A session that
+  nothing holds still closes by itself after 30 seconds, so an unused new session is gone after that.
+  `session/get` and `sessions.get` give the row of such a session while it is open. A fork of such a session saves it
+  first. This applies to `session/new` and `sessions.create`.
+- `yuke-agent`: a `SessionWriter` changes the settings and commits. `Store::create_session` takes the session id and
+  gives only the writer. `Store::fork_session` and `Store::open_session` give the `Opened` session and its writer.
+  `Store::read_session` opens a session only to read it. `Lease`, `Access`, `Opened::lease`, `Store::open`,
+  `Store::commit`, `Store::set_settings`, and `Session::create` are gone. `Session::new` keeps a new session in memory,
+  and `Session::save` writes it. `Opened::replay` and `fork_cut` give the replay and the fork cut that each store
+  shares. `yuke-protocol` adds `SessionId::created_at`.
 - The TUI quits with `ctrl+c` two times within one second. `ctrl+q` is gone. A `ctrl+c` that clears the draft, closes a
   dialog, drops the selection, goes back to the main session, or stops the turn does not count. In the dialog "Stop
   everything and quit?", `ctrl+c` stays.
@@ -22,10 +25,12 @@ Each release has one section. The release job publishes the section of each tag 
 
 - `yuke:test` uses fixed `test/*` models for scripted tests. The default model is `test/messages`.
 - `yuke:tui`: when a binding of one key is deeper than a sequence that starts with that key, the sequence waits after
-  the command of the binding gives `false`. In a modal, `ctrl+c` is `esc`.
+  the command of the binding gives `false`. In a modal, `ctrl+c` is `esc`. A plugin binding of `ctrl+c` in `root` or
+  `global` runs after the one second of the quit sequence.
 - `yuke:tui`: `tui.createLiveImage` gives a `LiveImage` for a live pane. `update(bytes)` replaces its frame in place:
   the terminal keeps one image, the old frame stays until the new one shows, and only the newest waiting frame shows.
-  With kitty images, a frame fits the pixels of its cells.
+  With kitty images and a terminal that gives its cell size, a frame fits the pixels of the cells of the draw before
+  it. Before the first draw, a frame fits 768 by 768 pixels.
 
 ### Features
 
