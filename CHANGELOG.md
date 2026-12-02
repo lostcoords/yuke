@@ -13,6 +13,10 @@ Each release has one section. The release job publishes the section of each tag 
 
 - The chat shows how long a completed turn worked, as `Worked for 1m 12s`.
 
+### Fixes
+
+- A kitty image uploads only the pixels of the cells that it shows, at most 768 on its longest side.
+
 ## 0.5.0
 
 ### Breaking changes

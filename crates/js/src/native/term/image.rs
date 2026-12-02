@@ -1,5 +1,5 @@
-//! The images of the terminal. A new image reads only the size in its header, and its first draw decodes it, so only
-//! the images that a frame shows cost a decode. With kitty images: the upload, the placeholders with a placement for
+//! The images of the terminal. A new image reads only the size in its header, and its first draw decodes it to fit its
+//! cells, so only the images that a frame shows cost a decode. With kitty images: the upload, the placeholders with a placement for
 //! each new size, and the delete. In another terminal with 24-bit color: half-blocks, `▀` cells with the top pixel in
 //! the foreground and the bottom pixel in the background.
 
@@ -14,15 +14,15 @@ use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader, ImageResult, Rgba};
 use rquickjs::{Ctx, Function, IntoJs, Object, Promise, TypedArray};
 use tokio::sync::oneshot;
-use yuke_term::{Color, Rgb, Screen, Style, kitty};
+use yuke_term::{Color, Pixels, Rgb, Screen, Style, kitty};
 
 use super::{Frames, cell, edge, position, whole};
 use crate::display::{Decoded, Display, DisplayInput, HalfBlocks, Image, ImageMode, Live, lock};
 use crate::error::{ErrorClass, throw};
 
 /// The longest side of an image that the terminal gets, as in Codex. The terminal scales the image to its cells, so more
-/// pixels cost upload time and memory of the terminal for no gain on a usual screen. A live image fits the pixels of
-/// its cells in place of this, when the terminal reports them.
+/// pixels cost upload time and memory of the terminal for no gain on a usual screen. When the terminal reports the
+/// pixels of its cells, an image also fits the cells of its first draw, and a live image fits them in place of this.
 const LONGEST_SIDE: u32 = 768;
 
 /// The longest side of the copy for half-blocks. A cell shows two pixels, so this covers an image of 256 cells.
@@ -213,8 +213,16 @@ fn draw(display: &Arc<Display>, id: u32, area: &Area) {
         Image::Waiting(bytes) => {
             let bytes = std::mem::take(bytes);
             *image = Image::Decoding;
+            // The upload blocks the frames while it writes, so it carries no more pixels than the cells show.
+            let fit = display
+                .frame()
+                .cell_pixels
+                .and_then(|cell| area.pixels(cell))
+                .map_or((LONGEST_SIDE, LONGEST_SIDE), |(width, height)| {
+                    (width.min(LONGEST_SIDE), height.min(LONGEST_SIDE))
+                });
             let (display, mode) = (Arc::clone(display), display.image_mode);
-            tokio::task::spawn_blocking(move || decoded(&display, id, &bytes, mode));
+            tokio::task::spawn_blocking(move || decoded(&display, id, &bytes, mode, fit));
             return;
         }
         Image::Decoding | Image::Failed => return,
@@ -222,12 +230,7 @@ fn draw(display: &Arc<Display>, id: u32, area: &Area) {
         Image::Live(live) => {
             // An empty area, as a pane of no width gives, has no pixels to fit, so the area before it stays.
             if area.columns > 0 && area.rows > 0 {
-                live.area_pixels = display.frame().cell_pixels.map(|cell| {
-                    (
-                        u32::from(area.columns) * u32::from(cell.width),
-                        u32::from(area.rows) * u32::from(cell.height),
-                    )
-                });
+                live.area_pixels = display.frame().cell_pixels.and_then(|cell| area.pixels(cell));
             }
             if let Some((mut next, update)) = live.next.take() {
                 if let Decoded::Kitty { png, placed } = &mut next {
@@ -332,13 +335,13 @@ impl Live {
     }
 }
 
-/// Decode the image `id` from `bytes` for a terminal of `mode`, one decode at a time, and ask `display` for a frame that
-/// shows it. A kitty image goes to the terminal before a draw can place it. An image that a close removed meanwhile
+/// Decode the image `id` from `bytes` to fit in `fit` pixels for a terminal of `mode`, one decode at a time, and ask
+/// `display` for a frame that shows it. A kitty image goes to the terminal before a draw can place it. An image that a close removed meanwhile
 /// stays removed, also in the terminal.
-fn decoded(display: &Display, id: u32, bytes: &[u8], mode: ImageMode) {
+fn decoded(display: &Display, id: u32, bytes: &[u8], mode: ImageMode, fit: (u32, u32)) {
     let image = {
         let _one = DECODE.lock().unwrap_or_else(PoisonError::into_inner);
-        decode(bytes, mode, (LONGEST_SIDE, LONGEST_SIDE)).map_or(Image::Failed, Image::Decoded)
+        decode(bytes, mode, fit).map_or(Image::Failed, Image::Decoded)
     };
     let kitty = matches!(image, Image::Decoded(Decoded::Kitty { .. }));
     if let Image::Decoded(Decoded::Kitty { png, .. }) = &image {
@@ -388,6 +391,16 @@ impl Area {
             rows,
             clip_columns: edge(*left)..edge(*right),
             clip_rows: i32::from(edge(*top))..i32::from(edge(*bottom)),
+        })
+    }
+
+    /// The pixels of all cells of the area, with cells of `cell` pixels, or `None` for an empty area.
+    fn pixels(&self, cell: Pixels) -> Option<(u32, u32)> {
+        (self.columns > 0 && self.rows > 0).then(|| {
+            (
+                u32::from(self.columns) * u32::from(cell.width),
+                u32::from(self.rows) * u32::from(cell.height),
+            )
         })
     }
 

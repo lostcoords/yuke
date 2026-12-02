@@ -1090,16 +1090,61 @@ async fn a_live_frame_that_shows_already_uploads_after_the_cells_of_its_frame() 
     );
 }
 
-/// The size in pixels of the last PNG that `written` uploads as the image `id`.
+/// The size in pixels of the last PNG that `written` uploads as the image `id`, in one chunk or more.
 fn last_upload_size(written: &str, id: u32) -> (u32, u32) {
-    let upload = format!("\x1b_Ga=t,f=100,q=2,i={id},m=0;");
-    let start = written.rfind(&upload).expect(written) + upload.len();
-    let data = &written[start..];
-    let png = base64::prelude::BASE64_STANDARD
-        .decode(&data[..data.find("\x1b\\").unwrap()])
-        .unwrap();
+    let upload = format!("\x1b_Ga=t,f=100,q=2,i={id},m=");
+    let mut rest = &written[written.rfind(&upload).expect(written) + upload.len()..];
+    let mut data = String::new();
+    loop {
+        let (more, after) = rest.split_at(1);
+        let end = after.find("\x1b\\").unwrap();
+        data.push_str(&after[1..end]);
+        if more == "0" {
+            break;
+        }
+        rest = after[end + 2..].strip_prefix("\x1b_Gm=").unwrap();
+    }
+    let png = base64::prelude::BASE64_STANDARD.decode(data).unwrap();
     let image = image::load_from_memory(&png).unwrap();
     (image.width(), image.height())
+}
+
+#[tokio::test(flavor = "local")]
+async fn an_image_uploads_to_fit_the_cells_of_its_first_draw_but_not_past_the_longest_side() {
+    let images = Capabilities {
+        kitty_images: true,
+        ..TRUECOLOR
+    };
+    let (mut runtime, display, output) = image_runtime("an_image_uploads_to_fit_its_cells", images).await;
+    display.frame().cell_pixels = Some(Pixels { width: 10, height: 10 });
+    let ids = evaluate::<Vec<u32>>(
+        &runtime,
+        &format!(
+            "const bytes = Uint8Array.from([{}]);
+             const small = await native.termCreateImage(bytes);
+             const large = await native.termCreateImage(bytes);
+             term.run({{
+               event() {{}},
+               draw: () => {{
+                 native.termImage(0, 0, small.id, 2, 1, [0, 0, 20, 3]);
+                 native.termImage(0, 1, large.id, 200, 100, [0, 0, 20, 3]);
+               }},
+             }});
+             return [small.id, large.id];",
+            png_of(1000, 500)
+        ),
+    )
+    .await
+    .unwrap();
+    runtime.show(None);
+    // Each upload ends with its last chunk.
+    output.until("m=0;", 2).await;
+    let (small, large) = (ids[0], ids[1]);
+    let written = output.text(&display);
+    // 2 × 1 cells of 10 × 10 pixels hold 20 × 10 pixels.
+    assert_eq!(last_upload_size(&written, small), (20, 10));
+    // 200 × 100 cells hold 2000 × 1000 pixels, but the upload stays in 768 × 768.
+    assert_eq!(last_upload_size(&written, large), (768, 384));
 }
 
 #[tokio::test(flavor = "local")]

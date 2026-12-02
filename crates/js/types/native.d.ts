@@ -463,8 +463,8 @@ declare module "yuke:internal/native" {
   export function termCopy(text: string): void;
   /**
    * Read the size of the image `bytes` from its header, and give it an image id. The first `termImage` of the id
-   * decodes it, scaled to at most 768 pixels on its longest side, and a frame after the decode shows it. The promise
-   * rejects when the header does not read.
+   * decodes it, scaled to fit the pixels of its cells when the terminal reports them and to at most 768 pixels on its
+   * longest side, and a frame after the decode shows it. The promise rejects when the header does not read.
    */
   export function termCreateImage(bytes: Uint8Array): Promise<{ id: number; width: number; height: number }>;
   /** Delete the image `id`, also in the terminal. A live image resolves the promises of its updates with `undefined`. */
