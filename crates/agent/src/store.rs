@@ -60,7 +60,7 @@ pub trait Store: Send + Sync {
     async fn rename_session(&self, id: SessionId, title: &SessionTitle) -> Result<(), StoreError>;
 
     /// Save `input` as a pending input of session `id` until a commit consumes it.
-    /// If the session has no title, its first message with text supplies [`title_of`].
+    /// If the session has no title, [`title_of`] gives the title from the first message with text.
     ///
     /// # Errors
     ///

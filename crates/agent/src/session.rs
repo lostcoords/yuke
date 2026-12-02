@@ -546,11 +546,12 @@ impl<'s> SessionTurn<'s> {
             prompt,
             input_hook,
         } = self;
-        match session.storage {
+        let Storage::Saved(writer_slot) = &mut session.storage else {
             // An input saves its session first.
-            Storage::Unsaved { .. } => return Err(SessionError::NoInput),
-            Storage::Saved(None) => return Err(SessionError::Stale),
-            Storage::Saved(Some(_)) => {}
+            return Err(SessionError::NoInput);
+        };
+        if writer_slot.is_none() {
+            return Err(SessionError::Stale);
         }
         let inputs = TurnInputs {
             store: &*session.store,
@@ -577,9 +578,7 @@ impl<'s> SessionTurn<'s> {
             input.extend(inputs.take().await?);
         }
         // The future holds the writer while the turn runs, so a dropped future frees the session.
-        let Storage::Saved(Some(writer)) = std::mem::replace(&mut session.storage, Storage::Saved(None)) else {
-            return Err(SessionError::Stale);
-        };
+        let writer = writer_slot.take().ok_or(SessionError::Stale)?;
         let updates = Updates::new(observer);
         let turn_journal = TurnJournal {
             writer: &*writer,

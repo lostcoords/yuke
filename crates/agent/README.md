@@ -22,6 +22,9 @@ turn reads the blobs of its media from the store, so the driver needs no blob st
 
 ## Session
 
+- `Session::new` keeps a new session in memory. `Session::save` writes it to the store with its settings events.
+  `Session::is_saved` tells whether the store holds the session, and `Session::unsaved_events` gives the settings
+  events that wait for the save.
 - `Session::open` ends a turn that was open when its process stopped. Each call without a result gets an error result,
   and the turn ends as failed. The session sends no request again.
 - `Session::fork` copies a session up to the end of a completed turn into a new session, and the returned `Session` owns
@@ -42,9 +45,9 @@ The callback receives owned updates and must return without a wait. The caller o
 Each provider attempt starts a distinct draft. Model updates retain block ids, boundaries, reasoning sections, argument
 fragments, and response completion. A response completion does not confirm a save or end the turn.
 
-`Store::commit` returns its assigned event number after the durable write succeeds. The session publishes that saved
-commit before it reconciles the draft. `DraftCommitted` carries the event number and the original draft block ids. The
-array index is the destination block index within that commit. The client removes the whole draft, including blocks
+`SessionWriter::commit` returns its assigned event number after the durable write succeeds. The session publishes that
+saved commit before it reconciles the draft. `DraftCommitted` carries the event number and the original draft block ids.
+The array index is the destination block index within that commit. The client removes the whole draft, including blocks
 absent from the array, and uses the saved event as history. A failed attempt discards its draft. An unconfirmed write or
 dropped turn also discards its draft. Reload the journal to resolve a write whose result is uncertain. `TurnUnconfirmed`
 marks a turn that stops without a confirmed terminal commit. Discard its provisional tool state and reload the journal.

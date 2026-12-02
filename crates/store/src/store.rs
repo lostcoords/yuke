@@ -77,8 +77,8 @@ struct FileWriter {
 struct Held {
     id: SessionId,
     folder: PathBuf,
-    #[expect(dead_code, reason = "only the drop of the lock matters: it releases the session")]
-    lock: SessionLock,
+    /// Only the drop of the lock matters: it releases the session.
+    _lock: SessionLock,
     /// Only the store thread reads and changes it.
     next: AtomicU64,
 }
@@ -189,7 +189,7 @@ impl FileStore {
             held: Arc::new(Held {
                 id,
                 folder: self.folder(id),
-                lock,
+                _lock: lock,
                 next: AtomicU64::new(next),
             }),
         })
