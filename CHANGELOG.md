@@ -2,23 +2,22 @@
 
 Each release has one section. The release job publishes the section of each tag as its release notes.
 
-## Unreleased
+## 0.5.1
 
 ### Breaking changes
 
-- The `end` of a commit holds `durationMs`, the time of the whole turn. The `Ended` type in `yuke:protocol` replaces
-  `TurnEnd` there, and a transcript `end` entry holds an `Ended`. A saved session without `durationMs` reads as 0.
+- `Ended` replaces `TurnEnd` in `yuke:protocol` and transcript entries. It adds `durationMs` for the whole turn. Old
+  sessions use 0.
 
 ### Features
 
-- The chat shows how long a completed turn worked, as `Worked for 1m 12s`.
+- Completed turns show their duration: `Worked for 1m 12s`.
 
 ### Fixes
 
-- In herdr, images show as half-blocks, not as kitty images: a herdr pane that shows a kitty image lags.
-- A kitty image uploads only the pixels of the cells that it shows, at most 768 on its longest side.
-- After a resume, only a kitty image that draws uploads again, at its draw. Before, each image uploaded before the
-  first frame.
+- Use half-block images in herdr to avoid pane lag.
+- Fit kitty image uploads to their first draw, up to 768 pixels per side.
+- After suspend/resume, upload images only when they draw.
 
 ## 0.5.0
 
