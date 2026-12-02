@@ -47,7 +47,8 @@ pub struct Capabilities {
     /// The terminal is a pane of tmux: `TMUX` is set.
     pub tmux: bool,
     /// The terminal shows kitty images with Unicode placeholders: it answered the kitty graphics query, and it is not
-    /// tmux, WezTerm, or Konsole. WezTerm and Konsole answer the query but draw placeholders wrong.
+    /// tmux, WezTerm, Konsole, or herdr. WezTerm and Konsole answer the query but draw placeholders wrong. herdr draws
+    /// them, but a pane that shows one lags (herdrdev/herdr#6253).
     pub kitty_images: bool,
 }
 
@@ -77,8 +78,9 @@ struct Environment {
     truecolor: bool,
     /// `TMUX` is set.
     tmux: bool,
-    /// The terminal is WezTerm (`TERM_PROGRAM`) or Konsole (`KONSOLE_VERSION`).
-    broken_placeholders: bool,
+    /// The terminal is WezTerm (`TERM_PROGRAM`), Konsole (`KONSOLE_VERSION`), or herdr (`HERDR_ENV`): it answers the
+    /// kitty graphics query, but draws Unicode placeholders wrong or slowly.
+    bad_placeholders: bool,
 }
 
 impl Environment {
@@ -86,8 +88,9 @@ impl Environment {
         Self {
             truecolor: matches!(std::env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")),
             tmux: std::env::var_os("TMUX").is_some(),
-            broken_placeholders: std::env::var("TERM_PROGRAM").as_deref() == Ok("WezTerm")
-                || std::env::var_os("KONSOLE_VERSION").is_some(),
+            bad_placeholders: std::env::var("TERM_PROGRAM").as_deref() == Ok("WezTerm")
+                || std::env::var_os("KONSOLE_VERSION").is_some()
+                || std::env::var_os("HERDR_ENV").is_some(),
         }
     }
 }
@@ -148,7 +151,7 @@ impl Terminal {
         terminal.write_all(BACKGROUND_QUERY)?;
         terminal.write_all(PROBE)?;
         let (parser, early) = terminal.probe()?;
-        terminal.capabilities.kitty_images &= !environment.tmux && !environment.broken_placeholders;
+        terminal.capabilities.kitty_images &= !environment.tmux && !environment.bad_placeholders;
         terminal.for_reader = Some((parser, early, signals));
         Ok(terminal)
     }

@@ -157,7 +157,7 @@ fn the_probe_turns_on_the_modes_that_the_answers_allow_and_the_drop_turns_them_o
 }
 
 #[test]
-fn a_graphics_answer_gives_images_except_in_tmux_wezterm_and_konsole() {
+fn a_graphics_answer_gives_images_except_in_tmux_and_terminals_with_bad_placeholders() {
     let graphics = b"\x1b_Gi=31;OK\x1b\\\x1b[?62c";
     let (mut controller, device) = pty();
     assert!(open(&mut controller, device, graphics).capabilities().kitty_images);
@@ -166,11 +166,11 @@ fn a_graphics_answer_gives_images_except_in_tmux_wezterm_and_konsole() {
         tmux: true,
         ..Environment::default()
     };
-    let broken = Environment {
-        broken_placeholders: true,
+    let bad = Environment {
+        bad_placeholders: true,
         ..Environment::default()
     };
-    for environment in [tmux, broken] {
+    for environment in [tmux, bad] {
         let (mut controller, device) = pty();
         let terminal = open_in(environment, &mut controller, device, graphics);
         assert!(!terminal.capabilities().kitty_images, "{environment:?}");

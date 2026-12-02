@@ -15,6 +15,7 @@ Each release has one section. The release job publishes the section of each tag 
 
 ### Fixes
 
+- In herdr, images show as half-blocks, not as kitty images: a herdr pane that shows a kitty image lags.
 - A kitty image uploads only the pixels of the cells that it shows, at most 768 on its longest side.
 
 ## 0.5.0
