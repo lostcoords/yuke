@@ -118,8 +118,8 @@ impl ScriptSession {
         let entries = self
             .access
             .run(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
-                let ready: Function<'_> = caught(&ctx, hooks(&ctx).await?.get("ready"))?;
-                let promise: Promise<'_> = caught(&ctx, ready.call((open,)))?;
+                let wait: Function<'_> = caught(&ctx, hooks(&ctx).await?.get("waitForPlugins"))?;
+                let promise: Promise<'_> = caught(&ctx, wait.call((open,)))?;
                 caught(&ctx, promise.into_future::<()>().await)?;
                 Ok(registry.entries(open))
             })

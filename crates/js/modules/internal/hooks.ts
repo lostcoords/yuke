@@ -142,7 +142,7 @@ interface OpenRequest {
 
 /**
  * Start `session(s)` of each loaded plugin for the session of `request`. Each call starts before any of them settles.
- * The open does not wait for them; `ready(open)` does.
+ * The open does not wait for them; `waitForPlugins(open)` does.
  */
 export function openSession(request: OpenRequest): void {
   opens.set(request.open, { request, scopes: sessionExports.map((entry) => start(request, entry)) });
@@ -155,7 +155,7 @@ export function addSessionExport(entry: SessionExport): void {
 }
 
 /** Settles when `session` of each plugin of the open session `open` settles. It never rejects. */
-export async function ready(open: number): Promise<void> {
+export async function waitForPlugins(open: number): Promise<void> {
   await Promise.all(opens.get(open)?.scopes.map((scope) => scope.settled) ?? []);
 }
 
@@ -524,7 +524,7 @@ async function runHandlers<K extends keyof SessionHooks>(
 ): Promise<void> {
   const state = opens.get(open);
   if (state === undefined) return;
-  await ready(open);
+  await waitForPlugins(open);
   // One copy of every list at the start, so an addition or a removal during the run changes only the next run.
   const lists = state.scopes.map((scope) => ({ scope, handlers: [...scope.hooks[point]] as SessionHooks[K][] }));
   for (const { scope, handlers } of lists) {
