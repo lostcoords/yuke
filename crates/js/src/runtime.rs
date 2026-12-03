@@ -87,8 +87,6 @@ impl fmt::Debug for Options {
 /// [`Runtime::shutdown`] waits.
 pub struct Runtime {
     access: EngineAccess,
-    /// The models of the plugins.
-    pub(crate) models: Rc<dyn Models>,
     /// True while [`Handle::load_plugins`] runs. A turn waits for its end.
     loading: watch::Sender<bool>,
     /// Its drop asks the drive task to stop. Handles can still exist.
@@ -138,7 +136,6 @@ impl Interrupt {
 #[derive(Clone)]
 pub struct Handle {
     pub(crate) access: EngineAccess,
-    pub(crate) models: Rc<dyn Models>,
     pub(crate) loading: watch::Sender<bool>,
 }
 
@@ -168,7 +165,6 @@ impl Runtime {
     ///
     /// Panics outside a [`tokio::runtime::LocalRuntime`] or a [`tokio::task::LocalSet`].
     pub async fn start(options: Options) -> Result<(Self, mpsc::UnboundedReceiver<Report>), Error> {
-        let models = Rc::clone(&options.models);
         let (reports, report_receiver) = mpsc::unbounded_channel();
         let (stop, stopped) = oneshot::channel();
         let (show, shown) = oneshot::channel();
@@ -191,7 +187,6 @@ impl Runtime {
 
         let runtime = Self {
             access,
-            models,
             loading: watch::Sender::new(false),
             stop,
             stopping: Stopping(stopping),
@@ -239,7 +234,6 @@ impl Runtime {
     pub fn handle(&self) -> Handle {
         Handle {
             access: self.access(),
-            models: Rc::clone(&self.models),
             loading: self.loading.clone(),
         }
     }
@@ -263,7 +257,6 @@ impl Runtime {
     pub async fn shutdown(self) -> Result<(), Error> {
         let Self {
             access: _,
-            models: _,
             loading: _,
             stop,
             stopping,

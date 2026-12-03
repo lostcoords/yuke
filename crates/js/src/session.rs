@@ -22,7 +22,7 @@ use yuke_protocol::{
 
 use crate::error::{Error, ErrorClass, caught, throw};
 use crate::json::{Json, JsonText};
-use crate::models::{Models, merge_settings};
+use crate::models::merge_settings;
 use crate::native::ai::{Round, context_tokens, side_request, tokens};
 use crate::native::delivery::Queue;
 use crate::native::{Operation, cancelled, reject};
@@ -40,7 +40,6 @@ pub struct ScriptSession {
     /// The open number of the registry. A new open of the same session gets a new number, so a late close of this
     /// handle never reaches it.
     open: u64,
-    models: Rc<dyn Models>,
 }
 
 impl std::fmt::Debug for ScriptSession {
@@ -97,7 +96,6 @@ impl Handle {
             loading: self.loading.subscribe(),
             host,
             open,
-            models: Rc::clone(&self.models),
         })
     }
 }
@@ -177,7 +175,6 @@ impl ScriptSession {
             token,
             continues: Cell::new(0),
             retries: Cell::new(0),
-            models: Rc::clone(&self.models),
         }
     }
 
@@ -219,7 +216,6 @@ pub struct ScriptHooks {
     pub(crate) continues: Cell<u64>,
     /// The `round.retry` answers that sent the current round again.
     pub(crate) retries: Cell<u64>,
-    models: Rc<dyn Models>,
 }
 
 impl std::fmt::Debug for ScriptHooks {
@@ -241,10 +237,7 @@ impl ScriptHooks {
             session_id: self.host.session_id(),
             context: round.context.to_vec(),
         };
-        RoundNatives {
-            round: Rc::new(round),
-            models: Rc::clone(&self.models),
-        }
+        RoundNatives { round: Rc::new(round) }
     }
 }
 
@@ -777,13 +770,12 @@ struct RoundBeforeRequest {
 /// a call converts nothing.
 struct RoundNatives {
     round: Rc<Round>,
-    models: Rc<dyn Models>,
 }
 
 impl<'js> IntoJs<'js> for RoundNatives {
     fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
         let object = Object::new(ctx.clone())?;
-        object.set("sideRequest", side_request(ctx, Rc::clone(&self.round), self.models)?)?;
+        object.set("sideRequest", side_request(ctx, Rc::clone(&self.round))?)?;
         object.set("tokens", tokens(ctx, Rc::clone(&self.round))?)?;
         let round = self.round;
         object.set(
