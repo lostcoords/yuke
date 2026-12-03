@@ -9,6 +9,8 @@ Each release has one section. The release job publishes the section of each tag 
 - A model entry of `providers.json` with the ID of an earlier model changes only the fields that it writes, also
   each field of `limits` and `flags`. Before, it replaced the whole model, so an entry that set `contextWindow` lost the
   prices, the efforts, and the flags of the model. A `null` model field is now an error.
+- `CommitDisplay` in `yuke:protocol` has `reasoning`: the duration of each reasoning block of an answer. A reasoning
+  transcript entry has `durationMs`. Old sessions have no durations.
 
 ### Features
 
@@ -16,6 +18,8 @@ Each release has one section. The release job publishes the section of each tag 
   such as `/new (clear)`, and finds it by each word. `/clear` is an alias of `/new`.
 - The prompt leaves out a skill with `disable-model-invocation: true`, as Claude Code does. Load such a skill by name,
   such as with `$name`.
+- Saved thoughts show their duration: `Thought for 12s`. A thought without text, such as an encrypted thought, also
+  shows its duration.
 
 ## 0.5.1
 

@@ -30,6 +30,7 @@ function calls(...called: Call[]): StoredEvent[] {
     const block: Block = { kind: "toolCall", callId, name: call.name, arguments: JSON.stringify(call.args) };
     // The calls run in /tools, and the session works in /w.
     const hints = {
+      reasoning: [],
       calls: [
         {
           blockIndex: 0,
@@ -51,7 +52,7 @@ function calls(...called: Call[]): StoredEvent[] {
               ...(call.durationMs === undefined ? {} : { durationMs: call.durationMs }),
             },
           ];
-    saved.push(commit(saved.length + 1, [result], { display: { calls: [], results: shown } }));
+    saved.push(commit(saved.length + 1, [result], { display: { reasoning: [], calls: [], results: shown } }));
   }
   return saved;
 }
@@ -254,7 +255,7 @@ test("a call without a subject hint shows its incomplete raw arguments", async (
   const saved: StoredEvent[] = [
     { seq: 1, kind: "settings", ...SETTINGS },
     commit(2, [{ kind: "toolCall", ...call }], {
-      display: { calls: [{ blockIndex: 0, hints: PROBE, folder: "/w" }], results: [] },
+      display: { reasoning: [], calls: [{ blockIndex: 0, hints: PROBE, folder: "/w" }], results: [] },
     }),
   ];
   await loadChat(frame, fakeSessions(saved));
@@ -281,7 +282,7 @@ test("a call shows only its name until its answer saves, and then its subject", 
   const stopped = head();
   sessions.push(
     commit(2, [{ kind: "toolCall", ...call }], {
-      display: { calls: [{ blockIndex: 0, hints: EXEC, folder: "/w" }], results: [] },
+      display: { reasoning: [], calls: [{ blockIndex: 0, hints: EXEC, folder: "/w" }], results: [] },
     }),
   );
   sessions.push({ kind: "draftCommitted", draftId: "d1", eventNumber: 2, blocks: [0] });
@@ -367,7 +368,7 @@ test("the live output of a call gives way to its result at once", async () => {
   const saved: StoredEvent[] = [
     { seq: 1, kind: "settings", ...SETTINGS },
     commit(2, [{ kind: "toolCall", ...call }], {
-      display: { calls: [{ blockIndex: 0, hints: EXEC, folder: "/w" }], results: [] },
+      display: { reasoning: [], calls: [{ blockIndex: 0, hints: EXEC, folder: "/w" }], results: [] },
     }),
   ];
   const sessions = fakeSessions(saved);
@@ -408,7 +409,7 @@ test("a silent running call counts up on its own, and its end shows the measured
   const saved: StoredEvent[] = [
     { seq: 1, kind: "settings", ...SETTINGS },
     commit(2, [{ kind: "toolCall", ...call }], {
-      display: { calls: [{ blockIndex: 0, hints: EXEC, folder: "/w" }], results: [] },
+      display: { reasoning: [], calls: [{ blockIndex: 0, hints: EXEC, folder: "/w" }], results: [] },
     }),
   ];
   const sessions = fakeSessions(saved);
@@ -437,7 +438,7 @@ test("a copy of live output gives its lines", async () => {
   const saved: StoredEvent[] = [
     { seq: 1, kind: "settings", ...SETTINGS },
     commit(2, [{ kind: "toolCall", ...call }], {
-      display: { calls: [{ blockIndex: 0, hints: EXEC, folder: "/w" }], results: [] },
+      display: { reasoning: [], calls: [{ blockIndex: 0, hints: EXEC, folder: "/w" }], results: [] },
     }),
   ];
   const sessions = fakeSessions(saved);
@@ -457,7 +458,7 @@ test("a folded call gives no count of the lines that its live output leaves out,
   const saved: StoredEvent[] = [
     { seq: 1, kind: "settings", ...SETTINGS },
     commit(2, [{ kind: "toolCall", ...call }], {
-      display: { calls: [{ blockIndex: 0, hints: EXEC, folder: "/w" }], results: [] },
+      display: { reasoning: [], calls: [{ blockIndex: 0, hints: EXEC, folder: "/w" }], results: [] },
     }),
   ];
   const sessions = fakeSessions(saved);
@@ -839,7 +840,7 @@ test("a running call has a band until its result comes, and a copy leaves the ba
   const saved: StoredEvent[] = [
     { seq: 1, kind: "settings", ...SETTINGS },
     commit(2, [{ kind: "toolCall", ...call }], {
-      display: { calls: [{ blockIndex: 0, hints: EXEC, folder: "/w" }], results: [] },
+      display: { reasoning: [], calls: [{ blockIndex: 0, hints: EXEC, folder: "/w" }], results: [] },
     }),
   ];
   const sessions = fakeSessions(saved);

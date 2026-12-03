@@ -25,8 +25,9 @@ pub(crate) struct TurnState<'c> {
     /// The input tokens of the newest answer, before this turn or in it.
     input_tokens: Option<u64>,
 
-    /// The display of the tool results since the last commit, for the next commit.
-    results: Vec<ResultDisplay>,
+    /// The display of the tool results and of the reasoning since the last commit, for the next commit. The driver
+    /// adds the display of the calls.
+    display: CommitDisplay,
 }
 
 /// The next thing the driver does for a turn. The driver saves the commit of an action before it acts.
@@ -87,17 +88,20 @@ pub struct Commit<'a> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<Ended>,
 
-    /// What a frontend shows for the tool calls and results in `blocks`. The model never sees it.
+    /// What a frontend shows for the reasoning, the tool calls, and the results in `blocks`. The model never sees it.
     #[serde(default, skip_serializing_if = "CommitDisplay::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<CommitDisplay>", optional))]
     pub display: CommitDisplay,
 }
 
-/// What a frontend shows for the tool calls and results of a commit. The model never sees it.
+/// What a frontend shows for the reasoning, the tool calls, and the results of a commit. The model never sees it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CommitDisplay {
+    /// The duration of each reasoning block of a complete answer, in block order. A cancelled answer has none.
+    #[serde(default)]
+    pub reasoning: Vec<ReasoningDisplay>,
     /// The hints of each tool call that the driver handled, in block order.
     pub calls: Vec<CallDisplay>,
     /// The display of each tool result that has blocks or a duration, in block order.
@@ -107,8 +111,19 @@ pub struct CommitDisplay {
 impl CommitDisplay {
     /// Whether the commit has no display.
     pub fn is_empty(&self) -> bool {
-        self.calls.is_empty() && self.results.is_empty()
+        self.reasoning.is_empty() && self.calls.is_empty() && self.results.is_empty()
     }
+}
+
+/// The duration of one reasoning block of a commit.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ReasoningDisplay {
+    /// The index of the reasoning block in the blocks of the commit.
+    pub block_index: usize,
+    /// The time in milliseconds that the model spent on the block, without the answer text that the stream mixes in.
+    pub duration_ms: u64,
 }
 
 /// The hints of one tool call of a commit, and its working folder.
@@ -304,7 +319,7 @@ impl<'c> TurnState<'c> {
             saved,
             turn_end: None,
             input_tokens,
-            results: Vec::new(),
+            display: CommitDisplay::default(),
         }
     }
 
@@ -338,7 +353,14 @@ impl<'c> TurnState<'c> {
     }
 
     /// Take the answer to the request that [`Action::Send`] asked for. `origin` names the target that answered.
-    pub(crate) fn model_finished(&mut self, completion: Completion, origin: Origin) -> Action<'_> {
+    pub(crate) fn model_finished(
+        &mut self,
+        completion: Completion,
+        origin: Origin,
+        reasoning: Vec<ReasoningDisplay>,
+    ) -> Action<'_> {
+        // The commit of an answer starts with its completion, so an index in the completion is an index in the commit.
+        self.display.reasoning = reasoning;
         let finish_reason = completion.finish_reason;
         self.input_tokens = completion.usage.input;
         let answer = Answer {
@@ -358,6 +380,7 @@ impl<'c> TurnState<'c> {
             let saved = self.take_unsaved();
             return Action::CallTools(Commit {
                 answer: Some(answer),
+                display: std::mem::take(&mut self.display),
                 ..Commit::blocks(&self.context[saved..])
             });
         }
@@ -447,7 +470,7 @@ impl<'c> TurnState<'c> {
         } in outcomes
         {
             if !display.is_empty() || duration.is_some() {
-                self.results.push(ResultDisplay {
+                self.display.results.push(ResultDisplay {
                     block_index: self.context.len() - self.saved,
                     blocks: display,
                     duration_ms: duration.map(duration_ms),
@@ -475,10 +498,7 @@ impl<'c> TurnState<'c> {
             finish_reason: self.turn_end,
             commit: Commit {
                 answer,
-                display: CommitDisplay {
-                    calls: Vec::new(),
-                    results: std::mem::take(&mut self.results),
-                },
+                display: std::mem::take(&mut self.display),
                 ..Commit::blocks(&self.context[start..])
             },
         }
@@ -490,10 +510,7 @@ impl<'c> TurnState<'c> {
         Action::Done {
             commit: Commit {
                 end: Some(TurnEnd::from_result(result.as_ref()).into()),
-                display: CommitDisplay {
-                    calls: Vec::new(),
-                    results: std::mem::take(&mut self.results),
-                },
+                display: std::mem::take(&mut self.display),
                 ..Commit::blocks(&self.context[start..])
             },
             result,

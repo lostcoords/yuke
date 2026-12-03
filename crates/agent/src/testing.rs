@@ -14,8 +14,8 @@ use yuke_protocol::{
 };
 
 use yuke_engine::{
-    Answer, CallDisplay, Commit, CommitDisplay, DisplayBlock, Preview, Replaced, ResultDisplay, Subject, SubjectKind,
-    ToolHints, TurnEnd,
+    Answer, CallDisplay, Commit, CommitDisplay, DisplayBlock, Preview, ReasoningDisplay, Replaced, ResultDisplay,
+    Subject, SubjectKind, ToolHints, TurnEnd,
 };
 
 use crate::PromptSection;
@@ -137,9 +137,13 @@ pub fn consumed(id: InputId, block_count: usize) -> ConsumedInput {
     }
 }
 
-/// The display of a commit with one call and one result.
+/// The display of a commit with one thought, one call, and one result.
 pub fn display() -> CommitDisplay {
     CommitDisplay {
+        reasoning: vec![ReasoningDisplay {
+            block_index: 0,
+            duration_ms: 1200,
+        }],
         calls: vec![CallDisplay {
             block_index: 0,
             hints: ToolHints {

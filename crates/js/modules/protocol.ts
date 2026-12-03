@@ -204,14 +204,18 @@ answer?: Answer,
  */
 end?: Ended, 
 /**
- * What a frontend shows for the tool calls and results in `blocks`. The model never sees it.
+ * What a frontend shows for the reasoning, the tool calls, and the results in `blocks`. The model never sees it.
  */
 display?: CommitDisplay, };
 
 /**
- * What a frontend shows for the tool calls and results of a commit. The model never sees it.
+ * What a frontend shows for the reasoning, the tool calls, and the results of a commit. The model never sees it.
  */
 export type CommitDisplay = { 
+/**
+ * The duration of each reasoning block of a complete answer, in block order. A cancelled answer has none.
+ */
+reasoning: Array<ReasoningDisplay>, 
 /**
  * The hints of each tool call that the driver handled, in block order.
  */
@@ -1218,6 +1222,19 @@ blockId: number,
  * The new text.
  */
 text: string, };
+
+/**
+ * The duration of one reasoning block of a commit.
+ */
+export type ReasoningDisplay = { 
+/**
+ * The index of the reasoning block in the blocks of the commit.
+ */
+blockIndex: number, 
+/**
+ * The time in milliseconds that the model spent on the block, without the answer text that the stream mixes in.
+ */
+durationMs: number, };
 
 /**
  * Provider state, and the origin that may receive it again. The state must return to its provider verbatim.

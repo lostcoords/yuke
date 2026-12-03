@@ -59,7 +59,7 @@ const turn: SessionUpdate[] = [
       { kind: "toolCall", ...call },
     ],
     answer: answer("toolCalls"),
-    display: { calls: [{ blockIndex: 2, hints, folder: "/w" }], results: [] },
+    display: { reasoning: [], calls: [{ blockIndex: 2, hints, folder: "/w" }], results: [] },
   }),
   { kind: "draftCommitted", draftId: "d1", eventNumber: 3, blocks: [0, 1, 2] },
   { kind: "toolStarted", position: position(3, 2), call },
@@ -67,7 +67,7 @@ const turn: SessionUpdate[] = [
   { kind: "toolFinished", position: position(3, 2), result, display: shown, durationMs: 40_000 },
   commit(4, {
     blocks: [{ kind: "toolResult", ...result }],
-    display: { calls: [], results: [{ blockIndex: 0, blocks: shown, durationMs: 40_000 }] },
+    display: { reasoning: [], calls: [], results: [{ blockIndex: 0, blocks: shown, durationMs: 40_000 }] },
   }),
   { kind: "draftStarted", draftId: "d2" },
   model("d2", { kind: "blockStarted", blockId: 0, content: { kind: "text" } }),
@@ -103,7 +103,7 @@ const input: Entry = {
 /** The entries of `turn` after its end. */
 const turnEntries: Entry[] = [
   input,
-  { kind: "reasoning", id: "3:0", text: "the test expects 3", draft: false },
+  { kind: "reasoning", id: "3:0", text: "the test expects 3", durationMs: undefined, draft: false },
   { kind: "text", id: "3:1", text: "I run the tests.", refusal: false, draft: false },
   {
     kind: "tool",
@@ -137,7 +137,7 @@ test("a draft streams its blocks until its saved commit replaces them", () => {
   const transcript = fed(opened(), turn.slice(0, 16));
   assertEquals(transcript.entries, [
     input,
-    { kind: "reasoning", id: "draft:d1:0", text: "the test expects 3", draft: true },
+    { kind: "reasoning", id: "draft:d1:0", text: "the test expects 3", durationMs: undefined, draft: true },
     { kind: "text", id: "draft:d1:1", text: "I run the tests.", refusal: false, draft: true },
     {
       kind: "tool",
@@ -360,7 +360,7 @@ test("a running tool has its start timestamp, and a finished tool has its durati
 test("a saved duration without display blocks gives a tool with its duration and no display", () => {
   const timed = commit(4, {
     blocks: [{ kind: "toolResult", ...result }],
-    display: { calls: [], results: [{ blockIndex: 0, blocks: [], durationMs: 40_000 }] },
+    display: { reasoning: [], calls: [], results: [{ blockIndex: 0, blocks: [], durationMs: 40_000 }] },
   });
   const transcript = opened([...saved.slice(0, 3), timed]);
   const entry = tool(transcript, 3);
