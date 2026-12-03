@@ -83,10 +83,17 @@ impl Cache {
 /// The cache key of `source`: the lowercase hex SHA-256 of each text of [`TRANSFORM`] and of the source, each one
 /// after a zero byte.
 fn key(source: &str) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+
     let mut hasher = Sha256::new();
     for text in TRANSFORM.iter().chain([&source]) {
         hasher.update([0]);
         hasher.update(text.as_bytes());
     }
-    yuke_ai::Digest(hasher.finalize().into()).to_string()
+    hasher
+        .finalize()
+        .iter()
+        .flat_map(|byte| [DIGITS[usize::from(byte >> 4)], DIGITS[usize::from(byte & 0x0f)]])
+        .map(char::from)
+        .collect()
 }
