@@ -982,7 +982,6 @@ async fn start_runtime(
     let runtime = Runtime::new_with(kvik::Options {
         cache: Some(cache),
         http: Some(Arc::clone(&shared.machine.http)),
-        modules: yuke_js::modules(),
         internal_imports: shared.machine.internal_imports,
     })
     .await?;

@@ -19,17 +19,51 @@ pub use typescript::strip;
 /// holds them, so a change of either one makes new cache entries.
 pub const STRIP_SOURCES: [&str; 2] = [include_str!("../Cargo.toml"), include_str!("typescript.rs")];
 
-/// Compile each `.ts` file below `modules` to QuickJS bytecode, and write the table `static MODULES: &[(&str, &[u8])]`
-/// to `output/baked.rs`, for an `include!`. The name of a module is `prefix:` and its path below `modules` without
-/// `.ts`. A module below `modules/runtime/` is the code of a public module, so its name drops `runtime/`:
-/// `modules/runtime/fs.ts` is `prefix:fs`. Call it from a build script: it prints the `rerun-if-changed` line of
-/// `modules`.
+/// The function of `baked.rs` that gives `MODULES` to kvik.
+const MODULES_FUNCTION: &str = r#"
+/// The built-in modules that `build.rs` baked.
+pub(crate) fn modules() -> kvik::BakedModules {
+    #[expect(unsafe_code, reason = "kvik reads the bytecode without checks")]
+    // SAFETY: `kvik_build::bake` wrote the bytecode with the rquickjs version of kvik, for a target of the byte order
+    // of the build host, which it checks.
+    unsafe {
+        kvik::BakedModules::new(MODULES)
+    }
+}
+"#;
+
+/// Bake the built-in modules of the crate of a build script. Call it from `build.rs`.
+///
+/// - Each module of `modules/runtime/` needs a declaration `declare module "<prefix>:<name>"` in `types/`, and each such
+///   declaration needs its module.
+/// - Each `.ts` file below `modules/` becomes QuickJS bytecode with the name `prefix:` and its path without `.ts`. A
+///   module of `modules/runtime/` drops `runtime/`: `modules/runtime/fs.ts` is `prefix:fs`.
+/// - `OUT_DIR/baked.rs` gets the table `MODULES` and the function `modules()`. The crate includes the file in a module
+///   of its own and gives `modules()` to `kvik::Runtime::register_modules`.
+///
+/// # Errors
+///
+/// Returns an error when cargo gives no folders, when a module or a declaration is missing, when a file is not valid
+/// erasable TypeScript, when two files give one module name, when a module does not compile, or when the target has
+/// another byte order than the build host.
+pub fn build(prefix: &str) -> Result<(), Box<dyn Error>> {
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
+    let modules = manifest.join("modules");
+    check_declarations(&modules, &manifest.join("types"), prefix)?;
+    bake(&modules, prefix, &PathBuf::from(std::env::var("OUT_DIR")?))
+}
+
+/// Compile each `.ts` file below `modules` to QuickJS bytecode, and write to `output/baked.rs` the table
+/// `MODULES: &[(&str, &[u8])]` and the function `modules()`, which gives it as a `kvik::BakedModules`. The name of a
+/// module is `prefix:` and its path below `modules` without `.ts`. A module below `modules/runtime/` is the code of a
+/// public module, so its name drops `runtime/`: `modules/runtime/fs.ts` is `prefix:fs`. It prints the
+/// `rerun-if-changed` line of `modules`.
 ///
 /// # Errors
 ///
 /// Returns an error when a file is not valid erasable TypeScript, when two files give one module name, when a module
 /// does not compile, or when the target has another byte order than the build host.
-pub fn bake(modules: &Path, prefix: &str, output: &Path) -> Result<(), Box<dyn Error>> {
+fn bake(modules: &Path, prefix: &str, output: &Path) -> Result<(), Box<dyn Error>> {
     #[expect(clippy::print_stdout, reason = "a build script talks to cargo on stdout")]
     {
         println!("cargo::rerun-if-changed={}", modules.display());
@@ -50,7 +84,7 @@ pub fn bake(modules: &Path, prefix: &str, output: &Path) -> Result<(), Box<dyn E
 
     let runtime = Runtime::new()?;
     runtime.set_loader(KeepName, EmptyModule);
-    let mut table = String::from("static MODULES: &[(&str, &[u8])] = &[\n");
+    let mut table = String::from("pub(crate) static MODULES: &[(&str, &[u8])] = &[\n");
     for (name, path) in sources {
         let source = std::fs::read_to_string(&path)?;
         let javascript = strip(&path, &source)?;
@@ -61,6 +95,7 @@ pub fn bake(modules: &Path, prefix: &str, output: &Path) -> Result<(), Box<dyn E
         writeln!(table, "    ({name:?}, include_bytes!({file:?})),")?;
     }
     table.push_str("];\n");
+    table.push_str(MODULES_FUNCTION);
     std::fs::write(output.join("baked.rs"), table)?;
     Ok(())
 }
@@ -145,7 +180,7 @@ impl Loader for EmptyModule {
 /// # Errors
 ///
 /// Returns an error when the two lists differ, or when a file cannot be read.
-pub fn check_declarations(modules: &Path, types: &Path, prefix: &str) -> Result<(), Box<dyn Error>> {
+fn check_declarations(modules: &Path, types: &Path, prefix: &str) -> Result<(), Box<dyn Error>> {
     #[expect(clippy::print_stdout, reason = "a build script talks to cargo on stdout")]
     {
         println!("cargo::rerun-if-changed={}", types.display());

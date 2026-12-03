@@ -2,14 +2,21 @@
 //!
 //! A [`Runtime`] runs its engine on a local tokio task. kvik gives what rquickjs lacks: the event loop (timers,
 //! promise jobs, rejections), the module loader with the TypeScript strip cache, the web globals, the general natives
-//! of `kvik:internal/native` (files, processes, HTTP, sockets), and the console and fault sinks. Everything else is the `Ctx` API of rquickjs: [`Runtime::with`] gives the context. A host adds
-//! its own natives with [`Runtime::register_native_module`], its built-in modules with [`Runtime::register_modules`],
-//! and its state with [`Runtime::set_app_data`]. The crate `kvik-tui` adds the terminal interface this way.
+//! of `kvik:internal/native` (files, processes, HTTP, sockets), and the console and fault sinks. Everything else is the
+//! `Ctx` API of rquickjs: [`Runtime::with`] gives the context. A host adds its own natives with
+//! [`Runtime::register_native_module`], its built-in modules with [`Runtime::register_modules`], and its state with
+//! [`Runtime::set_app_data`]. The crate `kvik-tui` adds the terminal interface this way.
 //!
 //! The runtime checks the stack of the JavaScript, so a deep recursion throws and does not crash the thread. The
 //! thread needs [`THREAD_STACK`]. It sets no heap limit and no default time limit.
 
-mod baked;
+// `MODULES` and `modules()`: the built-in modules that `build.rs` baked from `modules/`.
+mod baked {
+    include!(concat!(env!("OUT_DIR"), "/baked.rs"));
+}
+
+// The baked modules name `kvik::BakedModules`, as in each other crate.
+extern crate self as kvik;
 pub mod bytes;
 pub mod error;
 pub mod file;

@@ -19,7 +19,10 @@
 //! runtime, so a process job outlives a reload of the JavaScript. The consumer gives the [`Models`] that the plugins
 //! call.
 
-mod baked;
+// `MODULES` and `modules()`: the built-in modules that `build.rs` baked from `modules/`.
+mod baked {
+    include!(concat!(env!("OUT_DIR"), "/baked.rs"));
+}
 mod handle;
 mod install;
 mod jobs;
@@ -36,7 +39,6 @@ mod test_runner;
 mod tests;
 mod tools;
 
-pub use baked::modules;
 pub use handle::Handle;
 pub use install::{Report, Yuke, install};
 pub use jobs::Jobs;

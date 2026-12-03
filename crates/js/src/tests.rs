@@ -273,7 +273,6 @@ fn options(folder: &Path) -> Options {
     Options {
         cache: Some(folder.join("cache")),
         http: Some(Arc::new(http)),
-        modules: crate::modules(),
         ..Options::default()
     }
 }

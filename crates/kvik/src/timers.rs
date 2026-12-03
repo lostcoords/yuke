@@ -11,7 +11,7 @@ use rquickjs::{Coerced, Ctx, FromJs, Function, Persistent, Value};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use crate::error::{Error, Reporter, caught, drain_jobs};
+use crate::error::{Error, Reporter, caught};
 
 /// The longest delay. A longer delay counts as this one, as the web timers do.
 const LONGEST_DELAY: f64 = i32::MAX as f64;
@@ -198,12 +198,7 @@ async fn fire(ctx: Ctx<'_>, timers: Rc<Timers>, reporter: Reporter) {
 
         for id in timers.due_ids(Instant::now()) {
             let Some(timer) = timers.start(id) else { continue };
-            // An interrupt is no fault, so a callback reports only its throw.
-            if let Err(Error::Script(error)) = call(&ctx, &timer) {
-                reporter.fault(error);
-            }
-            // The promise reactions of a callback run before the next callback, as on the web.
-            drain_jobs(&ctx, &reporter);
+            reporter.finish_callback(&ctx, call(&ctx, &timer));
             timers.finish(id, timer);
         }
 

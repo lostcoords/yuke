@@ -6,7 +6,10 @@
 //! host talk through [`DisplayInput::Host`] and [`DisplayRequest::Host`], whose values the host and its own
 //! JavaScript define.
 
-mod baked;
+// `MODULES` and `modules()`: the built-in modules that `build.rs` baked from `modules/`.
+mod baked {
+    include!(concat!(env!("OUT_DIR"), "/baked.rs"));
+}
 mod display;
 mod term;
 
@@ -54,7 +57,7 @@ pub async fn install(runtime: &Runtime, display: Option<Arc<Display>>) -> Result
     let frames = Rc::new(term::Frames::new(display));
     runtime.set_app_data(Rc::clone(&frames));
     runtime.set_app_data(term::Handler::default());
-    runtime.register_modules(&baked::modules())?;
+    runtime.register_modules(baked::modules())?;
     runtime.register_native_module(NATIVE, &GROUPS).await?;
     let (show, shown) = oneshot::channel();
     runtime
