@@ -1253,3 +1253,39 @@ async fn a_live_frame_fits_the_last_draw_with_cells_and_an_empty_draw_does_not_s
     evaluate::<()>(&runtime, &update).await.unwrap();
     assert_eq!(last_upload_size(&output.text(&display), id), (20, 10));
 }
+
+#[tokio::test(flavor = "local")]
+async fn run_gives_the_tui_of_the_program_and_its_keys_quit() {
+    let folder = folder("run_gives_the_tui_of_the_program_and_its_keys_quit");
+    let output = Output::default();
+    let (display, mut requests) =
+        Display::new(Size { columns: 20, rows: 3 }, Box::new(output.clone()), TRUECOLOR).unwrap();
+    let (faults, _received) = mpsc::unbounded_channel();
+    let (runtime, mut tui) = on_display(&folder, Arc::clone(&display), faults).await;
+    evaluate::<()>(
+        &runtime,
+        "const { run } = await import('kvik:tui');
+         const tui = run();
+         tui.setMain(() => ({ draw: (canvas) => canvas.text(0, 0, `Hello ${tui.size.width}`) }));",
+    )
+    .await
+    .unwrap();
+
+    tui.show(None);
+    output.until("Hello 20", 1).await;
+    let mut ctrl_c = Key::new(Code::Char('c'));
+    ctrl_c.modifiers = Modifiers::CTRL;
+    display.send(DisplayInput::Event(Event::Key(ctrl_c.clone())));
+    display.send(DisplayInput::Event(Event::Key(ctrl_c)));
+
+    assert_eq!(requests.recv().await, Some(DisplayRequest::Quit(None)));
+    assert_eq!(
+        evaluate::<String>(
+            &runtime,
+            "try { (await import('kvik:tui')).run(); return 'none'; } catch (error) { return error.message; }"
+        )
+        .await
+        .unwrap(),
+        "term.run runs once in a runtime"
+    );
+}

@@ -2,7 +2,9 @@
  * The link between the plugin loader and the core of the terminal interface. The boot sets it in TUI mode; in the
  * RPC and the print mode it stays unset, so `ctx.get("tui")` gives `undefined`.
  */
-import type { Tui } from "kvik:tui";
+import type { Core } from "kvik:internal/tui/core";
+import { createSurface } from "kvik:internal/tui/surface";
+import type { Startup, Tui } from "yuke:tui";
 
 let bind: ((owner: string, signal: AbortSignal) => Tui) | undefined;
 
@@ -17,4 +19,21 @@ export function setSurfaces(surface: ((owner: string, signal: AbortSignal) => Tu
 /** The surface of the plugin `owner`, which stops with `signal`, or `undefined` outside the terminal interface. */
 export function surfaceOf(owner: string, signal: AbortSignal): Tui | undefined {
   return bind?.(owner, signal);
+}
+
+/**
+ * The surface of the plugin `owner` on `core`: the surface of kvik with `startup`. The surface is the prototype, so its
+ * getters, such as `size`, read the state of each call.
+ *
+ * @param core The core of the terminal interface.
+ * @param owner The plugin name.
+ * @param signal Stops the plugin.
+ * @param startup How the terminal interface started.
+ * @returns The `Tui` of `ctx.get("tui")`.
+ */
+export function pluginSurface(core: Core, owner: string, signal: AbortSignal, startup: Startup): Tui {
+  const frozen = Object.freeze({ ...startup });
+  return Object.freeze(
+    Object.create(createSurface(core, owner, signal), { startup: { value: frozen, enumerable: true } }),
+  );
 }

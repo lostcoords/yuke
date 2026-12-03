@@ -4,7 +4,6 @@
 // The natives of yuke: the tools, the sessions, the models, the plugins, the clipboard, and the test host.
 declare module "yuke:internal/native" {
   import type { Operation } from "kvik:internal/native";
-  import type { Startup } from "kvik:tui";
   import type { HostEvents } from "yuke:plugins";
   import type {
     AddPluginsParams,
@@ -47,6 +46,7 @@ declare module "yuke:internal/native" {
   } from "yuke:protocol";
   import type { ModelRequest, TestCallResult } from "yuke:test";
   import type { ObjectSchema, ToolDisplayHints, ToolExecuteResult, ToolMedia } from "yuke:tools";
+  import type { Startup } from "yuke:tui";
 
   /** What the start function of a tool gets for one call. */
   export interface CallRequest {

@@ -2,8 +2,8 @@
 // main view, the plugin surface, and the snapshot of a reload.
 
 import { Core } from "kvik:internal/tui/core";
+import { createSurface } from "kvik:internal/tui/surface";
 import { type Cursor, type JsonValue, type Mount, type MouseEvent, stack, type View } from "kvik:tui";
-import { createSurface } from "yuke:internal/tui/surface";
 import { assert, assertEquals, assertThrows, test } from "yuke:test";
 import { atoms, click, fakeTerminal, key, named } from "./terminal.ts";
 

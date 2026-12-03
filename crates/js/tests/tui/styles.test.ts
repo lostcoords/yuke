@@ -2,10 +2,10 @@
 
 import { Core } from "kvik:internal/tui/core";
 import { Styles } from "kvik:internal/tui/styles";
+import { createSurface } from "kvik:internal/tui/surface";
 import { Markdown } from "kvik:tui";
 import { addListener, announce } from "yuke:internal/facts";
 import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
-import { createSurface } from "yuke:internal/tui/surface";
 import { assert, assertEquals, createFrame, test } from "yuke:test";
 import { fakeTerminal } from "./terminal.ts";
 

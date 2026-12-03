@@ -1,6 +1,6 @@
 /**
- * The surface of one plugin: the `Tui` of `ctx.get("tui")`. Each registration and mount of the surface belongs
- * to the plugin; the abort of its signal removes the rest, and later calls throw. A bare name gets the plugin prefix.
+ * The surface of one owner: a `Tui`. Each registration and mount of the surface belongs to the owner; the abort of its
+ * signal removes the rest, and later calls throw. A bare name gets the prefix of the owner.
  */
 import type { Core } from "kvik:internal/tui/core";
 import { dialogView } from "kvik:internal/tui/dialog";
@@ -28,7 +28,6 @@ import type {
   RootFactory,
   SelectOptions,
   Size,
-  Startup,
   StatusEntry,
   StatusItem,
   StylePatch,
@@ -44,7 +43,7 @@ const DIALOG_ROWS = 13;
 /** The most rows of the text of a confirm. A longer text scrolls. */
 const CONFIRM_ROWS = 8;
 
-/** The cleanups of the registrations and mounts of one plugin, newest first at the stop. */
+/** The cleanups of the registrations and mounts of one owner, newest first at the stop. */
 class Scope {
   readonly #owner: string;
   readonly #signal: AbortSignal;
@@ -59,10 +58,10 @@ class Scope {
     signal.addEventListener("abort", () => this.#stop(), { once: true });
   }
 
-  /** Throw after the stop of the plugin, also in an abort listener that runs before the one of the scope. */
+  /** Throw after the stop of the owner, also in an abort listener that runs before the one of the scope. */
   check(): void {
     if (this.#signal.aborted) {
-      throw new TypeError(`plugin ${this.#owner} stopped: its tui takes no more calls`);
+      throw new TypeError(`${this.#owner} stopped: its tui takes no more calls`);
     }
   }
 
@@ -100,32 +99,32 @@ function closed(mount: Mount): Promise<void> {
   return new Promise((resolve) => mount.signal.addEventListener("abort", () => resolve(), { once: true }));
 }
 
-/** The surface of the plugin `owner`, which stops with `signal`. */
+/** The surface of `owner`, which stops with `signal`. */
 export function createSurface(core: Core, owner: string, signal: AbortSignal): Tui {
   const scope = new Scope(owner, signal, (text) => core.notices.add({ level: "error", source: owner, text }));
-  // The stop of the plugin deletes its status items.
+  // The stop of the owner deletes its status items.
   scope.own(() => core.status.deleteOwned(owner));
   const prefix = `${owner}:`;
-  /** The qualified form of `name`: a bare name gets the prefix of this plugin. */
+  /** The qualified form of `name`: a bare name gets the prefix of this owner. */
   const lookup = (name: string): string => {
     return name.includes(":") ? name : `${prefix}${name}`;
   };
-  /** The qualified form of a name to register: a qualified name must have the prefix of this plugin. */
+  /** The qualified form of a name to register: a qualified name must have the prefix of this owner. */
   const own = (name: string): string => {
     const qualified = lookup(name);
     if (!qualified.startsWith(prefix)) {
-      throw new TypeError(`plugin ${owner} registers only names of its own: ${prefix}…, not ${name}`);
+      throw new TypeError(`${owner} registers only names of its own: ${prefix}…, not ${name}`);
     }
     return qualified;
   };
-  // Each call checks the scope first, so a stopped plugin gets a clear error.
+  // Each call checks the scope first, so a stopped owner gets a clear error.
   const live =
     <A extends unknown[], R>(f: (...args: A) => R) =>
     (...args: A): R => {
       scope.check();
       return f(...args);
     };
-  // A registration lives until its remover runs or the plugin stops.
+  // A registration lives until its remover runs or the owner stops.
   const registered = <A extends unknown[]>(add: (...args: A) => () => void) =>
     live((...args: A): (() => void) => scope.own(add(...args)));
   const mounted = <M extends Mount>(mount: M): M => {
@@ -289,10 +288,6 @@ export function createSurface(core: Core, owner: string, signal: AbortSignal): T
     get images(): boolean {
       scope.check();
       return core.driver.images();
-    },
-    get startup(): Startup {
-      scope.check();
-      return core.startup;
     },
     setMain: registered((create: MainFactory) => core.setMain({ owner, create })),
     get focusedView(): View | undefined {

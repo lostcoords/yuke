@@ -1,7 +1,7 @@
 // The test host itself: its plugins, its records, its calls, and its lifetime.
 
 import { mkdir, readTextFile, writeTextFile } from "kvik:fs";
-import type { Notice, Tui } from "kvik:tui";
+import type { Notice } from "kvik:tui";
 import type { PluginApply, PluginSession } from "yuke:plugins";
 import {
   assert,
@@ -14,6 +14,7 @@ import {
   test,
   waitForSettled,
 } from "yuke:test";
+import type { Tui } from "yuke:tui";
 
 const echo: PluginSession = (s) => {
   s.tools.add({

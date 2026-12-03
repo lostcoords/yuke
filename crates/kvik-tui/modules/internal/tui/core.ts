@@ -20,7 +20,6 @@ import { Scene } from "kvik:internal/tui/scene";
 import { StatusItems } from "kvik:internal/tui/status";
 import { type DefaultTheme, Styles } from "kvik:internal/tui/styles";
 import { PlacedWidgets } from "kvik:internal/tui/widgets";
-import { frozen } from "kvik:internal/values";
 import type {
   CanvasStyle,
   ClipboardImage,
@@ -31,7 +30,6 @@ import type {
   KeyEvent,
   MainFactory,
   Mount,
-  Startup,
   View,
 } from "kvik:tui";
 
@@ -58,7 +56,7 @@ interface SavedMain {
 type QuitGuard = (quit: (text?: string) => void) => void;
 
 /**
- * What the core needs from the host: the terminal, the startup, and the default theme. The boot passes `term`. A test
+ * What the core needs from the host: the terminal and the default theme. The boot passes `term`. A test
  * passes a fake.
  */
 export interface Driver {
@@ -103,8 +101,6 @@ export interface Driver {
   /** Quit. The host writes `text`, when there is one, after it restores the terminal. */
   readonly quit: (text?: string) => void;
   readonly suspend: () => void;
-  /** How the terminal interface started. The core reads it once. */
-  readonly startup: () => Startup;
 }
 
 /** The source of the faults and the commands of the core itself. */
@@ -128,7 +124,6 @@ export class Core {
   readonly scene: Scene;
   readonly widgets: PlacedWidgets;
   readonly driver: Driver;
-  readonly startup: Startup;
   readonly #mains = new Stack<MainSlot>();
   #main: Main | undefined;
   /** The start event came, so a new slot shows at once. */
@@ -153,7 +148,6 @@ export class Core {
         driver.requestFrame(delay);
       },
     };
-    this.startup = frozen(driver.startup());
     const frame = (): void => this.driver.requestFrame();
     const report = (source: string, text: string): void => this.notices.add({ level: "error", source, text });
     const themeChanged = (): void =>
