@@ -61,7 +61,9 @@ pub trait TestHost {
 }
 
 /// Add the natives of the test host to `object`, the export object of the native module.
-pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, host: Option<&Rc<dyn TestHost>>) -> rquickjs::Result<()> {
+pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
+    let host: Option<Rc<dyn TestHost>> = crate::native::state(ctx)?;
+    let host = host.as_ref();
     object.set(
         "testWaitForSettled",
         Function::new(

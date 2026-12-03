@@ -55,11 +55,8 @@ impl<'js> Queue<'js> {
             .clone()
     }
 
-    pub(super) fn new(
-        ctx: &Ctx<'js>,
-        object: &Object<'js>,
-        faults: mpsc::UnboundedSender<Report>,
-    ) -> rquickjs::Result<Self> {
+    pub(super) fn new(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<Self> {
+        let faults: mpsc::UnboundedSender<Report> = super::state(ctx)?;
         let (sender, receiver) = mpsc::unbounded_channel();
         let routes = Rc::new(RefCell::new(Routes::default()));
         for (name, views) in [("sessionsListen", true), ("factsListen", false)] {
