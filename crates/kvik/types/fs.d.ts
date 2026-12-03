@@ -2,11 +2,10 @@
 
 /**
  * Files and directories. Each function gives a promise.
- * - A path is absolute, or relative to the absolute `folder` of the options.
- * - No function uses a working folder of its own: a tool passes `context.folder`, and a plugin passes `ctx.dataDir`.
+ * - A relative path starts in the `folder` of the options. Without `folder`, it starts in the working folder of the
+ *   process, as in Deno.
  * - A failure rejects with a `FileSystemError`.
  * - A misuse rejects with a `TypeError`.
- * - A relative path without `folder` is a misuse.
  * - An option that is `undefined` is missing.
  * - An abort of the `signal` stops the operation at its next check: before each chunk of 1 MiB, and before the rename
  *   of an atomic write. A stopped operation rejects with the reason of the signal.
@@ -17,7 +16,7 @@
 declare module "kvik:fs" {
   /** The options of each function. */
   export interface FileOptions {
-    /** The absolute folder that a relative path starts in. */
+    /** The folder that a relative path starts in. */
     folder?: string | undefined;
     /** A signal that stops the operation at its next check. */
     signal?: AbortSignal | undefined;
@@ -108,9 +107,9 @@ declare module "kvik:fs" {
      * file), or `EIO` for another failure.
      */
     readonly code: string;
-    /** The absolute path of the operation. */
+    /** The path of the operation, in its `folder`. */
     readonly path: string;
-    /** The absolute destination of `rename`. */
+    /** The destination of `rename`, in its `folder`. */
     readonly destination: string | undefined;
   }
 
