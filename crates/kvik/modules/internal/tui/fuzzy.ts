@@ -1,10 +1,10 @@
 /**
- * `fuzzyMatch` of `yuke:tui`: the fzy score of a query as a subsequence of a text, with the ranges of the best
+ * `fuzzyMatch` of `kvik:tui`: the fzy score of a query as a subsequence of a text, with the ranges of the best
  * alignment. Consecutive letters and the starts of words score higher. The match ignores case, and each range covers
  * whole graphemes of the text.
  */
-import { graphemes } from "yuke:internal/tui/text";
-import type { FuzzyMatch, OffsetRange } from "yuke:tui";
+import { graphemes } from "kvik:internal/tui/text";
+import type { FuzzyMatch, OffsetRange } from "kvik:tui";
 
 const GAP_LEADING = -0.005;
 const GAP_TRAILING = -0.005;

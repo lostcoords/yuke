@@ -4,8 +4,8 @@
  */
 
 import { sourceName } from "kvik:internal/source-name";
+import { fit, type Notice, Picker, type Size, truncate, type View, wrap } from "kvik:tui";
 import type { PluginContext } from "yuke:plugins";
-import { fit, type Notice, Picker, type Size, truncate, type View, wrap } from "yuke:tui";
 
 /** The screen shows at most this many toasts. A new one drops the oldest info toast, else the oldest toast. */
 const MOST = 4;

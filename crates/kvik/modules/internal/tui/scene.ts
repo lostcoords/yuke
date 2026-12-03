@@ -2,9 +2,9 @@
  * The scene holds the roots, the overlays, the placed views, the focus path, and the mouse capture. It routes the
  * input and draws.
  */
-import { createCanvas, intersect, layered, type Screen } from "yuke:internal/tui/canvas";
-import { createMount, startView } from "yuke:internal/tui/mount";
-import { isHosted, type PlacedView, supportOf } from "yuke:internal/tui/widgets";
+import { createCanvas, intersect, layered, type Screen } from "kvik:internal/tui/canvas";
+import { createMount, startView } from "kvik:internal/tui/mount";
+import { isHosted, type PlacedView, supportOf } from "kvik:internal/tui/widgets";
 import type {
   CanvasStyle,
   Cursor,
@@ -21,7 +21,7 @@ import type {
   Size,
   View,
   ViewFactory,
-} from "yuke:tui";
+} from "kvik:tui";
 
 /** What the scene needs from the core. */
 interface SceneHost {

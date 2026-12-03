@@ -3,8 +3,8 @@
  * draft that Enter runs.
  */
 
+import { type CommandItem, fuzzyMatch, type OffsetRange } from "kvik:tui";
 import type { CompletionItem, CompletionProvider, SlashCommands } from "yuke:chat";
-import { type CommandItem, fuzzyMatch, type OffsetRange } from "yuke:tui";
 
 /** A draft of one slash word, such as `/mod`, and the text after it. */
 const SLASH_DRAFT = /^(\/\S*)(\s[\s\S]*)?$/;

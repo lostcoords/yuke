@@ -5,12 +5,12 @@
  */
 
 import { sourceName } from "kvik:internal/source-name";
+import { Markdown, type TextDocument, type TextItem, type TextSection } from "kvik:tui";
 import type { ChatImageSource, ChatPresentation } from "yuke:chat";
 import { filledRows, imageTextRows, indented, item, label, plain, STYLE } from "yuke:internal/chat/rows";
 import { shownDuration, toolItem } from "yuke:internal/chat/tools";
 import { elapsed } from "yuke:internal/chat/working";
 import type { Entry, InputEntry, ReasoningEntry, Transcript, TurnFailure } from "yuke:transcript";
-import { Markdown, type TextDocument, type TextItem, type TextSection } from "yuke:tui";
 
 /** The id of the item of a failure of the running turn. It comes after the entries. */
 const FAILURE = "failure";

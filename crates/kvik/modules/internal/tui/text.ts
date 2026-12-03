@@ -1,6 +1,6 @@
-/** The text helpers of `yuke:tui`, with the native width rules. Offsets are UTF-16 units. Widths are terminal cells. */
+/** The text helpers of `kvik:tui`, with the native width rules. Offsets are UTF-16 units. Widths are terminal cells. */
 import { termFit, termGraphemes, termMeasure, termWrap } from "kvik:internal/native";
-import type { Bias, ColumnUnit } from "yuke:tui";
+import type { Bias, ColumnUnit } from "kvik:tui";
 
 export function measure(text: string): number {
   return termMeasure(text.toWellFormed());

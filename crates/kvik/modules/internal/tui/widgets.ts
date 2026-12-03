@@ -17,7 +17,7 @@ import type {
   TextExtension,
   TextView,
   View,
-} from "yuke:tui";
+} from "kvik:tui";
 
 /** What a placed widget asks of the core. */
 export interface WidgetHost {

@@ -1,4 +1,4 @@
-/** `spinner` and `SPINNER_INTERVAL` of `yuke:tui`: the mark of work that runs. */
+/** `spinner` and `SPINNER_INTERVAL` of `kvik:tui`: the mark of work that runs. */
 
 const FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 

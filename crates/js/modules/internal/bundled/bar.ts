@@ -4,9 +4,9 @@
  * Without room, it drops whole items by priority and cuts the last item that still does not fit.
  */
 
+import { type Canvas, measure, type StatusItem, stack, truncate, type View } from "kvik:tui";
 import type { PluginContext } from "yuke:plugins";
 import type { Infer } from "yuke:tools";
-import { type Canvas, measure, type StatusItem, stack, truncate, type View } from "yuke:tui";
 
 export const optionsSchema = {
   type: "object",

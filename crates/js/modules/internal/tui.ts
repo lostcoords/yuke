@@ -9,10 +9,10 @@ import {
   termImages,
   termUpdateLiveImage,
 } from "kvik:internal/native";
+import { type TermEvent, term } from "kvik:internal/term";
+import { CORE, Core } from "kvik:internal/tui/core";
 import { announce } from "yuke:internal/facts";
 import { clipboardReadImage } from "yuke:internal/native";
-import { type TermEvent, term } from "yuke:internal/term";
-import { CORE, Core } from "yuke:internal/tui/core";
 import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
 import { setSurfaces } from "yuke:internal/tui/host";
 import { createSurface } from "yuke:internal/tui/surface";

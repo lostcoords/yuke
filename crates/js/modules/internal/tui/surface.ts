@@ -2,13 +2,13 @@
  * The surface of one plugin: the `Tui` of `ctx.get("tui")`. Each registration and mount of the surface belongs
  * to the plugin; the abort of its signal removes the rest, and later calls throw. A bare name gets the plugin prefix.
  */
-import type { Core } from "yuke:internal/tui/core";
-import { dialogView } from "yuke:internal/tui/dialog";
-import { TextEditor } from "yuke:internal/tui/editor";
-import { ImageBitmap, imageRows, LiveImage } from "yuke:internal/tui/image";
-import { Picker } from "yuke:internal/tui/picker";
-import { measure } from "yuke:internal/tui/text";
-import { TextView } from "yuke:internal/tui/text-view";
+import type { Core } from "kvik:internal/tui/core";
+import { dialogView } from "kvik:internal/tui/dialog";
+import { TextEditor } from "kvik:internal/tui/editor";
+import { ImageBitmap, imageRows, LiveImage } from "kvik:internal/tui/image";
+import { Picker } from "kvik:internal/tui/picker";
+import { measure } from "kvik:internal/tui/text";
+import { TextView } from "kvik:internal/tui/text-view";
 import type {
   ImageBitmap as Bitmap,
   ClipboardImage,
@@ -36,7 +36,7 @@ import type {
   Tui,
   View,
   ViewFactory,
-} from "yuke:tui";
+} from "kvik:tui";
 
 /** The rows of a dialog at the bottom of the screen without `rows` or `place`. */
 const DIALOG_ROWS = 13;

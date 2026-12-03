@@ -9,9 +9,9 @@
 
 import { readDir } from "kvik:fs";
 import { Command, env } from "kvik:process";
+import { fuzzyMatch } from "kvik:tui";
 import type { CompletionItem, CompletionList } from "yuke:chat";
 import type { PluginContext } from "yuke:plugins";
-import { fuzzyMatch } from "yuke:tui";
 
 /** An `@` word at the start of the draft or after whitespace, up to the caret: an open quote with a path, or a word. */
 const MENTION = /(?:^|\s)@(?:"([^"]*)|(\S*))$/;

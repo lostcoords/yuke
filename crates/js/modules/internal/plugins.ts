@@ -1,6 +1,7 @@
 import { hostSignal } from "kvik:internal/events";
 import { failureOf } from "kvik:internal/failure";
 import { frozen } from "kvik:internal/values";
+import type { Tui } from "kvik:tui";
 import { checkArguments } from "yuke:internal/arguments";
 import { addListener } from "yuke:internal/facts";
 import { addSessionExport } from "yuke:internal/hooks";
@@ -19,7 +20,6 @@ import type {
 } from "yuke:plugins";
 import type { NoticeLevel } from "yuke:protocol";
 import type { ObjectSchema } from "yuke:tools";
-import type { Tui } from "yuke:tui";
 
 /** One plugin as the host gives it. The host checked the manifest, the order, and the providers before any plugin code. */
 interface PluginSpec {

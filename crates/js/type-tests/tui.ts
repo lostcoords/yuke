@@ -1,8 +1,8 @@
-// Type checks of `yuke:tui`. `tsc -p crates/js/tsconfig.json` runs them; nothing executes this file.
+// Type checks of `kvik:tui`. `tsc -p crates/js/tsconfig.json` runs them; nothing executes this file.
 
-import type { TermEvent } from "yuke:internal/term";
+import type { TermEvent } from "kvik:internal/term";
+import type { KeyEvent, Style, StylePatch, Tui } from "kvik:tui";
 import type { PluginContext } from "yuke:plugins";
-import type { KeyEvent, Style, StylePatch, Tui } from "yuke:tui";
 import { check, type Equal } from "./equal.ts";
 
 // The frame loop gives the public key event, so a view gets what the host sends.

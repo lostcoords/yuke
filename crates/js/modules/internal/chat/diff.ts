@@ -4,8 +4,8 @@
  * patch. A copy gives the path and the lines with their signs, without the numbers, the headers, and the `⋮`.
  */
 
+import type { TextRow } from "kvik:tui";
 import { rangedRows, STYLE, shifted } from "yuke:internal/chat/rows";
-import type { TextRow } from "yuke:tui";
 
 /** A hunk header: the first old line and the first new line. Each count can be absent. */
 const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;

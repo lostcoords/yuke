@@ -1,5 +1,5 @@
 /** `stack`: a layout of children in a row or a column, on the placement contract of `View`. */
-import type { Direction, Placement, Size, StackChild, View } from "yuke:tui";
+import type { Direction, Placement, Size, StackChild, View } from "kvik:tui";
 
 /**
  * A view that places `children` along `direction`. Sized children take their cells in order, cut to the cells that

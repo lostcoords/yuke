@@ -3,13 +3,13 @@
  * its whole text in the draft, so the input gets the text. An image span covers one U+FFFC and becomes a media block.
  */
 
+import type { EditorSpan, EditorState, TextEditor } from "kvik:tui";
 import type { ChatComposerOptions } from "yuke:chat";
 import type { ChatSession } from "yuke:internal/chat/session";
 import { fitImage } from "yuke:internal/native";
 import type { Frozen } from "yuke:plugins";
 import type { Block, Input, InputId } from "yuke:protocol";
 import type { Entry } from "yuke:transcript";
-import type { EditorSpan, EditorState, TextEditor } from "yuke:tui";
 
 /** A paste of more characters than this becomes a span that shows a label. */
 const PASTE_SPAN = 300;

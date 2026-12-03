@@ -1,10 +1,10 @@
 // The look of the transcript from a plugin: `chat.setPresentation`, with one row that groups all tools.
 
+import type { TextDocument } from "kvik:tui";
 import { ChatDocument, type ChatPresentation, type ChatPresentationOptions } from "yuke:chat";
 import type { Block, StoredEvent, ToolCall } from "yuke:protocol";
 import { assert, assertEquals, createFrame, test, waitForSettled } from "yuke:test";
 import type { Transcript } from "yuke:transcript";
-import type { TextDocument } from "yuke:tui";
 import { commit, fakeSessions, fixedClock, loadChat, openChat, row, SETTINGS, transcriptRows } from "./chat.ts";
 
 const GROUP = "group";

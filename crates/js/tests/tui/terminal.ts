@@ -1,9 +1,9 @@
 // A fake terminal for the tests of the terminal interface: a 20×6 driver with a cell grid, and key and mouse events.
 
-import { ManualClock } from "yuke:internal/tui/clock";
-import type { Core, Driver } from "yuke:internal/tui/core";
+import { ManualClock } from "kvik:internal/tui/clock";
+import type { Core, Driver } from "kvik:internal/tui/core";
+import type { Cursor, KeyCode, KeyEvent, Modifiers, MouseButton, MouseEvent } from "kvik:tui";
 import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
-import type { Cursor, KeyCode, KeyEvent, Modifiers, MouseButton, MouseEvent } from "yuke:tui";
 
 const WIDTH = 20;
 const HEIGHT = 6;

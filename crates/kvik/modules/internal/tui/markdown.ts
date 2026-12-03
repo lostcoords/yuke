@@ -1,11 +1,11 @@
 /**
- * `Markdown` of `yuke:tui`: Markdown to styled rows. A stream parses again only its last two blocks. Each closed block
+ * `Markdown` of `kvik:tui`: Markdown to styled rows. A stream parses again only its last two blocks. Each closed block
  * keeps its rows for its newest width. A segment with a source maps back to the source. A layout segment, such as the
  * continuation indent of a list item, has none. A link keeps its brackets and its target, so a copy keeps the target.
  * The style groups are `markdown.*`. The default theme gives most of them a look, and a plugin can change each one.
  */
-import { graphemes, measure } from "yuke:internal/tui/text";
-import type { MarkdownBlock, SourceMapping, TextRow } from "yuke:tui";
+import { graphemes, measure } from "kvik:internal/tui/text";
+import type { MarkdownBlock, SourceMapping, TextRow } from "kvik:tui";
 
 /** Printable ASCII: each character is one cell and one grapheme, so its width needs no native call. */
 const ASCII = /^[\x20-\x7e]*$/;

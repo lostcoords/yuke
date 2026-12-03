@@ -1,8 +1,9 @@
 /** The images of the media of one chat document: each blob loads once from its session, and `close` frees them all. */
+
+import type { ImageBitmap, Tui } from "kvik:tui";
 import type { ChatImageSource } from "yuke:chat";
 import type { SessionHandle } from "yuke:plugins";
 import type { Media } from "yuke:protocol";
-import type { ImageBitmap, Tui } from "yuke:tui";
 
 export class ChatImages implements ChatImageSource {
   readonly #tui: Tui;

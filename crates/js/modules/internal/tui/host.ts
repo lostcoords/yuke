@@ -2,7 +2,7 @@
  * The link between the plugin loader and the core of the terminal interface. The boot sets it in TUI mode; in the
  * RPC and the print mode it stays unset, so `ctx.get("tui")` gives `undefined`.
  */
-import type { Tui } from "yuke:tui";
+import type { Tui } from "kvik:tui";
 
 let bind: ((owner: string, signal: AbortSignal) => Tui) | undefined;
 

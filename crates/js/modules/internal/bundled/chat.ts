@@ -10,6 +10,8 @@ import { failureOf } from "kvik:internal/failure";
 import { Listeners } from "kvik:internal/listeners";
 import { Stack } from "kvik:internal/stack";
 import { env } from "kvik:process";
+import type { Mount, StatusEntry, View } from "kvik:tui";
+import { truncate } from "kvik:tui";
 import type { ChatPresentation, ChatPresentationOptions, ChatView, CompletionProvider, ComposerFrame } from "yuke:chat";
 import { loadChoice } from "yuke:internal/bundled/chat/choice";
 import { emptyHeader } from "yuke:internal/bundled/chat/empty";
@@ -25,8 +27,6 @@ import { slashCompletions } from "yuke:internal/chat/commands";
 import type { PluginContext } from "yuke:plugins";
 import type { ModelInfo, SessionId } from "yuke:protocol";
 import type { Infer } from "yuke:tools";
-import type { Mount, StatusEntry, View } from "yuke:tui";
-import { truncate } from "yuke:tui";
 
 /** The cells of the gauge of the token share of the last answer. */
 const GAUGE = 6;

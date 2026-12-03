@@ -1,14 +1,14 @@
 /**
- * `Picker` of `yuke:tui`: a search field over a list of items. A rank gives the shown items in their final order, and
+ * `Picker` of `kvik:tui`: a search field over a list of items. A rank gives the shown items in their final order, and
  * the picker never sorts them again. The selection follows its id. Up and Down move it, Enter chooses, and Esc
  * cancels.
  */
-import { TextEditor } from "yuke:internal/tui/editor";
-import { fuzzyMatch } from "yuke:internal/tui/fuzzy";
-import { strokeOf } from "yuke:internal/tui/keys";
-import { ScrollList } from "yuke:internal/tui/scroll";
-import { measure } from "yuke:internal/tui/text";
-import { attachHost, registerHost } from "yuke:internal/tui/widgets";
+import { TextEditor } from "kvik:internal/tui/editor";
+import { fuzzyMatch } from "kvik:internal/tui/fuzzy";
+import { strokeOf } from "kvik:internal/tui/keys";
+import { ScrollList } from "kvik:internal/tui/scroll";
+import { measure } from "kvik:internal/tui/text";
+import { attachHost, registerHost } from "kvik:internal/tui/widgets";
 import type {
   Canvas,
   KeyEvent,
@@ -21,7 +21,7 @@ import type {
   Size,
   TextRow,
   View,
-} from "yuke:tui";
+} from "kvik:tui";
 
 const MATCH = "picker.match";
 const DETAIL = "picker.detail";

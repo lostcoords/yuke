@@ -8,6 +8,23 @@
  */
 
 import { failureOf } from "kvik:internal/failure";
+import { createMount, startView } from "kvik:internal/tui/mount";
+import {
+  type Canvas,
+  type EditorState,
+  type JsonValue,
+  type Mount,
+  measure,
+  type Placement,
+  type Rect,
+  type Size,
+  SPINNER_INTERVAL,
+  TextEditor,
+  TextView,
+  type Tui,
+  truncate,
+  type View,
+} from "kvik:tui";
 import type {
   ChatPresentation,
   ChatPresentationOptions,
@@ -28,25 +45,8 @@ import { ChatQuestions } from "yuke:internal/chat/questions";
 import { STYLE } from "yuke:internal/chat/rows";
 import { ChatSession } from "yuke:internal/chat/session";
 import { ChatWorking } from "yuke:internal/chat/working";
-import { createMount, startView } from "yuke:internal/tui/mount";
 import type { Frozen, PluginContext, SessionHandle } from "yuke:plugins";
 import type { Input, InputId, SessionId, SessionSettings, Usage } from "yuke:protocol";
-import {
-  type Canvas,
-  type EditorState,
-  type JsonValue,
-  type Mount,
-  measure,
-  type Placement,
-  type Rect,
-  type Size,
-  SPINNER_INTERVAL,
-  TextEditor,
-  TextView,
-  type Tui,
-  truncate,
-  type View,
-} from "yuke:tui";
 
 /** The frame when no plugin sets a frame: one rule above the input, and one rule below it. */
 const RULES: ComposerFrame = {

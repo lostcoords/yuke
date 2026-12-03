@@ -1,8 +1,8 @@
 // Markdown to styled rows: the blocks, the inline styles, the wrap, the stream, and the map from a segment to its
 // source.
 
+import { Markdown, type MarkdownBlock, measure, type Segment, type TextRow } from "kvik:tui";
 import { assert, assertEquals, createFrame, type FrameTest, test } from "yuke:test";
-import { Markdown, type MarkdownBlock, measure, type Segment, type TextRow } from "yuke:tui";
 
 function rowsOf(source: string, width: number): readonly TextRow[] {
   return new Markdown(source).rows(width);

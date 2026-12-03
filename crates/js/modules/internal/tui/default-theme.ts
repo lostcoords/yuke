@@ -2,8 +2,8 @@
  * The `default` theme: the look of yuke. It sits below each `styles.set` and each other theme, so a theme or a plugin
  * changes only what it names. Copy it to start a theme. A plugin gives the look of its own groups with `styles.set`.
  */
-import type { DefaultTheme } from "yuke:internal/tui/styles";
-import type { Style } from "yuke:tui";
+import type { DefaultTheme } from "kvik:internal/tui/styles";
+import type { Style } from "kvik:tui";
 
 /** The style groups of the bundled views, the same on each background. */
 const GROUPS: Readonly<Record<string, Style>> = {

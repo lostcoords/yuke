@@ -4,6 +4,7 @@
 
 mod typescript;
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -138,43 +139,58 @@ impl Loader for EmptyModule {
     }
 }
 
-/// Check that each module of `modules/runtime/` has a declaration in `types/`, and each declaration of a public module
-/// there has its code. Authors type-check against the declaration, so a module without one, or a declaration without
-/// code, would let the type check and the runtime disagree.
+/// Check that each module of `modules/runtime/` has a declaration `declare module "<prefix>:<name>"` in `types/`, and
+/// each such declaration has its code. Authors type-check against the declaration, so a module without one, or a
+/// declaration without code, would let the type check and the runtime disagree. A name with a `/`, such as
+/// `<prefix>:internal/native`, is not public, and a declaration of another prefix is an augmentation.
 ///
 /// # Errors
 ///
-/// Returns an error when the two lists differ, or when a folder cannot be read.
-pub fn check_declarations(modules: &Path, types: &Path) -> Result<(), Box<dyn Error>> {
+/// Returns an error when the two lists differ, or when a file cannot be read.
+pub fn check_declarations(modules: &Path, types: &Path, prefix: &str) -> Result<(), Box<dyn Error>> {
     #[expect(clippy::print_stdout, reason = "a build script talks to cargo on stdout")]
     {
         println!("cargo::rerun-if-changed={}", types.display());
     }
-    let names = |folder: &Path, suffix: &str| -> Result<Vec<String>, Box<dyn Error>> {
-        let mut names = Vec::new();
-        if folder.is_dir() {
-            for entry in std::fs::read_dir(folder)? {
-                let name = entry?
-                    .file_name()
-                    .into_string()
-                    .map_err(|_| "a file name is not UTF-8")?;
-                if let Some(stem) = name.strip_suffix(suffix) {
-                    names.push(stem.to_owned());
-                }
+    let mut runtime = BTreeSet::new();
+    for path in files_with_suffix(&modules.join("runtime"), ".ts")? {
+        if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
+            runtime.insert(stem.to_owned());
+        }
+    }
+    let opening = format!("declare module \"{prefix}:");
+    let mut declared = BTreeSet::new();
+    for path in files_with_suffix(types, ".d.ts")? {
+        for line in std::fs::read_to_string(&path)?.lines() {
+            if let Some(rest) = line.strip_prefix(&opening)
+                && let Some((name, _)) = rest.split_once('"')
+                && !name.contains('/')
+            {
+                declared.insert(name.to_owned());
             }
         }
-        names.sort();
-        Ok(names)
-    };
-    let runtime = names(&modules.join("runtime"), ".ts")?;
-    // `globals.d.ts` declares the globals, and `native.d.ts` the internal native module.
-    let declared: Vec<String> = names(types, ".d.ts")?
-        .into_iter()
-        .filter(|name| name != "globals" && name != "native")
-        .collect();
+    }
     if runtime == declared {
         Ok(())
     } else {
         Err(format!("modules/runtime has {runtime:?}, and types declares {declared:?}: each needs the other").into())
     }
+}
+
+/// The files of `folder` whose names end with `suffix`, or none when the folder is missing.
+fn files_with_suffix(folder: &Path, suffix: &str) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let mut files = Vec::new();
+    if folder.is_dir() {
+        for entry in std::fs::read_dir(folder)? {
+            let path = entry?.path();
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(suffix))
+            {
+                files.push(path);
+            }
+        }
+    }
+    Ok(files)
 }

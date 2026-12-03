@@ -1,7 +1,7 @@
 // The frame test of `yuke:test`: the real core on a grid of cells, with key specs, surfaces, resizes, and text lookups.
 
+import { TextEditor, type View } from "kvik:tui";
 import { assertEquals, assertThrows, createFrame, test } from "yuke:test";
-import { TextEditor, type View } from "yuke:tui";
 
 const NO_MODIFIERS = { shift: false, alt: false, ctrl: false, super: false, hyper: false, meta: false };
 
