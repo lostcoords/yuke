@@ -115,7 +115,7 @@ fn read_file<'js>(
     position: u64,
     length: Option<u64>,
 ) -> rquickjs::Result<Operation<'js>> {
-    let path = resolve(ctx, path, folder)?;
+    let path = resolve(path, folder);
     operation(ctx, move |stop| read(&path, position, length, stop).map(Bytes))
 }
 
@@ -127,7 +127,7 @@ fn read_text_file<'js>(
     folder: Option<&str>,
     fatal: bool,
 ) -> rquickjs::Result<Operation<'js>> {
-    let path = resolve(ctx, path, folder)?;
+    let path = resolve(path, folder);
     operation(ctx, move |stop| {
         let bytes = read(&path, 0, None, stop)?;
         match String::from_utf8(bytes) {
@@ -181,7 +181,7 @@ fn write_file<'js>(
         "existing" => Creation::Existing,
         _ => Creation::Create,
     };
-    let path = resolve(ctx, path, folder)?;
+    let path = resolve(path, folder);
     // A copy at the call, so a later change of the bytes does not reach the file.
     let bytes = match data.as_string() {
         Some(text) => text.to_string()?.into_bytes(),
@@ -192,13 +192,13 @@ fn write_file<'js>(
 
 /// `fsReadDir(path, folder)`: the entries of a directory.
 fn read_dir_entries<'js>(ctx: &Ctx<'js>, path: &str, folder: Option<&str>) -> rquickjs::Result<Operation<'js>> {
-    let path = resolve(ctx, path, folder)?;
+    let path = resolve(path, folder);
     operation(ctx, move |stop| read_dir(&path, stop))
 }
 
 /// `fsStat(path, folder, follow)`: the facts of a path, of the target of a link when `follow`.
 fn stat_path<'js>(ctx: &Ctx<'js>, path: &str, folder: Option<&str>, follow: bool) -> rquickjs::Result<Operation<'js>> {
-    let path = resolve(ctx, path, folder)?;
+    let path = resolve(path, folder);
     operation(ctx, move |stop| stat(&path, follow, stop))
 }
 
@@ -210,7 +210,7 @@ fn make_dir<'js>(
     recursive: bool,
     mode: Option<u32>,
 ) -> rquickjs::Result<Operation<'js>> {
-    let path = resolve(ctx, path, folder)?;
+    let path = resolve(path, folder);
     operation(ctx, move |stop| {
         check(stop)?;
         let mut builder = fs::DirBuilder::new();
@@ -230,7 +230,7 @@ fn remove_path<'js>(
     recursive: bool,
     force: bool,
 ) -> rquickjs::Result<Operation<'js>> {
-    let path = resolve(ctx, path, folder)?;
+    let path = resolve(path, folder);
     operation(ctx, move |stop| remove(&path, recursive, force, stop))
 }
 
@@ -241,8 +241,8 @@ fn rename_path<'js>(
     destination: &str,
     folder: Option<&str>,
 ) -> rquickjs::Result<Operation<'js>> {
-    let source = resolve(ctx, source, folder)?;
-    let destination = resolve(ctx, destination, folder)?;
+    let source = resolve(source, folder);
+    let destination = resolve(destination, folder);
     operation(ctx, move |stop| {
         check(stop)?;
         fs::rename(&source, &destination).map_err(|error| Failure::Io {
@@ -263,17 +263,10 @@ impl<'js> IntoJs<'js> for Bytes {
     }
 }
 
-/// The absolute path of `path`. A relative path needs the absolute `folder` option, else it throws a `TypeError`.
-fn resolve(ctx: &Ctx<'_>, path: &str, folder: Option<&str>) -> rquickjs::Result<PathBuf> {
-    let refuse = |message: &str| throw(ctx, ErrorClass::TypeError, message);
-    if Path::new(path).is_absolute() {
-        return Ok(PathBuf::from(path));
-    }
-    match folder {
-        Some(folder) if Path::new(folder).is_absolute() => Ok(Path::new(folder).join(path)),
-        Some(folder) => Err(refuse(&format!("the option folder '{folder}' is not an absolute path"))),
-        None => Err(refuse(&format!("the relative path '{path}' needs the option folder"))),
-    }
+/// The path of `path` in `folder`. An absolute `path` ignores `folder`, and the system resolves a relative result in
+/// the working folder of the process, as Deno does.
+fn resolve(path: &str, folder: Option<&str>) -> PathBuf {
+    folder.map_or_else(|| PathBuf::from(path), |folder| Path::new(folder).join(path))
 }
 
 /// Fail with [`Failure::Cancelled`] after a call of `cancel`.

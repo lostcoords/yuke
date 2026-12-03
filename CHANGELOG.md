@@ -16,8 +16,9 @@ Each release has one section. The release job publishes the section of each tag 
 
 - Saved thoughts show their duration: `Thought for 12s`. A thought without text, such as an encrypted thought, also
   shows its duration.
-- `kvik:process` and `kvik:net` take a relative path, as Deno does: it starts in the working folder of the process.
-  `new Command(command)` needs no options, and without `cwd` the program runs in that folder.
+- `kvik:fs`, `kvik:process` and `kvik:net` take a relative path, as Deno does: without the `folder` option of
+  `kvik:fs` or the `cwd` of `Command`, it starts in the working folder of the process. `new Command(command)` needs no
+  options.
 
 ## 0.5.1
 
