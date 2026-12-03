@@ -2,6 +2,7 @@
 
 import { addListener, announce } from "yuke:internal/facts";
 import { Core } from "yuke:internal/tui/core";
+import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
 import { Styles } from "yuke:internal/tui/styles";
 import { createSurface } from "yuke:internal/tui/surface";
 import { assert, assertEquals, createFrame, test } from "yuke:test";
@@ -33,6 +34,7 @@ test("a background event gives the cells the palette of the new background", () 
   const styles = new Styles(
     () => true,
     () => "light",
+    DEFAULT_THEME,
     () => {},
   );
   styles.add({ title: { fg: "accent" } });

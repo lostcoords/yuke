@@ -6,6 +6,7 @@ import { announce } from "yuke:internal/facts";
 import { TestScreen, termCreateImage, termCreateLiveImage, termUpdateLiveImage } from "yuke:internal/native";
 import { ManualClock } from "yuke:internal/tui/clock";
 import { Core } from "yuke:internal/tui/core";
+import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
 import { parseKeys, splitStroke } from "yuke:internal/tui/keys";
 import { createMount } from "yuke:internal/tui/mount";
 import { createSurface } from "yuke:internal/tui/surface";
@@ -35,6 +36,7 @@ export function createFrame(
     height: () => height,
     background: () => "dark",
     truecolor: () => true,
+    defaultTheme: DEFAULT_THEME,
     // As `term.text`, the boundary before the native grid makes the text well formed.
     text: (column, row, text, style, left, right) => screen.text(column, row, text.toWellFormed(), style, left, right),
     fill: (column, row, fillWidth, fillHeight, style) => screen.fill(column, row, fillWidth, fillHeight, style),

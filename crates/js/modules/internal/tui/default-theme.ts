@@ -2,10 +2,8 @@
  * The `default` theme: the look of yuke. It sits below each `styles.set` and each other theme, so a theme or a plugin
  * changes only what it names. Copy it to start a theme. A plugin gives the look of its own groups with `styles.set`.
  */
-import type { TermColor } from "yuke:internal/native";
-import type { PaletteColor, Style } from "yuke:tui";
-
-export type Palette = Readonly<Record<PaletteColor, TermColor>>;
+import type { DefaultTheme } from "yuke:internal/tui/styles";
+import type { Style } from "yuke:tui";
 
 /** The style groups of the bundled views, the same on each background. */
 const GROUPS: Readonly<Record<string, Style>> = {
@@ -61,13 +59,7 @@ const GROUPS: Readonly<Record<string, Style>> = {
 };
 
 /** The palettes of each background. Each 256-color pick keeps the hue of its 24-bit color. */
-export const DEFAULT_THEME: {
-  readonly [K in "dark" | "light"]: {
-    readonly palette: Palette;
-    readonly palette256: Palette;
-    readonly groups: typeof GROUPS;
-  };
-} = {
+export const DEFAULT_THEME: DefaultTheme = {
   dark: {
     palette: {
       fg: "reset",

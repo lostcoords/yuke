@@ -2,6 +2,7 @@
 
 import { ManualClock } from "yuke:internal/tui/clock";
 import type { Core, Driver } from "yuke:internal/tui/core";
+import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
 import type { Cursor, KeyCode, KeyEvent, Modifiers, MouseButton, MouseEvent } from "yuke:tui";
 
 const WIDTH = 20;
@@ -41,6 +42,7 @@ export function fakeTerminal(): Terminal {
     height: () => HEIGHT,
     background: () => "dark",
     truecolor: () => true,
+    defaultTheme: DEFAULT_THEME,
     text: (column, row, text, _style, left, right) => {
       const characters = [...text];
       characters.forEach((character, at) => {

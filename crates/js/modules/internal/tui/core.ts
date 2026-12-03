@@ -18,7 +18,7 @@ import { createMount, startView } from "yuke:internal/tui/mount";
 import { Notices } from "yuke:internal/tui/notices";
 import { Scene } from "yuke:internal/tui/scene";
 import { StatusItems } from "yuke:internal/tui/status";
-import { Styles } from "yuke:internal/tui/styles";
+import { type DefaultTheme, Styles } from "yuke:internal/tui/styles";
 import { PlacedWidgets } from "yuke:internal/tui/widgets";
 import { frozen } from "yuke:internal/values";
 import type {
@@ -57,12 +57,17 @@ interface SavedMain {
 /** A guard of a quit: it calls `quit` to let the quit go on, later or never. */
 type QuitGuard = (quit: (text?: string) => void) => void;
 
-/** What the core needs from the terminal. The boot passes `term`; a test passes a fake. */
+/**
+ * What the core needs from the host: the terminal, the startup, and the default theme. The boot passes `term`. A test
+ * passes a fake.
+ */
 export interface Driver {
   readonly width: () => number;
   readonly height: () => number;
   readonly background: () => "dark" | "light";
   readonly truecolor: () => boolean;
+  /** The theme below each other theme: the look of the host. */
+  readonly defaultTheme: DefaultTheme;
   /** Write `text` clipped to the columns from `left` to before `right`, and return the column after the whole text. */
   readonly text: (column: number, row: number, text: string, style: TermStyle, left: number, right: number) => number;
   readonly fill: (column: number, row: number, width: number, height: number, style: TermStyle) => void;
@@ -154,7 +159,7 @@ export class Core {
     const report = (source: string, text: string): void => this.notices.add({ level: "error", source, text });
     const themeChanged = (): void =>
       this.#themeListeners.call({ name: this.styles.theme, background: driver.background() });
-    this.styles = new Styles(driver.truecolor, driver.background, frame, themeChanged);
+    this.styles = new Styles(driver.truecolor, driver.background, driver.defaultTheme, frame, themeChanged);
     // A notice changes what a listener, such as the toasts, draws.
     this.notices.addListener(frame);
     // A command name starts with the plugin that owns it, so its fault names that plugin.

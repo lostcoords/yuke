@@ -3,6 +3,7 @@
 
 import { ManualClock } from "yuke:internal/tui/clock";
 import { Commands } from "yuke:internal/tui/commands";
+import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
 import { Keymap } from "yuke:internal/tui/keymap";
 import { Notices } from "yuke:internal/tui/notices";
 import { Styles } from "yuke:internal/tui/styles";
@@ -360,6 +361,7 @@ function themed() {
   const styles = new Styles(
     () => state.truecolor,
     () => state.background,
+    DEFAULT_THEME,
     () => {
       state.frames += 1;
     },

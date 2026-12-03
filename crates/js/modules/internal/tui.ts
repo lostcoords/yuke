@@ -13,6 +13,7 @@ import {
 } from "yuke:internal/native";
 import { type TermEvent, term } from "yuke:internal/term";
 import { CORE, Core } from "yuke:internal/tui/core";
+import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
 import { setSurfaces } from "yuke:internal/tui/host";
 import { createSurface } from "yuke:internal/tui/surface";
 
@@ -21,6 +22,7 @@ const core = new Core({
   height: () => term.height,
   background: () => term.background,
   truecolor: () => term.truecolor,
+  defaultTheme: DEFAULT_THEME,
   text: (column, row, text, style, left, right) => term.text(column, row, text, style, left, right),
   fill: (column, row, width, height, style) => term.fill(column, row, width, height, style),
   images: termImages,
