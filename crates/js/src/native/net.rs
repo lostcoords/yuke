@@ -18,7 +18,7 @@ use rquickjs::{Class, Ctx, Function, IntoJs, JsLifetime, Object, Promise, TypedA
 use rustix::io::Errno;
 use rustix::net::{Shutdown, shutdown};
 use tokio::net::{UnixListener, UnixStream};
-use yuke_engine::CancellationToken;
+use tokio_util::sync::CancellationToken;
 
 use super::{Operation, cancelled, reject};
 

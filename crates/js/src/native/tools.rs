@@ -7,9 +7,10 @@ use rquickjs::{Ctx, Function, Object, Persistent};
 use yuke_engine::{Concurrency, ToolHints};
 
 use tokio::sync::mpsc;
-use yuke_protocol::{ExtensionEventParams, NoticeParams, SessionId};
+use yuke_protocol::{ExtensionEventParams, NoticeLevel, NoticeParams, SessionId};
 
-use crate::error::{ErrorClass, Report, throw};
+use crate::error::{ErrorClass, throw};
+use crate::install::Report;
 use crate::json::Json;
 use crate::tools::{Registration, Registry, ToolChange, ToolOwner};
 
@@ -117,7 +118,7 @@ fn add_reports<'js>(
                   text: String,
                   session_id: Option<Json<SessionId>>|
                   -> rquickjs::Result<()> {
-                let Some(level) = super::notice_level(&level) else {
+                let Ok(level) = serde_json::from_value::<NoticeLevel>(serde_json::Value::String(level.clone())) else {
                     return Err(throw(
                         &ctx,
                         ErrorClass::TypeError,

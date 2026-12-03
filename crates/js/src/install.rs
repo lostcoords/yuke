@@ -6,7 +6,7 @@ use std::rc::Rc;
 use rquickjs::Ctx;
 use tokio::sync::mpsc;
 
-use crate::error::{Error, Report, caught};
+use crate::error::{Error, Level, ScriptError, caught};
 use crate::models::Models;
 use crate::native;
 use crate::processes::Processes;
@@ -14,6 +14,24 @@ use crate::runtime::{Loading, Runtime};
 use crate::sessions::Sessions;
 use crate::test_host::TestHost;
 use crate::tools::Registry;
+
+/// What yuke reports outside of a call: the reports of the runtime and the notices and the events of the plugins.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Report {
+    /// A timer callback threw, or a promise rejection got no handler in the drive that settled it.
+    Fault(ScriptError),
+    /// A plugin sent a notice, or the setup or the cleanup of the session of a plugin failed.
+    Notice(yuke_protocol::NoticeParams),
+    /// A plugin sent an event for the clients.
+    Event(yuke_protocol::ExtensionEventParams),
+    /// A script wrote an entry with `console`. The host shows it as a notice from the source `console`.
+    Console {
+        /// The level of the entry.
+        level: Level,
+        /// The formatted entry. An error gives its stack frames on more lines.
+        text: String,
+    },
+}
 
 /// What yuke gives a runtime.
 pub struct Yuke {

@@ -12,7 +12,7 @@ use std::time::UNIX_EPOCH;
 
 use rquickjs::{Ctx, Function, IntoJs, Object, TypedArray, Value};
 use rustix::io::Errno;
-use yuke_engine::CancellationToken;
+use tokio_util::sync::CancellationToken;
 
 use super::{Operation, cancelled, reject};
 use crate::error::{ErrorClass, throw};
@@ -633,7 +633,7 @@ fn remove(path: &Path, recursive: bool, force: bool, stop: &CancellationToken) -
 mod tests {
     use std::fs;
 
-    use yuke_engine::CancellationToken;
+    use tokio_util::sync::CancellationToken;
 
     use super::{CHUNK, Creation, Failure, Placement, read, write};
 
