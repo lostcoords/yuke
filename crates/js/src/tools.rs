@@ -280,6 +280,11 @@ impl Registry {
         caught(ctx, start.restore(ctx))
     }
 
+    /// The registry of the engine of `ctx`.
+    pub(crate) fn of(ctx: &Ctx<'_>) -> Result<Rc<Self>, Error> {
+        caught(ctx, crate::native::state(ctx))
+    }
+
     /// Drop each saved function. The engine calls this before it drops the runtime, because a saved value that
     /// outlives the runtime aborts the process.
     pub(crate) fn clear(&self) {
@@ -393,7 +398,8 @@ impl ScriptTool {
         let session_id = self.host.session_id().to_string();
         let answer = self
             .access
-            .run(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
+            .run(async move |ctx: Ctx<'_>| {
+                let registry = Registry::of(&ctx)?;
                 let start = registry.start(&ctx, open, id)?;
                 let output = caught(
                     &ctx,

@@ -319,7 +319,7 @@ where
     let source = format!("(async () => {{ {body} }})()");
     runtime
         .access()
-        .run(async move |ctx: Ctx<'_>, _registry| {
+        .run(async move |ctx: Ctx<'_>| {
             let promise: Promise<'_> = caught(&ctx, ctx.eval(source))?;
             caught(&ctx, promise.into_future::<T>().await)
         })
@@ -349,7 +349,7 @@ where
 async fn collect_garbage(runtime: &Runtime) {
     runtime
         .access()
-        .run(async |ctx: Ctx<'_>, _registry| {
+        .run(async |ctx: Ctx<'_>| {
             ctx.run_gc();
             Ok(())
         })
@@ -396,7 +396,7 @@ async fn concurrent_callers_get_the_values_of_their_promises() {
         let access = runtime.access();
         calls.push(tokio::task::spawn_local(async move {
             access
-                .run(async move |ctx: Ctx<'_>, _registry| {
+                .run(async move |ctx: Ctx<'_>| {
                     let promise: Promise<'_> = caught(
                         &ctx,
                         ctx.eval(format!(
@@ -424,7 +424,7 @@ async fn a_dropped_call_stops_its_future() {
     let (started, entered) = tokio::sync::oneshot::channel();
 
     {
-        let call = access.run(async move |ctx: Ctx<'_>, _registry| {
+        let call = access.run(async move |ctx: Ctx<'_>| {
             let promise: Promise<'_> = caught(
                 &ctx,
                 ctx.eval("new Promise(resolve => { globalThis.finishCall = resolve; })"),
@@ -459,7 +459,7 @@ async fn shutdown_ends_a_pending_call_and_releases_reports_while_handles_live() 
     let (started, entered) = tokio::sync::oneshot::channel();
     let call = tokio::task::spawn_local(async move {
         access
-            .run(async move |ctx: Ctx<'_>, _registry| {
+            .run(async move |ctx: Ctx<'_>| {
                 let promise: Promise<'_> = caught(&ctx, ctx.eval("new Promise(() => {})"))?;
                 started.send(()).unwrap();
                 caught(&ctx, promise.into_future::<()>().await)
@@ -484,7 +484,7 @@ async fn a_drive_panic_stops_pending_and_later_calls() {
     let (started, entered) = tokio::sync::oneshot::channel();
     let call = tokio::task::spawn_local(async move {
         access
-            .run(async move |ctx: Ctx<'_>, _registry| {
+            .run(async move |ctx: Ctx<'_>| {
                 let promise: Promise<'_> = caught(&ctx, ctx.eval("new Promise(() => {})"))?;
                 started.send(()).unwrap();
                 caught(&ctx, promise.into_future::<()>().await)
@@ -495,7 +495,7 @@ async fn a_drive_panic_stops_pending_and_later_calls() {
 
     runtime
         .access()
-        .post(async move |_ctx: Ctx<'_>, _registry| panic!("drive failure"))
+        .post(async move |_ctx: Ctx<'_>| panic!("drive failure"))
         .await
         .unwrap();
 
@@ -599,7 +599,7 @@ async fn an_uncatchable_internal_error_is_a_script_error_and_not_a_stop() {
     let (runtime, mut faults) = start(&folder).await;
     runtime
         .access()
-        .run(async |ctx: Ctx<'_>, _registry| {
+        .run(async |ctx: Ctx<'_>| {
             let throw_internal = Function::new(ctx.clone(), |ctx: Ctx<'_>, message: String| -> rquickjs::Result<()> {
                 Err(Exception::throw_internal(&ctx, &message))
             });

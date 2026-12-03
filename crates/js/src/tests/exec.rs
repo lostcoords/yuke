@@ -417,7 +417,7 @@ async fn the_native_module_declares_the_names_that_it_exports() {
 
     let mut exported = runtime
         .access()
-        .run(async |ctx: rquickjs::Ctx<'_>, _registry| Ok(native::names(&ctx).unwrap()))
+        .run(async |ctx: rquickjs::Ctx<'_>| Ok(native::names(&ctx).unwrap()))
         .await
         .unwrap();
     exported.sort_unstable();

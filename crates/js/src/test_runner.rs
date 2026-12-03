@@ -354,7 +354,7 @@ async fn run_test(
         .to_owned();
     runtime
         .access()
-        .run(async move |ctx: Ctx<'_>, _registry| {
+        .run(async move |ctx: Ctx<'_>| {
             let set: Function<'_> = caught(&ctx, registry(&ctx).await?.get("setFolder"))?;
             caught(&ctx, set.call::<_, ()>((scratch,)))
         })
@@ -374,7 +374,7 @@ async fn run_test(
     let names = if expected.is_none() {
         let names: Vec<String> = runtime
             .access()
-            .run(async |ctx: Ctx<'_>, _registry| {
+            .run(async |ctx: Ctx<'_>| {
                 let names: Function<'_> = caught(&ctx, registry(&ctx).await?.get("names"))?;
                 caught(&ctx, names.call(()))
             })
@@ -393,7 +393,7 @@ async fn run_test(
         .unwrap_or_default()
         .to_owned();
     let access = runtime.access();
-    let call = access.run(async move |ctx: Ctx<'_>, _registry| {
+    let call = access.run(async move |ctx: Ctx<'_>| {
         let run: Function<'_> = caught(&ctx, registry(&ctx).await?.get("run"))?;
         let promise: Promise<'_> = caught(&ctx, run.call((index, name)))?;
         let failure: Option<Object<'_>> = caught(&ctx, promise.into_future().await)?;
