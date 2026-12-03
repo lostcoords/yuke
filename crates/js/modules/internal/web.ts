@@ -6,36 +6,12 @@ import * as headers from "yuke:internal/headers";
 import * as streams from "yuke:internal/streams";
 import * as url from "yuke:internal/url";
 
-const { FinalizationRegistry: EngineFinalizationRegistry, reportError } = globalThis;
-
-// The engine drops the throw of a finalization callback, so the callback reports its own throw, as on the web. The
-// property key names the constructor, and the prototype of the engine stays, so a registry keeps its standard shape.
-const ReportingFinalizationRegistry = {
-  FinalizationRegistry: function (cleanup: unknown): object {
-    if (typeof cleanup !== "function") throw new TypeError("FinalizationRegistry: the cleanup is no function");
-    const report = (heldValue: unknown): void => {
-      try {
-        cleanup(heldValue);
-      } catch (error) {
-        reportError(error);
-      }
-    };
-    return Reflect.construct(EngineFinalizationRegistry, [report], new.target);
-  },
-}.FinalizationRegistry as unknown as FinalizationRegistryConstructor;
-Object.defineProperty(ReportingFinalizationRegistry, "prototype", {
-  value: EngineFinalizationRegistry.prototype,
-  writable: false,
-});
-Object.defineProperty(EngineFinalizationRegistry.prototype, "constructor", { value: ReportingFinalizationRegistry });
-
 const classes = {
   AbortController: events.AbortController,
   AbortSignal: events.AbortSignal,
   CustomEvent: events.CustomEvent,
   Event: events.Event,
   EventTarget: events.EventTarget,
-  FinalizationRegistry: ReportingFinalizationRegistry,
   Headers: headers.Headers,
   ReadableStream: streams.ReadableStream,
   ReadableStreamDefaultController: streams.ReadableStreamDefaultController,
