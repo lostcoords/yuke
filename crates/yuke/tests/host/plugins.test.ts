@@ -1,6 +1,6 @@
 // The plugin loader: the context of `apply`, the exports, the services, the options, and the failures.
 
-import { mkdir, stat, writeTextFile } from "yuke:fs";
+import { mkdir, stat, writeTextFile } from "kvik:fs";
 import type { PluginApply, PluginSession } from "yuke:plugins";
 import { assertEquals, assertRejects, createHost, folder, test, waitForSettled } from "yuke:test";
 
@@ -103,7 +103,7 @@ test("a folder plugin reads a file beside its module through import.meta", async
   const root = await writePlugin(
     "prompted",
     {},
-    `import { readTextFile } from "yuke:fs";
+    `import { readTextFile } from "kvik:fs";
      export const session = (s) => {
        s.tools.add({
          name: "prompt",

@@ -1,7 +1,7 @@
 // A stop of the session tree in the bundled chat: a quit, `/new`, and a switch of the root ask while the tree runs a
 // turn or a job, and they say what stops. `/new` and a switch close the old root.
 
-import { writeTextFile } from "yuke:fs";
+import { writeTextFile } from "kvik:fs";
 import type { Job, SessionUpdate } from "yuke:protocol";
 import { assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
 import { composerOf, fakeSessions, loadChat, replies, row } from "./chat.ts";

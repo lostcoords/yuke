@@ -1,7 +1,7 @@
-//! The file operations of the native module for `yuke:fs`. Each one runs on a blocking thread of tokio and answers
+//! The file operations of the native module for `kvik:fs`. Each one runs on a blocking thread of tokio and answers
 //! `{ promise, cancel }`. `cancel` asks the operation to stop at its next check: before the work, between chunks of
 //! 1 MiB, and before the rename of an atomic write. A failure rejects with a record `{ code, message, path,
-//! destination }`, and a stop with `{ cancelled: true }`. `yuke:fs` turns each record into its public value.
+//! destination }`, and a stop with `{ cancelled: true }`. `kvik:fs` turns each record into its public value.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -161,7 +161,7 @@ enum Creation {
 }
 
 /// `fsWriteFile(path, folder, data, placement, creation, mode)`: write `data`, a `Uint8Array` or a string, to a file.
-/// `placement` is `replace`, `append`, or `atomic`; `creation` is `create`, `existing`, or `new`. `yuke:fs` is the
+/// `placement` is `replace`, `append`, or `atomic`; `creation` is `create`, `existing`, or `new`. `kvik:fs` is the
 /// only caller, so any other text means `replace` and `create`. It sends `atomic` only with `create`.
 fn write_file<'js>(
     ctx: &Ctx<'js>,

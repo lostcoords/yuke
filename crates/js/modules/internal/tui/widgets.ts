@@ -4,8 +4,8 @@
  * each mount once.
  */
 
-import { failureOf } from "yuke:internal/failure";
-import { Stack } from "yuke:internal/stack";
+import { failureOf } from "kvik:internal/failure";
+import { Stack } from "kvik:internal/stack";
 import type {
   Decoration,
   KeyEvent,

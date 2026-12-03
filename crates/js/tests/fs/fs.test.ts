@@ -1,7 +1,7 @@
-// The public module `yuke:fs`: reads, writes, directories, facts, failures, and stops.
+// The public module `kvik:fs`: reads, writes, directories, facts, failures, and stops.
 
-import * as fs from "yuke:fs";
-import { Command } from "yuke:process";
+import * as fs from "kvik:fs";
+import { Command } from "kvik:process";
 import { assert, assertEquals, assertRejects, folder, test } from "yuke:test";
 
 /** Run `program` with `args` in `cwd`, check that it succeeds, and give its stdout. */

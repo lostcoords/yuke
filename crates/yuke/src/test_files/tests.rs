@@ -221,7 +221,7 @@ fn the_failures_keep_the_order_of_the_files() {
     std::fs::write(
         &slow,
         format!(
-            r#"import {{ readTextFile }} from "yuke:fs";
+            r#"import {{ readTextFile }} from "kvik:fs";
                import {{ test }} from "yuke:test";
                test("slow", async () => {{
                  while ((await readTextFile({mark:?}).catch(() => "")) === "") {{
@@ -235,7 +235,7 @@ fn the_failures_keep_the_order_of_the_files() {
     std::fs::write(
         &fast,
         format!(
-            r#"import {{ writeTextFile }} from "yuke:fs";
+            r#"import {{ writeTextFile }} from "kvik:fs";
                import {{ test }} from "yuke:test";
                test("fast", async () => {{
                  await writeTextFile({mark:?}, "done");

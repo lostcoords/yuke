@@ -1,5 +1,6 @@
-/** The connections and the listener of `yuke:net`, which `yuke:test` shares. */
+/** The connections and the listener of `kvik:net`, which `yuke:test` shares. */
 
+import { addAbortStep } from "kvik:internal/events";
 import {
   type NetConnection,
   type NetListener,
@@ -10,9 +11,8 @@ import {
   netUnlisten,
   netWrite,
 } from "kvik:internal/native";
-import { addAbortStep } from "yuke:internal/events";
-import { ReadableStream } from "yuke:internal/streams";
-import type { UnixAddr, UnixConn, UnixListener } from "yuke:net";
+import { ReadableStream } from "kvik:internal/streams";
+import type { UnixAddr, UnixConn, UnixListener } from "kvik:net";
 
 export class ConnectionError extends Error {
   readonly code: string | undefined;

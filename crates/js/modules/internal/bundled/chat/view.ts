@@ -7,6 +7,7 @@
  * starts in the folder of the root before.
  */
 
+import { failureOf } from "kvik:internal/failure";
 import type {
   ChatPresentation,
   ChatPresentationOptions,
@@ -27,7 +28,6 @@ import { ChatQuestions } from "yuke:internal/chat/questions";
 import { STYLE } from "yuke:internal/chat/rows";
 import { ChatSession } from "yuke:internal/chat/session";
 import { ChatWorking } from "yuke:internal/chat/working";
-import { failureOf } from "yuke:internal/failure";
 import { createMount, startView } from "yuke:internal/tui/mount";
 import type { Frozen, PluginContext, SessionHandle } from "yuke:plugins";
 import type { Input, InputId, SessionId, SessionSettings, Usage } from "yuke:protocol";

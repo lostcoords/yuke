@@ -25,7 +25,7 @@
  * ```
  */
 declare module "yuke:test" {
-  import type { UnixListener } from "yuke:net";
+  import type { UnixListener } from "kvik:net";
   import type { ParsedToolCall, PluginApply, PluginSession, RoundFailureKind, ToolCallResult } from "yuke:plugins";
   import type {
     Block,
@@ -186,7 +186,7 @@ declare module "yuke:test" {
   export function folder(): string;
 
   /**
-   * A listener for tests of `yuke:net`, at a new socket path in the folder for temporary files. A failure throws a
+   * A listener for tests of `kvik:net`, at a new socket path in the folder for temporary files. A failure throws a
    * `ConnectionError`.
    */
   export function listenOnTemporarySocket(): UnixListener;

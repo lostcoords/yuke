@@ -54,12 +54,12 @@ pub(crate) struct Modules {
 }
 
 impl Modules {
-    /// The modules of `baked` and the general native module.
-    pub(crate) fn new(baked: BakedModules) -> Self {
+    /// The modules of each table of `baked` and the general native module.
+    pub(crate) fn new(baked: &[BakedModules]) -> Self {
         let mut modules = Self {
             table: baked
-                .0
                 .iter()
+                .flat_map(|table| table.0.iter())
                 .map(|(name, bytes)| (*name, Source::Bytecode(bytes)))
                 .collect(),
             prefixes: HashSet::new(),
@@ -273,7 +273,7 @@ mod tests {
         let baked = unsafe { BakedModules::new(table) };
 
         let (url, dirname) = context.with(|ctx| {
-            let module = ModuleLoader::new(Rc::new(RefCell::new(Modules::new(baked))), Cache::new(folder))
+            let module = ModuleLoader::new(Rc::new(RefCell::new(Modules::new(&[baked]))), Cache::new(folder))
                 .load(&ctx, "test:module", None)
                 .unwrap();
             let meta = module.meta().unwrap();

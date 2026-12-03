@@ -3,7 +3,7 @@
  * one width, and prefix heights find the first visible item. Only recent items keep their rows. The top item and its
  * row offset stay across a prepend, an update, and a resize. A list that follows the tail stays at the bottom.
  */
-import { Listeners } from "yuke:internal/listeners";
+import { Listeners } from "kvik:internal/listeners";
 import { registerHost, type WidgetHost } from "yuke:internal/tui/widgets";
 import type {
   Canvas,

@@ -80,7 +80,7 @@ struct Image {
     mime_type: &'static str,
 }
 
-/// The text of the failure `error` at `path` for the model: the text that `yuke:fs` gives.
+/// The text of the failure `error` at `path` for the model: the text that `kvik:fs` gives.
 fn failure(error: &io::Error, path: &Path) -> String {
     let (_, description) = super::fs::describe(error);
     format!("{description}: {}", path.display())

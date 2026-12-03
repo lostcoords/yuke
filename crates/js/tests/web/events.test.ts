@@ -1,4 +1,4 @@
-// The web classes of `yuke:internal/events`: events, event targets, and abort signals. Many cases follow the web
+// The web classes of `kvik:internal/events`: events, event targets, and abort signals. Many cases follow the web
 // platform tests (WPT) of `dom/events` and `dom/abort`.
 
 import { assert, assertEquals, assertThrows, test, waitForSettled } from "yuke:test";

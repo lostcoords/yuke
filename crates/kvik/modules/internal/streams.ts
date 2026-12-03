@@ -1,9 +1,9 @@
 /**
  * A minimal `ReadableStream` of the Streams Standard: default streams with a default reader and async iteration. It has
- * no byte stream, no BYOB reader, no `tee`, no pipe, and no `ReadableStream.from`. `yuke:internal/web` installs the
+ * no byte stream, no BYOB reader, no `tee`, no pipe, and no `ReadableStream.from`. `kvik:internal/web` installs the
  * classes as globals.
  */
-import { dictionary, webClass } from "yuke:internal/webidl";
+import { dictionary, webClass } from "kvik:internal/webidl";
 
 interface StreamState {
   state: "readable" | "closed" | "errored";

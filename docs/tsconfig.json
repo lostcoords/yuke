@@ -4,13 +4,15 @@
     "allowJs": true,
     "checkJs": true,
     "paths": {
-      "yuke:*": ["../crates/js/modules/*.ts"]
+      "yuke:*": ["../crates/js/modules/*.ts"],
+      "kvik:*": ["../crates/kvik/modules/*.ts"]
     }
   },
   "include": [
     "guide/examples/**/*.js",
     "snippets/**/*.ts",
     "tests/**/*.ts",
-    "../crates/js/types/**/*.d.ts"
+    "../crates/js/types/**/*.d.ts",
+    "../crates/kvik/types/**/*.d.ts"
   ]
 }

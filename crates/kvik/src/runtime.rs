@@ -33,7 +33,7 @@ const THREAD_HEADROOM: usize = 2 << 20;
 pub const THREAD_STACK: usize = STACK + THREAD_HEADROOM;
 
 /// The built-in module that adds the web globals, such as `AbortController`. It runs before any other module.
-const WEB: &str = "yuke:internal/web";
+const WEB: &str = "kvik:internal/web";
 
 /// A native group: it puts its functions on the export object of the native module, and reads its state from the
 /// context.
@@ -50,7 +50,7 @@ pub struct Options {
     pub http: Option<Arc<kvik_http::Client>>,
     /// Where the terminal interface draws.
     pub terminal: Terminal,
-    /// The built-in modules of the host. The runtime imports `yuke:internal/web` from them at its start.
+    /// The built-in modules of the host. The runtime imports `kvik:internal/web` from them at its start.
     pub modules: BakedModules,
     /// Let every module import the `<prefix>:internal/` modules. Only the runner of the tests of yuke sets it; a
     /// plugin can never import them.
@@ -464,7 +464,7 @@ impl Engine {
     ) -> Result<Self, Error> {
         let engine_error = |error: rquickjs::Error| Error::Script(ScriptError::from_engine(&error));
         let runtime = AsyncRuntime::new().map_err(engine_error)?;
-        let modules = Rc::new(RefCell::new(Modules::new(options.modules)));
+        let modules = Rc::new(RefCell::new(Modules::new(&[crate::baked::modules(), options.modules])));
         runtime.set_max_stack_size(STACK).await;
         runtime
             .set_loader(

@@ -1,6 +1,6 @@
 // The test host itself: its plugins, its records, its calls, and its lifetime.
 
-import { mkdir, readTextFile, writeTextFile } from "yuke:fs";
+import { mkdir, readTextFile, writeTextFile } from "kvik:fs";
 import type { PluginApply, PluginSession } from "yuke:plugins";
 import {
   assert,

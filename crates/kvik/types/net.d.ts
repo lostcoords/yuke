@@ -1,4 +1,4 @@
-// The declaration of the public module `yuke:net`.
+// The declaration of the public module `kvik:net`.
 
 /**
  * Connections to Unix sockets and listeners on them. Each member has the name and the type of the same member of
@@ -10,7 +10,7 @@
  * - yuke sets no limit on the time or on the bytes.
  * - A relative `path` throws a `TypeError`.
  */
-declare module "yuke:net" {
+declare module "kvik:net" {
   /** The address of a Unix socket. */
   export interface UnixAddr {
     readonly transport: "unix";

@@ -3,7 +3,7 @@
  * The selected row shows at once. Enter saves it, and Esc gives the theme from before.
  */
 
-import { FileSystemError, readTextFile, writeTextFile } from "yuke:fs";
+import { FileSystemError, readTextFile, writeTextFile } from "kvik:fs";
 import type { PluginContext } from "yuke:plugins";
 import { Picker, type Tui } from "yuke:tui";
 

@@ -1,6 +1,6 @@
 /**
  * The global `console`, with the methods of the Console Standard. Each call sends at most one entry, as a notice from
- * the source `console`. `yuke:internal/web` installs the object.
+ * the source `console`. `kvik:internal/web` installs the object.
  */
 import { writeConsole } from "kvik:internal/native";
 

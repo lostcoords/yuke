@@ -2,6 +2,8 @@
   "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
   "files": {
     "includes": [
+      "crates/kvik/modules/**/*.ts",
+      "crates/kvik/types/**/*.ts",
       "crates/js/modules/**/*.ts",
       "!crates/js/modules/protocol.ts",
       "crates/js/types/**/*.ts",

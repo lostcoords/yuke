@@ -1,8 +1,8 @@
-// The listeners of the public module `yuke:net`: the bytes both ways, several clients, the close, the abort, the socket
+// The listeners of the public module `kvik:net`: the bytes both ways, several clients, the close, the abort, the socket
 // file, and the failures. src/tests/network.rs holds the shutdown of the runtime and the failed removal.
 
-import * as fs from "yuke:fs";
-import { ConnectionError, connect, listen, type UnixConn } from "yuke:net";
+import * as fs from "kvik:fs";
+import { ConnectionError, connect, listen, type UnixConn } from "kvik:net";
 import {
   assert,
   assertEquals,

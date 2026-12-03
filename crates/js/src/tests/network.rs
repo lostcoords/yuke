@@ -1,5 +1,5 @@
 //! The global `fetch` against loopback servers of `kvik_http::testing`: the request on the wire, the response, the
-//! redirects, the failures, and the aborts. The last tests check `yuke:net` against Unix sockets of tokio, and the
+//! redirects, the failures, and the aborts. The last tests check `kvik:net` against Unix sockets of tokio, and the
 //! socket files of its listeners from outside the runtime.
 
 use std::time::Duration;
@@ -443,7 +443,7 @@ async fn a_connect_to_a_socket_file_without_a_server_fails_with_econnrefused() {
     let code = run::<String>(
         "a_connect_to_a_socket_file_without_a_server_fails_with_econnrefused",
         &format!(
-            "const {{ connect, ConnectionError }} = await import('yuke:net');
+            "const {{ connect, ConnectionError }} = await import('kvik:net');
              return await connect({{ path: {path:?} }})
                .then(() => 'fulfilled', (error) => `${{error instanceof ConnectionError}} ${{error.code}}`);"
         ),
@@ -462,7 +462,7 @@ async fn the_shutdown_of_the_runtime_closes_an_open_connection_during_a_read() {
     evaluate::<()>(
         &runtime,
         &format!(
-            "const {{ connect }} = await import('yuke:net');
+            "const {{ connect }} = await import('kvik:net');
              globalThis.kept = await connect({{ path: {path:?} }});
              globalThis.read = globalThis.kept.readable.getReader().read();"
         ),
@@ -491,7 +491,7 @@ async fn the_shutdown_of_the_runtime_removes_the_socket_file_of_a_listener_durin
     evaluate::<()>(
         &runtime,
         &format!(
-            "const {{ listen }} = await import('yuke:net');
+            "const {{ listen }} = await import('kvik:net');
              globalThis.kept = listen({{ path: {path:?} }});
              globalThis.accepted = globalThis.kept.accept();"
         ),

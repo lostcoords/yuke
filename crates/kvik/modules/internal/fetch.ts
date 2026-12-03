@@ -1,16 +1,16 @@
 /**
  * The web classes `Request` and `Response` of the Fetch Standard, their body methods, and `fetch`. A body comes from a
  * string, bytes, or a `URLSearchParams`, and the body of a `Response` also from a `ReadableStream`. yuke has no `Blob`,
- * no `FormData`, and no `clone`. `yuke:internal/web` installs the globals.
+ * no `FormData`, and no `clone`. `kvik:internal/web` installs the globals.
  */
 
+import { TextDecoder, TextEncoder } from "kvik:internal/encoding";
+import { AbortController, AbortSignal, addAbortStep, underSignal } from "kvik:internal/events";
+import { Headers, headerList, headersOf, isHeaders, isToken } from "kvik:internal/headers";
 import { type HttpBody, type HttpHead, httpClose, httpRead, httpSend } from "kvik:internal/native";
-import { TextDecoder, TextEncoder } from "yuke:internal/encoding";
-import { AbortController, AbortSignal, addAbortStep, underSignal } from "yuke:internal/events";
-import { Headers, headerList, headersOf, isHeaders, isToken } from "yuke:internal/headers";
-import { isDisturbed, isReadableStream, ReadableStream, readAll } from "yuke:internal/streams";
-import { queryOf, URL } from "yuke:internal/url";
-import { byteString, bytesOf, dictionary, usvString, webClass } from "yuke:internal/webidl";
+import { isDisturbed, isReadableStream, ReadableStream, readAll } from "kvik:internal/streams";
+import { queryOf, URL } from "kvik:internal/url";
+import { byteString, bytesOf, dictionary, usvString, webClass } from "kvik:internal/webidl";
 
 interface BodyState {
   /** The stream of the body, or `null` for no body. */

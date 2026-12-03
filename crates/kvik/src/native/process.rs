@@ -1,4 +1,4 @@
-//! The native of `yuke:process`: a program of a plugin, without a shell.
+//! The native of `kvik:process`: a program of a plugin, without a shell.
 //! - `processSpawn` starts a program and gives its child. `processStatus` gives the status of the leader at its exit.
 //! - `processRead` reads one chunk of stdout or stderr, and gives `undefined` at the end. `processClose` closes a pipe.
 //! - `processKill` sends a signal to the group. `processStop` stops the group, and a free of the child does too.
@@ -45,7 +45,7 @@ impl Child {
         self.status.borrow().is_some()
     }
 
-    /// The pipe of the stream `name`: `stdout`, or else `stderr`. `yuke:process` is the only caller, and it sends no
+    /// The pipe of the stream `name`: `stdout`, or else `stderr`. `kvik:process` is the only caller, and it sends no
     /// other name.
     fn pipe(&mut self, name: &str) -> &mut Pipe {
         &mut self.pipes[usize::from(name != "stdout")]
@@ -69,7 +69,7 @@ impl Pipe {
     }
 }
 
-/// Add the functions of `yuke:process` to `object`, the export object of the native module: `processEnv`,
+/// Add the functions of `kvik:process` to `object`, the export object of the native module: `processEnv`,
 /// `processSpawn`, `processStatus`, `processKill`, and `processStop` here, and the functions of the pipes.
 pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
     // A missing variable and a value that is not valid Unicode both give `undefined`.

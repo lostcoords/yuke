@@ -1,4 +1,4 @@
-//! The `console` global of `yuke:internal/web`: each test reads its entries from the reports of the runtime.
+//! The `console` global of `kvik:internal/web`: each test reads its entries from the reports of the runtime.
 
 use crate::Level;
 use tokio::sync::mpsc;

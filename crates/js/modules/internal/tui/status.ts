@@ -2,7 +2,7 @@
  * The items of the status bar: plain data that plugins and the core set, by the key `<plugin>:<key>`. The core draws
  * none of them: a bar plugin reads them and draws them.
  */
-import { Listeners } from "yuke:internal/listeners";
+import { Listeners } from "kvik:internal/listeners";
 import type { StatusEntry, StatusItem } from "yuke:tui";
 
 export class StatusItems {

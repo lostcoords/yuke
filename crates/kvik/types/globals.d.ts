@@ -3,11 +3,11 @@
 
 /** What the host tells a module of itself, with the field names of Node, Deno, and Bun. A path keeps its links. */
 interface ImportMeta {
-  /** The `file:` URL of the module, or its `yuke:` name. */
+  /** The `file:` URL of the module, or its built-in name, such as `kvik:fs`. */
   readonly url: string;
-  /** The absolute path of the module file. A built-in `yuke:` module has none. */
+  /** The absolute path of the module file. A built-in module has none. */
   readonly filename: string | undefined;
-  /** The absolute folder of the module file. A built-in `yuke:` module has none. */
+  /** The absolute folder of the module file. A built-in module has none. */
   readonly dirname: string | undefined;
 }
 
@@ -129,7 +129,7 @@ declare class TextEncoder {
   encode(input?: string): Uint8Array;
 }
 
-/** A decoder of UTF-8 bytes to text. yuke decodes UTF-8 only: another encoding label throws a `RangeError`. */
+/** A decoder of UTF-8 bytes to text. The runtime decodes UTF-8 only: another encoding label throws a `RangeError`. */
 declare class TextDecoder {
   constructor(label?: string, options?: { fatal?: boolean | undefined; ignoreBOM?: boolean | undefined });
   readonly encoding: "utf-8";
@@ -226,7 +226,7 @@ interface UnderlyingDefaultSource<R = unknown> {
   pull?: (controller: ReadableStreamDefaultController<R>) => unknown;
   /** Run when the consumer cancels a stream that is not closed or errored. */
   cancel?: (reason: unknown) => unknown;
-  /** yuke has no byte streams, so leave out the type. */
+  /** The runtime has no byte streams, so leave out the type. */
   type?: undefined;
 }
 
@@ -245,7 +245,7 @@ interface ReadableStreamAsyncIterator<T> extends AsyncIteratorObject<T, undefine
 }
 
 /**
- * A stream of chunks of the Streams Standard. yuke has default streams only: no byte stream, no BYOB reader, no
+ * A stream of chunks of the Streams Standard. The runtime has default streams only: no byte stream, no BYOB reader, no
  * `tee`, no pipe, and no `ReadableStream.from`.
  */
 declare class ReadableStream<R = unknown> {
@@ -440,7 +440,7 @@ interface FetchFailure extends Error {
  * Fetch `input` with `init`, as `new Request(input, init)` describes the request. A redirect follows up to 20 times,
  * unless `redirect` is `manual` or `error`. A network failure rejects with a `TypeError("fetch failed")` whose `cause`
  * is a `FetchFailure`. An abort before the response rejects with the reason of the signal. An abort after it errors the
- * body with the reason. yuke sends `accept-encoding: identity` unless the request sets it, and it decodes no content
+ * body with the reason. The runtime sends `accept-encoding: identity` unless the request sets it, and it decodes no content
  * encoding. `fetch` sets no deadline: use `AbortSignal.timeout`.
  */
 declare function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
@@ -532,7 +532,7 @@ declare class EventTarget {
   dispatchEvent(event: Event): boolean;
 }
 
-/** The state of one abort. Its owner aborts it: an `AbortController`, a static method, or yuke. */
+/** The state of one abort. Its owner aborts it: an `AbortController`, a static method, or the runtime. */
 interface AbortSignal extends EventTarget {
   readonly aborted: boolean;
   /** `undefined` before the abort. After it, the value that the abort gave, or a `DOMException` named `AbortError`. */

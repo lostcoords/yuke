@@ -1,8 +1,8 @@
-// The public module `yuke:process`: arguments without a shell, the streams, the environment, the misuse, the stops, and
+// The public module `kvik:process`: arguments without a shell, the streams, the environment, the misuse, the stops, and
 // the spawned programs.
 
-import * as fs from "yuke:fs";
-import { Command, env, type Signal } from "yuke:process";
+import * as fs from "kvik:fs";
+import { Command, env, type Signal } from "kvik:process";
 import { assert, assertEquals, assertRejects, assertThrows, folder, test } from "yuke:test";
 
 /** `bytes` as UTF-8 text. */

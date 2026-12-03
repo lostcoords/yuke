@@ -4,10 +4,11 @@
  * and along the focus path. An Escape that nothing takes closes the top modal.
  */
 
+import { failureOf } from "kvik:internal/failure";
+import { Listeners } from "kvik:internal/listeners";
 import type { TermStyle } from "kvik:internal/native";
-import { failureOf } from "yuke:internal/failure";
-import { Listeners } from "yuke:internal/listeners";
-import { Stack } from "yuke:internal/stack";
+import { Stack } from "kvik:internal/stack";
+import { frozen } from "kvik:internal/values";
 import type { TermEvent } from "yuke:internal/term";
 import type { After } from "yuke:internal/tui/clock";
 import { Commands } from "yuke:internal/tui/commands";
@@ -20,7 +21,6 @@ import { Scene } from "yuke:internal/tui/scene";
 import { StatusItems } from "yuke:internal/tui/status";
 import { type DefaultTheme, Styles } from "yuke:internal/tui/styles";
 import { PlacedWidgets } from "yuke:internal/tui/widgets";
-import { frozen } from "yuke:internal/values";
 import type {
   CanvasStyle,
   ClipboardImage,

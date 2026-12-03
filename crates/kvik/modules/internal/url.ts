@@ -1,5 +1,5 @@
 /**
- * The web classes `URL` and `URLSearchParams` on the WHATWG URL parser of the Rust `url` crate. `yuke:internal/web`
+ * The web classes `URL` and `URLSearchParams` on the WHATWG URL parser of the Rust `url` crate. `kvik:internal/web`
  * installs them as globals.
  */
 import {
@@ -10,7 +10,7 @@ import {
   type UrlParts,
   updateUrl,
 } from "kvik:internal/native";
-import { pairIterable, pairsOf, usvString, webClass } from "yuke:internal/webidl";
+import { pairIterable, pairsOf, usvString, webClass } from "kvik:internal/webidl";
 
 type Pair = [name: string, value: string];
 
