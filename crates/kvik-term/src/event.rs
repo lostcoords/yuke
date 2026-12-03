@@ -17,7 +17,7 @@ pub enum Input {
 /// One input event of the terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// A key press or a key repeat. yuke asks for no key releases.
+    /// A key press or a key repeat. The terminal asks for no key releases.
     Key(Key),
     /// A mouse button, wheel, or motion report.
     Mouse(Mouse),

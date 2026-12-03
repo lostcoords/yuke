@@ -331,7 +331,7 @@ export class Core {
       case "start":
         // The plugins of a first start load after this event, and those of a reload before it.
         this.#started = true;
-        // A snapshot of an older yuke has no `main`, so its main view starts new.
+        // A snapshot of an older host has no `main`, so its main view starts new.
         this.#saved =
           event.snapshot === undefined ? undefined : (JSON.parse(event.snapshot) as { main?: SavedMain }).main;
         this.#showMain();
@@ -417,7 +417,7 @@ export class Core {
     };
     add(
       "quit",
-      "Quit yuke",
+      "Quit",
       () => {
         // Each guard in add order gets a call, and the quit goes on after the last guard calls its `quit`.
         const guards = [...this.#quitGuards];
@@ -442,7 +442,7 @@ export class Core {
       },
       "quit",
     );
-    add("suspend", "Suspend yuke to the shell", () => driver.suspend());
+    add("suspend", "Suspend to the shell", () => driver.suspend());
     add("reload", "Reload the plugins", () => driver.reload(this.snapshot()), "reload");
   }
 }

@@ -8,7 +8,7 @@ use crate::event::{Button, Code, Direction, Event, Key, Modifiers, Mouse, MouseK
 const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
 const PASTE_END: &[u8] = b"\x1b[201~";
-/// The header of the answer to the background query, the one string sequence that yuke asks for.
+/// The header of the answer to the background query, the one string sequence that the terminal asks for.
 const BACKGROUND_ANSWER: &[u8] = b"\x1b]11;";
 
 /// Turns the bytes of the terminal into events. A sequence that a read cuts waits for the next read, or for
@@ -388,7 +388,7 @@ fn modify_other_keys<'a>(mut fields: impl Iterator<Item = &'a [u8]>, n: usize) -
     Step::Event(Event::Key(key), n)
 }
 
-/// `CSI code[:shifted[:base]] ; modifiers[:event] u`, the kitty keyboard protocol. yuke asks for no text field.
+/// `CSI code[:shifted[:base]] ; modifiers[:event] u`, the kitty keyboard protocol. The terminal asks for no text field.
 fn kitty_key(params: &[u8], n: usize) -> Step {
     let mut fields = fields(params);
     let mut codes = fields.next().unwrap_or_default().split(|&byte| byte == b':');
@@ -458,7 +458,7 @@ fn parse_modifiers(field: &[u8]) -> Option<Modifiers> {
 /// a lock key, a media key, or the middle key of the keypad, gives `None`.
 fn kitty_code(number: u32) -> Option<Code> {
     Some(match number {
-        // Code 0 is text with no key, and yuke asks for no text reports. Modifier keys alone come only with flag 8.
+        // Code 0 is text with no key, and the terminal asks for no text reports. Modifier keys alone come only with flag 8.
         0 | 57358..=57362 | 57427..=57454 => return None,
         8 | 127 => Code::Backspace,
         9 => Code::Tab,
@@ -509,7 +509,7 @@ fn sgr_mouse(body: &[u8], release: bool, n: usize) -> Step {
 
 /// A mouse report from its button mask and one-based place.
 fn mouse(mask: u32, column: u32, row: u32, release: bool) -> Option<Mouse> {
-    // Only pixel reports set the leave bit, and yuke asks for none.
+    // Only pixel reports set the leave bit, and the terminal asks for none.
     if mask & 0x100 != 0 {
         return None;
     }

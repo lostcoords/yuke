@@ -50,17 +50,17 @@ pub struct Options {
     pub http: Option<Arc<kvik_http::Client>>,
     /// Where the terminal interface draws.
     pub terminal: Terminal,
-    /// The built-in modules of the host. The runtime imports `kvik:internal/web` from them at its start.
+    /// The built-in modules of the host, beside those of kvik.
     pub modules: BakedModules,
-    /// Let every module import the `<prefix>:internal/` modules. Only the runner of the tests of yuke sets it; a
-    /// plugin can never import them.
+    /// Let every module import the `<prefix>:internal/` modules. Only a test runner of the host sets it; a
+    /// user module can never import them.
     pub internal_imports: bool,
 }
 
 /// Where the terminal interface of a runtime draws.
 #[derive(Debug, Clone, Default)]
 pub enum Terminal {
-    /// No view, as `yuke -p`.
+    /// No view, as a program that only prints.
     #[default]
     None,
     /// The display of a host, which outlives a reload.
@@ -246,7 +246,7 @@ impl Runtime {
             .await
     }
 
-    /// Import the module `name`: a built-in module such as `yuke:tools`, or the absolute path of a file. Wait for its
+    /// Import the module `name`: a built-in module such as `kvik:fs`, or the absolute path of a file. Wait for its
     /// evaluation, top-level `await` included.
     ///
     /// # Errors

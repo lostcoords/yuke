@@ -1,4 +1,4 @@
-//! The module names and the module loader. A built-in module has a name with a prefix, such as `yuke:tools`, and the
+//! The module names and the module loader. A built-in module has a name with a prefix, such as `kvik:fs`, and the
 //! table of [`Modules`] holds each one. A user module has the absolute path of its file, so a stack trace names the
 //! file.
 
@@ -101,7 +101,7 @@ fn load_bytecode<'js>(ctx: &Ctx<'js>, bytes: &'static [u8]) -> rquickjs::Result<
 #[derive(Debug)]
 pub(crate) struct NameResolver {
     pub(crate) modules: Rc<RefCell<Modules>>,
-    /// Every module can import the `<prefix>:internal/` modules, as in the tests of yuke.
+    /// Every module can import the `<prefix>:internal/` modules, as in the tests of a host.
     pub(crate) internal_imports: bool,
 }
 
@@ -174,7 +174,7 @@ fn normal(path: &Path) -> PathBuf {
 }
 
 /// Load a native module, the bytecode of a built-in module, a `.ts` file through the strip cache, or a `.js` file as
-/// it is. A bytecode module gets its `yuke:` name as `import.meta.url`. A file module gets its `file:` URL, its
+/// it is. A bytecode module gets its built-in name as `import.meta.url`. A file module gets its `file:` URL, its
 /// `filename`, and its `dirname`.
 #[derive(Debug)]
 pub(crate) struct ModuleLoader {

@@ -698,7 +698,7 @@ async fn missing_root_certificates_fail_only_https() {
 
     if std::env::var_os(NO_ROOTS_CHILD).is_none() {
         // A named file with no root and a named file that does not exist both leave no root, never the system roots.
-        for file in ["/dev/null", "/nonexistent/yuke-test-roots.pem"] {
+        for file in ["/dev/null", "/nonexistent/kvik-test-roots.pem"] {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::missing_root_certificates_fail_only_https"])
                 .env(NO_ROOTS_CHILD, "1")

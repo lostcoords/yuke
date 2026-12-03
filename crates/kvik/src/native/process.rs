@@ -2,7 +2,7 @@
 //! - `processSpawn` starts a program and gives its child. `processStatus` gives the status of the leader at its exit.
 //! - `processRead` reads one chunk of stdout or stderr, and gives `undefined` at the end. `processClose` closes a pipe.
 //! - `processKill` sends a signal to the group. `processStop` stops the group, and a free of the child does too.
-//! - `processEnv` reads a variable of the environment of yuke.
+//! - `processEnv` reads a variable of the environment of the process.
 
 use rquickjs::class::Trace;
 use rquickjs::{Class, Ctx, Function, JsLifetime, Object, Promise, TypedArray, Value};
@@ -176,7 +176,7 @@ fn add_pipes<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> 
                     let mut buffer = vec![0; CHUNK];
                     let count = tokio::select! {
                         read = reader.read(&mut buffer) => read.map_err(|error| {
-                            throw(&ctx, ErrorClass::Error, &format!("yuke could not read the {stream}: {error}"))
+                            throw(&ctx, ErrorClass::Error, &format!("could not read the {stream}: {error}"))
                         })?,
                         () = closed.cancelled() => return Ok(None),
                     };

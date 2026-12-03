@@ -1,6 +1,6 @@
 # kvik-term
 
-The terminal layer of the yuke coding agent. It puts the terminal in raw mode, reads input as events, and draws a
+The terminal layer of kvik, a JavaScript runtime for CLIs and TUIs. It puts the terminal in raw mode, reads input as events, and draws a
 cell grid that diffs frames. It uses no terminal library. It runs on Unix only.
 
 ## How it works

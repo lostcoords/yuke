@@ -1,6 +1,6 @@
 /**
  * The web classes `Request` and `Response` of the Fetch Standard, their body methods, and `fetch`. A body comes from a
- * string, bytes, or a `URLSearchParams`, and the body of a `Response` also from a `ReadableStream`. yuke has no `Blob`,
+ * string, bytes, or a `URLSearchParams`, and the body of a `Response` also from a `ReadableStream`. The runtime has no `Blob`,
  * no `FormData`, and no `clone`. `kvik:internal/web` installs the globals.
  */
 
@@ -48,7 +48,7 @@ function byteBody(bytes: Uint8Array, contentType: string | null): ExtractedBody 
 /** The body of `init`, a Web IDL `BodyInit`. A stream is a body of a `Response` only. */
 function extractBody(init: unknown, forRequest: boolean): ExtractedBody {
   if (isReadableStream(init)) {
-    if (forRequest) throw new TypeError("yuke sends a request body from a string, bytes, or a URLSearchParams");
+    if (forRequest) throw new TypeError("a request body is a string, bytes, or a URLSearchParams");
     if (init.locked || isDisturbed(init)) throw new TypeError("the body stream is locked or disturbed");
     return { body: { stream: init as ReadableStream<Uint8Array>, bytes: null, taken: false }, contentType: null };
   }
@@ -469,7 +469,7 @@ export async function fetch(input: RequestInfo | URL, init?: RequestInit): Promi
   let headers = headerList(state.headers).map(([name, value]): [string, string] => [name, value]);
   let body = state.body.bytes ?? new Uint8Array(0);
   if (!state.headers.has("accept")) headers.push(["accept", "*/*"]);
-  // yuke decodes no content encoding, so it asks for none.
+  // The runtime decodes no content encoding, so it asks for none.
   if (!state.headers.has("accept-encoding")) headers.push(["accept-encoding", "identity"]);
   let redirected = false;
   for (let redirects = 0; ; redirects++) {

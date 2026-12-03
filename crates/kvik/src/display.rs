@@ -52,7 +52,7 @@ pub enum DisplayInput {
 pub enum DisplayRequest {
     /// `term.quit(text)` ran. The host writes the text, when there is one, after it restores the terminal.
     Quit(Option<String>),
-    /// `term.suspend()` ran: give the terminal to the shell until the shell resumes yuke.
+    /// `term.suspend()` ran: give the terminal to the shell until the shell resumes the process.
     Suspend,
     /// `term.reload(snapshot)` ran: load the plugins again, and give `snapshot` to the start event of the new runtime.
     Reload(String),
@@ -245,7 +245,7 @@ impl Display {
         });
         let weak = Arc::downgrade(&display);
         thread::Builder::new()
-            .name("yuke-display".to_owned())
+            .name("kvik-display".to_owned())
             .spawn(move || write_output(&output, &weak, device))?;
         Ok((display, received))
     }

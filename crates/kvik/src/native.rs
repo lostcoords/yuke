@@ -43,7 +43,7 @@ pub fn cancelled(ctx: &Ctx<'_>) -> rquickjs::Error {
 }
 
 /// A started operation: the promise of its value, and the function that stops it. Rust gives one to JavaScript for a
-/// native, and JavaScript gives one to Rust for a tool call or a hook run.
+/// native, and JavaScript gives one to Rust for work that the host starts in JavaScript.
 #[derive(rquickjs::IntoJs, rquickjs::FromJs)]
 pub struct Operation<'js> {
     /// Settles with the value of the operation.

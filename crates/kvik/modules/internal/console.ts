@@ -5,7 +5,7 @@
 import { writeConsole } from "kvik:internal/native";
 
 /** The level of an entry, as the host shows it. */
-type NoticeLevel = "debug" | "info" | "warn" | "error";
+type ConsoleLevel = "debug" | "info" | "warn" | "error";
 
 /** The depth of nested objects that a line shows. A deeper object shows as `[Object]`. */
 const DEPTH = 4;
@@ -115,13 +115,13 @@ const counts = new Map<string, number>();
 const timers = new Map<string, number>();
 
 /** Write `text` at `level`, with two spaces before each line for each open group. */
-function write(level: NoticeLevel, text: string): void {
+function write(level: ConsoleLevel, text: string): void {
   const indent = "  ".repeat(depth);
   writeConsole(level, indent === "" ? text : text.replace(/^/gm, indent));
 }
 
 /** A method of `console` that writes its entry at `level`. */
-function method(level: NoticeLevel): (...data: unknown[]) => void {
+function method(level: ConsoleLevel): (...data: unknown[]) => void {
   return (...data) => write(level, format(data));
 }
 
