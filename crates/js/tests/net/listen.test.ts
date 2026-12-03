@@ -131,9 +131,8 @@ test("a close succeeds when another owner already removed the socket file", asyn
   listener.close();
 });
 
-test("a relative path throws a TypeError, and a failed bind throws a ConnectionError", () => {
+test("a failed bind throws a ConnectionError", () => {
   const path = freePath();
-  assert(assertThrows(() => listen({ transport: "unix", path: "relative.sock" })) instanceof TypeError);
   const missing = `${path}/a`;
   const noFolder = assertThrows(() => listen({ transport: "unix", path: missing }));
   assert(noFolder instanceof ConnectionError);

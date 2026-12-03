@@ -21,8 +21,7 @@ export class Command {
   readonly #request: ProcessRequest;
   readonly #signal: AbortSignal | undefined;
 
-  constructor(command: string, options: CommandOptions) {
-    if (!options.cwd.startsWith("/")) throw new TypeError("the option cwd is not an absolute path");
+  constructor(command: string, options: CommandOptions = {}) {
     this.#request = {
       command,
       args: options.args ?? [],

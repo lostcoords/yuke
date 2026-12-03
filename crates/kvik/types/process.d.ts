@@ -1,20 +1,19 @@
 // The declaration of the public module `kvik:process`.
 
 /**
- * `env` reads the environment of yuke, as `Deno.env.get` does. It does not change the environment.
+ * `env` reads the environment of the process, as `Deno.env.get` does. It does not change the environment.
  *
  * Programs, in the shape of `Deno.Command` and `Deno.ChildProcess`: a program and its arguments, without a shell.
  * - Each program runs in its own process group, and it gets no input.
  * - `output` runs a program until its end. `spawn` starts it and gives its output while it runs.
- * - `cwd` is required: a tool passes `context.folder`, and a session passes `s.folder`.
+ * - Without `cwd`, a program runs in the working folder of the process, as in Deno. A relative `cwd` starts there.
  * - An abort of the `signal` stops the group: SIGTERM, then SIGKILL after 2 seconds. The status then fulfills, as in
  *   Deno: a program that the signal ended has code 143 and the signal `"SIGTERM"`. A
  *   signal that aborted before the start throws its reason from `spawn` and rejects `output`, and nothing runs.
  * - After the exit of the program, stdout and stderr end only when each process that holds them ends: a process that
  *   the program left can still write. An abort stops such a process too, while a read of the stream goes on.
  * - The end of the runtime stops a program that still runs.
- * - yuke sets no limit on the time or on the output.
- * - A relative `cwd` throws a `TypeError`.
+ * - The runtime sets no limit on the time or on the output.
  */
 declare module "kvik:process" {
   /** The name of a signal, as in `Deno.Signal`. */
@@ -53,11 +52,11 @@ declare module "kvik:process" {
   export interface CommandOptions {
     /** The arguments. Each one reaches the program as it is. */
     args?: readonly string[] | undefined;
-    /** The absolute folder of the program. */
-    cwd: string;
-    /** The environment variables that the program gets beside the environment of yuke. */
+    /** The folder of the program. The default is the working folder of the process. */
+    cwd?: string | undefined;
+    /** The environment variables that the program gets beside the environment of the process. */
     env?: Readonly<Record<string, string>> | undefined;
-    /** Leave out the environment of yuke, so the program gets only `env`. */
+    /** Leave out the environment of the process, so the program gets only `env`. */
     clearEnv?: boolean | undefined;
     /** `"piped"` gives the stream to the plugin, and `"null"` drops it. The default is `"piped"`. */
     stdout?: "piped" | "null" | undefined;
@@ -85,7 +84,7 @@ declare module "kvik:process" {
     readonly stderr: Uint8Array<ArrayBuffer>;
   }
 
-  /** The environment of the yuke process. A plugin reads it, and a program gets it unless `clearEnv` is set. */
+  /** The environment of the process. A program of the runtime reads it, and a program gets it unless `clearEnv` is set. */
   export const env: {
     /** The value of the variable `name`. `undefined` when the variable is missing or its value is not valid Unicode. */
     readonly get: (name: string) => string | undefined;
@@ -110,7 +109,7 @@ declare module "kvik:process" {
   /** A program to run. Each `output` and each `spawn` starts it again. */
   export class Command {
     /** `command` is a name that the `PATH` finds, or a path. */
-    constructor(command: string, options: CommandOptions);
+    constructor(command: string, options?: CommandOptions);
     /** Run the program until it ends, and give its end and its output. A program that does not start rejects. */
     output(): Promise<CommandOutput>;
     /**

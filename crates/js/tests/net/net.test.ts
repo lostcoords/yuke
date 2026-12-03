@@ -81,7 +81,7 @@ test("an abort stops an open read and an open write with its reason, and closes 
   while (!(await reader.read()).done);
 });
 
-test("an aborted signal stops the connect, and an option that is not valid throws a TypeError", async () => {
+test("an aborted signal stops the connect", async () => {
   using server = listenOnTemporarySocket();
   const path = server.addr.path;
   const reason = new Error("before");
@@ -89,8 +89,6 @@ test("an aborted signal stops the connect, and an option that is not valid throw
     await assertRejects(() => connect({ transport: "unix", path, signal: AbortSignal.abort(reason) })),
     reason,
   );
-  const error = await assertRejects(() => connect({ transport: "unix", path: "relative.sock" }));
-  assert(error instanceof TypeError);
 });
 
 test("a connect to a removed socket fails with ENOENT and names its path", async () => {

@@ -7,14 +7,14 @@
  * - The `signal` of `listen` covers each accept and each accepted connection.
  * - An abort closes the connection. Each open operation then rejects with the reason of the signal.
  * - The close of the runtime closes each open connection and listener after the cleanups of the plugins.
- * - yuke sets no limit on the time or on the bytes.
- * - A relative `path` throws a `TypeError`.
+ * - The runtime sets no limit on the time or on the bytes.
+ * - A relative `path` starts in the working folder of the process, as in Deno.
  */
 declare module "kvik:net" {
   /** The address of a Unix socket. */
   export interface UnixAddr {
     readonly transport: "unix";
-    /** The absolute path of the socket. */
+    /** The path of the socket, as the options of `listen` or `connect` give it. */
     readonly path: string;
   }
 
@@ -22,7 +22,7 @@ declare module "kvik:net" {
   export interface UnixConnectOptions {
     /** The kind of socket. Only `"unix"` exists. */
     transport: "unix";
-    /** The absolute path of the socket. */
+    /** The path of the socket. */
     path: string;
     /** A signal that closes the connection. */
     signal?: AbortSignal | undefined;
@@ -59,7 +59,7 @@ declare module "kvik:net" {
   export interface UnixListenOptions {
     /** As in `UnixConnectOptions`. */
     transport: "unix";
-    /** The absolute path of the socket. */
+    /** The path of the socket. */
     path: string;
     /** A signal that closes the listener and each accepted connection. Each open operation rejects with its reason. */
     signal?: AbortSignal | undefined;
