@@ -196,7 +196,7 @@ declare module "kvik:internal/native" {
    */
   export function processStop(child: ProcessChild): void;
 
-  /** The value of the variable `name` of yuke. `undefined` when it is missing or its value is not valid Unicode. */
+  /** The value of the variable `name` of the process. `undefined` when it is missing or its value is not valid Unicode. */
   export function processEnv(name: string): string | undefined;
 
   /** One operation in flight: its promise, and the function that asks it to stop. */
@@ -390,7 +390,7 @@ declare module "kvik:internal/native" {
   /** Ask the host to quit. The host writes `text`, when there is one, after it restores the terminal. */
   export function termQuit(text: string | undefined): void;
 
-  /** Ask the host to give the terminal to the shell until it resumes yuke. */
+  /** Ask the host to give the terminal to the shell until the shell resumes the process. */
   export function termSuspend(): void;
 
   /** Ask the host to load the plugins again in a new runtime, whose start event gets `snapshot`. */

@@ -81,8 +81,7 @@ declare var performance: {
 };
 
 /**
- * The entries of a script, each a notice from the source `console`. A notice that names the plugin comes from `notify`
- * of a context. Each call formats `data` with `%s`, `%d`, `%i`, `%f`, `%o`, `%O`, `%c`, and `%%`.
+ * The entries of a script, each one a line for the console function of the host. Each call formats `data` with `%s`, `%d`, `%i`, `%f`, `%o`, `%O`, `%c`, and `%%`.
  */
 declare var console: {
   /** A debug entry, as `debug`. */

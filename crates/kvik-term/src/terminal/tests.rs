@@ -416,7 +416,7 @@ fn a_lone_escape_byte_of_the_probe_input_reaches_the_first_reader() {
 
 /// The environment variable that makes the test binary the child of
 /// [`the_device_stays_canonical_while_a_suspend_stops_the_process`].
-const SUSPEND_CHILD: &str = "YUKE_TERM_SUSPEND_CHILD";
+const SUSPEND_CHILD: &str = "KVIK_TERM_SUSPEND_CHILD";
 
 /// The kernel gives a signal of the group to any thread, so a suspend from a thread other than the main thread can
 /// enter raw mode before the stop. Then the shell sees a raw device, and after `fg` nothing makes it raw again.
@@ -424,7 +424,7 @@ const SUSPEND_CHILD: &str = "YUKE_TERM_SUSPEND_CHILD";
 fn the_device_stays_canonical_while_a_suspend_stops_the_process() {
     if std::env::var_os(SUSPEND_CHILD).is_some() {
         let device = File::from(io::stdin().as_fd().try_clone_to_owned().unwrap());
-        // The main thread waits for this thread, as the main thread of yuke waits for the thread of its runtime.
+        // The main thread waits for this thread, as the main thread of a host waits for the thread of its runtime.
         let suspend = move || Terminal::from_file(device, Environment::default())?.suspend();
         thread::spawn(suspend).join().unwrap().unwrap();
         return;

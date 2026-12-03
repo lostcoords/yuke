@@ -21,7 +21,7 @@ pub const GRACE: Duration = Duration::from_secs(2);
 const GROUP_POLL: Duration = Duration::from_millis(20);
 
 /// The home folder for a child when the inherited `HOME` is missing or empty: the home folder of the user in the
-/// system user database. A service or a container can start yuke without `HOME`, and many tools need it.
+/// system user database. A service or a container can start the process without `HOME`, and many tools need it.
 pub fn recovered_home(inherited: Option<&OsStr>) -> Option<PathBuf> {
     match inherited {
         Some(home) if !home.is_empty() => None,
@@ -36,7 +36,7 @@ pub fn shell() -> &'static Path {
 }
 
 /// Make the child of `command` lead a new session with no controlling terminal, so a prompt such as the password of
-/// `ssh` fails at once instead of a read of the terminal of yuke. The new session is a new process group too.
+/// `ssh` fails at once instead of a read of the terminal of the process. The new session is a new process group too.
 #[expect(
     unsafe_code,
     reason = "the hook runs between fork and exec, where only async-signal-safe calls are sound"

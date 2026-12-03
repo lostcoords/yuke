@@ -1,4 +1,4 @@
-/** The connections and the listener of `kvik:net`, which `yuke:test` shares. */
+/** The connections and the listener of `kvik:net`. */
 
 import { addAbortStep } from "kvik:internal/events";
 import {

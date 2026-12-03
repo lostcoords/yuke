@@ -1,6 +1,6 @@
-# http
+# kvik-http
 
-An HTTP/1.1 client for the yuke coding agent. It uses hyper on tokio, and rustls with the aws-lc-rs provider.
+An HTTP/1.1 client for kvik, a JavaScript runtime for CLIs and TUIs. It uses hyper on tokio, and rustls with the aws-lc-rs provider.
 
 - `Client::send` sends one request and returns the response at its head. The body streams.
 - After its body, a connection waits up to 60 seconds for the next request to its host. A body dropped before the
