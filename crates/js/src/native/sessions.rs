@@ -52,13 +52,14 @@ impl Serialize for ViewEvent {
 
 /// Add the session functions to `object`, the export object of the native module. Each request runs as a local task,
 /// so a request that JavaScript stops awaiting still ends.
-pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn Sessions>) -> rquickjs::Result<()> {
+pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
+    let sessions: Rc<dyn Sessions> = super::state(ctx)?;
     // The hold and the view of each open handle, by its key. The drop of an entry ends both.
     let held: Rc<RefCell<HashMap<u32, Box<dyn Any>>>> = Rc::default();
 
-    add_facts(ctx, object, sessions)?;
+    add_facts(ctx, object, &sessions)?;
 
-    let (open_sessions, open_held) = (Rc::clone(sessions), Rc::clone(&held));
+    let (open_sessions, open_held) = (Rc::clone(&sessions), Rc::clone(&held));
     object.set(
         "sessionsOpen",
         Function::new(
@@ -93,8 +94,8 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn S
         })?,
     )?;
 
-    add_requests(object, sessions)?;
-    add_calls(ctx, object, sessions)
+    add_requests(object, &sessions)?;
+    add_calls(ctx, object, &sessions)
 }
 
 /// Add `factsWatch(key, event)` and `factsRelease(key)` for the facts of `ctx.addListener`. Each key is one watch that

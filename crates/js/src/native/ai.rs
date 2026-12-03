@@ -40,8 +40,8 @@ struct Completion {
 }
 
 /// Add `aiComplete` to `object`, the export object of the native module.
-pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, models: &Rc<dyn Models>) -> rquickjs::Result<()> {
-    let models = Rc::clone(models);
+pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
+    let models: Rc<dyn Models> = super::state(ctx)?;
     object.set(
         "aiComplete",
         Function::new(

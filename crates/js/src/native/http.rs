@@ -27,8 +27,8 @@ pub(crate) struct HttpBody {
 }
 
 /// Add `httpSend`, `httpRead`, and `httpClose` to `object`, the export object of the native module.
-pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, client: &Arc<yuke_http::Client>) -> rquickjs::Result<()> {
-    let client = Arc::clone(client);
+pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
+    let client: Arc<yuke_http::Client> = super::state(ctx)?;
     object.set(
         "httpSend",
         Function::new(

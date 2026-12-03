@@ -82,11 +82,12 @@ impl Frames {
 }
 
 /// Add the terminal functions and `TestScreen` to `object`, the export object of the native module.
-pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -> rquickjs::Result<()> {
-    add_drawing(ctx, object, frames)?;
-    add_loop(ctx, object, frames)?;
+pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
+    let frames: Rc<Frames> = super::state(ctx)?;
+    add_drawing(ctx, object, &frames)?;
+    add_loop(ctx, object, &frames)?;
     add_text(ctx, object)?;
-    image::add(ctx, object, frames)?;
+    image::add(ctx, object, &frames)?;
     screen::add(ctx, object)
 }
 

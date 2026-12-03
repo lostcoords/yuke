@@ -20,6 +20,7 @@ mod tools;
 mod url;
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rquickjs::module::{Declarations, Declared, Exports, ModuleDef};
 use rquickjs::{Ctx, Function, IntoJs, Module, Object};
@@ -120,7 +121,39 @@ pub(crate) fn declare<'js>(ctx: &Ctx<'js>, name: &str) -> Option<rquickjs::Resul
     (name == NAME).then(|| Module::declare_def::<Native, _>(ctx.clone(), name))
 }
 
-/// Build the export object of the native module.
+/// A value of the host in the userdata of the context. The context keeps one value of each type.
+struct State<T>(T);
+
+#[expect(
+    unsafe_code,
+    reason = "context user data needs a lifetime, and a host value has none"
+)]
+// SAFETY: `T` is `'static`, so it holds no value with the lifetime of the context.
+unsafe impl<T: 'static> rquickjs::JsLifetime<'_> for State<T> {
+    type Changed<'to> = State<T>;
+}
+
+/// Store `value` for the natives. A later value of the same type replaces it.
+pub(crate) fn store_state<T: 'static>(ctx: &Ctx<'_>, value: T) -> rquickjs::Result<()> {
+    match ctx.store_userdata(State(value)) {
+        Ok(_) => Ok(()),
+        Err(_) => Err(throw(ctx, ErrorClass::Error, "the context is reading its state")),
+    }
+}
+
+/// A copy of the stored value of type `T`. A native group reads it once, when the engine adds the group.
+pub(crate) fn state<T: Clone + 'static>(ctx: &Ctx<'_>) -> rquickjs::Result<T> {
+    match ctx.userdata::<State<T>>() {
+        Some(stored) => Ok(stored.0.clone()),
+        None => Err(throw(
+            ctx,
+            ErrorClass::Error,
+            &format!("the engine has no state {}", std::any::type_name::<T>()),
+        )),
+    }
+}
+
+/// Store the state of the natives, and build the export object of the native module.
 pub(crate) fn install(
     ctx: &Ctx<'_>,
     registry: &Rc<Registry>,
@@ -128,23 +161,35 @@ pub(crate) fn install(
     frames: &Rc<term::Frames>,
     reports: mpsc::UnboundedSender<Report>,
 ) -> rquickjs::Result<()> {
+    store_state(ctx, Rc::clone(registry))?;
+    store_state(ctx, Rc::clone(frames))?;
+    store_state(ctx, Rc::clone(&options.models))?;
+    store_state(ctx, Rc::clone(&options.sessions))?;
+    store_state(ctx, Arc::clone(&options.http))?;
+    store_state(ctx, options.test_host.clone())?;
+    store_state(ctx, reports)?;
+
     let object = Object::new(ctx.clone())?;
-    let queue = delivery::Queue::new(ctx, &object, reports.clone())?;
-    sessions::add(ctx, &object, &options.sessions)?;
-    term::add(ctx, &object, frames)?;
-    ai::add(ctx, &object, &options.models)?;
-    fs::add(ctx, &object)?;
-    clipboard::add(ctx, &object)?;
-    images::add(ctx, &object)?;
-    http::add(ctx, &object, &options.http)?;
-    process::add(ctx, &object)?;
-    net::add(ctx, &object)?;
-    lines::add(ctx, &object)?;
-    encoding::add(ctx, &object)?;
-    url::add(ctx, &object)?;
-    console::add(ctx, &object, reports.clone())?;
-    tools::add(ctx, &object, registry, reports)?;
-    crate::test_host::add(ctx, &object, options.test_host.as_ref())?;
+    let queue = delivery::Queue::new(ctx, &object)?;
+    for add in [
+        sessions::add,
+        term::add,
+        ai::add,
+        fs::add,
+        clipboard::add,
+        images::add,
+        http::add,
+        process::add,
+        net::add,
+        lines::add,
+        encoding::add,
+        url::add,
+        console::add,
+        tools::add,
+        crate::test_host::add,
+    ] {
+        add(ctx, &object)?;
+    }
     if ctx.store_userdata(queue).is_err() {
         return Err(throw(ctx, ErrorClass::Error, "the delivery queue cannot be stored"));
     }
