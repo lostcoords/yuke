@@ -26,6 +26,8 @@ run = [
   # The optional parts of kvik must also build and pass without their features.
   "cargo test --package kvik --no-default-features",
   "RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --all-features",
+  "tsc -p crates/kvik/tsconfig.json",
+  "tsc -p crates/kvik-tui/tsconfig.json",
   "tsc -p crates/js/tsconfig.json",
   "tsc -p docs/tsconfig.json",
   "cargo run --package yuke -- test docs/tests",

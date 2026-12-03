@@ -1241,6 +1241,36 @@ declare module "kvik:tui" {
     };
   }
 
+  /** A color of a frame cell: a palette index from 0 to 255, or `#` and six lower-case hex digits. */
+  export type ScreenColor = number | `#${string}`;
+
+  /** The style of a frame cell: each color that is not the default, and each attribute that is on. */
+  export interface CellStyle {
+    readonly fg?: ScreenColor;
+    readonly bg?: ScreenColor;
+    readonly underlineColor?: ScreenColor;
+    readonly bold?: true;
+    readonly dim?: true;
+    readonly italic?: true;
+    readonly reverse?: true;
+    readonly underline?: true;
+  }
+
+  export interface ScreenCell {
+    readonly text: string;
+    /** The cells of the grapheme. 0 is the second cell of a wide grapheme, with no text. */
+    readonly width: 0 | 1 | 2;
+    readonly style: CellStyle;
+  }
+
+  /** One drawn frame of a test screen: the rows of cells, and the cursor in screen cells. */
+  export interface Frame extends Size {
+    readonly cells: readonly (readonly ScreenCell[])[];
+    readonly cursor: Cursor | undefined;
+    /** The window title that the frame gave the terminal, or `undefined` for the title of the shell. */
+    readonly title: string | undefined;
+  }
+
   /**
    * Start the terminal interface of the program on the display of the host, and give its `Tui`, whose owner is `app`.
    * The keys `ctrl+c ctrl+c` quit and `ctrl+z` suspends. A second call in a runtime throws, and so does a call in a

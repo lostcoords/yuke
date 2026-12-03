@@ -1,8 +1,7 @@
 // The native module of the terminal interface: Rust functions for its built-in modules (crates/kvik-tui/src/term.rs).
 
 declare module "kvik:internal/tui/native" {
-  import type { Cursor } from "kvik:tui";
-  import type { Frame } from "yuke:test";
+  import type { Cursor, Frame } from "kvik:tui";
 
   /** A color of the terminal grid: a palette index from 0 to 255, `#` and six hex digits, or `reset`. */
   export type TermColor = number | `#${string}` | "reset";
