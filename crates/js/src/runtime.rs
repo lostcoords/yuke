@@ -14,7 +14,7 @@ use rquickjs::{AsyncContext, AsyncRuntime, Ctx, Module, Object, Persistent, Valu
 use tokio::sync::{Notify, oneshot, watch};
 
 use crate::display::Interface;
-use crate::error::{ConsoleFunction, Error, FaultFunction, Level, Reporter, ScriptError, caught, report_job};
+use crate::error::{Error, Level, Reporter, ScriptError, caught, report_job};
 use crate::loader::{ModuleLoader, Modules, NameResolver};
 use crate::native;
 use crate::native::term::{Frames, drive};
@@ -38,139 +38,49 @@ const WEB: &str = "yuke:internal/web";
 /// context.
 pub(crate) type NativeGroup = for<'js> fn(&Ctx<'js>, &Object<'js>) -> rquickjs::Result<()>;
 
-/// Stores one state value in the context.
-type StoreState = Box<dyn for<'js> FnOnce(&Ctx<'js>) -> rquickjs::Result<()>>;
-
-/// The settings and the parts of a runtime. [`Runtime::builder`] makes one, and [`Builder::build`] starts the runtime.
-pub struct Builder {
-    cache: PathBuf,
-    http: Arc<yuke_http::Client>,
-    display: Option<Interface>,
-    internal_imports: bool,
-    states: Vec<StoreState>,
-    natives: Vec<NativeGroup>,
-    on_drop: Vec<Box<dyn FnOnce()>>,
-    console: Option<ConsoleFunction>,
-    fault: Option<FaultFunction>,
+/// The settings of a runtime that exist before its engine starts. Each one has a default.
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// The folder that keeps the JavaScript of each TypeScript file. The runtime makes it when it is missing. The
+    /// default is `kvik/js` in `$XDG_CACHE_HOME`, else in `~/.cache`.
+    pub cache: Option<PathBuf>,
+    /// The client of `fetch`, so a host shares its own. The default is a new client with the user agent
+    /// `kvik/<version>`.
+    pub http: Option<Arc<yuke_http::Client>>,
+    /// Where the terminal interface draws.
+    pub terminal: Terminal,
+    /// Let every module import the `<prefix>:internal/` modules. Only the runner of the tests of yuke sets it; a
+    /// plugin can never import them.
+    pub internal_imports: bool,
 }
 
-impl fmt::Debug for Builder {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Builder")
-            .field("cache", &self.cache)
-            .field("display", &self.display)
-            .field("internal_imports", &self.internal_imports)
-            .finish_non_exhaustive()
-    }
+/// Where the terminal interface of a runtime draws.
+#[derive(Debug, Clone, Default)]
+pub enum Terminal {
+    /// No view, as `yuke -p`.
+    #[default]
+    None,
+    /// The display of a host, which outlives a reload.
+    Host(Interface),
 }
 
-/// A part that a program adds to a runtime: its state, its natives, and its cleanups. Each `FnOnce(&mut Builder)` is
-/// an extension.
-pub trait Extension {
-    /// Add the part to `builder`.
-    fn build(self, builder: &mut Builder);
-}
-
-impl<F: FnOnce(&mut Builder)> Extension for F {
-    fn build(self, builder: &mut Builder) {
-        self(builder);
-    }
-}
-
-impl Builder {
-    /// Draw the frames of the terminal interface on `interface`. With `None`, the default, the runtime has no view, as
-    /// `yuke -p`.
-    pub fn display(&mut self, interface: Option<Interface>) -> &mut Self {
-        self.display = interface;
-        self
-    }
-
-    /// Let every module import the `yuke:internal/` modules when `allowed` is true. The default is false. Only the
-    /// runner of the tests of yuke allows it; a plugin can never import them.
-    pub fn internal_imports(&mut self, allowed: bool) -> &mut Self {
-        self.internal_imports = allowed;
-        self
-    }
-
-    /// Add the part `extension`.
-    pub fn extension(&mut self, extension: impl Extension) -> &mut Self {
-        extension.build(self);
-        self
-    }
-
-    /// Send each entry of `console` to `console`, in place of a line on stdout (`log`, `info`, `debug`) or stderr
-    /// (`warn`, `error`).
-    pub fn set_console_function(&mut self, console: impl Fn(Level, String) + 'static) -> &mut Self {
-        self.console = Some(Rc::new(console));
-        self
-    }
-
-    /// Send each fault to `fault`, in place of a line on stderr. A fault is a throw that belongs to no call, such as
-    /// a throw in a timer callback or a promise rejection with no handler.
-    pub fn set_fault_function(&mut self, fault: impl Fn(ScriptError) + 'static) -> &mut Self {
-        self.fault = Some(Rc::new(fault));
-        self
-    }
-
-    /// Store `value` in the context before the natives start. A later value of the same type replaces it.
-    pub(crate) fn state<T: 'static>(&mut self, value: T) -> &mut Self {
-        self.states.push(Box::new(move |ctx| native::store_state(ctx, value)));
-        self
-    }
-
-    /// Add the functions of `group` to the native module.
-    pub(crate) fn native(&mut self, group: NativeGroup) -> &mut Self {
-        self.natives.push(group);
-        self
-    }
-
-    /// Run `cleanup` when the engine drops, before the context: it drops the saved values of a state.
-    pub(crate) fn on_drop(&mut self, cleanup: impl FnOnce() + 'static) -> &mut Self {
-        self.on_drop.push(Box::new(cleanup));
-        self
-    }
-
-    /// Build the engine and start its local drive task. The parts of the extensions go to this runtime, and the
-    /// builder keeps only its settings.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Script`] when the engine does not start.
-    ///
-    /// # Panics
-    ///
-    /// Panics outside a [`tokio::runtime::LocalRuntime`] or a [`tokio::task::LocalSet`].
-    pub async fn build(&mut self) -> Result<Runtime, Error> {
-        let parts = Parts {
-            cache: self.cache.clone(),
-            http: Arc::clone(&self.http),
-            display: self.display.clone(),
-            internal_imports: self.internal_imports,
-            states: std::mem::take(&mut self.states),
-            natives: std::mem::take(&mut self.natives),
-            on_drop: std::mem::take(&mut self.on_drop),
-            reporter: Reporter::new(self.console.take(), self.fault.take()),
-        };
-        Runtime::start(parts).await
-    }
-}
-
-/// What [`Builder::build`] gives the engine.
-struct Parts {
-    cache: PathBuf,
-    http: Arc<yuke_http::Client>,
-    display: Option<Interface>,
-    internal_imports: bool,
-    states: Vec<StoreState>,
-    natives: Vec<NativeGroup>,
-    on_drop: Vec<Box<dyn FnOnce()>>,
-    reporter: Reporter,
+/// The cache folder of the default [`Options`].
+fn default_cache() -> PathBuf {
+    let home_cache = || std::env::home_dir().map(|home| home.join(".cache"));
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+        .or_else(home_cache)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("kvik")
+        .join("js")
 }
 
 /// A QuickJS runtime with a local drive task. A drop of the runtime asks the task to stop and does not wait.
 /// [`Runtime::shutdown`] waits.
 pub struct Runtime {
     access: EngineAccess,
+    reporter: Reporter,
     /// True while [`Handle::load_plugins`] runs. A turn waits for its end.
     loading: watch::Sender<bool>,
     /// Its drop asks the drive task to stop. Handles can still exist.
@@ -238,44 +148,101 @@ pub(crate) struct EngineAccess {
 }
 
 impl Runtime {
-    /// A builder of a runtime that keeps the JavaScript of each TypeScript file in `cache` and fetches with `http`. The
-    /// runtime makes `cache` when it is missing. The consumer chooses the idle timeout of `http`.
-    pub fn builder(cache: PathBuf, http: Arc<yuke_http::Client>) -> Builder {
-        Builder {
-            cache,
-            http,
-            display: None,
-            internal_imports: false,
-            states: Vec::new(),
-            natives: Vec::new(),
-            on_drop: Vec::new(),
-            console: None,
-            fault: None,
-        }
+    /// Start a runtime with the default [`Options`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Script`] when the engine does not start.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside a [`tokio::runtime::LocalRuntime`] or a [`tokio::task::LocalSet`].
+    pub async fn new() -> Result<Self, Error> {
+        Self::new_with(Options::default()).await
     }
 
-    async fn start(parts: Parts) -> Result<Self, Error> {
-        let reporter = parts.reporter.clone();
+    /// Build the engine with `options`, and start its local drive task.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Script`] when the engine does not start.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside a [`tokio::runtime::LocalRuntime`] or a [`tokio::task::LocalSet`].
+    pub async fn new_with(options: Options) -> Result<Self, Error> {
+        let reporter = Reporter::new();
         let (stop, stopped) = oneshot::channel();
         let (show, shown) = oneshot::channel();
         let stopping = Rc::new(Cell::new(false));
         let deadline = Rc::new(Cell::new(None));
-        let engine = Rc::new(Engine::new(parts, Rc::clone(&stopping), Rc::clone(&deadline), shown).await?);
+        let engine = Rc::new(
+            Engine::new(
+                options,
+                reporter.clone(),
+                Rc::clone(&stopping),
+                Rc::clone(&deadline),
+                shown,
+            )
+            .await?,
+        );
         let access = EngineAccess {
             engine: Rc::downgrade(&engine),
         };
-        let task = tokio::task::spawn_local(drive_engine(engine, stopped, reporter));
+        let task = tokio::task::spawn_local(drive_engine(engine, stopped, reporter.clone()));
 
-        let runtime = Self {
+        Ok(Self {
             access,
+            reporter,
             loading: watch::Sender::new(false),
             stop,
             stopping: Stopping(stopping),
             deadline,
             show: Some(show),
             task,
-        };
-        Ok(runtime)
+        })
+    }
+
+    /// Run `f` with the context of the engine, and return its answer. `f` uses the API of rquickjs.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of `f`, and [`Error::Stopped`] when the engine has ended.
+    pub async fn with<F, R>(&self, f: F) -> Result<R, Error>
+    where
+        F: for<'js> AsyncFnOnce(Ctx<'js>) -> Result<R, Error> + 'static,
+        R: 'static,
+    {
+        self.access.run(f).await
+    }
+
+    /// Store `value` for the natives: a native reads it with its type. A later value of the same type replaces it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Stopped`] when the engine has ended.
+    pub async fn set_app_data<T: 'static>(&self, value: T) -> Result<(), Error> {
+        self.with(async move |ctx: Ctx<'_>| caught(&ctx, native::store_state(&ctx, value)))
+            .await
+    }
+
+    /// Send each entry of `console` to `console`, in place of a line on stdout (`log`, `info`, `debug`) or stderr
+    /// (`warn`, `error`).
+    pub fn set_console_function(&self, console: impl Fn(Level, String) + 'static) {
+        self.reporter.set_console(Rc::new(console));
+    }
+
+    /// Send each fault to `fault`, in place of a line on stderr. A fault is a throw that belongs to no call, such as a
+    /// throw in a timer callback or a promise rejection with no handler.
+    pub fn set_fault_function(&self, fault: impl Fn(ScriptError) + 'static) {
+        self.reporter.set_fault(Rc::new(fault));
+    }
+
+    /// Run `cleanup` when the engine drops, before the context: it drops the saved JavaScript values of a state.
+    pub fn add_cleanup(&self, cleanup: impl FnOnce() + 'static) {
+        if let Some(engine) = self.access.engine.upgrade() {
+            engine.on_drop.borrow_mut().push(Box::new(cleanup));
+        }
     }
 
     /// Import the module `name`: a built-in module such as `yuke:tools`, or the absolute path of a file. Wait for its
@@ -338,6 +305,7 @@ impl Runtime {
     pub async fn shutdown(self) -> Result<(), Error> {
         let Self {
             access: _,
+            reporter: _,
             loading: _,
             stop,
             stopping,
@@ -459,7 +427,7 @@ pub(crate) struct Engine {
     deferred: RefCell<Vec<Deferred>>,
     deferred_added: Notify,
     /// The cleanups that drop the saved values of the host state before the context drops.
-    on_drop: Vec<Box<dyn FnOnce()>>,
+    on_drop: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
 
 /// Work that runs on the engine with the context.
@@ -474,12 +442,12 @@ impl Engine {
     }
 
     async fn new(
-        parts: Parts,
+        options: Options,
+        reporter: Reporter,
         stopping: Rc<Cell<bool>>,
         deadline: Rc<Cell<Option<Instant>>>,
         shown: oneshot::Receiver<Option<String>>,
     ) -> Result<Self, Error> {
-        let reporter = parts.reporter;
         let engine_error = |error: rquickjs::Error| Error::Script(ScriptError::from_engine(&error));
         let runtime = AsyncRuntime::new().map_err(engine_error)?;
         let modules = Rc::new(Modules::new());
@@ -488,9 +456,9 @@ impl Engine {
             .set_loader(
                 NameResolver {
                     modules: Rc::clone(&modules),
-                    internal_imports: parts.internal_imports,
+                    internal_imports: options.internal_imports,
                 },
-                ModuleLoader::new(modules, Cache::new(parts.cache)),
+                ModuleLoader::new(modules, Cache::new(options.cache.unwrap_or_else(default_cache))),
             )
             .await;
         let interrupt = Interrupt { stopping, deadline };
@@ -510,7 +478,15 @@ impl Engine {
 
         let context = AsyncContext::full(&runtime).await.map_err(engine_error)?;
         let timers = Rc::new(Timers::default());
-        let frames = Rc::new(Frames::new(parts.display));
+        let display = match options.terminal {
+            Terminal::None => None,
+            Terminal::Host(interface) => Some(interface),
+        };
+        let frames = Rc::new(Frames::new(display));
+        let http = options.http.unwrap_or_else(|| {
+            let agent = concat!("kvik/", env!("CARGO_PKG_VERSION"));
+            Arc::new(yuke_http::Client::new(yuke_http::http::HeaderValue::from_static(agent)))
+        });
         let engine = Self {
             context,
             runtime,
@@ -519,22 +495,18 @@ impl Engine {
             frames,
             deferred: RefCell::new(Vec::new()),
             deferred_added: Notify::new(),
-            on_drop: parts.on_drop,
+            on_drop: RefCell::new(Vec::new()),
         };
         engine
             .context
             .with(|ctx| {
                 native::store_state(&ctx, interrupt)?;
                 native::store_state(&ctx, Rc::clone(&engine.frames))?;
-                native::store_state(&ctx, parts.http)?;
+                native::store_state(&ctx, http)?;
                 native::store_state(&ctx, reporter.clone())?;
-                for store in parts.states {
-                    store(&ctx)?;
-                }
                 timers::install(&ctx, &engine.timers, reporter.clone())?;
                 crate::error::install_report_error(&ctx, reporter.clone())?;
                 native::install(&ctx, native::GENERAL, &native::GENERAL_GROUPS)?;
-                native::install(&ctx, native::YUKE, &parts.natives)?;
                 ctx.spawn(drive(ctx.clone(), Rc::clone(&engine.frames), shown, reporter));
                 Ok(())
             })
@@ -557,7 +529,7 @@ impl Drop for Engine {
     /// runtime aborts the process. A panic of the task drops the engine this way too.
     fn drop(&mut self) {
         self.timers.clear();
-        for cleanup in self.on_drop.drain(..) {
+        for cleanup in self.on_drop.take() {
             cleanup();
         }
         self.frames.clear();

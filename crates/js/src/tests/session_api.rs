@@ -15,7 +15,7 @@ use yuke_protocol::{
     StoredEvent, SyncPluginsResult,
 };
 
-use super::{builder, evaluate, folder, load_entry, write, yuke};
+use super::{evaluate, folder, load_entry, options, started_with, write, yuke};
 use crate::Yuke;
 use crate::{Fact, FactSink, Processes, Runtime, Sessions, SessionsError, ViewEvent, ViewSink};
 use tokio::sync::mpsc;
@@ -404,15 +404,17 @@ async fn started(name: &str, scripted: &Rc<Scripted>) -> Runtime {
     let processes = Rc::new(Processes::new(folder.join("processes")));
     // The plugin of the test reaches the credentials and the plugin manager, as the bundled plugins do.
     let (sender, _reports) = mpsc::unbounded_channel();
-    let runtime = builder(&folder)
-        .internal_imports(true)
-        .extension(Yuke {
+    let runtime = started_with(
+        crate::Options {
+            internal_imports: true,
+            ..options(&folder)
+        },
+        Yuke {
             sessions: Rc::clone(scripted) as Rc<dyn Sessions>,
             ..yuke(processes, sender)
-        })
-        .build()
-        .await
-        .unwrap();
+        },
+    )
+    .await;
     write(
         &folder,
         &[(

@@ -972,10 +972,20 @@ async fn start_runtime(
     let test = shared.machine.test.as_ref();
     let cache = test.map_or_else(|| shared.machine.paths.cache.join("js"), |test| test.cache.clone());
     let (reports, receiver) = mpsc::unbounded_channel();
-    let runtime = Runtime::builder(cache, Arc::clone(&shared.machine.http))
-        .display(shared.machine.interface.clone())
-        .internal_imports(shared.machine.internal_imports)
-        .extension(Yuke {
+    let runtime = Runtime::new_with(yuke_js::Options {
+        cache: Some(cache),
+        http: Some(Arc::clone(&shared.machine.http)),
+        terminal: shared
+            .machine
+            .interface
+            .clone()
+            .map_or(yuke_js::Terminal::None, yuke_js::Terminal::Host),
+        internal_imports: shared.machine.internal_imports,
+    })
+    .await?;
+    yuke_js::install(
+        &runtime,
+        Yuke {
             models: Rc::new(PluginModels(Rc::clone(shared))),
             sessions: Rc::new(PluginSessions {
                 login_ends: RefCell::default(),
@@ -985,9 +995,9 @@ async fn start_runtime(
             processes: Rc::clone(&shared.processes),
             test_host: test.map(|test| Rc::clone(&test.host) as Rc<dyn yuke_js::TestHost>),
             reports,
-        })
-        .build()
-        .await?;
+        },
+    )
+    .await?;
     let copy = test.map(|test| test.reports.clone());
     let reporter = tokio::task::spawn_local(report(receiver, Rc::clone(&shared.observer), copy));
     if let Err(error) = runtime.import("yuke:internal/builtins").await {
