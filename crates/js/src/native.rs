@@ -3,7 +3,7 @@
 
 pub(crate) mod ai;
 pub(crate) mod call;
-mod clipboard;
+pub(crate) mod clipboard;
 mod console;
 pub(crate) mod delivery;
 mod encoding;
@@ -14,22 +14,18 @@ pub(crate) mod images;
 mod lines;
 mod net;
 mod process;
-mod sessions;
+pub(crate) mod sessions;
 pub(crate) mod term;
-mod tools;
+pub(crate) mod tools;
 mod url;
-
-use std::rc::Rc;
-use std::sync::Arc;
 
 use rquickjs::module::{Declarations, Declared, Exports, ModuleDef};
 use rquickjs::{Ctx, Function, IntoJs, Module, Object};
 
-use tokio::sync::mpsc;
 use yuke_engine::CancellationToken;
 
-use crate::error::{ErrorClass, Report, throw};
-use crate::runtime::Options;
+use crate::error::{ErrorClass, throw};
+use crate::runtime::NativeGroup;
 
 /// Throw `record`, the value that the promise of a native rejects with.
 pub(crate) fn reject<'js>(ctx: &Ctx<'js>, record: impl IntoJs<'js>) -> rquickjs::Error {
@@ -157,29 +153,13 @@ pub(crate) fn state<T: Clone + 'static>(ctx: &Ctx<'_>) -> rquickjs::Result<T> {
     }
 }
 
-/// Store the state of the natives, and build the export object of the native module.
-pub(crate) fn install(
-    ctx: &Ctx<'_>,
-    options: &Options,
-    frames: &Rc<term::Frames>,
-    reports: mpsc::UnboundedSender<Report>,
-) -> rquickjs::Result<()> {
-    store_state(ctx, Rc::clone(frames))?;
-    store_state(ctx, Rc::clone(&options.models))?;
-    store_state(ctx, Rc::clone(&options.sessions))?;
-    store_state(ctx, Arc::clone(&options.http))?;
-    store_state(ctx, options.test_host.clone())?;
-    store_state(ctx, reports)?;
-
+/// Build the export object of the native module: the general groups, then `natives` of the extensions.
+pub(crate) fn install(ctx: &Ctx<'_>, natives: &[NativeGroup]) -> rquickjs::Result<()> {
     let object = Object::new(ctx.clone())?;
     let queue = delivery::Queue::new(ctx, &object)?;
-    for add in [
-        sessions::add,
+    let general: [NativeGroup; 9] = [
         term::add,
-        ai::add,
         fs::add,
-        clipboard::add,
-        images::add,
         http::add,
         process::add,
         net::add,
@@ -187,9 +167,8 @@ pub(crate) fn install(
         encoding::add,
         url::add,
         console::add,
-        tools::add,
-        crate::test_host::add,
-    ] {
+    ];
+    for add in general.iter().chain(natives) {
         add(ctx, &object)?;
     }
     if ctx.store_userdata(queue).is_err() {

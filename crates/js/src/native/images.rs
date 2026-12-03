@@ -27,7 +27,7 @@ const JPEG_QUALITIES: [u8; 4] = [80, 60, 40, 20];
 const LAST_WIDTH: u32 = 1000;
 
 /// Add `fitImage(bytes, mimeType)`: a promise of the image as a session stores it, `{ bytes, mimeType }`.
-pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
+pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
     object.set(
         "fitImage",
         Function::new(

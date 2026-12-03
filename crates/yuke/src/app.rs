@@ -32,7 +32,7 @@ use yuke_ai::catalog::Auth;
 use yuke_ai::oauth::Flow;
 use yuke_ai::transport::{Exchange, Transport};
 use yuke_engine::{CancellationToken, CredentialSource, ModelAccess, Timer, chain_text};
-use yuke_js::{Options, PluginCode, Processes, Report, Runtime};
+use yuke_js::{PluginCode, Processes, Report, Runtime, Yuke};
 use yuke_mcp::{LoginError, PendingLogin, Servers};
 use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult,
@@ -970,21 +970,25 @@ async fn start_runtime(
     sessions: &Rc<SessionService>,
 ) -> Result<(Runtime, JoinHandle<()>), yuke_js::Error> {
     let test = shared.machine.test.as_ref();
-    let (runtime, reports) = Runtime::start(Options {
-        cache: test.map_or_else(|| shared.machine.paths.cache.join("js"), |test| test.cache.clone()),
-        processes: Rc::clone(&shared.processes),
+    let cache = test.map_or_else(|| shared.machine.paths.cache.join("js"), |test| test.cache.clone());
+    let mut builder = Runtime::builder(cache, Arc::clone(&shared.machine.http));
+    if let Some(interface) = &shared.machine.interface {
+        builder.display(interface.clone());
+    }
+    if shared.machine.internal_imports {
+        builder.internal_imports();
+    }
+    builder.extension(Yuke {
         models: Rc::new(PluginModels(Rc::clone(shared))),
         sessions: Rc::new(PluginSessions {
             login_ends: RefCell::default(),
             service: Rc::downgrade(sessions),
             shared: Rc::clone(shared),
         }),
-        http: Arc::clone(&shared.machine.http),
-        interface: shared.machine.interface.clone(),
-        internal_imports: shared.machine.internal_imports,
+        processes: Rc::clone(&shared.processes),
         test_host: test.map(|test| Rc::clone(&test.host) as Rc<dyn yuke_js::TestHost>),
-    })
-    .await?;
+    });
+    let (runtime, reports) = builder.build().await?;
     let copy = test.map(|test| test.reports.clone());
     let reporter = tokio::task::spawn_local(report(reports, Rc::clone(&shared.observer), copy));
     if let Err(error) = runtime.import("yuke:internal/builtins").await {

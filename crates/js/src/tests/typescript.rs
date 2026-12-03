@@ -3,14 +3,15 @@
 
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
-use super::{folder, options};
+use super::{folder, yuke};
 use tokio::sync::mpsc;
 
 use crate::{
-    Options, Processes, Report, Runtime, TestError, TestFileError, TestOutcome, TestStatus, find_test_files,
-    run_test_file, run_test_files,
+    Processes, Report, Runtime, TestError, TestFileError, TestOutcome, TestStatus, find_test_files, run_test_file,
+    run_test_files,
 };
 
 /// The time limit of an import, of a test, and of the end of a test.
@@ -21,12 +22,13 @@ const SHORT_LIMIT: Option<Duration> = Some(Duration::from_secs(1));
 
 /// Start a bare runtime in `place` with the TypeScript cache `cache`.
 async fn start(place: &Path, cache: &Path) -> Result<(Runtime, mpsc::UnboundedReceiver<Report>), TestError> {
-    let options = Options {
-        cache: cache.to_owned(),
-        internal_imports: true,
-        ..options(place, Rc::new(Processes::new(place.join("processes"))))
-    };
-    Ok(Runtime::start(options).await?)
+    let http = yuke_http::Client::new(yuke_http::http::HeaderValue::from_static("yuke-js-test"));
+    let started = Runtime::builder(cache.to_owned(), Arc::new(http))
+        .internal_imports()
+        .extension(yuke(Rc::new(Processes::new(place.join("processes")))))
+        .build()
+        .await?;
+    Ok(started)
 }
 
 #[test]

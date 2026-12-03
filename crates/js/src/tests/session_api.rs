@@ -15,7 +15,8 @@ use yuke_protocol::{
     StoredEvent, SyncPluginsResult,
 };
 
-use super::{evaluate, folder, load_entry, options, write};
+use super::{builder, evaluate, folder, load_entry, write, yuke};
+use crate::Yuke;
 use crate::{Fact, FactSink, Processes, Runtime, Sessions, SessionsError, ViewEvent, ViewSink};
 
 /// A consumer that records each request and keeps the sink of each view.
@@ -400,14 +401,16 @@ impl Sessions for Scripted {
 async fn started(name: &str, scripted: &Rc<Scripted>) -> Runtime {
     let folder = folder(name);
     let processes = Rc::new(Processes::new(folder.join("processes")));
-    let (runtime, _reports) = Runtime::start(crate::Options {
-        sessions: Rc::clone(scripted) as Rc<dyn Sessions>,
-        // The plugin of the test reaches the credentials and the plugin manager, as the bundled plugins do.
-        internal_imports: true,
-        ..options(&folder, processes)
-    })
-    .await
-    .unwrap();
+    // The plugin of the test reaches the credentials and the plugin manager, as the bundled plugins do.
+    let (runtime, _reports) = builder(&folder)
+        .internal_imports()
+        .extension(Yuke {
+            sessions: Rc::clone(scripted) as Rc<dyn Sessions>,
+            ..yuke(processes)
+        })
+        .build()
+        .await
+        .unwrap();
     write(
         &folder,
         &[(

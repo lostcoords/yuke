@@ -25,9 +25,10 @@ use yuke_engine::CancellationToken;
 
 use self::plugins::plugin;
 use self::tools::TestHost;
+use crate::Yuke;
 use crate::error::caught;
 use crate::{
-    CompleteAnswer, CompleteRequest, Error, Models, Options, Plugin, PluginCode, Processes, Report, Runtime,
+    Builder, CompleteAnswer, CompleteRequest, Error, Models, Plugin, PluginCode, Processes, Report, Runtime,
     ScriptError, ScriptSession, SideRequest,
 };
 
@@ -264,23 +265,26 @@ impl crate::Sessions for NoSessions {
 }
 
 /// The options of a test runtime in `folder` with `processes`.
-fn options(folder: &Path, processes: Rc<Processes>) -> Options {
-    Options {
-        cache: folder.join("cache"),
-        processes,
+/// A builder of a runtime with the TypeScript cache in `folder`.
+fn builder(folder: &Path) -> Builder {
+    let http = yuke_http::Client::new(yuke_http::http::HeaderValue::from_static("yuke-js-test"));
+    Runtime::builder(folder.join("cache"), Arc::new(http))
+}
+
+/// The extension of yuke with no models, no sessions, no test host, and `processes`.
+fn yuke(processes: Rc<Processes>) -> Yuke {
+    Yuke {
         models: Rc::new(NoModels),
         sessions: Rc::new(NoSessions),
-        http: Arc::new(yuke_http::Client::new(yuke_http::http::HeaderValue::from_static(
-            "yuke-js-test",
-        ))),
-        interface: None,
-        internal_imports: false,
+        processes,
         test_host: None,
     }
 }
 
 async fn start(folder: &Path) -> (Runtime, mpsc::UnboundedReceiver<Report>) {
-    Runtime::start(options(folder, Rc::new(Processes::new(folder.join("processes")))))
+    builder(folder)
+        .extension(yuke(Rc::new(Processes::new(folder.join("processes")))))
+        .build()
         .await
         .unwrap()
 }
