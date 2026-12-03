@@ -28,7 +28,7 @@ const LONGEST_SIDE: u32 = 768;
 /// The longest side of the copy for half-blocks. A cell shows two pixels, so this covers an image of 256 cells.
 const BLOCK_SIDE: u32 = 256;
 
-/// One decode at a time. A session can open with many images, and a decode of each at once holds a full bitmap of each
+/// One decode at a time. A view can open with many images, and a decode of each at once holds a full bitmap of each
 /// at once: 30 screenshots took 230 MB, which the allocator then keeps.
 static DECODE: Mutex<()> = Mutex::new(());
 

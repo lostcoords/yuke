@@ -128,7 +128,7 @@ impl Resolver for NameResolver {
     ) -> rquickjs::Result<String> {
         let modules = self.modules.borrow();
         if let Some(prefix) = modules.prefix(name) {
-            // An empty base is an import of the host itself, such as the plugin loader.
+            // An empty base is an import of the host itself, such as a loader of the host.
             let internal = name[prefix.len() + 1..].starts_with("internal/");
             if internal && modules.prefix(base).is_none() && !base.is_empty() && !self.internal_imports {
                 return Err(throw(

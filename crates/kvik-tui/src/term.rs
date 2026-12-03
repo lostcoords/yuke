@@ -7,8 +7,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use kvik_term::{
     Attributes, BACKGROUND_QUERY, Button, Code, Color, Cursor, CursorShape, Direction, Event, Modifiers, MouseKind,
     Rgb, Screen, Style, graphemes,
@@ -29,8 +27,6 @@ const FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
 #[derive(Debug)]
 pub(crate) struct Frames {
     display: Option<Arc<Display>>,
-    /// `term.run` ran, so the loop gives events and draws.
-    running: Cell<bool>,
     /// The time of the earliest asked frame.
     deadline: Cell<Option<Instant>>,
     last: Cell<Option<Instant>>,
@@ -43,6 +39,13 @@ pub(crate) struct Frames {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Handler(Rc<RefCell<Option<Functions>>>);
 
+impl Handler {
+    /// `term.run` ran, so the loop gives events and draws.
+    fn is_set(&self) -> bool {
+        self.0.borrow().is_some()
+    }
+}
+
 #[derive(Debug)]
 struct Functions {
     event: Persistent<Function<'static>>,
@@ -53,7 +56,6 @@ impl Frames {
     pub(crate) fn new(display: Option<Arc<Display>>) -> Self {
         Self {
             display,
-            running: Cell::new(false),
             deadline: Cell::new(None),
             last: Cell::new(None),
             changed: Notify::new(),
@@ -163,7 +165,7 @@ fn add_drawing<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -
         "termCopy",
         Function::new(ctx.clone(), move |ctx: Ctx<'js>, text: String| -> rquickjs::Result<_> {
             let display = held.display(&ctx)?;
-            display.write(&copy_bytes(&text, display.tmux));
+            display.write(&kvik_term::clipboard_copy(&text, display.tmux));
             Ok(())
         })?,
     )
@@ -181,10 +183,11 @@ fn add_loop<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -> r
             ctx.clone(),
             move |ctx: Ctx<'js>, event: Function<'js>, draw: Function<'js>| -> rquickjs::Result<_> {
                 held.display(&ctx)?;
-                if held.running.replace(true) {
+                let handler = kvik::native::state::<Handler>(&ctx)?;
+                if handler.is_set() {
                     return Err(throw(&ctx, ErrorClass::TypeError, "term.run runs once in a runtime"));
                 }
-                *kvik::native::state::<Handler>(&ctx)?.0.borrow_mut() = Some(Functions {
+                *handler.0.borrow_mut() = Some(Functions {
                     event: Persistent::save(&ctx, event),
                     draw: Persistent::save(&ctx, draw),
                 });
@@ -317,16 +320,16 @@ fn add_text<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
     )
 }
 
-/// Run the frame loop of `frames` on the engine task once `shown` gives the snapshot: take each waiting input,
-/// give its events to the handler, then draw one frame. An asked frame comes at its deadline, and no sooner than one
-/// interval after the last frame. Without a display, or when the runtime ends before the show, the loop ends at once.
+/// Run the frame loop of `frames` on `display` once `shown` gives the snapshot: take each waiting input, give its
+/// events to the handler, then draw one frame. An asked frame comes at its deadline, and no sooner than one interval
+/// after the last frame. When the runtime ends before the show, the loop ends at once.
 pub(crate) async fn drive(
     ctx: Ctx<'_>,
     frames: Rc<Frames>,
+    display: Arc<Display>,
     shown: oneshot::Receiver<Option<String>>,
-    reporter: Reporter,
 ) {
-    let Some(display) = frames.display.clone() else {
+    let Ok(reporter) = kvik::native::state::<Reporter>(&ctx) else {
         return;
     };
     // A runtime that is not shown waits here, so it takes no input and draws nothing while another runtime draws.
@@ -336,7 +339,8 @@ pub(crate) async fn drive(
     let mut started = false;
     loop {
         // An asked frame waits for `term.run`, so a deadline that is due cannot wake the loop again and again.
-        let due = if frames.running.get() { frames.due() } else { None };
+        let running = kvik::native::state::<Handler>(&ctx).is_ok_and(|handler| handler.is_set());
+        let due = if running { frames.due() } else { None };
         tokio::select! {
             () = display.arrived.notified() => {}
             () = frames.changed.notified() => {}
@@ -675,20 +679,6 @@ fn hex(text: &str) -> Option<Rgb> {
         green: channel(2)?,
         blue: channel(4)?,
     })
-}
-
-/// The OSC 52 sequence that puts `text` on the clipboard, inside a tmux passthrough as well when `tmux` holds.
-fn copy_bytes(text: &str, tmux: bool) -> Vec<u8> {
-    let encoded = STANDARD.encode(text);
-    let mut bytes = b"\x1b]52;c;".to_vec();
-    bytes.extend_from_slice(encoded.as_bytes());
-    bytes.push(0x07);
-    if tmux {
-        bytes.extend_from_slice(b"\x1bPtmux;\x1b\x1b]52;c;");
-        bytes.extend_from_slice(encoded.as_bytes());
-        bytes.extend_from_slice(b"\x07\x1b\\");
-    }
-    bytes
 }
 
 /// Write `text` from the cell (`x`, `y`) of `screen`, clipped to the columns from `left` to before `right`, and give

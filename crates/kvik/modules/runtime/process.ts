@@ -100,7 +100,7 @@ class Child implements ChildProcess {
     if (signal !== undefined) {
       const removeStep = addAbortStep(signal, () => processStop(native));
       // A process that the program left can hold a stream open after the exit, so the step waits for each stream that
-      // a read started. A stream without a read ends the step at the exit, so a plugin that reads only `status` holds none.
+      // a read started. A stream without a read ends the step at the exit, so a caller that reads only `status` holds none.
       const settled = () =>
         Promise.all(
           [stdout, stderr].map((output) => (output && isDisturbed(output.stream) ? output.ended : undefined)),

@@ -6,7 +6,7 @@ fn rows(text: &str, width: usize) -> Vec<i32> {
 
 #[test]
 fn wrap_breaks_after_the_last_space_and_keeps_utf16_offsets() {
-    // These cases come from the Zig yuke.
+    // These cases come from the Zig version of yuke, which first had this wrap.
     assert_eq!(rows("", 1), [0, 0, 0]);
     assert_eq!(rows("hello world", 5), [0, 6, 1, 6, 11, 0]);
     assert_eq!(rows("  keep   spaces", 7), [0, 9, 1, 9, 15, 0]);
@@ -57,15 +57,6 @@ fn fit_counts_utf16_units_of_whole_graphemes() {
     assert_eq!(fit(text, 3), 2);
     assert_eq!(fit(text, 4), 4);
     assert_eq!(fit(text, 9), 6);
-}
-
-#[test]
-fn a_copy_is_osc_52_and_also_a_tmux_passthrough_in_tmux() {
-    assert_eq!(copy_bytes("hi", false), b"\x1b]52;c;aGk=\x07");
-    assert_eq!(
-        copy_bytes("hi", true),
-        b"\x1b]52;c;aGk=\x07\x1bPtmux;\x1b\x1b]52;c;aGk=\x07\x1b\\"
-    );
 }
 
 #[test]

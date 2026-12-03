@@ -9,7 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-# The upload of a kitty image carries its PNG in base64.
+# The upload of a kitty image and an OSC 52 copy carry their bytes in base64.
 base64 = "0.23.1"
 rustix = { version = "1.1", default-features = false, features = ["std", "event", "fs", "process", "termios"] }
 # A resize and a resume write to a pipe that the reader polls.

@@ -25,7 +25,7 @@ pub enum Error {
     Panicked(String),
 }
 
-/// The level of an entry of `console` or of a notice: `debug` for `console.log` and `console.debug`, and `info`,
+/// The level of an entry of `console`: `debug` for `console.log` and `console.debug`, and `info`,
 /// `warn`, and `error` for the methods of those names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {

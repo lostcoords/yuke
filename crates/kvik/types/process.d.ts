@@ -58,7 +58,7 @@ declare module "kvik:process" {
     env?: Readonly<Record<string, string>> | undefined;
     /** Leave out the environment of the process, so the program gets only `env`. */
     clearEnv?: boolean | undefined;
-    /** `"piped"` gives the stream to the plugin, and `"null"` drops it. The default is `"piped"`. */
+    /** `"piped"` gives the stream to the caller, and `"null"` drops it. The default is `"piped"`. */
     stdout?: "piped" | "null" | undefined;
     /** As `stdout`. */
     stderr?: "piped" | "null" | undefined;

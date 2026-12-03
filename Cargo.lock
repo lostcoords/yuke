@@ -1122,7 +1122,6 @@ dependencies = [
 name = "kvik-tui"
 version = "0.6.0-dev"
 dependencies = [
- "base64",
  "image",
  "kvik",
  "kvik-build",

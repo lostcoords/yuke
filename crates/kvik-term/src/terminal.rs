@@ -7,6 +7,8 @@ use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt as _;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use rustix::event::{PollFd, PollFlags};
 use rustix::termios::{self, OptionalActions, QueueSelector, Termios};
 use signal_hook::SigId;
@@ -26,6 +28,20 @@ const ENTER: &[u8] = b"\x1b[?1049h\x1b[?2004h\x1b[?1002;1003;1004;1006h\x1b[?203
 
 /// The OSC 11 query of the background color. The answer is an [`Event::Background`].
 pub const BACKGROUND_QUERY: &[u8] = b"\x1b]11;?\x1b\\";
+
+/// The OSC 52 sequence that puts `text` on the clipboard, inside a tmux passthrough as well when `tmux` holds.
+pub fn clipboard_copy(text: &str, tmux: bool) -> Vec<u8> {
+    let encoded = STANDARD.encode(text);
+    let mut bytes = b"\x1b]52;c;".to_vec();
+    bytes.extend_from_slice(encoded.as_bytes());
+    bytes.push(0x07);
+    if tmux {
+        bytes.extend_from_slice(b"\x1bPtmux;\x1b\x1b]52;c;");
+        bytes.extend_from_slice(encoded.as_bytes());
+        bytes.extend_from_slice(b"\x07\x1b\\");
+    }
+    bytes
+}
 
 /// After the background query: the kitty keyboard flags, the kitty graphics query of a 1×1 image (id 31), and the
 /// primary device attributes. A terminal answers in order, so the device attributes end the probe. A terminal without

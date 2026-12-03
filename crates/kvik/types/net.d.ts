@@ -6,7 +6,7 @@
  * - The `signal` of `connect` covers the connect, each write, and each read.
  * - The `signal` of `listen` covers each accept and each accepted connection.
  * - An abort closes the connection. Each open operation then rejects with the reason of the signal.
- * - The close of the runtime closes each open connection and listener after the cleanups of the plugins.
+ * - The close of the runtime closes each open connection and listener.
  * - The runtime sets no limit on the time or on the bytes.
  * - A relative `path` starts in the working folder of the process, as in Deno.
  */
@@ -86,7 +86,7 @@ declare module "kvik:net" {
    * Listen at `options.path`. A failure throws a `ConnectionError`.
    * - An existing path stays as it is, and the call fails with `EADDRINUSE`. A crash leaves its socket file: `connect`
    *   then fails with `ECONNREFUSED`, and the caller can remove the file.
-   * - A reload loads the new plugins before the old plugins close, so a plugin takes a new path for each runtime.
+   * - Two runtimes at once, such as the old and the new runtime of a reload, need two paths.
    * - The umask sets the mode of the socket file, so the folder of the path controls who can connect.
    */
   export function listen(options: UnixListenOptions): UnixListener;

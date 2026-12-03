@@ -16,7 +16,6 @@ mod term;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use kvik::error::Reporter;
 use kvik::{Error, NativeGroup, Runtime};
 use rquickjs::Ctx;
 use tokio::sync::oneshot;
@@ -47,25 +46,25 @@ impl Tui {
     }
 }
 
-/// Add the terminal interface to `runtime`, before the first import of one of its modules. Without `display`, the text
-/// functions and the stateless helpers of `kvik:tui` work, and the drawing functions throw.
+/// Add the terminal interface to `runtime`, before the first import of one of its modules. Without `display`, only the
+/// text helpers of `kvik:tui` work: the drawing functions and `term.run` throw, and [`Tui::show`] does nothing.
 ///
 /// # Errors
 ///
 /// Returns [`Error::Stopped`] when the engine has ended, and [`Error::Script`] when the natives do not start.
 pub async fn install(runtime: &Runtime, display: Option<Arc<Display>>) -> Result<Tui, Error> {
-    let frames = Rc::new(term::Frames::new(display));
+    let frames = Rc::new(term::Frames::new(display.clone()));
     runtime.set_app_data(Rc::clone(&frames));
     runtime.set_app_data(term::Handler::default());
     runtime.register_modules(baked::modules())?;
     runtime.register_native_module(NATIVE, &GROUPS).await?;
+    let Some(display) = display else {
+        return Ok(Tui { show: None });
+    };
     let (show, shown) = oneshot::channel();
     runtime
-        .with(async move |ctx: Ctx<'_>| {
-            let reporter: Reporter = kvik::error::caught(&ctx, kvik::native::state(&ctx))?;
-            ctx.spawn(term::drive(ctx.clone(), frames, shown, reporter));
-            Ok(())
-        })
+        .handle()
+        .post(async move |ctx: Ctx<'_>| term::drive(ctx, frames, display, shown).await)
         .await?;
     Ok(Tui { show: Some(show) })
 }
