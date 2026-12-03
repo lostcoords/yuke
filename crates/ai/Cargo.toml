@@ -24,11 +24,11 @@ memchr = "2.8"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 ts-rs = { version = "12.0.1", optional = true }
-kvik-http = { path = "../kvik-http", optional = true }
+kvik-http = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { version = "1.53", features = ["macros", "rt"] }
-kvik-http = { path = "../kvik-http", features = ["testing"] }
+kvik-http = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

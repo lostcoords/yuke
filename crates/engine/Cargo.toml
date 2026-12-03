@@ -26,7 +26,7 @@ yuke-ai = { path = "../ai", default-features = false }
 yuke-testing = { path = "../testing" }
 tokio = { version = "1.53", features = ["macros", "rt", "signal", "time"] }
 yuke-ai = { path = "../ai", features = ["http", "scripted"] }
-kvik-http = { path = "../kvik-http" }
+kvik-http = { workspace = true }
 
 [lints]
 workspace = true

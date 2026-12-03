@@ -32,7 +32,7 @@ tokio = { version = "1.53", features = ["io-util", "macros", "net", "process", "
 yuke-ai = { path = "../ai", default-features = false }
 yuke-credentials = { path = "../credentials" }
 yuke-engine = { path = "../engine" }
-kvik-http = { path = "../kvik-http" }
+kvik-http = { workspace = true }
 yuke-protocol = { path = "../protocol" }
 
 [features]

@@ -19,11 +19,11 @@ yuke-agent = { path = "../agent" }
 yuke-ai = { path = "../ai", features = ["scripted"] }
 yuke-credentials = { path = "../credentials" }
 yuke-engine = { path = "../engine" }
-kvik = { path = "../kvik", features = ["fs", "net", "process"] }
-kvik-http = { path = "../kvik-http" }
-kvik-tui = { path = "../kvik-tui" }
+kvik = { workspace = true, features = ["fs", "net", "process"] }
+kvik-http = { workspace = true }
+kvik-tui = { workspace = true }
 yuke-js = { path = "../js" }
-kvik-term = { path = "../kvik-term" }
+kvik-term = { workspace = true }
 yuke-mcp = { path = "../mcp" }
 yuke-protocol = { path = "../protocol" }
 yuke-store = { path = "../store" }
@@ -34,7 +34,7 @@ bytes = "1.12"
 tokio = { version = "1.53", features = ["test-util"] }
 yuke-testing = { path = "../testing" }
 # The update tests answer the release checks with the loopback server.
-kvik-http = { path = "../kvik-http", features = ["testing"] }
+kvik-http = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true
