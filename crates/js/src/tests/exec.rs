@@ -12,7 +12,8 @@ use yuke_protocol::{Input, JobState};
 use super::tools::{TestHost, Tools, error_of, text_of, tools_in, tools_of};
 use super::{folder, options, start};
 use crate::native;
-use crate::processes::{Request, recovered_home};
+use crate::processes::Request;
+use crate::programs::recovered_home;
 use crate::{Processes, Runtime};
 
 /// The id of the job that the start text `started` names, for example `job-a1b2`.

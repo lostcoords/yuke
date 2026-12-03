@@ -11,7 +11,7 @@ use rustix::process::{Pid, Signal};
 use yuke_engine::CancellationToken;
 use yuke_protocol::{Input, JobKind, JobState, SessionId};
 
-use crate::processes::signal_group;
+use crate::programs::signal_group;
 use crate::tools::SessionHost;
 
 /// The answer to a job start after the shutdown.

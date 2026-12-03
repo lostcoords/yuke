@@ -12,7 +12,7 @@ use tokio::sync::watch;
 use yuke_engine::CancellationToken;
 
 use crate::error::{ErrorClass, throw};
-use crate::processes::{Program, SpawnedStatus, kill_rest_of_group, signal_group, signal_of, spawn_program};
+use crate::programs::{Program, SpawnedStatus, kill_rest_of_group, signal_group, signal_of, spawn_program};
 
 /// The most bytes of one read.
 const CHUNK: usize = 64 * 1024;
