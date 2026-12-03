@@ -57,7 +57,6 @@ pub(crate) fn take_lock(folder: &Path) -> Result<SessionLock, StoreError> {
 /// never names a file that a crash can lose. The same bytes again replace the file with equal content.
 pub(crate) fn write_blob(folder: &Path, bytes: &[u8]) -> io::Result<yuke_ai::Blob> {
     let blob = yuke_agent::blob_of(bytes);
-    std::fs::create_dir_all(folder)?;
     let temporary = temporary_file(folder);
 
     // An error before the rename leaves the temporary file, and the delete of the session removes it. A file of a
