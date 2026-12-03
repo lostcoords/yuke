@@ -98,7 +98,8 @@ impl Builder {
         self
     }
 
-    /// Send each entry of `console` to `console`, in place of a line on stderr.
+    /// Send each entry of `console` to `console`, in place of a line on stdout (`log`, `info`, `debug`) or stderr
+    /// (`warn`, `error`).
     pub fn set_console_function(&mut self, console: impl Fn(Level, String) + 'static) -> &mut Self {
         self.console = Some(Rc::new(console));
         self
