@@ -35,7 +35,7 @@ check<Conforms<typeof Test, typeof import("yuke:test")>>();
 check<Conforms<typeof Transcript, typeof import("yuke:transcript")>>();
 check<Conforms<typeof Tui, typeof import("kvik:tui")>>();
 
-// The classes that `kvik:internal/web` installs fit the global declarations of the authors, in this order.
+// The classes that `kvik:internal/web` and `kvik:internal/web-fetch` install fit the global declarations of the authors, in this order.
 check<
   [
     typeof Events.AbortController,

@@ -6,7 +6,6 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::pin;
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
 use std::task::Poll;
 use std::time::Instant;
 
@@ -33,6 +32,10 @@ pub const THREAD_STACK: usize = STACK + THREAD_HEADROOM;
 /// The built-in module that adds the web globals, such as `AbortController`. It runs before any other module.
 const WEB: &str = "kvik:internal/web";
 
+/// The module that installs the globals of `fetch`.
+#[cfg(feature = "fetch")]
+const WEB_FETCH: &str = "kvik:internal/web-fetch";
+
 /// A native group: it puts its functions on the export object of the native module, and reads its state from the
 /// context.
 pub type NativeGroup = for<'js> fn(&Ctx<'js>, &Object<'js>) -> rquickjs::Result<()>;
@@ -45,7 +48,8 @@ pub struct Options {
     pub cache: Option<PathBuf>,
     /// The client of `fetch`, so a host shares its own. The default is a new client with the user agent
     /// `kvik/<version>`.
-    pub http: Option<Arc<kvik_http::Client>>,
+    #[cfg(feature = "fetch")]
+    pub http: Option<std::sync::Arc<kvik_http::Client>>,
     /// Let every module import the `<prefix>:internal/` modules. Only a test runner of the host sets it; a
     /// user module can never import them.
     pub internal_imports: bool,
@@ -465,10 +469,6 @@ impl Engine {
 
         let context = AsyncContext::full(&runtime).await.map_err(engine_error)?;
         let timers = Rc::new(Timers::default());
-        let http = options.http.unwrap_or_else(|| {
-            let agent = concat!("kvik/", env!("CARGO_PKG_VERSION"));
-            Arc::new(kvik_http::Client::new(kvik_http::http::HeaderValue::from_static(agent)))
-        });
         let engine = Self {
             context,
             runtime,
@@ -480,7 +480,11 @@ impl Engine {
             modules,
         };
         app_data.set(interrupt);
-        app_data.set(http);
+        #[cfg(feature = "fetch")]
+        app_data.set(options.http.unwrap_or_else(|| {
+            let agent = concat!("kvik/", env!("CARGO_PKG_VERSION"));
+            std::sync::Arc::new(kvik_http::Client::new(kvik_http::http::HeaderValue::from_static(agent)))
+        }));
         app_data.set(reporter.clone());
         engine
             .context
@@ -492,7 +496,7 @@ impl Engine {
                 }
                 timers::install(&ctx, &engine.timers, reporter.clone())?;
                 crate::error::install_report_error(&ctx, reporter.clone())?;
-                native::install(&ctx, native::GENERAL, &native::GENERAL_GROUPS)?;
+                native::install(&ctx, native::GENERAL, native::GENERAL_GROUPS)?;
                 Ok(())
             })
             .await
@@ -501,7 +505,13 @@ impl Engine {
             .context
             .with(|ctx| {
                 let promise = caught(&ctx, Module::import(&ctx, WEB))?;
-                caught(&ctx, promise.finish::<Value<'_>>()).map(drop)
+                caught(&ctx, promise.finish::<Value<'_>>())?;
+                #[cfg(feature = "fetch")]
+                {
+                    let promise = caught(&ctx, Module::import(&ctx, WEB_FETCH))?;
+                    caught(&ctx, promise.finish::<Value<'_>>())?;
+                }
+                Ok(())
             })
             .await?;
 

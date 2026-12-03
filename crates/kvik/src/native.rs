@@ -4,9 +4,13 @@
 
 mod console;
 mod encoding;
+#[cfg(feature = "fs")]
 mod fs;
+#[cfg(feature = "fetch")]
 mod http;
+#[cfg(feature = "net")]
 mod net;
+#[cfg(feature = "process")]
 mod process;
 mod url;
 
@@ -77,11 +81,15 @@ impl<'js> Operation<'js> {
 /// The name of the native module of the general natives.
 pub const GENERAL: &str = "kvik:internal/native";
 
-/// The general native groups.
-pub const GENERAL_GROUPS: [NativeGroup; 8] = [
+/// The general native groups of the features of this build.
+pub(crate) const GENERAL_GROUPS: &[NativeGroup] = &[
+    #[cfg(feature = "fs")]
     fs::add,
+    #[cfg(feature = "fetch")]
     http::add,
+    #[cfg(feature = "process")]
     process::add,
+    #[cfg(feature = "net")]
     net::add,
     encoding::add,
     url::add,
