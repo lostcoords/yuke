@@ -116,7 +116,7 @@ impl Output {
 async fn global_term(runtime: &Runtime) {
     runtime
         .access()
-        .run(async move |ctx: Ctx<'_>, _registry| {
+        .run(async move |ctx: Ctx<'_>| {
             let promise = caught(&ctx, Module::import(&ctx, "yuke:internal/term"))?;
             let namespace = caught(&ctx, promise.into_future::<Object<'_>>().await)?;
             let term = caught(&ctx, namespace.get::<_, Value<'_>>("term"))?;
@@ -766,7 +766,7 @@ async fn image_runtime(name: &str, capabilities: Capabilities) -> (Runtime, Arc<
     global_term(&runtime).await;
     runtime
         .access()
-        .run(async move |ctx: Ctx<'_>, _registry| {
+        .run(async move |ctx: Ctx<'_>| {
             let promise = caught(&ctx, Module::import(&ctx, "yuke:internal/native"))?;
             let native = caught(&ctx, promise.into_future::<Object<'_>>().await)?;
             caught(&ctx, ctx.globals().set("native", native))

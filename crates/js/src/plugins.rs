@@ -141,7 +141,7 @@ impl Handle {
     /// Returns [`Error::Stopped`] when the engine task has ended or ends during the close.
     pub async fn close_plugins(&self) -> Result<(), Error> {
         self.access
-            .run(async move |ctx: Ctx<'_>, _registry| {
+            .run(async move |ctx: Ctx<'_>| {
                 let close: Function<'_> = caught(&ctx, loader(&ctx).await?.get("closePlugins"))?;
                 let promise: Promise<'_> = caught(&ctx, close.call(()))?;
                 caught(&ctx, promise.into_future::<()>().await)
@@ -200,7 +200,7 @@ impl Handle {
     pub(crate) async fn load_plugin(&self, plugin: &Plugin) -> Result<(), Error> {
         let plugin = plugin.clone();
         self.access
-            .run(async move |ctx: Ctx<'_>, _registry| {
+            .run(async move |ctx: Ctx<'_>| {
                 let load: Function<'_> = caught(&ctx, loader(&ctx).await?.get("load"))?;
                 let path = |path: &PathBuf| path.to_string_lossy().into_owned();
                 let entry = match &plugin.origin {

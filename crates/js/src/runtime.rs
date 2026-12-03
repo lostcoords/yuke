@@ -212,7 +212,7 @@ impl Runtime {
     pub async fn import(&self, name: &str) -> Result<(), Error> {
         let name = name.to_owned();
         self.access()
-            .run(async move |ctx: Ctx<'_>, _registry: Rc<Registry>| {
+            .run(async move |ctx: Ctx<'_>| {
                 let promise = caught(&ctx, Module::import(&ctx, name))?;
                 caught(&ctx, promise.into_future::<Value<'_>>().await)?;
                 Ok(())
@@ -290,13 +290,14 @@ impl Runtime {
 }
 
 impl EngineAccess {
-    pub(crate) fn close_session(&self, open: u64) {
+    /// Run `f` on the engine before each later [`post`](Self::post), with no wait. A drop, which cannot await the
+    /// context, starts its cleanup this way. Nothing runs when the engine has ended.
+    pub(crate) fn defer(&self, f: impl for<'js> FnOnce(&Ctx<'js>) + 'static) {
         let Some(engine) = self.engine.upgrade() else {
-            // The engine is gone, so no plugin of the session runs.
             return;
         };
-        engine.sessions_to_close.borrow_mut().push(open);
-        engine.close_requested.notify_one();
+        engine.deferred.borrow_mut().push(Box::new(f));
+        engine.deferred_added.notify_one();
     }
 
     /// Launch `f` on the engine with no result. The engine runs `f` until it ends or the engine stops.
@@ -306,15 +307,14 @@ impl EngineAccess {
     /// Returns [`Error::Stopped`] when the engine has ended.
     pub(crate) async fn post<F>(&self, f: F) -> Result<(), Error>
     where
-        F: for<'js> AsyncFnOnce(Ctx<'js>, Rc<Registry>) + 'static,
+        F: for<'js> AsyncFnOnce(Ctx<'js>) + 'static,
     {
         let engine = self.engine.upgrade().ok_or(Error::Stopped)?;
         engine
             .context
             .with(|ctx| {
-                engine.close_sessions(&ctx);
-                let registry = Rc::clone(&engine.registry);
-                ctx.clone().spawn(async move { f(ctx, registry).await });
+                engine.run_deferred(&ctx);
+                ctx.clone().spawn(async move { f(ctx).await });
             })
             .await;
         Ok(())
@@ -324,13 +324,13 @@ impl EngineAccess {
     /// its next await. Only an interrupt or a deadline stops a loop without an await.
     pub(crate) async fn run<F, R>(&self, f: F) -> Result<R, Error>
     where
-        F: for<'js> AsyncFnOnce(Ctx<'js>, Rc<Registry>) -> Result<R, Error> + 'static,
+        F: for<'js> AsyncFnOnce(Ctx<'js>) -> Result<R, Error> + 'static,
         R: 'static,
     {
         let (mut reply, answer) = oneshot::channel();
-        self.post(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
+        self.post(async move |ctx: Ctx<'_>| {
             tokio::select! {
-                result = f(ctx, registry) => {
+                result = f(ctx) => {
                     // The caller has left.
                     _ = reply.send(result);
                 }
@@ -346,10 +346,10 @@ async fn drive_engine(engine: Rc<Engine>, mut stopped: oneshot::Receiver<()>, re
     // The drive runs the promise reactions and the spawned futures. It holds the runtime, so it drops before the engine.
     let mut drive = pin!(engine.runtime.drive());
     loop {
-        engine.context.with(|ctx| engine.close_sessions(&ctx)).await;
+        engine.context.with(|ctx| engine.run_deferred(&ctx)).await;
         tokio::select! {
             _ = &mut stopped => break,
-            () = engine.close_requested.notified() => {},
+            () = engine.deferred_added.notified() => {},
             job = std::future::poll_fn(|context| {
                 // The drive ends only with the runtime, and the runtime outlives it. So a ready drive has a failed job,
                 // and the next poll goes on with the rest of the queue.
@@ -381,18 +381,22 @@ pub(crate) struct Engine {
     runtime: AsyncRuntime,
     rejections: Rc<Rejections>,
     timers: Rc<Timers>,
-    registry: Rc<Registry>,
     frames: Rc<Frames>,
-    sessions_to_close: RefCell<Vec<u64>>,
-    close_requested: Notify,
+    /// The work of [`EngineAccess::defer`] that has not run yet.
+    deferred: RefCell<Vec<Deferred>>,
+    deferred_added: Notify,
+    /// The cleanups that drop the saved values of the host state before the context drops.
+    on_drop: Vec<Box<dyn FnOnce()>>,
 }
 
+/// Work that runs on the engine with the context.
+type Deferred = Box<dyn for<'js> FnOnce(&Ctx<'js>)>;
+
 impl Engine {
-    fn close_sessions(&self, ctx: &Ctx<'_>) {
-        let sessions = self.sessions_to_close.take();
-        for open in sessions {
-            // Only the end of the engine fails the close, and that end drops the plugins too.
-            _ = crate::session::close_dropped(ctx, &self.registry, open);
+    fn run_deferred(&self, ctx: &Ctx<'_>) {
+        let deferred = self.deferred.take();
+        for f in deferred {
+            f(ctx);
         }
     }
 
@@ -433,23 +437,25 @@ impl Engine {
         let timers = Rc::new(Timers::default());
         let registry = Rc::new(Registry::new(Rc::clone(&options.processes)));
         let frames = Rc::new(Frames::new(options.interface.clone()));
+        let cleared = Rc::clone(&registry);
         let engine = Self {
             context,
             runtime,
             rejections,
             timers,
-            registry,
             frames,
-            sessions_to_close: RefCell::new(Vec::new()),
-            close_requested: Notify::new(),
+            deferred: RefCell::new(Vec::new()),
+            deferred_added: Notify::new(),
+            on_drop: vec![Box::new(move || cleared.clear())],
         };
         engine
             .context
             .with(|ctx| {
                 native::store_state(&ctx, interrupt)?;
+                native::store_state(&ctx, registry)?;
                 timers::install(&ctx, &engine.timers, reports.clone())?;
                 crate::error::install_report_error(&ctx, reports.clone())?;
-                native::install(&ctx, &engine.registry, &options, &engine.frames, reports.clone())?;
+                native::install(&ctx, &options, &engine.frames, reports.clone())?;
                 ctx.spawn(drive(ctx.clone(), Rc::clone(&engine.frames), shown, reports));
                 Ok(())
             })
@@ -472,7 +478,9 @@ impl Drop for Engine {
     /// runtime aborts the process. A panic of the task drops the engine this way too.
     fn drop(&mut self) {
         self.timers.clear();
-        self.registry.clear();
+        for cleanup in self.on_drop.drain(..) {
+            cleanup();
+        }
         self.frames.clear();
         self.rejections.pending.borrow_mut().clear();
     }

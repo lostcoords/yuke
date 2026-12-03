@@ -30,7 +30,6 @@ use yuke_engine::CancellationToken;
 
 use crate::error::{ErrorClass, Report, throw};
 use crate::runtime::Options;
-use crate::tools::Registry;
 
 /// Throw `record`, the value that the promise of a native rejects with.
 pub(crate) fn reject<'js>(ctx: &Ctx<'js>, record: impl IntoJs<'js>) -> rquickjs::Error {
@@ -161,12 +160,10 @@ pub(crate) fn state<T: Clone + 'static>(ctx: &Ctx<'_>) -> rquickjs::Result<T> {
 /// Store the state of the natives, and build the export object of the native module.
 pub(crate) fn install(
     ctx: &Ctx<'_>,
-    registry: &Rc<Registry>,
     options: &Options,
     frames: &Rc<term::Frames>,
     reports: mpsc::UnboundedSender<Report>,
 ) -> rquickjs::Result<()> {
-    store_state(ctx, Rc::clone(registry))?;
     store_state(ctx, Rc::clone(frames))?;
     store_state(ctx, Rc::clone(&options.models))?;
     store_state(ctx, Rc::clone(&options.sessions))?;

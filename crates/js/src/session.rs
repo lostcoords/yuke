@@ -71,7 +71,8 @@ impl Handle {
         let settings_host = Rc::clone(&host);
         let open = self
             .access
-            .run(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
+            .run(async move |ctx: Ctx<'_>| {
+                let registry = Registry::of(&ctx)?;
                 let open_session: Function<'_> = caught(&ctx, hooks(&ctx).await?.get("openSession"))?;
                 let open = registry.open();
                 let request = OpenRequest {
@@ -120,7 +121,8 @@ impl ScriptSession {
         let open = self.open;
         let entries = self
             .access
-            .run(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
+            .run(async move |ctx: Ctx<'_>| {
+                let registry = Registry::of(&ctx)?;
                 let wait: Function<'_> = caught(&ctx, hooks(&ctx).await?.get("waitForPlugins"))?;
                 let promise: Promise<'_> = caught(&ctx, wait.call((open,)))?;
                 caught(&ctx, promise.into_future::<()>().await)?;
@@ -188,8 +190,8 @@ impl ScriptSession {
     pub async fn close(&self) -> Result<(), Error> {
         let open = self.open;
         self.access
-            .run(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
-                let promise = start_close(&ctx, &registry, open)?;
+            .run(async move |ctx: Ctx<'_>| {
+                let promise = start_close(&ctx, open)?;
                 caught(&ctx, promise.into_future::<()>().await)
             })
             .await
@@ -198,7 +200,11 @@ impl ScriptSession {
 
 impl Drop for ScriptSession {
     fn drop(&mut self) {
-        self.access.close_session(self.open);
+        let open = self.open;
+        self.access.defer(move |ctx| {
+            // Only the end of the engine fails the close, and that end drops the plugins too.
+            _ = close_dropped(ctx, open);
+        });
     }
 }
 
@@ -985,7 +991,7 @@ where
     // A driver drops a hook future at a cancel. A posted run goes on after that drop, so the cancel still reaches it.
     let (reply, answer) = oneshot::channel();
     access
-        .post(async move |ctx: Ctx<'_>, _: Rc<Registry>| {
+        .post(async move |ctx: Ctx<'_>| {
             let answer = async {
                 let function: Function<'_> = caught(&ctx, hooks(&ctx).await?.get(start))?;
                 let Operation { promise, cancel } = caught(&ctx, function.call((request,)))?;
@@ -1005,7 +1011,8 @@ where
 }
 
 /// Start the close of the open session `open` and return its cleanup promise.
-fn start_close<'js>(ctx: &Ctx<'js>, registry: &Registry, open: u64) -> Result<Promise<'js>, Error> {
+fn start_close<'js>(ctx: &Ctx<'js>, open: u64) -> Result<Promise<'js>, Error> {
+    let registry = Registry::of(ctx)?;
     // An open session has loaded this module. Finish its import before later work enters the queue.
     let imported = caught(ctx, Module::import(ctx, crate::plugins::HOOKS))?;
     let module: Object<'_> = caught(ctx, imported.finish())?;
@@ -1016,8 +1023,8 @@ fn start_close<'js>(ctx: &Ctx<'js>, registry: &Registry, open: u64) -> Result<Pr
 }
 
 /// Start the close of a dropped session before the next call starts.
-pub(crate) fn close_dropped(ctx: &Ctx<'_>, registry: &Registry, open: u64) -> Result<(), Error> {
-    let promise = start_close(ctx, registry, open)?;
+fn close_dropped(ctx: &Ctx<'_>, open: u64) -> Result<(), Error> {
+    let promise = start_close(ctx, open)?;
     let ctx = ctx.clone();
     ctx.clone().spawn(async move {
         // Only the end of the engine fails the close, and that end drops the plugins too.
