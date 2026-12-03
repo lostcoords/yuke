@@ -1,6 +1,6 @@
-/** The web classes `TextEncoder` and `TextDecoder`, for UTF-8 only. `yuke:internal/web` installs them as globals. */
+/** The web classes `TextEncoder` and `TextDecoder`, for UTF-8 only. `kvik:internal/web` installs them as globals. */
 import { decodeText, encodeText } from "kvik:internal/native";
-import { bytesOf, dictionary, domString, usvString, webClass } from "yuke:internal/webidl";
+import { bytesOf, dictionary, domString, usvString, webClass } from "kvik:internal/webidl";
 
 /** The labels of UTF-8 in the Encoding Standard. */
 const UTF8_LABELS = ["unicode-1-1-utf-8", "unicode11utf8", "unicode20utf8", "utf-8", "utf8", "x-unicode20utf8"];

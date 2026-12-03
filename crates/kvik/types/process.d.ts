@@ -1,4 +1,4 @@
-// The declaration of the public module `yuke:process`.
+// The declaration of the public module `kvik:process`.
 
 /**
  * `env` reads the environment of yuke, as `Deno.env.get` does. It does not change the environment.
@@ -16,7 +16,7 @@
  * - yuke sets no limit on the time or on the output.
  * - A relative `cwd` throws a `TypeError`.
  */
-declare module "yuke:process" {
+declare module "kvik:process" {
   /** The name of a signal, as in `Deno.Signal`. */
   export type Signal =
     | "SIGHUP"

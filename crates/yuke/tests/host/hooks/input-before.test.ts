@@ -1,6 +1,6 @@
 // The `input.before` hook: its event, its chain, and each answer.
 
-import { writeFile } from "yuke:fs";
+import { writeFile } from "kvik:fs";
 import type { InputBeforeAnswer, PluginSession } from "yuke:plugins";
 import { assertEquals, createHost, folder, test } from "yuke:test";
 

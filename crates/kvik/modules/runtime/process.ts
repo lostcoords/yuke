@@ -1,5 +1,6 @@
-/** The code of the public module `yuke:process`. Its declaration is `types/process.d.ts`, and `type-tests/modules.ts` compares the two. */
+/** The code of the public module `kvik:process`. Its declaration is `types/process.d.ts`, and `type-tests/modules.ts` compares the two. */
 
+import { addAbortStep } from "kvik:internal/events";
 import {
   type ProcessChild,
   type ProcessRequest,
@@ -11,9 +12,8 @@ import {
   processStatus,
   processStop,
 } from "kvik:internal/native";
-import { addAbortStep } from "yuke:internal/events";
-import { isDisturbed, ReadableStream, readAll } from "yuke:internal/streams";
-import type { ChildProcess, CommandOptions, CommandOutput, CommandStatus, Signal } from "yuke:process";
+import { isDisturbed, ReadableStream, readAll } from "kvik:internal/streams";
+import type { ChildProcess, CommandOptions, CommandOutput, CommandStatus, Signal } from "kvik:process";
 
 export const env = { get: (name: string): string | undefined => processEnv(name) };
 

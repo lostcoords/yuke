@@ -1,8 +1,8 @@
 // The status items of the bundled chat: the folder, the model, the token share of the last answer, and the jobs of the
 // shown session.
 
-import { writeTextFile } from "yuke:fs";
-import { env } from "yuke:process";
+import { writeTextFile } from "kvik:fs";
+import { env } from "kvik:process";
 import type { Job, ProviderInfo, ProviderState, StoredEvent } from "yuke:protocol";
 import { assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
 import type { StatusItem } from "yuke:tui";

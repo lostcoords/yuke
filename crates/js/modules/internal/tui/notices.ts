@@ -2,7 +2,7 @@
  * The notices of the host and the faults of the plugins. The core draws none: a listener, such as the toasts, shows
  * them. The history serves a listener that starts late.
  */
-import { Listeners } from "yuke:internal/listeners";
+import { Listeners } from "kvik:internal/listeners";
 import type { Notice } from "yuke:tui";
 
 /** A notice before its count: the level, the source, the text, and the fields that the host adds. */

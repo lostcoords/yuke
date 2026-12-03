@@ -1,7 +1,7 @@
 // The built-in tools `read`, `write`, and `edit` of yuke, called in the folder of the test.
 
-import { readFile, readTextFile, writeFile, writeTextFile } from "yuke:fs";
-import { env } from "yuke:process";
+import { readFile, readTextFile, writeFile, writeTextFile } from "kvik:fs";
+import { env } from "kvik:process";
 import { assertEquals, createHost, folder, reply, type TestSession, test } from "yuke:test";
 
 /** The text of a call of `name` with `args` that succeeds. */
@@ -66,7 +66,7 @@ test("a line longer than the cap is cut", async () => {
   assertEquals([shown.startsWith("1: éé"), size <= 50 * 1024 && size > 50 * 1024 - 4], [true, true]);
 });
 
-// The texts are the texts of `yuke:fs`, and a FIFO fails before an open that would wait for its other end.
+// The texts are the texts of `kvik:fs`, and a FIFO fails before an open that would wait for its other end.
 test("read of a missing file, a binary file, a FIFO, or a folder fails with the path", async () => {
   await writeFile(`${folder()}/binary.dat`, new Uint8Array([0x61, 0xff, 0xfe, 0x0a]));
   await using host = await createHost({ plugins: [] });

@@ -9,6 +9,7 @@
 //! The runtime checks the stack of the JavaScript, so a deep recursion throws and does not crash the thread. The
 //! thread needs [`THREAD_STACK`]. It sets no heap limit and no default time limit.
 
+mod baked;
 pub mod bytes;
 mod display;
 pub mod error;

@@ -402,7 +402,11 @@ fn a_child_gets_the_home_folder_of_the_user_when_home_is_missing_or_empty() {
 async fn each_native_module_declares_the_names_that_it_exports() {
     let folder = folder("each_native_module_declares_the_names_that_it_exports");
     let (runtime, _reports) = start(&folder).await;
-    let declarations = include_str!("../../types/native.d.ts");
+    let declarations = [
+        include_str!("../../../kvik/types/native.d.ts"),
+        include_str!("../../types/native.d.ts"),
+    ]
+    .concat();
     // The names that the block of `module` declares. Each overload declares its name again.
     let declared = |module: &str| -> Vec<String> {
         let start = declarations.find(&format!("declare module \"{module}\" {{")).unwrap();

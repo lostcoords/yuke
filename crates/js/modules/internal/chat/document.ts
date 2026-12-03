@@ -4,11 +4,11 @@
  * stays the same object while its entry, its fold, and its shown duration stay, so the view keeps its rows.
  */
 
+import { sourceName } from "kvik:internal/source-name";
 import type { ChatImageSource, ChatPresentation } from "yuke:chat";
 import { filledRows, imageTextRows, indented, item, label, plain, STYLE } from "yuke:internal/chat/rows";
 import { shownDuration, toolItem } from "yuke:internal/chat/tools";
 import { elapsed } from "yuke:internal/chat/working";
-import { sourceName } from "yuke:internal/source-name";
 import type { Entry, InputEntry, ReasoningEntry, Transcript, TurnFailure } from "yuke:transcript";
 import { Markdown, type TextDocument, type TextItem, type TextSection } from "yuke:tui";
 

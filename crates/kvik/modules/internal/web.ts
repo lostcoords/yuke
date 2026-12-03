@@ -1,10 +1,10 @@
-import { console } from "yuke:internal/console";
-import * as encoding from "yuke:internal/encoding";
-import * as events from "yuke:internal/events";
-import * as fetch from "yuke:internal/fetch";
-import * as headers from "yuke:internal/headers";
-import * as streams from "yuke:internal/streams";
-import * as url from "yuke:internal/url";
+import { console } from "kvik:internal/console";
+import * as encoding from "kvik:internal/encoding";
+import * as events from "kvik:internal/events";
+import * as fetch from "kvik:internal/fetch";
+import * as headers from "kvik:internal/headers";
+import * as streams from "kvik:internal/streams";
+import * as url from "kvik:internal/url";
 
 const classes = {
   AbortController: events.AbortController,

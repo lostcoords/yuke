@@ -1,7 +1,7 @@
 // The sessions and the catalog of yuke for the plugins, `ctx.get("sessions")` and `ctx.get("catalog")`, and the
 // credentials, the MCP logins, and the plugin manager for the bundled plugins `login`, `mcp`, and `plugins`.
 
-import { underStop } from "yuke:internal/events";
+import { underStop } from "kvik:internal/events";
 import {
   authCancelLogin,
   authLogin,

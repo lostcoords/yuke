@@ -1,7 +1,7 @@
-// The public module `yuke:net` against the test server of `yuke:test`: the bytes both ways, the end, the order of the
+// The public module `kvik:net` against the test server of `yuke:test`: the bytes both ways, the end, the order of the
 // writes, the close, the aborts, and a missing socket.
 
-import { ConnectionError, connect, type UnixConn } from "yuke:net";
+import { ConnectionError, connect, type UnixConn } from "kvik:net";
 import { assert, assertEquals, assertRejects, listenOnTemporarySocket, test } from "yuke:test";
 
 /** The bytes of `text` as UTF-8. */

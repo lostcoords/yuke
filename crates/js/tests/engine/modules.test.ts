@@ -1,6 +1,6 @@
 // The built-in modules that a module imports by name.
 
-import { mkdir, writeTextFile } from "yuke:fs";
+import { mkdir, writeTextFile } from "kvik:fs";
 import { assert, assertEquals, assertRejects, folder, test } from "yuke:test";
 
 test("an unknown built-in name does not load", async () => {

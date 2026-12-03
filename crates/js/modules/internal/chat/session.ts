@@ -1,7 +1,7 @@
 /** `ChatSession` of the chat: the session that one chat view shows, with its transcript and its pages of history. */
 
+import { Listeners } from "kvik:internal/listeners";
 import type { ChatSessionOptions } from "yuke:chat";
-import { Listeners } from "yuke:internal/listeners";
 import type { EventsPage, SessionHandle, Sessions } from "yuke:plugins";
 import type { SessionId, SessionSettings } from "yuke:protocol";
 import { Transcript } from "yuke:transcript";

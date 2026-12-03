@@ -1,4 +1,4 @@
-// The declaration of the public module `yuke:fs`.
+// The declaration of the public module `kvik:fs`.
 
 /**
  * Files and directories. Each function gives a promise.
@@ -14,7 +14,7 @@
  * - A stopped write can leave a part of the file, except an atomic write.
  * - A directory or a special file, such as a FIFO, is no file: a read or a write of one rejects.
  */
-declare module "yuke:fs" {
+declare module "kvik:fs" {
   /** The options of each function. */
   export interface FileOptions {
     /** The absolute folder that a relative path starts in. */

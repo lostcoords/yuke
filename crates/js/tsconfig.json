@@ -18,7 +18,7 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": false,
     "noEmit": true,
-    "paths": { "yuke:*": ["./modules/*.ts"] },
+    "paths": { "yuke:*": ["./modules/*.ts"], "kvik:*": ["../kvik/modules/*.ts"] },
 
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
@@ -33,5 +33,13 @@
     "noUncheckedSideEffectImports": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["modules/**/*.ts", "types/**/*.d.ts", "type-tests/**/*.ts", "tests/**/*.ts", "../yuke/tests/**/*.ts"]
+  "include": [
+    "modules/**/*.ts",
+    "types/**/*.d.ts",
+    "../kvik/modules/**/*.ts",
+    "../kvik/types/**/*.d.ts",
+    "type-tests/**/*.ts",
+    "tests/**/*.ts",
+    "../yuke/tests/**/*.ts"
+  ]
 }

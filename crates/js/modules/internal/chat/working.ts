@@ -3,9 +3,9 @@
  * of the turn, the elapsed time, and the cancel key.
  */
 
+import { Listeners } from "kvik:internal/listeners";
 import type { ChatWorkingOptions, ChatWorkingTextOptions } from "yuke:chat";
 import type { ChatSession } from "yuke:internal/chat/session";
-import { Listeners } from "yuke:internal/listeners";
 import type { Transcript, TurnFailure } from "yuke:transcript";
 import { measure, spinner, truncate } from "yuke:tui";
 

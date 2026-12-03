@@ -87,9 +87,14 @@ def main():
         library.mkdir(parents=True)
         # Authors get only the public modules and their declarations, so an internal import fails their type check too.
         copy_typescript(ROOT / "crates/js/modules", library / "modules", "*.ts")
-        declarations = sorted(path.name for path in (ROOT / "crates/js/types").glob("*.d.ts") if path.name != "native.d.ts")
-        for name in declarations:
-            copy_typescript(ROOT / "crates/js/types", library / "types", name)
+        # The public declarations of yuke and of kvik share one folder. The native modules stay internal.
+        declarations = []
+        for folder in (ROOT / "crates/kvik/types", ROOT / "crates/js/types"):
+            for path in sorted(folder.glob("*.d.ts")):
+                if path.name != "native.d.ts":
+                    copy_typescript(folder, library / "types", path.name)
+                    declarations.append(path.name)
+        declarations.sort()
         copy_typescript(ROOT / "crates/protocol/bindings", library / "protocol/bindings")
         shutil.copy2(ROOT / "LICENSE.md", library / "LICENSE.md")
         # The skill points agents to these guides, so both match the installed release. The docs tests stay in CI.
@@ -99,6 +104,8 @@ def main():
         configuration["include"] = ["./modules/*.ts", "./protocol/bindings/**/*.ts"]
         configuration["files"] = ["./types/" + name for name in declarations]
         configuration["compilerOptions"]["paths"]["yuke:protocol/*"] = ["./protocol/bindings/*.ts"]
+        # The package has no kvik sources: the declarations give the public kvik modules.
+        del configuration["compilerOptions"]["paths"]["kvik:*"]
         (library / "tsconfig.json").write_text(json.dumps(configuration, indent=2) + "\n")
         identity = {"format": 1, "version": version, "commit": commit, "target": target, "dirty": dirty}
         (library / "build.json").write_text(json.dumps(identity, indent=2) + "\n")

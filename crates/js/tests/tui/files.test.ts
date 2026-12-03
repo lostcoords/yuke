@@ -1,10 +1,10 @@
 // The bundled plugin `files`: the `@` completion of the paths in the folder of a session, from Git or from a walk.
 
+import { mkdir, writeTextFile } from "kvik:fs";
+import { Command, env } from "kvik:process";
 import type { ChatService, CompletionList, CompletionProvider } from "yuke:chat";
-import { mkdir, writeTextFile } from "yuke:fs";
 import { apply } from "yuke:internal/bundled/files";
 import type { PluginContext } from "yuke:plugins";
-import { Command, env } from "yuke:process";
 import { assertEquals, folder, test } from "yuke:test";
 
 /** The provider that the plugin adds. */

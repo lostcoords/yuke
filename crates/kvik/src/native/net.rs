@@ -1,4 +1,4 @@
-//! The native of `yuke:net`: connections to Unix sockets on tokio.
+//! The native of `kvik:net`: connections to Unix sockets on tokio.
 //! - `netConnect` connects to a path. `netRead` reads one chunk, and gives `undefined` at the end.
 //! - `netWrite` writes each byte. `netClose` shuts down both directions of the socket.
 //! - `netListen` binds a path. `netAccept` gives the next connection. `netUnlisten` closes and removes the socket file.

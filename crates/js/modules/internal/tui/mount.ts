@@ -1,5 +1,5 @@
 /** A mount: one close path for a main view, an overlay, or a root. */
-import { failureOf } from "yuke:internal/failure";
+import { failureOf } from "kvik:internal/failure";
 import type { Mount, View } from "yuke:tui";
 
 /**

@@ -2,7 +2,7 @@
  * The commands of the terminal interface. A key binding names a command, and a list of commands shows them. A run can be
  * async: the caller does not wait, so the keys go on during a dialog of the command.
  */
-import { failureOf } from "yuke:internal/failure";
+import { failureOf } from "kvik:internal/failure";
 import type { Command, CommandItem } from "yuke:tui";
 
 const NAME = /^[A-Za-z0-9:._-]+$/;

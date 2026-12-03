@@ -1,6 +1,6 @@
+import { hostOperation } from "kvik:internal/events";
 import { checkArguments } from "yuke:internal/arguments";
 import { bindCall } from "yuke:internal/call";
-import { hostOperation } from "yuke:internal/events";
 import { type Registration, register, type ToolOwner } from "yuke:internal/native";
 import type { Infer, ObjectSchema, Tool, ToolContext } from "yuke:tools";
 
