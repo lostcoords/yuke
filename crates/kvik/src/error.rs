@@ -75,9 +75,15 @@ pub(crate) type FaultFunction = Rc<dyn Fn(ScriptError)>;
 /// Where the runtime sends what it reports outside of a call. Without a function of the host, each report is a line on
 /// stdout or stderr.
 #[derive(Clone)]
-pub(crate) struct Reporter {
+pub struct Reporter {
     /// Shared, so a function that the host sets later reaches each copy.
     functions: Rc<RefCell<ReportFunctions>>,
+}
+
+impl fmt::Debug for Reporter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reporter").finish_non_exhaustive()
+    }
 }
 
 struct ReportFunctions {
@@ -114,13 +120,15 @@ impl Reporter {
         self.functions.borrow_mut().fault = fault;
     }
 
-    pub(crate) fn console(&self, level: Level, text: String) {
+    /// Send `text` at `level` to the console function.
+    pub fn console(&self, level: Level, text: String) {
         // The copy ends the borrow, so the function can set a new one.
         let console = Rc::clone(&self.functions.borrow().console);
         console(level, text);
     }
 
-    pub(crate) fn fault(&self, fault: ScriptError) {
+    /// Send `fault` to the fault function.
+    pub fn fault(&self, fault: ScriptError) {
         let report = Rc::clone(&self.functions.borrow().fault);
         report(fault);
     }
@@ -164,7 +172,7 @@ pub struct ScriptError {
 impl ScriptError {
     /// Throw this error again in `ctx`: an error of the global class of its name, with its message and its stack. An
     /// error without a name, or with the name of no class, is an `Error`.
-    pub(crate) fn rethrow(&self, ctx: &Ctx<'_>) -> rquickjs::Error {
+    pub fn rethrow(&self, ctx: &Ctx<'_>) -> rquickjs::Error {
         let globals = ctx.globals();
         let built = self
             .name
@@ -185,7 +193,7 @@ impl ScriptError {
     }
 
     /// Copy the thrown `value` out of the engine.
-    pub(crate) fn from_value<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> Self {
+    pub fn from_value<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> Self {
         match value.as_object().cloned().and_then(Exception::from_object) {
             // The error of `using` has an empty message, so its text names the error that it suppressed and its own.
             Some(exception) if text_of(ctx, &exception, "name").as_deref() == Some("SuppressedError") => {
@@ -218,7 +226,7 @@ impl ScriptError {
     }
 
     /// An error of the engine that is not a JavaScript throw, for example a failed conversion.
-    pub(crate) fn from_engine(error: &rquickjs::Error) -> Self {
+    pub fn from_engine(error: &rquickjs::Error) -> Self {
         Self {
             name: None,
             message: error.to_string(),
@@ -279,7 +287,11 @@ fn is_interrupt(ctx: &Ctx<'_>, value: &Value<'_>) -> bool {
 
 /// Turn the result of an engine call into a runtime result. An interrupt, at the shutdown of the runtime or at a
 /// deadline, becomes [`Error::Stopped`].
-pub(crate) fn caught<T>(ctx: &Ctx<'_>, result: rquickjs::Result<T>) -> Result<T, Error> {
+///
+/// # Errors
+///
+/// Returns the throw of `result` as [`Error::Script`], or an interrupt as [`Error::Stopped`].
+pub fn caught<T>(ctx: &Ctx<'_>, result: rquickjs::Result<T>) -> Result<T, Error> {
     result.catch(ctx).map_err(|error| match error {
         CaughtError::Exception(exception) if is_interrupt(ctx, exception.as_value()) => Error::Stopped,
         CaughtError::Exception(exception) => Error::Script(ScriptError::from_value(ctx, exception.as_value())),
@@ -316,9 +328,12 @@ pub(crate) fn install_report_error<'js>(ctx: &Ctx<'js>, reporter: Reporter) -> r
 
 /// The class of an error that a native throws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ErrorClass {
+pub enum ErrorClass {
+    /// `Error`.
     Error,
+    /// `TypeError`.
     TypeError,
+    /// `SyntaxError`.
     SyntaxError,
 }
 
@@ -335,7 +350,7 @@ impl ErrorClass {
 
 /// Throw a new error of `class` with `message`. A constructed error keeps the whole message, and a typed throw of the
 /// engine cuts it at 255 bytes.
-pub(crate) fn throw(ctx: &Ctx<'_>, class: ErrorClass, message: &str) -> rquickjs::Error {
+pub fn throw(ctx: &Ctx<'_>, class: ErrorClass, message: &str) -> rquickjs::Error {
     let built = ctx
         .globals()
         .get::<_, Constructor<'_>>(class.name())

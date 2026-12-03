@@ -11,11 +11,11 @@ use yuke_ai::{Block, FinishReason, RequestSettings, ToolDefinition, Usage};
 use yuke_engine::{CancellationToken, ModelAccess, chain_text};
 use yuke_protocol::{ModelReference, SessionId};
 
-use super::{Operation, cancelled};
-use crate::error::{ErrorClass, throw};
-use crate::json::Json;
 use crate::models::{CompleteAnswer, CompleteRequest, Models, SideRequest, merge_settings};
 use crate::tools::{MediaFile, read_media};
+use kvik::error::{ErrorClass, throw};
+use kvik::json::Json;
+use kvik::native::{Operation, cancelled};
 
 /// The request of `aiComplete`, as `yuke:ai` builds it after its checks.
 #[derive(FromJs)]
@@ -41,7 +41,7 @@ struct Completion {
 
 /// Add `aiComplete` to `object`, the export object of the native module.
 pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
-    let models: Rc<dyn Models> = super::state(ctx)?;
+    let models: Rc<dyn Models> = kvik::native::state(ctx)?;
     object.set(
         "aiComplete",
         Function::new(
@@ -180,7 +180,7 @@ pub(crate) fn tokens<'js>(ctx: &Ctx<'js>, round: Rc<Round>) -> rquickjs::Result<
 /// The native `sideRequest(options)` of a round event: the request of `round`, with the context as the handler sees
 /// it, cut to `blocks`, then `prompt`. A head that is not a list of blocks throws a `TypeError`.
 pub(crate) fn side_request<'js>(ctx: &Ctx<'js>, round: Rc<Round>) -> rquickjs::Result<Function<'js>> {
-    let models: Rc<dyn Models> = crate::native::state(ctx)?;
+    let models: Rc<dyn Models> = kvik::native::state(ctx)?;
     Function::new(
         ctx.clone(),
         move |ctx: Ctx<'js>, options: SideOptions| -> rquickjs::Result<Operation<'js>> {

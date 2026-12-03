@@ -1028,8 +1028,8 @@ async fn start_job_delivers_host_events_before_its_reply() {
     });
     let runtime = started(name, &scripted).await;
     runtime
-        .access()
-        .run(async move |ctx: rquickjs::Ctx<'_>| {
+        .handle()
+        .with(async move |ctx: rquickjs::Ctx<'_>| {
             let registry = crate::tools::Registry::of(&ctx)?;
             let host = Rc::clone(&scripted) as Rc<dyn crate::SessionHost>;
             let call = crate::native::call::object(
@@ -1074,8 +1074,8 @@ async fn stop_job_delivers_host_events_before_its_reply() {
     });
     let runtime = started(name, &scripted).await;
     runtime
-        .access()
-        .run(async move |ctx: rquickjs::Ctx<'_>| {
+        .handle()
+        .with(async move |ctx: rquickjs::Ctx<'_>| {
             let registry = crate::tools::Registry::of(&ctx)?;
             let host = Rc::clone(&scripted) as Rc<dyn crate::SessionHost>;
             let call = crate::native::call::object(

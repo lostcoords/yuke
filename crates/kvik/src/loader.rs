@@ -2,6 +2,7 @@
 //! table of [`Modules`] holds each one. A user module has the absolute path of its file, so a stack trace names the
 //! file.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
@@ -12,15 +13,35 @@ use rquickjs::{Ctx, Module};
 use url::Url;
 
 use crate::error::{ErrorClass, throw};
+use crate::native;
 use crate::strip::{Cache, StripError};
-use crate::{baked, native};
+
+/// The bytecode of the built-in modules of a host, which `kvik_build::bake` wrote.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BakedModules(&'static [(&'static str, &'static [u8])]);
+
+impl BakedModules {
+    /// The modules of `table`: the name and the bytecode of each one.
+    ///
+    /// # Safety
+    ///
+    /// Each bytecode of `table` comes from `kvik_build::bake` of a build with the same rquickjs version, for a target of
+    /// the same byte order. The engine reads bytecode without checks.
+    #[expect(
+        unsafe_code,
+        reason = "the caller vouches for bytecode that the engine reads without checks"
+    )]
+    pub const unsafe fn new(table: &'static [(&'static str, &'static [u8])]) -> Self {
+        Self(table)
+    }
+}
 
 /// Where the code of a built-in module comes from.
 #[derive(Debug, Clone, Copy)]
 enum Source {
-    /// The bytecode that `build.rs` wrote.
+    /// Bytecode of [`BakedModules`].
     Bytecode(&'static [u8]),
-    /// The native module of the natives.
+    /// A native module.
     Native,
 }
 
@@ -33,20 +54,29 @@ pub(crate) struct Modules {
 }
 
 impl Modules {
-    /// The baked modules and the native module.
-    pub(crate) fn new() -> Self {
-        let mut table: HashMap<&'static str, Source> = baked::modules()
-            .iter()
-            .map(|(name, bytes)| (*name, Source::Bytecode(bytes)))
-            .collect();
-        table.insert(native::GENERAL, Source::Native);
-        table.insert(native::YUKE, Source::Native);
-        let prefixes = table
+    /// The modules of `baked` and the general native module.
+    pub(crate) fn new(baked: BakedModules) -> Self {
+        let mut modules = Self {
+            table: baked
+                .0
+                .iter()
+                .map(|(name, bytes)| (*name, Source::Bytecode(bytes)))
+                .collect(),
+            prefixes: HashSet::new(),
+        };
+        modules.insert_native(native::GENERAL);
+        modules
+    }
+
+    /// Add the native module `name`.
+    pub(crate) fn insert_native(&mut self, name: &'static str) {
+        self.table.insert(name, Source::Native);
+        self.prefixes = self
+            .table
             .keys()
             .filter_map(|name| name.split_once(':'))
             .map(|(prefix, _)| prefix)
             .collect();
-        Self { table, prefixes }
     }
 
     /// The prefix of `name` when it is the prefix of the built-in modules.
@@ -57,12 +87,20 @@ impl Modules {
     }
 }
 
+/// Declare the module of `bytes`, a bytecode of [`BakedModules`].
+#[expect(unsafe_code, reason = "the engine reads bytecode without checks")]
+fn load_bytecode<'js>(ctx: &Ctx<'js>, bytes: &'static [u8]) -> rquickjs::Result<Module<'js, Declared>> {
+    // SAFETY: `BakedModules::new` requires bytecode from `kvik_build::bake` of the same rquickjs version for a target
+    // of the same byte order, so the bytecode is valid for this engine.
+    unsafe { Module::load(ctx.clone(), bytes) }
+}
+
 /// The resolver of every module name. A built-in name and an absolute path stay as they are. A `./` or `../` name
 /// starts in the folder of the importer. One resolver holds every rule, because the engine tries a second resolver
 /// only after a failure that is not a throw.
 #[derive(Debug)]
 pub(crate) struct NameResolver {
-    pub(crate) modules: Rc<Modules>,
+    pub(crate) modules: Rc<RefCell<Modules>>,
     /// Every module can import the `<prefix>:internal/` modules, as in the tests of yuke.
     pub(crate) internal_imports: bool,
 }
@@ -75,10 +113,11 @@ impl Resolver for NameResolver {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<String> {
-        if let Some(prefix) = self.modules.prefix(name) {
+        let modules = self.modules.borrow();
+        if let Some(prefix) = modules.prefix(name) {
             // An empty base is an import of the host itself, such as the plugin loader.
             let internal = name[prefix.len() + 1..].starts_with("internal/");
-            if internal && self.modules.prefix(base).is_none() && !base.is_empty() && !self.internal_imports {
+            if internal && modules.prefix(base).is_none() && !base.is_empty() && !self.internal_imports {
                 return Err(throw(
                     ctx,
                     ErrorClass::TypeError,
@@ -139,12 +178,12 @@ fn normal(path: &Path) -> PathBuf {
 /// `filename`, and its `dirname`.
 #[derive(Debug)]
 pub(crate) struct ModuleLoader {
-    modules: Rc<Modules>,
+    modules: Rc<RefCell<Modules>>,
     cache: Cache,
 }
 
 impl ModuleLoader {
-    pub(crate) fn new(modules: Rc<Modules>, cache: Cache) -> Self {
+    pub(crate) fn new(modules: Rc<RefCell<Modules>>, cache: Cache) -> Self {
         Self { modules, cache }
     }
 }
@@ -156,16 +195,18 @@ impl Loader for ModuleLoader {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js, Declared>> {
-        match self.modules.table.get(name) {
+        // The copy ends the borrow before the engine runs.
+        let source = self.modules.borrow().table.get(name).copied();
+        match source {
             Some(Source::Native) => return Module::declare_def::<native::Native, _>(ctx.clone(), name),
             Some(Source::Bytecode(bytes)) => {
-                let module = baked::load(ctx, bytes)?;
+                let module = load_bytecode(ctx, bytes)?;
                 module.meta()?.set("url", name)?;
                 return Ok(module);
             }
             None => {}
         }
-        if self.modules.prefix(name).is_some() {
+        if self.modules.borrow().prefix(name).is_some() {
             return Err(throw(
                 ctx,
                 ErrorClass::TypeError,
@@ -208,21 +249,32 @@ impl Loader for ModuleLoader {
 
 #[cfg(test)]
 mod tests {
-    use rquickjs::loader::Loader;
-    use rquickjs::{Context, Runtime};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
-    use super::ModuleLoader;
+    use rquickjs::loader::Loader;
+    use rquickjs::{Context, Module, Runtime, WriteOptions};
+
+    use super::{BakedModules, ModuleLoader, Modules};
     use crate::strip::Cache;
 
     #[test]
     fn a_built_in_module_has_its_name_as_its_url_and_no_folder() {
-        let folder = yuke_testing::folder("js", "a_built_in_module_has_its_name_as_its_url_and_no_folder");
+        let folder = crate::testing::folder("a_built_in_module_has_its_name_as_its_url_and_no_folder");
         let runtime = Runtime::new().unwrap();
         let context = Context::full(&runtime).unwrap();
+        let bytes = context.with(|ctx| {
+            let module = Module::declare(ctx, "test:module", "export const answer = 42;").unwrap();
+            module.write(WriteOptions::default()).unwrap()
+        });
+        let table = Box::leak(Box::new([("test:module", &*Box::leak(bytes.into_boxed_slice()))]));
+        // SAFETY: the engine of this test wrote the bytecode.
+        #[expect(unsafe_code, reason = "the test gives the bytecode that it wrote")]
+        let baked = unsafe { BakedModules::new(table) };
 
         let (url, dirname) = context.with(|ctx| {
-            let module = ModuleLoader::new(std::rc::Rc::new(super::Modules::new()), Cache::new(folder))
-                .load(&ctx, "yuke:plugins", None)
+            let module = ModuleLoader::new(Rc::new(RefCell::new(Modules::new(baked))), Cache::new(folder))
+                .load(&ctx, "test:module", None)
                 .unwrap();
             let meta = module.meta().unwrap();
             (
@@ -231,6 +283,6 @@ mod tests {
             )
         });
 
-        assert_eq!((url.as_str(), dirname), ("yuke:plugins", false));
+        assert_eq!((url.as_str(), dirname), ("test:module", false));
     }
 }

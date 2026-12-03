@@ -16,12 +16,13 @@ use yuke_engine::{
     check_tool_name,
 };
 
-use crate::error::{Error, caught};
-use crate::json::{Json, JsonText};
 use crate::models::Attachment;
-use crate::native::{Operation, call};
+use crate::native::call;
 use crate::processes::Processes;
-use crate::runtime::EngineAccess;
+use kvik::Handle as EngineAccess;
+use kvik::error::{Error, caught};
+use kvik::json::{Json, JsonText};
+use kvik::native::Operation;
 
 /// What the tools of one session need from the consumer. One process can serve sessions of several workspaces at
 /// once, so each session gives its own host. Give the same host to every
@@ -282,7 +283,7 @@ impl Registry {
 
     /// The registry of the engine of `ctx`.
     pub(crate) fn of(ctx: &Ctx<'_>) -> Result<Rc<Self>, Error> {
-        caught(ctx, crate::native::state(ctx))
+        caught(ctx, kvik::native::state(ctx))
     }
 
     /// Drop each saved function. The engine calls this before it drops the runtime, because a saved value that
@@ -398,7 +399,7 @@ impl ScriptTool {
         let session_id = self.host.session_id().to_string();
         let answer = self
             .access
-            .run(async move |ctx: Ctx<'_>| {
+            .with(async move |ctx: Ctx<'_>| {
                 let registry = Registry::of(&ctx)?;
                 let start = registry.start(&ctx, open, id)?;
                 let output = caught(
@@ -564,7 +565,7 @@ impl<'js> FromJs<'js> for MediaFile {
         let object = Object::from_value(value)?;
         let source = match object.get::<_, Option<String>>("path")? {
             Some(path) => Source::Path(path),
-            None => Source::Bytes(crate::bytes::copy(&object.get("bytes")?)?),
+            None => Source::Bytes(kvik::bytes::copy(&object.get("bytes")?)?),
         };
         Ok(Self {
             mime_type: object.get("mimeType")?,

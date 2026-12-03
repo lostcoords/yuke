@@ -20,15 +20,16 @@ use yuke_protocol::{
     Input, InputKind, InputSource, InteractionRequest, InteractionResponse, ModelReference, PendingInput,
 };
 
-use crate::error::{Error, ErrorClass, caught, throw};
-use crate::json::{Json, JsonText};
+use crate::handle::Handle;
 use crate::models::merge_settings;
 use crate::native::ai::{Round, context_tokens, side_request, tokens};
 use crate::native::delivery::Queue;
-use crate::native::{Operation, cancelled, reject};
 use crate::plugins::hooks;
-use crate::runtime::{EngineAccess, Handle};
 use crate::tools::{MediaFile, Registry, RequestFailure, ScriptTool, SessionHost, error_text, store_media};
+use kvik::Handle as EngineAccess;
+use kvik::error::{Error, ErrorClass, caught, throw};
+use kvik::json::{Json, JsonText};
+use kvik::native::{Operation, cancelled, reject};
 
 /// An open session of the plugins. Call [`ScriptSession::close`] to await the cleanups. A drop asks the engine to close
 /// the session and does not wait. That close runs only while the engine runs, so close each session before a shutdown.
@@ -70,7 +71,7 @@ impl Handle {
         let settings_host = Rc::clone(&host);
         let open = self
             .access
-            .run(async move |ctx: Ctx<'_>| {
+            .with(async move |ctx: Ctx<'_>| {
                 let registry = Registry::of(&ctx)?;
                 let open_session: Function<'_> = caught(&ctx, hooks(&ctx).await?.get("openSession"))?;
                 let open = registry.open();
@@ -119,7 +120,7 @@ impl ScriptSession {
         let open = self.open;
         let entries = self
             .access
-            .run(async move |ctx: Ctx<'_>| {
+            .with(async move |ctx: Ctx<'_>| {
                 let registry = Registry::of(&ctx)?;
                 let wait: Function<'_> = caught(&ctx, hooks(&ctx).await?.get("waitForPlugins"))?;
                 let promise: Promise<'_> = caught(&ctx, wait.call((open,)))?;
@@ -187,7 +188,7 @@ impl ScriptSession {
     pub async fn close(&self) -> Result<(), Error> {
         let open = self.open;
         self.access
-            .run(async move |ctx: Ctx<'_>| {
+            .with(async move |ctx: Ctx<'_>| {
                 let promise = start_close(&ctx, open)?;
                 caught(&ctx, promise.into_future::<()>().await)
             })

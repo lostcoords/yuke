@@ -3,17 +3,17 @@
 
 use std::rc::Rc;
 
-use rquickjs::Ctx;
 use tokio::sync::mpsc;
 
-use crate::error::{Error, Level, ScriptError, caught};
+use crate::handle::Loading;
 use crate::models::Models;
 use crate::native;
 use crate::processes::Processes;
-use crate::runtime::{Loading, Runtime};
 use crate::sessions::Sessions;
 use crate::test_host::TestHost;
 use crate::tools::Registry;
+use kvik::Runtime;
+use kvik::error::{Error, Level, ScriptError};
 
 /// What yuke reports outside of a call: the reports of the runtime and the notices and the events of the plugins.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,24 +81,5 @@ pub async fn install(runtime: &Runtime, yuke: Yuke) -> Result<(), Error> {
     runtime.set_app_data(yuke.test_host);
     runtime.set_app_data(yuke.reports);
     runtime.set_app_data(Loading::new(false));
-    runtime
-        .with(async move |ctx: Ctx<'_>| {
-            caught(
-                &ctx,
-                native::install(
-                    &ctx,
-                    native::YUKE,
-                    &[
-                        native::delivery::add,
-                        native::sessions::add,
-                        native::ai::add,
-                        native::clipboard::add,
-                        native::images::add,
-                        native::tools::add,
-                        crate::test_host::add,
-                    ],
-                ),
-            )
-        })
-        .await
+    runtime.register_native_module(native::YUKE, &native::GROUPS).await
 }

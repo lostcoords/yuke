@@ -5,7 +5,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// The JSON text of a value, which crosses to JavaScript as the parsed value.
-pub(crate) struct JsonText(pub(crate) String);
+#[derive(Debug)]
+pub struct JsonText(pub String);
 
 impl<'js> IntoJs<'js> for JsonText {
     fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
@@ -15,7 +16,7 @@ impl<'js> IntoJs<'js> for JsonText {
 
 /// A value that crosses to JavaScript and back as its serde JSON, so a type of another crate needs no copy here.
 #[derive(Debug)]
-pub(crate) struct Json<T>(pub(crate) T);
+pub struct Json<T>(pub T);
 
 impl<'js, T: Serialize> IntoJs<'js> for Json<T> {
     fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {

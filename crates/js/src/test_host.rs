@@ -11,12 +11,12 @@ use yuke_engine::CancellationToken;
 use yuke_protocol::SessionId;
 
 use crate::ScriptSession;
-use crate::error::{ErrorClass, throw};
-use crate::json::Json;
-use crate::native::Operation;
 use crate::native::delivery::Queue;
 use crate::test_drive::{CallRequest, RunRequest, call_tool, run_point};
 use crate::test_runner::TestError;
+use kvik::error::{ErrorClass, throw};
+use kvik::json::Json;
+use kvik::native::Operation;
 
 /// The text of a native call in a runtime without a test host.
 const NO_HOST: &str = "no test host: run this file with yuke test";
@@ -62,7 +62,7 @@ pub trait TestHost {
 
 /// Add the natives of the test host to `object`, the export object of the native module.
 pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
-    let host: Option<Rc<dyn TestHost>> = crate::native::state(ctx)?;
+    let host: Option<Rc<dyn TestHost>> = kvik::native::state(ctx)?;
     let host = host.as_ref();
     object.set(
         "testWaitForSettled",
@@ -182,7 +182,7 @@ mod tests {
         context.with(|ctx| {
             let failure = HostFailed(std::io::Error::other("the cause"));
             let result = joined::<()>(&ctx, Ok(Err(failure.into())));
-            let error = crate::error::caught(&ctx, result).unwrap_err();
+            let error = kvik::error::caught(&ctx, result).unwrap_err();
 
             assert_eq!(error.to_string(), "Error: the host failed: the cause");
         });

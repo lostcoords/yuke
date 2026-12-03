@@ -11,11 +11,11 @@ use std::task::Poll;
 use std::time::Instant;
 
 use rquickjs::{AsyncContext, AsyncRuntime, Ctx, Module, Object, Persistent, Value};
-use tokio::sync::{Notify, oneshot, watch};
+use tokio::sync::{Notify, oneshot};
 
 use crate::display::Interface;
 use crate::error::{Error, Level, Reporter, ScriptError, caught, report_job};
-use crate::loader::{ModuleLoader, Modules, NameResolver};
+use crate::loader::{BakedModules, ModuleLoader, Modules, NameResolver};
 use crate::native;
 use crate::native::term::{Frames, drive};
 use crate::native::{AppData, ContextAppData};
@@ -37,7 +37,7 @@ const WEB: &str = "yuke:internal/web";
 
 /// A native group: it puts its functions on the export object of the native module, and reads its state from the
 /// context.
-pub(crate) type NativeGroup = for<'js> fn(&Ctx<'js>, &Object<'js>) -> rquickjs::Result<()>;
+pub type NativeGroup = for<'js> fn(&Ctx<'js>, &Object<'js>) -> rquickjs::Result<()>;
 
 /// The settings of a runtime that exist before its engine starts. Each one has a default.
 #[derive(Debug, Clone, Default)]
@@ -50,6 +50,8 @@ pub struct Options {
     pub http: Option<Arc<kvik_http::Client>>,
     /// Where the terminal interface draws.
     pub terminal: Terminal,
+    /// The built-in modules of the host. The runtime imports `yuke:internal/web` from them at its start.
+    pub modules: BakedModules,
     /// Let every module import the `<prefix>:internal/` modules. Only the runner of the tests of yuke sets it; a
     /// plugin can never import them.
     pub internal_imports: bool,
@@ -80,7 +82,7 @@ fn default_cache() -> PathBuf {
 /// A QuickJS runtime with a local drive task. A drop of the runtime asks the task to stop and does not wait.
 /// [`Runtime::shutdown`] waits.
 pub struct Runtime {
-    access: EngineAccess,
+    access: Handle,
     reporter: Reporter,
     app_data: Rc<AppData>,
     /// Its drop asks the drive task to stop. Handles can still exist.
@@ -97,7 +99,7 @@ pub struct Runtime {
 impl fmt::Debug for Runtime {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Runtime")
-            .field("access", &self.access())
+            .field("access", &self.access)
             .finish_non_exhaustive()
     }
 }
@@ -126,41 +128,11 @@ impl Interrupt {
     }
 }
 
-/// Whether [`Handle::load_plugins`] runs, so a turn waits for its end. [`crate::install`] stores it as app data.
-pub(crate) type Loading = watch::Sender<bool>;
-
-/// A weak handle that opens sessions on a runtime.
-#[derive(Clone)]
-pub struct Handle {
-    pub(crate) access: EngineAccess,
-    pub(crate) loading: watch::Sender<bool>,
-}
-
-impl fmt::Debug for Handle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Handle")
-            .field("access", &self.access)
-            .finish_non_exhaustive()
-    }
-}
-
-/// Weak access to the engine. Script handles can outlive the engine.
+/// Weak access to the engine of a runtime, for code that can outlive the runtime: [`Handle::with`] runs code with
+/// the context, and [`Handle::defer`] queues code from a place that cannot await, such as a drop.
 #[derive(Debug, Clone)]
-pub(crate) struct EngineAccess {
+pub struct Handle {
     pub(crate) engine: Weak<Engine>,
-}
-
-impl Handle {
-    /// The handle of `runtime`, which yuke installed.
-    pub fn of(runtime: &Runtime) -> Self {
-        Self {
-            access: runtime.access(),
-            // A runtime without yuke loads no plugin, so its turns wait for nothing.
-            loading: runtime
-                .app_data::<Loading>()
-                .unwrap_or_else(|| watch::Sender::new(false)),
-        }
-    }
 }
 
 impl Runtime {
@@ -204,7 +176,7 @@ impl Runtime {
             )
             .await?,
         );
-        let access = EngineAccess {
+        let access = Handle {
             engine: Rc::downgrade(&engine),
         };
         let task = tokio::task::spawn_local(drive_engine(engine, stopped, reporter.clone()));
@@ -231,7 +203,7 @@ impl Runtime {
         F: for<'js> AsyncFnOnce(Ctx<'js>) -> Result<R, Error> + 'static,
         R: 'static,
     {
-        self.access.run(f).await
+        self.access.with(f).await
     }
 
     /// Store `value` in the app data, which the host and the natives share: a native reads it with its type. A later
@@ -257,6 +229,23 @@ impl Runtime {
         self.reporter.set_fault(Rc::new(fault));
     }
 
+    /// Add the native module `name`: its exports are the functions that each group of `groups` puts on its object. A
+    /// group reads its state from the app data, so store the state first. Call it before the first import of `name`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Stopped`] when the engine has ended, and [`Error::Script`] when a group fails.
+    pub async fn register_native_module(
+        &self,
+        name: &'static str,
+        groups: &'static [NativeGroup],
+    ) -> Result<(), Error> {
+        let engine = self.access.engine.upgrade().ok_or(Error::Stopped)?;
+        engine.modules.borrow_mut().insert_native(name);
+        self.with(async move |ctx: Ctx<'_>| caught(&ctx, native::install(&ctx, name, groups)))
+            .await
+    }
+
     /// Run `cleanup` when the engine drops, before the context: it drops the saved JavaScript values of a state.
     pub fn add_cleanup(&self, cleanup: impl FnOnce() + 'static) {
         if let Some(engine) = self.access.engine.upgrade() {
@@ -273,8 +262,8 @@ impl Runtime {
     /// Returns [`Error::Stopped`] when the task has ended or ends during the import.
     pub async fn import(&self, name: &str) -> Result<(), Error> {
         let name = name.to_owned();
-        self.access()
-            .run(async move |ctx: Ctx<'_>| {
+        self.access
+            .with(async move |ctx: Ctx<'_>| {
                 let promise = caught(&ctx, Module::import(&ctx, name))?;
                 caught(&ctx, promise.into_future::<Value<'_>>().await)?;
                 Ok(())
@@ -289,11 +278,12 @@ impl Runtime {
     }
 
     /// Stop each stretch of JavaScript after `deadline`, or never with `None`.
-    pub(crate) fn set_deadline(&self, deadline: Option<Instant>) {
+    pub fn set_deadline(&self, deadline: Option<Instant>) {
         self.deadline.set(deadline);
     }
 
-    pub(crate) fn access(&self) -> EngineAccess {
+    /// Weak access to the engine, for code that can outlive this runtime.
+    pub fn handle(&self) -> Handle {
         self.access.clone()
     }
 
@@ -342,10 +332,15 @@ impl Runtime {
     }
 }
 
-impl EngineAccess {
+impl Handle {
+    /// Whether the engine has ended, so no code runs on it.
+    pub fn has_ended(&self) -> bool {
+        self.engine.strong_count() == 0
+    }
+
     /// Run `f` on the engine before each later [`post`](Self::post), with no wait. A drop, which cannot await the
     /// context, starts its cleanup this way. Nothing runs when the engine has ended.
-    pub(crate) fn defer(&self, f: impl for<'js> FnOnce(&Ctx<'js>) + 'static) {
+    pub fn defer(&self, f: impl for<'js> FnOnce(&Ctx<'js>) + 'static) {
         let Some(engine) = self.engine.upgrade() else {
             return;
         };
@@ -353,12 +348,13 @@ impl EngineAccess {
         engine.deferred_added.notify_one();
     }
 
-    /// Launch `f` on the engine with no result. The engine runs `f` until it ends or the engine stops.
+    /// Launch `f` on the engine with no result. The engine runs `f` until it ends or the engine stops. Each work of
+    /// [`Handle::defer`] runs first.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Stopped`] when the engine has ended.
-    pub(crate) async fn post<F>(&self, f: F) -> Result<(), Error>
+    pub async fn post<F>(&self, f: F) -> Result<(), Error>
     where
         F: for<'js> AsyncFnOnce(Ctx<'js>) + 'static,
     {
@@ -375,7 +371,11 @@ impl EngineAccess {
 
     /// Run `f` on the engine task, and return its answer. A drop of the returned future drops the future of `f` at
     /// its next await. Only an interrupt or a deadline stops a loop without an await.
-    pub(crate) async fn run<F, R>(&self, f: F) -> Result<R, Error>
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of `f`, and [`Error::Stopped`] when the engine has ended.
+    pub async fn with<F, R>(&self, f: F) -> Result<R, Error>
     where
         F: for<'js> AsyncFnOnce(Ctx<'js>) -> Result<R, Error> + 'static,
         R: 'static,
@@ -434,11 +434,13 @@ pub(crate) struct Engine {
     rejections: Rc<Rejections>,
     timers: Rc<Timers>,
     frames: Rc<Frames>,
-    /// The work of [`EngineAccess::defer`] that has not run yet.
+    /// The work of [`Handle::defer`] that has not run yet.
     deferred: RefCell<Vec<Deferred>>,
     deferred_added: Notify,
     /// The cleanups that drop the saved values of the host state before the context drops.
     on_drop: RefCell<Vec<Box<dyn FnOnce()>>>,
+    /// The built-in modules, which the loader reads and a host adds to.
+    modules: Rc<RefCell<Modules>>,
 }
 
 /// Work that runs on the engine with the context.
@@ -462,7 +464,7 @@ impl Engine {
     ) -> Result<Self, Error> {
         let engine_error = |error: rquickjs::Error| Error::Script(ScriptError::from_engine(&error));
         let runtime = AsyncRuntime::new().map_err(engine_error)?;
-        let modules = Rc::new(Modules::new());
+        let modules = Rc::new(RefCell::new(Modules::new(options.modules)));
         runtime.set_max_stack_size(STACK).await;
         runtime
             .set_loader(
@@ -470,7 +472,10 @@ impl Engine {
                     modules: Rc::clone(&modules),
                     internal_imports: options.internal_imports,
                 },
-                ModuleLoader::new(modules, Cache::new(options.cache.unwrap_or_else(default_cache))),
+                ModuleLoader::new(
+                    Rc::clone(&modules),
+                    Cache::new(options.cache.unwrap_or_else(default_cache)),
+                ),
             )
             .await;
         let interrupt = Interrupt { stopping, deadline };
@@ -508,6 +513,7 @@ impl Engine {
             deferred: RefCell::new(Vec::new()),
             deferred_added: Notify::new(),
             on_drop: RefCell::new(Vec::new()),
+            modules,
         };
         engine
             .context

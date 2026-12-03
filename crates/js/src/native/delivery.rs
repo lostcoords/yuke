@@ -9,9 +9,9 @@ use rquickjs::{Ctx, Function, IntoJs, Object, Promise};
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinError};
 
-use crate::error::{Error, ErrorClass, Reporter, caught, throw};
-use crate::json::Json;
 use crate::sessions::{Fact, ViewEvent};
+use kvik::error::{Error, ErrorClass, Reporter, caught, throw};
+use kvik::json::Json;
 
 /// The dispatcher yields after this many records, so other local tasks can run.
 const BATCH: usize = 256;
@@ -65,7 +65,7 @@ impl<'js> Queue<'js> {
     }
 
     fn new(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<Self> {
-        let reporter: Reporter = super::state(ctx)?;
+        let reporter: Reporter = kvik::native::state(ctx)?;
         let (sender, receiver) = mpsc::unbounded_channel();
         let routes = Rc::new(RefCell::new(Routes::default()));
         for (name, views) in [("sessionsListen", true), ("factsListen", false)] {

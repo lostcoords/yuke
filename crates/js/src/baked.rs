@@ -1,23 +1,20 @@
 //! The built-in modules: the QuickJS bytecode that `build.rs` wrote from `modules/`.
 
-use rquickjs::module::Declared;
-use rquickjs::{Ctx, Module};
-
 // `MODULES`: the name and the bytecode of each built-in module.
 include!(concat!(env!("OUT_DIR"), "/baked.rs"));
 
-/// The name and the bytecode of each built-in module.
-pub(crate) fn modules() -> &'static [(&'static str, &'static [u8])] {
+/// The name and the bytecode of each built-in module of yuke.
+#[cfg(test)]
+pub(crate) fn table() -> &'static [(&'static str, &'static [u8])] {
     MODULES
 }
 
-/// Declare the module of `bytes`, one of the bytecodes of [`modules`].
-#[expect(
-    unsafe_code,
-    reason = "the engine reads bytecode without checks, and build.rs of this build wrote these bytes"
-)]
-pub(crate) fn load<'js>(ctx: &Ctx<'js>, bytes: &'static [u8]) -> rquickjs::Result<Module<'js, Declared>> {
-    // SAFETY: build.rs wrote `bytes` with `Module::write` of the same rquickjs version for a target of the same byte
-    // order, so the bytecode is valid for this engine.
-    unsafe { Module::load(ctx.clone(), bytes) }
+/// The built-in modules of yuke, for [`kvik::Options::modules`].
+pub fn modules() -> kvik::BakedModules {
+    #[expect(unsafe_code, reason = "kvik reads the bytecode without checks")]
+    // SAFETY: build.rs wrote the bytecode with `kvik_build::bake`, which uses the rquickjs version of kvik, for a target
+    // of the byte order of the build host, which `bake` checks.
+    unsafe {
+        kvik::BakedModules::new(MODULES)
+    }
 }

@@ -1064,6 +1064,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "kvik"
+version = "0.6.0-dev"
+dependencies = [
+ "base64",
+ "image",
+ "kvik-build",
+ "kvik-http",
+ "kvik-term",
+ "png",
+ "rquickjs",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-util",
+ "url",
+]
+
+[[package]]
 name = "kvik-build"
 version = "0.6.0-dev"
 dependencies = [
@@ -3158,6 +3178,7 @@ dependencies = [
  "base64",
  "clipboard-rs",
  "image",
+ "kvik",
  "kvik-build",
  "kvik-http",
  "kvik-term",
@@ -3166,10 +3187,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "sha2",
  "tokio",
- "tokio-util",
- "url",
  "yuke-agent",
  "yuke-ai",
  "yuke-engine",

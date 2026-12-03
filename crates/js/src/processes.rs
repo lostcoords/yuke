@@ -25,8 +25,8 @@ use yuke_engine::CancellationToken;
 use yuke_protocol::{JobKind, JobState};
 
 use crate::jobs::{Jobs, RunningJob, report_input, short_label};
-use crate::programs::{GRACE, group_of, kill_rest_of_group, new_session, recovered_home, shell, stop_group};
 use crate::tools::SessionHost;
+use kvik::programs::{GRACE, group_of, kill_rest_of_group, new_session, recovered_home, shell, stop_group};
 
 /// The plugin name of the input that a background job sends when it ends.
 const JOBS_SOURCE: &str = "host:jobs";
@@ -547,7 +547,7 @@ async fn read_output(
         }
         partial.extend_from_slice(&buffer[..count]);
         // Only an incomplete character at the end waits for the next read.
-        let (text, rest) = crate::bytes::decode(&partial, false, true).unwrap_or_default();
+        let (text, rest) = kvik::bytes::decode(&partial, false, true).unwrap_or_default();
         partial.drain(..partial.len() - rest);
         if !text.is_empty() {
             // The call has left. The capture still keeps the output.

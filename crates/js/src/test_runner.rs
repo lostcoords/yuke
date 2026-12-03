@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use rquickjs::{Ctx, Function, Module, Object, Promise};
 use tokio::sync::mpsc;
 
-use crate::error::caught;
 use crate::{Error, Report, Runtime, ScriptError};
+use kvik::error::caught;
 
 /// The internal module that holds the tests of the file.
 const REGISTRY: &str = "yuke:internal/test";
@@ -353,8 +353,8 @@ async fn run_test(
         .ok_or_else(|| Error::Folder(scratch.to_owned()))?
         .to_owned();
     runtime
-        .access()
-        .run(async move |ctx: Ctx<'_>| {
+        .handle()
+        .with(async move |ctx: Ctx<'_>| {
             let set: Function<'_> = caught(&ctx, registry(&ctx).await?.get("setFolder"))?;
             caught(&ctx, set.call::<_, ()>((scratch,)))
         })
@@ -373,8 +373,8 @@ async fn run_test(
     }
     let names = if expected.is_none() {
         let names: Vec<String> = runtime
-            .access()
-            .run(async |ctx: Ctx<'_>| {
+            .handle()
+            .with(async |ctx: Ctx<'_>| {
                 let names: Function<'_> = caught(&ctx, registry(&ctx).await?.get("names"))?;
                 caught(&ctx, names.call(()))
             })
@@ -392,8 +392,8 @@ async fn run_test(
         .or_else(|| names.as_ref().and_then(|names| names.get(index)).map(String::as_str))
         .unwrap_or_default()
         .to_owned();
-    let access = runtime.access();
-    let call = access.run(async move |ctx: Ctx<'_>| {
+    let access = runtime.handle();
+    let call = access.with(async move |ctx: Ctx<'_>| {
         let run: Function<'_> = caught(&ctx, registry(&ctx).await?.get("run"))?;
         let promise: Promise<'_> = caught(&ctx, run.call((index, name)))?;
         let failure: Option<Object<'_>> = caught(&ctx, promise.into_future().await)?;

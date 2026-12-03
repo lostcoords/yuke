@@ -254,7 +254,8 @@ fn rename_path<'js>(
 }
 
 /// The bytes of a read, which JavaScript gets as a `Uint8Array`.
-pub(crate) struct Bytes(pub(crate) Vec<u8>);
+#[derive(Debug)]
+pub struct Bytes(pub Vec<u8>);
 
 impl<'js> IntoJs<'js> for Bytes {
     fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
@@ -639,7 +640,7 @@ mod tests {
 
     #[test]
     fn a_read_across_chunks_gives_its_range_and_a_stop_ends_it() {
-        let folder = yuke_testing::folder("js", "a_read_across_chunks_gives_its_range_and_a_stop_ends_it");
+        let folder = crate::testing::folder("a_read_across_chunks_gives_its_range_and_a_stop_ends_it");
         let path = folder.join("big.bin");
         let content: Vec<u8> = (0..=250).cycle().take(2 * CHUNK + 3).collect();
         fs::write(&path, &content).unwrap();
@@ -657,10 +658,7 @@ mod tests {
 
     #[test]
     fn a_stop_during_an_atomic_write_leaves_the_old_file_and_no_temporary_file() {
-        let folder = yuke_testing::folder(
-            "js",
-            "a_stop_during_an_atomic_write_leaves_the_old_file_and_no_temporary_file",
-        );
+        let folder = crate::testing::folder("a_stop_during_an_atomic_write_leaves_the_old_file_and_no_temporary_file");
         let path = folder.join("big.bin");
         fs::write(&path, "old").unwrap();
         let bytes = vec![0; 64 * CHUNK];
