@@ -1,13 +1,13 @@
 //! The `console` global of `yuke:internal/web`: each test reads its entries from the reports of the runtime.
 
-use crate::ConsoleLevel;
+use crate::Level;
 use tokio::sync::mpsc;
 
 use super::{evaluate, folder, next_report, start};
 use crate::Report;
 
 /// The next entry of `console`. A missing entry fails the test after five seconds.
-async fn next_line(reports: &mut mpsc::UnboundedReceiver<Report>) -> (ConsoleLevel, String) {
+async fn next_line(reports: &mut mpsc::UnboundedReceiver<Report>) -> (Level, String) {
     match next_report(reports).await {
         Report::Console { level, text } => (level, text),
         other => panic!("expected a console line, got {other:?}"),
@@ -34,29 +34,26 @@ async fn console_writes_one_formatted_entry_at_the_level_of_its_method() {
 
     assert_eq!(
         next_line(&mut reports).await,
-        (
-            ConsoleLevel::Debug,
-            r#"a b 4% 2 1.5 [1, "x"] { extra: true }"#.to_owned()
-        )
+        (Level::Debug, r#"a b 4% 2 1.5 [1, "x"] { extra: true }"#.to_owned())
     );
     assert_eq!(
         next_line(&mut reports).await,
         (
-            ConsoleLevel::Info,
+            Level::Info,
             r#"{ name: "loop", self: [Circular] } Map(1) { 1 => "one" } Set(1) { 2 }"#.to_owned()
         )
     );
     assert_eq!(
         next_line(&mut reports).await,
-        (ConsoleLevel::Warn, "{ secret: [Getter] }".to_owned())
+        (Level::Warn, "{ secret: [Getter] }".to_owned())
     );
     let (level, text) = next_line(&mut reports).await;
-    assert_eq!(level, ConsoleLevel::Error);
+    assert_eq!(level, Level::Error);
     assert!(text.starts_with("Error: boom\n"), "{text}");
     assert_eq!(
         next_line(&mut reports).await,
         (
-            ConsoleLevel::Debug,
+            Level::Debug,
             "{ a: { b: { c: { d: [Object] } } } } 7n Symbol(s) undefined null [Function named]".to_owned()
         )
     );
@@ -87,16 +84,16 @@ async fn console_asserts_counts_groups_and_tables_as_the_console_standard() {
     .unwrap();
 
     let expected = [
-        (ConsoleLevel::Error, "Assertion failed: x is 5"),
-        (ConsoleLevel::Error, "Assertion failed { x: 1 }"),
-        (ConsoleLevel::Info, "default: 1"),
-        (ConsoleLevel::Info, "default: 2"),
-        (ConsoleLevel::Info, "jobs: 1"),
-        (ConsoleLevel::Info, "default: 1"),
-        (ConsoleLevel::Warn, "Count for 'none' does not exist"),
-        (ConsoleLevel::Debug, "outer"),
-        (ConsoleLevel::Debug, "    two\n    lines"),
-        (ConsoleLevel::Debug, "\"text\""),
+        (Level::Error, "Assertion failed: x is 5"),
+        (Level::Error, "Assertion failed { x: 1 }"),
+        (Level::Info, "default: 1"),
+        (Level::Info, "default: 2"),
+        (Level::Info, "jobs: 1"),
+        (Level::Info, "default: 1"),
+        (Level::Warn, "Count for 'none' does not exist"),
+        (Level::Debug, "outer"),
+        (Level::Debug, "    two\n    lines"),
+        (Level::Debug, "\"text\""),
     ];
     for (level, text) in expected {
         assert_eq!(next_line(&mut reports).await, (level, text.to_owned()));
@@ -112,15 +109,15 @@ async fn console_asserts_counts_groups_and_tables_as_the_console_standard() {
             .collect()
     };
     let (level, table) = next_line(&mut reports).await;
-    assert_eq!(level, ConsoleLevel::Debug);
+    assert_eq!(level, Level::Debug);
     assert_eq!(
         cells(table),
         ["(index)", "a", "b", "Values", "0", "1", "\"x\"", "1", "22", "2", "7"]
     );
     let (level, table) = next_line(&mut reports).await;
-    assert_eq!(level, ConsoleLevel::Debug);
+    assert_eq!(level, Level::Debug);
     assert_eq!(cells(table), ["(index)", "b", "first", "2"]);
-    assert_eq!(next_line(&mut reports).await, (ConsoleLevel::Debug, "plain".to_owned()));
+    assert_eq!(next_line(&mut reports).await, (Level::Debug, "plain".to_owned()));
 }
 
 #[tokio::test(flavor = "local")]
@@ -141,20 +138,20 @@ async fn console_timers_and_traces_name_their_label_and_stack() {
 
     assert_eq!(
         next_line(&mut reports).await,
-        (ConsoleLevel::Warn, "Timer 'load' already exists".to_owned())
+        (Level::Warn, "Timer 'load' already exists".to_owned())
     );
     let (level, text) = next_line(&mut reports).await;
-    assert_eq!(level, ConsoleLevel::Info);
+    assert_eq!(level, Level::Info);
     assert!(text.starts_with("load: ") && text.ends_with("ms half"), "{text}");
     let (level, text) = next_line(&mut reports).await;
-    assert_eq!(level, ConsoleLevel::Info);
+    assert_eq!(level, Level::Info);
     assert!(text.starts_with("load: ") && text.ends_with("ms"), "{text}");
     assert_eq!(
         next_line(&mut reports).await,
-        (ConsoleLevel::Warn, "Timer 'load' does not exist".to_owned())
+        (Level::Warn, "Timer 'load' does not exist".to_owned())
     );
     let (level, text) = next_line(&mut reports).await;
-    assert_eq!(level, ConsoleLevel::Error);
+    assert_eq!(level, Level::Error);
     let mut lines = text.lines();
     assert_eq!(lines.next(), Some("Trace: here now"));
     assert!(lines.next().is_some_and(|frame| frame.contains("inner")), "{text}");

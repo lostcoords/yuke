@@ -472,12 +472,12 @@ fn event_object<'js>(ctx: &Ctx<'js>, display: &Display, input: DisplayInput) -> 
         }),
         DisplayInput::Event(Event::Mouse(mouse)) => mouse_object(ctx, mouse),
         DisplayInput::Notice(notice) => kind(ctx, "notice").and_then(|object| {
-            object.set("level", Json(notice.level))?;
+            for (name, value) in notice.fields {
+                object.set(name, Json(value))?;
+            }
+            object.set("level", notice.level.name())?;
             object.set("source", notice.source)?;
             object.set("text", notice.text)?;
-            if let Some(session) = notice.session_id {
-                object.set("sessionId", Json(session))?;
-            }
             Ok(object)
         }),
         DisplayInput::Event(Event::Paste(text)) => kind(ctx, "paste").and_then(|object| {

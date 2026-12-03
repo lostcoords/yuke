@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use yuke_agent::{Session, Store};
 use yuke_ai::scripted::ScriptedTransport;
-use yuke_js::{Display, DisplayInput, Interface, Startup};
+use yuke_js::{Display, DisplayInput, Interface};
 use yuke_protocol::{ModelReference, SessionId, SessionSettings, SessionState, SessionTitle};
 use yuke_term::{Capabilities, Code, Event, Key, Size};
 
@@ -118,11 +118,7 @@ async fn started(place: &Place, display: &Arc<Display>) -> App {
 
 /// [`started`] with `session` as the session of the startup.
 async fn started_on(place: &Place, display: &Arc<Display>, session: Option<SessionId>) -> App {
-    let startup = Startup {
-        folder: "/work".to_owned(),
-        session_id: session,
-        version: env!("YUKE_VERSION").to_owned(),
-    };
+    let startup = super::startup("/work".to_owned(), session);
     let machine = crate::app::Machine {
         interface: Some(Interface {
             display: Arc::clone(display),

@@ -14,7 +14,7 @@ use rquickjs::{AsyncContext, AsyncRuntime, Ctx, Module, Object, Persistent, Valu
 use tokio::sync::{Notify, oneshot, watch};
 
 use crate::display::Interface;
-use crate::error::{ConsoleFunction, ConsoleLevel, Error, FaultFunction, Reporter, ScriptError, caught, report_job};
+use crate::error::{ConsoleFunction, Error, FaultFunction, Level, Reporter, ScriptError, caught, report_job};
 use crate::loader::{ModuleLoader, NameResolver};
 use crate::native;
 use crate::native::term::{Frames, drive};
@@ -99,7 +99,7 @@ impl Builder {
     }
 
     /// Send each entry of `console` to `console`, in place of a line on stderr.
-    pub fn set_console_function(&mut self, console: impl Fn(ConsoleLevel, String) + 'static) -> &mut Self {
+    pub fn set_console_function(&mut self, console: impl Fn(Level, String) + 'static) -> &mut Self {
         self.console = Some(Rc::new(console));
         self
     }

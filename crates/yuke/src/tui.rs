@@ -8,12 +8,43 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use yuke_agent::Store;
 use yuke_engine::{CancellationToken, chain_text};
-use yuke_js::{Display, DisplayInput, DisplayRequest, Interface, Startup};
-use yuke_protocol::{NoticeLevel, ServerNotification};
+use yuke_js::{Display, DisplayInput, DisplayRequest, Interface, Level, Notice};
+use yuke_protocol::{NoticeLevel, NoticeParams, ServerNotification, SessionId};
 use yuke_term::{Input, Terminal};
 
 use crate::app::{App, Machine, Observer, RunMode, TokioTimer, notice, open_store, warn};
 use crate::print::{SessionChoice, newest_session};
+
+/// The value of `tui.startup`: the folder that yuke started in, the session of `--continue` or `--resume`, and the
+/// version of yuke.
+pub(crate) fn startup(folder: String, session: Option<SessionId>) -> serde_json::Map<String, serde_json::Value> {
+    let mut startup = serde_json::Map::new();
+    startup.insert("folder".to_owned(), folder.into());
+    if let Some(session) = session {
+        startup.insert("sessionId".to_owned(), session.to_string().into());
+    }
+    startup.insert("version".to_owned(), env!("YUKE_VERSION").into());
+    startup
+}
+
+/// The notice of the display for `notice`. Its session, when it has one, is the field `sessionId`.
+pub(crate) fn display_notice(notice: NoticeParams) -> Notice {
+    let mut fields = serde_json::Map::new();
+    if let Some(session) = notice.session_id {
+        fields.insert("sessionId".to_owned(), session.to_string().into());
+    }
+    Notice {
+        level: match notice.level {
+            NoticeLevel::Debug => Level::Debug,
+            NoticeLevel::Info => Level::Info,
+            NoticeLevel::Warn => Level::Warn,
+            NoticeLevel::Error => Level::Error,
+        },
+        source: notice.source,
+        text: notice.text,
+        fields,
+    }
+}
 
 /// Gives each notice to the display. The chat reads session updates through the session service, and plugins share data
 /// through services, so this observer drops the other notifications.
@@ -22,7 +53,7 @@ struct Notices(Arc<Display>);
 impl Observer for Notices {
     fn notify(&self, notification: ServerNotification) {
         match notification {
-            ServerNotification::Notice(notice) => self.0.send(DisplayInput::Notice(notice)),
+            ServerNotification::Notice(notice) => self.0.send(DisplayInput::Notice(display_notice(notice))),
             ServerNotification::SessionUpdate(_)
             | ServerNotification::ExtensionEvent(_)
             | ServerNotification::ExtensionCancel(_)
@@ -79,11 +110,7 @@ pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: Cance
         requests,
         input_end,
     };
-    let startup = Startup {
-        folder: cwd,
-        session_id: session,
-        version: env!("YUKE_VERSION").to_owned(),
-    };
+    let startup = startup(cwd, session);
     let ended = serve(&mut host, machine, store, startup, &shutdown).await;
     // The last frames reach the terminal before the drop leaves the alternate screen.
     display.hold(|| drop(host));
@@ -102,7 +129,7 @@ async fn serve(
     host: &mut Host,
     machine: Machine,
     store: Arc<dyn Store>,
-    startup: Startup,
+    startup: serde_json::Map<String, serde_json::Value>,
     shutdown: &CancellationToken,
 ) -> Result<Option<String>, String> {
     let machine = Machine {
@@ -203,11 +230,11 @@ async fn reload(app: Option<&mut App>, display: &Display, snapshot: String) {
         },
         None => "yuke is still loading the plugins".to_owned(),
     };
-    display.send(DisplayInput::Notice(notice(
+    display.send(DisplayInput::Notice(display_notice(notice(
         None,
         NoticeLevel::Error,
         format!("The reload failed: {failure}"),
-    )));
+    ))));
 }
 
 #[cfg(test)]

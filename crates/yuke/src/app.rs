@@ -32,7 +32,7 @@ use yuke_ai::catalog::Auth;
 use yuke_ai::oauth::Flow;
 use yuke_ai::transport::{Exchange, Transport};
 use yuke_engine::{CancellationToken, CredentialSource, ModelAccess, Timer, chain_text};
-use yuke_js::{ConsoleLevel, PluginCode, Processes, Report, Runtime, Yuke};
+use yuke_js::{Level, PluginCode, Processes, Report, Runtime, Yuke};
 use yuke_mcp::{LoginError, PendingLogin, Servers};
 use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult,
@@ -1171,10 +1171,10 @@ async fn report(
             Report::Console { level, text } => ServerNotification::Notice(NoticeParams {
                 session_id: None,
                 level: match level {
-                    ConsoleLevel::Debug => NoticeLevel::Debug,
-                    ConsoleLevel::Info => NoticeLevel::Info,
-                    ConsoleLevel::Warn => NoticeLevel::Warn,
-                    ConsoleLevel::Error => NoticeLevel::Error,
+                    Level::Debug => NoticeLevel::Debug,
+                    Level::Info => NoticeLevel::Info,
+                    Level::Warn => NoticeLevel::Warn,
+                    Level::Error => NoticeLevel::Error,
                 },
                 source: "console".to_owned(),
                 text,
@@ -1242,7 +1242,7 @@ mod tests {
         let recorder = Rc::new(Recorder::default());
         reports
             .send(Report::Console {
-                level: ConsoleLevel::Error,
+                level: Level::Error,
                 text: "for the operator".to_owned(),
             })
             .unwrap();

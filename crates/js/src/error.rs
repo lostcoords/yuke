@@ -27,10 +27,10 @@ pub enum Error {
     Folder(std::path::PathBuf),
 }
 
-/// The level of an entry of `console`: `debug` for `console.log` and `console.debug`, and `info`, `warn`, and `error`
-/// for the methods of those names.
+/// The level of an entry of `console` or of a notice: `debug` for `console.log` and `console.debug`, and `info`,
+/// `warn`, and `error` for the methods of those names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConsoleLevel {
+pub enum Level {
     /// `console.log` and `console.debug`.
     Debug,
     /// `console.info`.
@@ -41,7 +41,17 @@ pub enum ConsoleLevel {
     Error,
 }
 
-impl ConsoleLevel {
+impl Level {
+    /// The name of the level, as JavaScript writes it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Info => "info",
+            Self::Warn => "warn",
+            Self::Error => "error",
+        }
+    }
+
     /// The level of the name `name`, as the console module sends it.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         match name {
@@ -55,7 +65,7 @@ impl ConsoleLevel {
 }
 
 /// Receives each entry of `console`: its level and its formatted text. An error gives its stack frames on more lines.
-pub(crate) type ConsoleFunction = Rc<dyn Fn(ConsoleLevel, String)>;
+pub(crate) type ConsoleFunction = Rc<dyn Fn(Level, String)>;
 
 /// Receives each fault: a throw that belongs to no call, such as a throw in a timer callback or a promise rejection
 /// with no handler.
@@ -87,7 +97,7 @@ impl Reporter {
         }
     }
 
-    pub(crate) fn console(&self, level: ConsoleLevel, text: String) {
+    pub(crate) fn console(&self, level: Level, text: String) {
         (self.console)(level, text);
     }
 
@@ -108,7 +118,7 @@ pub enum Report {
     /// A script wrote an entry with `console`. The host shows it as a notice from the source `console`.
     Console {
         /// The level of the entry.
-        level: ConsoleLevel,
+        level: Level,
         /// The formatted entry. An error gives its stack frames on more lines.
         text: String,
     },
