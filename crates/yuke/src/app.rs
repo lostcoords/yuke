@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
+use kvik::{Level, Runtime};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use yuke_agent::{Session, SessionError, Store, StoreError};
@@ -32,7 +33,7 @@ use yuke_ai::catalog::Auth;
 use yuke_ai::oauth::Flow;
 use yuke_ai::transport::{Exchange, Transport};
 use yuke_engine::{CancellationToken, CredentialSource, ModelAccess, Timer, chain_text};
-use yuke_js::{Handle, Level, PluginCode, Processes, Report, Runtime, Yuke};
+use yuke_js::{Handle, PluginCode, Processes, Report, Yuke};
 use yuke_mcp::{LoginError, PendingLogin, Servers};
 use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult,
@@ -87,7 +88,7 @@ pub(crate) struct Machine {
     pub(crate) http: Arc<kvik_http::Client>,
     /// The terminal interface, or `None` with no view.
     /// Each runtime of a reload draws on its display.
-    pub(crate) interface: Option<yuke_js::Interface>,
+    pub(crate) interface: Option<kvik::Interface>,
     /// Every module can import the `yuke:internal/` modules, as in the tests of yuke. It is `false` in production.
     pub(crate) internal_imports: bool,
     /// What the app of a test needs beyond production, or `None` outside a test.
@@ -969,18 +970,18 @@ impl Error for AppError {
 async fn start_runtime(
     shared: &Rc<Shared>,
     sessions: &Rc<SessionService>,
-) -> Result<(Runtime, JoinHandle<()>), yuke_js::Error> {
+) -> Result<(Runtime, JoinHandle<()>), kvik::Error> {
     let test = shared.machine.test.as_ref();
     let cache = test.map_or_else(|| shared.machine.paths.cache.join("js"), |test| test.cache.clone());
     let (reports, receiver) = mpsc::unbounded_channel();
-    let runtime = Runtime::new_with(yuke_js::Options {
+    let runtime = Runtime::new_with(kvik::Options {
         cache: Some(cache),
         http: Some(Arc::clone(&shared.machine.http)),
         terminal: shared
             .machine
             .interface
             .clone()
-            .map_or(yuke_js::Terminal::None, yuke_js::Terminal::Host),
+            .map_or(kvik::Terminal::None, kvik::Terminal::Host),
         modules: yuke_js::modules(),
         internal_imports: shared.machine.internal_imports,
     })
@@ -1145,7 +1146,7 @@ async fn system_prompt(workspace: PathBuf, home: Option<PathBuf>, plugins: Vec<P
             workspace: &workspace,
             home: home.as_deref(),
             plugins: &plugins,
-            shell: yuke_js::shell(),
+            shell: kvik::programs::shell(),
             now: SystemTime::now(),
         })
         .map_err(AppError::Internal)
@@ -1259,7 +1260,7 @@ mod tests {
             })
             .unwrap();
         reports
-            .send(Report::Fault(yuke_js::ScriptError {
+            .send(Report::Fault(kvik::ScriptError {
                 name: None,
                 message: "lost".to_owned(),
                 stack: None,

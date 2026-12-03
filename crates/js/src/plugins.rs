@@ -118,7 +118,7 @@ impl std::error::Error for PluginFailure {
 impl Handle {
     /// Close the loaded plugins: abort the signal of each one, then await the cleanup of each `apply`, newest plugin
     /// first, with no time limit. A failed cleanup is a notice. Call it after each session closed, before
-    /// [`Runtime::shutdown`](crate::Runtime::shutdown); a second call does nothing.
+    /// [`Runtime::shutdown`](kvik::Runtime::shutdown); a second call does nothing.
     ///
     /// # Errors
     ///

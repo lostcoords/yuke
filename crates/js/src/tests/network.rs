@@ -7,7 +7,7 @@ use std::time::Duration;
 use kvik_http::testing::{Answer, listen};
 
 use super::{collect_garbage, evaluate, folder, run, start};
-use crate::Runtime;
+use kvik::Runtime;
 
 /// The JavaScript of a function `failure(promise)` that gives `name:code` of the rejection of `promise`, or
 /// `fulfilled`. The code is the code of the cause, or `none`.

@@ -242,7 +242,7 @@ fn main() -> ExitCode {
     // The JavaScript engine runs on the runtime of this thread, so the thread needs the stack of the engine.
     let thread = std::thread::Builder::new()
         .name("yuke".into())
-        .stack_size(yuke_js::THREAD_STACK)
+        .stack_size(kvik::THREAD_STACK)
         .spawn(run);
     match thread.map(std::thread::JoinHandle::join) {
         Ok(Ok(code)) => code,

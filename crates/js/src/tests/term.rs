@@ -31,10 +31,9 @@ const TRUECOLOR: Capabilities = Capabilities {
 };
 
 use super::{NAMES, evaluate, folder, next_fault, options, start, started_with, yuke};
-use crate::{
-    Display, DisplayInput, DisplayRequest, Interface, Level, Notice, Options, Processes, Report, Runtime, Terminal,
-};
+use crate::{Processes, Report};
 use kvik::error::caught;
+use kvik::{Display, DisplayInput, DisplayRequest, Interface, Level, Notice, Options, Runtime, Terminal};
 
 /// An output that keeps what the frames write, and wakes a waiter at each flush. A closed gate holds each write, as a
 /// slow terminal does, and a planned failure fails the next write.
@@ -191,7 +190,7 @@ async fn hidden(name: &str) -> Started {
 async fn started(name: &str) -> Started {
     let (mut runtime, reports, display, output, requests) = hidden(name).await;
     runtime.show(None);
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return frames === 1;").await.unwrap());
     // The writer is a thread of its own, so a wait for the tasks does not wait for it.
     display.hold(|| ());
@@ -233,7 +232,7 @@ async fn a_cursor_shape_reaches_the_terminal_and_an_unknown_shape_throws() {
     .await
     .unwrap();
     output.frames(&runtime, 2).await;
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(evaluate::<i32>(&runtime, "return frames;").await.unwrap(), 2);
     assert!(
         output.text(&display).contains("\x1b[2;3H\x1b[6 q\x1b[?25h"),
@@ -247,7 +246,7 @@ async fn a_runtime_draws_and_takes_input_only_after_the_show() {
     let (mut runtime, _reports, display, output, _requests) =
         hidden("a_runtime_draws_and_takes_input_only_after_the_show").await;
     display.send(key('a'));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(
         evaluate::<String>(&runtime, "return `${seen.length} ${frames}`;")
             .await
@@ -257,7 +256,7 @@ async fn a_runtime_draws_and_takes_input_only_after_the_show() {
     assert_eq!(output.text(&display), "");
 
     runtime.show(Some(r#"{"main":2}"#.to_owned()));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(
         evaluate::<bool>(&runtime, "return seen.length === 2 && frames === 1;")
             .await
@@ -278,7 +277,7 @@ async fn a_notice_comes_as_an_event_with_its_level_source_and_text() {
     let (runtime, _reports, display, _output, _requests) =
         started("a_notice_comes_as_an_event_with_its_level_source_and_text").await;
     display.send(notice(Level::Warn, "notes", "the index is stale"));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return seen.length === 2;").await.unwrap());
     assert_eq!(
         evaluate::<String>(&runtime, "return JSON.stringify(seen[1]);")
@@ -300,7 +299,7 @@ async fn a_notice_keeps_the_fields_of_the_host() {
         text: "the turn failed".to_owned(),
         fields,
     }));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return seen.length === 2;").await.unwrap());
     assert_eq!(
         evaluate::<String>(&runtime, "return seen[1].sessionId;").await.unwrap(),
@@ -328,7 +327,7 @@ async fn a_batch_of_inputs_draws_one_frame() {
     for character in ['a', 'b', 'c'] {
         display.send(key(character));
     }
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return seen.length === 4;").await.unwrap());
     let text = evaluate::<String>(
         &runtime,
@@ -344,7 +343,7 @@ async fn a_redraw_draws_a_frame_at_once_and_gives_the_handler_no_event() {
     let (runtime, _reports, display, _output, _requests) = started("a_redraw_draws_a_frame_at_once").await;
     // The start frame was just drawn, so an asked frame would wait for the frame limit.
     display.send(DisplayInput::Redraw);
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     let text = evaluate::<String>(&runtime, "return `${frames} ${seen.length}`;")
         .await
         .unwrap();
@@ -357,10 +356,10 @@ async fn a_slow_output_skips_frames_but_not_events_and_its_end_draws_the_last_st
     display.hold(|| ());
     output.close();
     display.send(key('a'));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     // The frame of `a` waits in the writer, so the key after it draws no frame, but its event comes.
     display.send(key('b'));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     let text = evaluate::<String>(
         &runtime,
         "return `${seen.slice(1).map((event) => event.character).join('')} ${frames}`;",
@@ -371,7 +370,7 @@ async fn a_slow_output_skips_frames_but_not_events_and_its_end_draws_the_last_st
 
     output.open();
     display.hold(|| ());
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(evaluate::<i32>(&runtime, "return frames;").await.unwrap(), 3);
     // The frame changes only the digit of its count.
     let written = output.text(&display);
@@ -383,10 +382,10 @@ async fn the_frame_after_a_failed_write_writes_every_cell() {
     let (runtime, _reports, display, output, _requests) = started("the_frame_after_a_failed_write").await;
     output.fail.store(true, Ordering::SeqCst);
     display.send(key('a'));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     output.clear(&display);
     display.send(key('b'));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(evaluate::<i32>(&runtime, "return frames;").await.unwrap(), 3);
     // A frame that changes only its text would not move to the blank last row.
     let written = output.text(&display);
@@ -410,7 +409,7 @@ async fn a_hold_runs_after_the_waiting_frames_reach_the_output() {
     display.hold(|| ());
     output.close();
     display.send(key('a'));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(!output.written().contains("\x1b[1;7H2"), "{:?}", output.written());
     let opener = output.clone();
     let opened = std::thread::spawn(move || {
@@ -428,12 +427,12 @@ async fn asks_for_frames_give_one_frame() {
         .await
         .unwrap();
     output.frames(&runtime, 2).await;
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(evaluate::<i32>(&runtime, "return frames;").await.unwrap(), 2);
     tokio::time::pause();
     tokio::time::advance(Duration::from_millis(50)).await;
     tokio::time::resume();
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(evaluate::<i32>(&runtime, "return frames;").await.unwrap(), 2);
 }
 
@@ -447,12 +446,12 @@ async fn the_frame_of_an_input_answers_an_ask_of_its_handler() {
     .await
     .unwrap();
     display.send(key('a'));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(evaluate::<i32>(&runtime, "return frames;").await.unwrap(), 2);
     tokio::time::pause();
     tokio::time::advance(Duration::from_millis(50)).await;
     tokio::time::resume();
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(evaluate::<i32>(&runtime, "return frames;").await.unwrap(), 2);
 }
 
@@ -469,7 +468,7 @@ async fn an_ask_of_the_draw_gives_the_next_frame() {
     .await
     .unwrap();
     output.frames(&runtime, 4).await;
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(evaluate::<i32>(&runtime, "return frames;").await.unwrap(), 4);
 }
 
@@ -478,7 +477,7 @@ async fn a_focus_event_says_whether_the_window_has_the_focus() {
     let (runtime, _reports, display, _output, _requests) = started("a_focus_event_says_whether").await;
     display.send(DisplayInput::Event(Event::FocusLost));
     display.send(DisplayInput::Event(Event::FocusGained));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return seen.length === 3;").await.unwrap());
     let text = evaluate::<String>(
         &runtime,
@@ -501,7 +500,7 @@ async fn a_motion_with_no_button_reaches_the_handler_and_draws_only_when_it_asks
         }))
     };
     display.send(motion());
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(evaluate::<i32>(&runtime, "return seen.length;").await.unwrap(), 2);
     assert_eq!(evaluate::<i32>(&runtime, "return frames;").await.unwrap(), 1);
 
@@ -530,7 +529,7 @@ async fn a_mouse_event_gives_column_row_button_action_and_modifiers() {
         kind: MouseKind::Drag(Button::Left),
         modifiers: Modifiers::CTRL,
     })));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return seen.length === 2;").await.unwrap());
     assert_eq!(
         evaluate::<String>(&runtime, "return JSON.stringify(seen[1]);")
@@ -556,7 +555,7 @@ async fn a_throwing_handler_reports_and_the_next_event_runs() {
     let fault = next_fault(&mut reports).await;
     assert!(fault.message.contains("a broken handler"), "{fault:?}");
     display.send(key('b'));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return seen.length === 2;").await.unwrap());
     assert_eq!(
         evaluate::<String>(&runtime, "return seen[1].character;").await.unwrap(),
@@ -596,7 +595,7 @@ async fn each_event_of_a_batch_comes_alone_with_the_state_of_its_time() {
     )
     .await
     .unwrap();
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return seen.length === 5;").await.unwrap());
     let text = evaluate::<String>(&runtime, "return seen.join(' ');").await.unwrap();
     assert_eq!(text, "start@20 mouse@20 mouse@20 resize@30 resize@40");
@@ -610,7 +609,7 @@ async fn a_resize_sets_the_size_before_its_event_and_writes_every_cell() {
         .unwrap();
     output.clear(&display);
     display.send(DisplayInput::Event(Event::Resize(window(30, 4))));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(
         evaluate::<bool>(&runtime, "return seen.length === 2 && frames === 2;")
             .await
@@ -652,7 +651,7 @@ async fn quit_suspend_and_reload_reach_the_host_and_a_scheme_change_asks_for_the
     display.send(DisplayInput::Event(Event::SchemeChanged));
     // The scheme change gives the handler no event, so the key is the next event.
     display.send(key('x'));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return seen.length === 2;").await.unwrap());
     assert!(
         output.text(&display).starts_with("\x1b]11;?\x1b\\"),
@@ -683,7 +682,7 @@ async fn a_background_event_comes_only_when_the_class_changes() {
         display.send(DisplayInput::Event(Event::Background(color)));
     }
     display.send(key('x'));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return seen.length === 3;").await.unwrap());
     let text = evaluate::<String>(
         &runtime,
@@ -711,14 +710,14 @@ async fn a_frame_asked_before_the_run_waits_for_it() {
     runtime.show(None);
     global_term(&runtime).await;
     evaluate::<()>(&runtime, "term.requestFrame();").await.unwrap();
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     evaluate::<()>(
         &runtime,
         "globalThis.frames = 0; term.run({ event() {}, draw() { frames += 1; } });",
     )
     .await
     .unwrap();
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return frames === 1;").await.unwrap());
 }
 

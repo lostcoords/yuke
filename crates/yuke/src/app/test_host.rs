@@ -9,6 +9,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use kvik::{Runtime, ScriptError};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
@@ -16,7 +17,7 @@ use yuke_agent::MemoryStore;
 use yuke_ai::scripted::{Call, ScriptedAnswer, ScriptedTransport, Sent};
 use yuke_ai::{Blob, Protocol};
 use yuke_engine::NoWait;
-use yuke_js::{Plugin, PluginCode, Report, Runtime, ScriptError, ScriptSession, TestError, TestHost, TestRuntime};
+use yuke_js::{Plugin, PluginCode, Report, ScriptSession, TestError, TestHost, TestRuntime};
 use yuke_protocol::{ExtensionEventParams, NoticeParams, ServerNotification, SessionId};
 
 use super::sessions::SessionService;

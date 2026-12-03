@@ -18,7 +18,8 @@ use yuke_protocol::{
 use super::{evaluate, folder, load_entry, options, started_with, write, yuke};
 use crate::Handle;
 use crate::Yuke;
-use crate::{Fact, FactSink, Processes, Runtime, Sessions, SessionsError, ViewEvent, ViewSink};
+use crate::{Fact, FactSink, Processes, Sessions, SessionsError, ViewEvent, ViewSink};
+use kvik::Runtime;
 use tokio::sync::mpsc;
 
 /// A consumer that records each request and keeps the sink of each view.
@@ -406,7 +407,7 @@ async fn started(name: &str, scripted: &Rc<Scripted>) -> Runtime {
     // The plugin of the test reaches the credentials and the plugin manager, as the bundled plugins do.
     let (sender, _reports) = mpsc::unbounded_channel();
     let runtime = started_with(
-        crate::Options {
+        kvik::Options {
             internal_imports: true,
             ..options(&folder)
         },
@@ -539,7 +540,7 @@ async fn idle_delivers_prior_events_when_a_listener_calls_the_host() {
     )
     .await
     .unwrap();
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     let all = evaluate::<Vec<String>>(&runtime, "return updates;").await.unwrap();
     let recursed = evaluate::<bool>(&runtime, "return recursed;").await.unwrap();
 
@@ -599,7 +600,7 @@ async fn an_aborted_handle_ends_its_hold_and_gets_no_later_update() {
     // The feed keeps the order, so the update of the second view comes after the one of the first view.
     scripted.send(0, state(SessionState::Running));
     scripted.send(1, state(SessionState::Running));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(evaluate::<usize>(&runtime, "return later.length;").await.unwrap(), 2);
     let input = evaluate::<String>(
         &runtime,
@@ -887,7 +888,7 @@ async fn the_plugin_requests_reach_the_consumer_and_an_abort_of_a_check_drops_it
     .await
     .unwrap();
     // An abort before the first poll creates no hold, so the drop assertion must wait for the task to start.
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     let aborted = evaluate::<bool>(
         &runtime,
         "controller.abort();
@@ -896,7 +897,7 @@ async fn the_plugin_requests_reach_the_consumer_and_an_abort_of_a_check_drops_it
     .await
     .unwrap();
     // The abort of the task drops it at the next poll of the host runtime.
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
 
     assert_eq!(
         answers,

@@ -10,7 +10,8 @@ use super::plugins::tool;
 use super::tools::{TestHost, Tools, call, error_of, text_of};
 use super::{descriptor, evaluate, folder, load_entry, start, write};
 use crate::Handle;
-use crate::{Error, Report, Runtime, SessionHost};
+use crate::{Report, SessionHost};
+use kvik::{Error, Runtime};
 
 /// A runtime in a new folder `name` with the plugin `test` whose entry is `source`.
 async fn loaded(name: &str, source: &str) -> (PathBuf, Runtime, mpsc::UnboundedReceiver<Report>) {
@@ -45,7 +46,7 @@ async fn the_first_tools_wait_for_session_and_a_dropped_wait_leaves_it_running()
         tokio::select! {
             biased;
             _ = &mut pending => panic!("the tools arrived before release"),
-            () = crate::wait_for_settled() => {}
+            () = kvik::wait_for_settled() => {}
         }
     }
     evaluate::<bool>(&runtime, "globalThis.release(); return true;")

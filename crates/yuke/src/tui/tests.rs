@@ -5,10 +5,10 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use kvik::{Display, DisplayInput, Interface};
 use kvik_term::{Capabilities, Code, Event, Key, Size};
 use yuke_agent::{Session, Store};
 use yuke_ai::scripted::ScriptedTransport;
-use yuke_js::{Display, DisplayInput, Interface};
 use yuke_protocol::{ModelReference, SessionId, SessionSettings, SessionState, SessionTitle};
 
 use super::{Notices, reload};
@@ -379,9 +379,9 @@ async fn a_title_renamed_through_the_terminal_appears_in_the_picker_after_a_rest
 async fn a_quit_during_a_reload_keeps_its_text_and_drops_the_other_requests() {
     let (sender, mut requests) = tokio::sync::mpsc::unbounded_channel();
     for request in [
-        yuke_js::DisplayRequest::Suspend,
-        yuke_js::DisplayRequest::Reload("{}".to_owned()),
-        yuke_js::DisplayRequest::Quit(Some("bye".to_owned())),
+        kvik::DisplayRequest::Suspend,
+        kvik::DisplayRequest::Reload("{}".to_owned()),
+        kvik::DisplayRequest::Quit(Some("bye".to_owned())),
     ] {
         sender.send(request).unwrap();
     }

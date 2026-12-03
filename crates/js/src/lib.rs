@@ -9,7 +9,7 @@
 //! public modules serve frontends: `yuke:tui` (the terminal interface), `yuke:transcript` (the conversation of a
 //! session as data), and `yuke:chat` (the chat service and the blocks of a chat). `yuke:test` runs the tests of a
 //! plugin. The runtime sets no heap limit and no default time limit. It checks the stack of the JavaScript, so a deep
-//! recursion throws and does not crash the thread. The thread needs [`THREAD_STACK`]. A shutdown stops the JavaScript
+//! recursion throws and does not crash the thread. The thread needs [`THREAD_STACK`](kvik::THREAD_STACK). A shutdown stops the JavaScript
 //! and its commands. Process jobs need [`Processes::shutdown`].
 //!
 //! A plugin runs `apply` once per runtime and `session` once per session. [`Handle::open_session`] opens the session
@@ -40,11 +40,6 @@ pub use baked::modules;
 pub use handle::Handle;
 pub use install::{Report, Yuke, install};
 pub use jobs::Jobs;
-pub use kvik::programs::shell;
-pub use kvik::{
-    Display, DisplayInput, DisplayRequest, Error, Interface, Level, Notice, Options, Runtime, ScriptError,
-    THREAD_STACK, Terminal, wait_for_settled,
-};
 pub use models::{Attachment, CompleteAnswer, CompleteRequest, Models, SideRequest};
 pub use plugins::{Plugin, PluginCode, PluginFailure};
 pub use processes::Processes;

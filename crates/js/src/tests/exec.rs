@@ -11,8 +11,9 @@ use yuke_protocol::{Input, JobState};
 
 use super::tools::{TestHost, Tools, error_of, text_of, tools_in, tools_of};
 use super::{folder, options, start, started_with, yuke};
+use crate::Processes;
 use crate::processes::Request;
-use crate::{Processes, Runtime};
+use kvik::Runtime;
 use kvik::programs::recovered_home;
 use tokio::sync::mpsc;
 
@@ -328,7 +329,7 @@ async fn a_shutdown_waits_until_a_job_that_ended_has_delivered_its_end() {
     tokio::select! {
         biased;
         result = &mut shutdown => panic!("the shutdown ended before delivery: {result:?}"),
-        () = crate::wait_for_settled() => {}
+        () = kvik::wait_for_settled() => {}
     }
     gate.notify_one();
     tokio::time::timeout(WAIT, shutdown).await.unwrap().unwrap();
