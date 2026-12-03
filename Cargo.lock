@@ -1064,6 +1064,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kvik-build"
+version = "0.6.0-dev"
+dependencies = [
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_ast_visit",
+ "oxc_parser",
+ "oxc_span",
+ "rquickjs",
+]
+
+[[package]]
 name = "kvik-http"
 version = "0.6.0-dev"
 dependencies = [
@@ -3146,13 +3158,9 @@ dependencies = [
  "base64",
  "clipboard-rs",
  "image",
+ "kvik-build",
  "kvik-http",
  "kvik-term",
- "oxc_allocator",
- "oxc_ast",
- "oxc_ast_visit",
- "oxc_parser",
- "oxc_span",
  "png",
  "rquickjs",
  "rustix",

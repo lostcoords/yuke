@@ -1,5 +1,4 @@
-//! The removal of TypeScript types. `build.rs` includes this file too, so the built-in modules and the user files
-//! lose their types the same way.
+//! The removal of TypeScript types.
 //!
 //! The types become spaces, so each line and column of the JavaScript is the line and column of the source, and a
 //! stack names the source place. Only erasable syntax can go this way: no `enum`, no `namespace`, and no parameter
@@ -23,7 +22,11 @@ use oxc_span::{GetSpan, LabeledSpan, SourceType, Span};
 const MEMBER_MODIFIERS: [&str; 5] = ["public", "private", "protected", "readonly", "override"];
 
 /// Remove the types of the TypeScript module `source`, and return the JavaScript with the same lines and columns.
-pub(crate) fn strip(path: &Path, source: &str) -> Result<String, String> {
+///
+/// # Errors
+///
+/// Returns one line for each syntax error, and for each syntax that has no erasable form, such as an `enum`.
+pub fn strip(path: &Path, source: &str) -> Result<String, String> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::ts().with_module(true)).parse();
     if parsed.diagnostics.has_errors() {

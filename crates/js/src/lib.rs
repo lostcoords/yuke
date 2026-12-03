@@ -44,7 +44,6 @@ mod test_runner;
 mod tests;
 mod timers;
 mod tools;
-mod typescript;
 
 pub use display::{Display, DisplayInput, DisplayRequest, Interface, Notice};
 pub use error::{Error, Level, Report, ScriptError};
