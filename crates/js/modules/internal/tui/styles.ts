@@ -4,7 +4,6 @@
  * name the palette, which follows the color depth and the background of the terminal.
  */
 import type { TermColor, TermStyle } from "yuke:internal/native";
-import { DEFAULT_THEME, type Palette } from "yuke:internal/tui/default-theme";
 import type { CanvasStyle, PaletteColor, Style, StylePatch, Theme, ThemeLook } from "yuke:tui";
 
 const COLORS = ["fg", "bg", "underlineColor"] as const;
@@ -13,7 +12,18 @@ const CELL_FIELD = { fg: "fg", bg: "bg", underlineColor: "ul" } as const;
 const FLAGS = ["bold", "dim", "italic", "reverse", "underline"] as const;
 const NO_STYLE: TermStyle = Object.freeze({});
 
-/** The name of the theme that sits below everything. `DEFAULT_THEME` holds it, so `#themes` has no entry for it. */
+export type Palette = Readonly<Record<PaletteColor, TermColor>>;
+
+/** The theme below each other theme, for each background: the palettes and the style groups. The host gives it. */
+export type DefaultTheme = {
+  readonly [K in "dark" | "light"]: {
+    readonly palette: Palette;
+    readonly palette256: Palette;
+    readonly groups: Readonly<Record<string, Style>>;
+  };
+};
+
+/** The name of the theme that sits below everything. The default theme holds it, so `#themes` has no entry for it. */
 const DEFAULT = "default";
 
 /** The default theme and the active theme for the color depth and the background now. */
@@ -32,6 +42,7 @@ interface NamedTheme {
 export class Styles {
   readonly #truecolor: () => boolean;
   readonly #background: () => "dark" | "light";
+  readonly #defaultTheme: DefaultTheme;
   readonly #changed: () => void;
   readonly #themeChanged: () => void;
   readonly #themes: NamedTheme[] = [];
@@ -47,17 +58,19 @@ export class Styles {
 
   /**
    * `truecolor` and `background` give the state of the terminal, which picks the default palette. The styles read them
-   * at the first use and at each `refresh`. `changed` asks for a frame after each change. `themeChanged` tells each
+   * at the first use and at each `refresh`. `defaultTheme` sits below each other theme. `changed` asks for a frame after each change. `themeChanged` tells each
    * change of the active theme or of its look.
    */
   constructor(
     truecolor: () => boolean,
     background: () => "dark" | "light",
+    defaultTheme: DefaultTheme,
     changed: () => void,
     themeChanged: () => void = () => {},
   ) {
     this.#truecolor = truecolor;
     this.#background = background;
+    this.#defaultTheme = defaultTheme;
     this.#changed = changed;
     this.#themeChanged = themeChanged;
   }
@@ -140,7 +153,7 @@ export class Styles {
     if (this.#look !== undefined) return this.#look;
     const background = this.#background();
     const truecolor = this.#truecolor();
-    const base = truecolor ? DEFAULT_THEME[background].palette : DEFAULT_THEME[background].palette256;
+    const base = truecolor ? this.#defaultTheme[background].palette : this.#defaultTheme[background].palette256;
     const palette: Record<string, TermColor> = { ...base };
     const groups = new Map<string, StylePatch>();
     for (const { theme } of this.#chain()) {
@@ -153,7 +166,7 @@ export class Styles {
     this.#look = {
       truecolor,
       palette: palette as Palette,
-      base: new Map(Object.entries(DEFAULT_THEME[background].groups)),
+      base: new Map(Object.entries(this.#defaultTheme[background].groups)),
       groups,
     };
     return this.#look;
@@ -238,7 +251,7 @@ export class Styles {
     for (const field of COLORS) {
       const color = style[field];
       if (color === undefined) continue;
-      const value = isPaletteColor(color) ? look.palette[color] : color;
+      const value = isPaletteColor(color, this.#defaultTheme.dark.palette) ? look.palette[color] : color;
       cell[CELL_FIELD[field]] = look.truecolor ? value : indexed(value);
     }
     for (const field of FLAGS) {
@@ -279,6 +292,6 @@ function copyLook(look: ThemeLook | undefined): ThemeLook | undefined {
   };
 }
 
-function isPaletteColor(value: unknown): value is PaletteColor {
-  return typeof value === "string" && Object.hasOwn(DEFAULT_THEME.dark.palette, value);
+function isPaletteColor(value: unknown, palette: Palette): value is PaletteColor {
+  return typeof value === "string" && Object.hasOwn(palette, value);
 }
