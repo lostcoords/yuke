@@ -7,9 +7,9 @@ use std::path::PathBuf;
 
 use rquickjs::{Ctx, Function, IntoJs, Module, Object, Promise};
 
+use crate::Handle;
 use crate::error::{Error, caught};
 use crate::json::Json;
-use crate::{Handle, Runtime};
 
 /// The name of the internal module that loads a plugin.
 const LOADER: &str = "yuke:internal/plugins";
@@ -115,26 +115,10 @@ impl std::error::Error for PluginFailure {
     }
 }
 
-impl Runtime {
-    /// Load `plugins` in their order, as [`Handle::load_plugins`] does.
-    pub async fn load_plugins(&self, plugins: &[Plugin]) -> Vec<PluginFailure> {
-        self.handle().load_plugins(plugins).await
-    }
-
-    /// Close the loaded plugins, as [`Handle::close_plugins`] does.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Stopped`] when the engine task has ended or ends during the close.
-    pub async fn close_plugins(&self) -> Result<(), Error> {
-        self.handle().close_plugins().await
-    }
-}
-
 impl Handle {
     /// Close the loaded plugins: abort the signal of each one, then await the cleanup of each `apply`, newest plugin
     /// first, with no time limit. A failed cleanup is a notice. Call it after each session closed, before
-    /// [`Runtime::shutdown`]; a second call does nothing.
+    /// [`Runtime::shutdown`](crate::Runtime::shutdown); a second call does nothing.
     ///
     /// # Errors
     ///

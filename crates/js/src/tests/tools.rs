@@ -14,6 +14,7 @@ use yuke_engine::{CancellationToken, Concurrency, MediaStore, Tool, ToolContent}
 use yuke_protocol::{InteractionRequest, InteractionResponse, SessionId};
 
 use super::{evaluate, folder, load_entry, module, next_fault, script_error, start, write};
+use crate::Handle;
 use crate::tools::forward;
 use crate::{RequestFailure, Runtime, ScriptSession, ScriptTool, SessionHost, baked};
 
@@ -177,7 +178,7 @@ pub(super) struct Tools {
 impl Tools {
     /// Open the session of `host` on `runtime`, and wait for its tools.
     pub(super) async fn open(runtime: &Runtime, host: Rc<dyn SessionHost>) -> Tools {
-        let session = runtime.handle().open_session(host).await.unwrap();
+        let session = Handle::of(runtime).open_session(host).await.unwrap();
         let list = tokio::time::timeout(Duration::from_secs(5), session.tools())
             .await
             .unwrap()

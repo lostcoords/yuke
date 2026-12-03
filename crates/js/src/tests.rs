@@ -25,6 +25,7 @@ use yuke_engine::CancellationToken;
 
 use self::plugins::plugin;
 use self::tools::TestHost;
+use crate::Handle;
 use crate::error::caught;
 use crate::{
     CompleteAnswer, CompleteRequest, Error, Models, Plugin, PluginCode, Processes, Report, Runtime, ScriptError,
@@ -326,7 +327,7 @@ fn descriptor(
 async fn load_entry(runtime: &Runtime, path: &Path) -> Result<(), Error> {
     let root = path.parent().unwrap().to_owned();
     let plugin = descriptor("test", root.clone(), root.join("data"), Some(path.to_owned()), &[], &[]);
-    runtime.handle().load_plugin(&plugin).await
+    Handle::of(runtime).load_plugin(&plugin).await
 }
 
 /// Run the body of an async function, and return the value of its promise.
@@ -472,7 +473,7 @@ async fn a_dropped_call_stops_its_future() {
 async fn shutdown_ends_a_pending_call_and_releases_reports_while_handles_live() {
     let folder = folder("shutdown_ends_a_pending_call_and_releases_reports_while_handles_live");
     let (runtime, mut reports) = start(&folder).await;
-    let handle = runtime.handle();
+    let handle = Handle::of(&runtime);
     let access = runtime.access();
     let (started, entered) = tokio::sync::oneshot::channel();
     let call = tokio::task::spawn_local(async move {
@@ -497,7 +498,7 @@ async fn shutdown_ends_a_pending_call_and_releases_reports_while_handles_live() 
 async fn a_drive_panic_stops_pending_and_later_calls() {
     let folder = folder("a_drive_panic_stops_pending_and_later_calls");
     let (runtime, _reports) = start(&folder).await;
-    let handle = runtime.handle();
+    let handle = Handle::of(&runtime);
     let access = runtime.access();
     let (started, entered) = tokio::sync::oneshot::channel();
     let call = tokio::task::spawn_local(async move {
@@ -932,9 +933,8 @@ async fn opened(name: &str, plugins: &[(&str, &str)]) -> (Runtime, ScriptSession
         .iter()
         .map(|(plugin_name, source)| plugin(&folder, plugin_name, Some(source), &[], &[]))
         .collect();
-    assert!(runtime.load_plugins(&specs).await.is_empty());
-    let session = runtime
-        .handle()
+    assert!(Handle::of(&runtime).load_plugins(&specs).await.is_empty());
+    let session = Handle::of(&runtime)
         .open_session(Rc::new(TestHost::new(&folder)))
         .await
         .unwrap();

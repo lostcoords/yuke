@@ -10,7 +10,7 @@ use crate::error::{Error, Report, caught};
 use crate::models::Models;
 use crate::native;
 use crate::processes::Processes;
-use crate::runtime::Runtime;
+use crate::runtime::{Loading, Runtime};
 use crate::sessions::Sessions;
 use crate::test_host::TestHost;
 use crate::tools::Registry;
@@ -57,12 +57,14 @@ pub async fn install(runtime: &Runtime, yuke: Yuke) -> Result<(), Error> {
     let registry = Rc::new(Registry::new(yuke.processes));
     let cleared = Rc::clone(&registry);
     runtime.add_cleanup(move || cleared.clear());
+    runtime.set_app_data(yuke.models);
+    runtime.set_app_data(yuke.sessions);
+    runtime.set_app_data(registry);
+    runtime.set_app_data(yuke.test_host);
+    runtime.set_app_data(yuke.reports);
+    runtime.set_app_data(Loading::new(false));
     runtime
         .with(async move |ctx: Ctx<'_>| {
-            caught(
-                &ctx,
-                store(&ctx, yuke.models, yuke.sessions, registry, yuke.test_host, yuke.reports),
-            )?;
             caught(
                 &ctx,
                 native::install(
@@ -81,20 +83,4 @@ pub async fn install(runtime: &Runtime, yuke: Yuke) -> Result<(), Error> {
             )
         })
         .await
-}
-
-/// Store the state that the natives of yuke read.
-fn store(
-    ctx: &Ctx<'_>,
-    models: Rc<dyn Models>,
-    sessions: Rc<dyn Sessions>,
-    registry: Rc<Registry>,
-    test_host: Option<Rc<dyn TestHost>>,
-    reports: mpsc::UnboundedSender<Report>,
-) -> rquickjs::Result<()> {
-    native::store_state(ctx, models)?;
-    native::store_state(ctx, sessions)?;
-    native::store_state(ctx, registry)?;
-    native::store_state(ctx, test_host)?;
-    native::store_state(ctx, reports)
 }

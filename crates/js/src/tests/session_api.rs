@@ -16,6 +16,7 @@ use yuke_protocol::{
 };
 
 use super::{evaluate, folder, load_entry, options, started_with, write, yuke};
+use crate::Handle;
 use crate::Yuke;
 use crate::{Fact, FactSink, Processes, Runtime, Sessions, SessionsError, ViewEvent, ViewSink};
 use tokio::sync::mpsc;
@@ -646,7 +647,7 @@ async fn the_stop_of_the_plugin_ends_its_handles() {
     let signal = evaluate::<bool>(&runtime, "globalThis.signal = handle.signal; return signal.aborted;")
         .await
         .unwrap();
-    runtime.close_plugins().await.unwrap();
+    Handle::of(&runtime).close_plugins().await.unwrap();
     let ended = evaluate::<bool>(&runtime, "return signal.aborted;").await.unwrap();
 
     assert!(!signal && ended);
@@ -996,8 +997,7 @@ async fn a_failed_request_rejects_with_the_text_of_its_failure() {
 async fn ask_delivers_host_events_before_its_reply() {
     let scripted = Rc::new(Scripted::default());
     let runtime = started("ask_delivers_host_events_before_its_reply", &scripted).await;
-    let session = runtime
-        .handle()
+    let session = Handle::of(&runtime)
         .open_session(Rc::clone(&scripted) as Rc<dyn crate::SessionHost>)
         .await
         .unwrap();

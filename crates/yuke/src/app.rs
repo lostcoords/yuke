@@ -32,7 +32,7 @@ use yuke_ai::catalog::Auth;
 use yuke_ai::oauth::Flow;
 use yuke_ai::transport::{Exchange, Transport};
 use yuke_engine::{CancellationToken, CredentialSource, ModelAccess, Timer, chain_text};
-use yuke_js::{Level, PluginCode, Processes, Report, Runtime, Yuke};
+use yuke_js::{Handle, Level, PluginCode, Processes, Report, Runtime, Yuke};
 use yuke_mcp::{LoginError, PendingLogin, Servers};
 use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult,
@@ -732,7 +732,7 @@ impl App {
                 return Err(chain_text(&error));
             }
         };
-        sessions.set_runtime(runtime.handle());
+        sessions.set_runtime(Handle::of(&runtime));
         let app = App {
             shared,
             runtime,
@@ -751,7 +751,8 @@ impl App {
 
     /// Load `plugins`. The plugins that do not load give one notice, and the other plugins load.
     pub(crate) async fn load_plugins(&self, plugins: &[yuke_js::Plugin]) {
-        self.shared.report_failures(self.runtime.load_plugins(plugins).await);
+        self.shared
+            .report_failures(Handle::of(&self.runtime).load_plugins(plugins).await);
     }
 
     /// Load the plugins of `config.json` and the providers of `providers.json` again. Each open session stays open. Its
@@ -786,8 +787,8 @@ impl App {
                 return Err(AppError::Internal(chain_text(&error)));
             }
         };
-        let failures = runtime.load_plugins(&plugins).await;
-        let handle = runtime.handle();
+        let failures = Handle::of(&runtime).load_plugins(&plugins).await;
+        let handle = Handle::of(&runtime);
         let mut opened = Vec::with_capacity(reload.sessions.len());
         for live in &reload.sessions {
             match live.open_plugins(&handle).await {
@@ -1017,7 +1018,7 @@ async fn start_runtime(
 /// Close the plugins of `runtime`, and stop the runtime. Then wait for the end of `reporter`. The process jobs go on,
 /// because they belong to the processes.
 async fn stop_runtime(shared: &Shared, runtime: Runtime, reporter: JoinHandle<()>) {
-    if let Err(error) = runtime.close_plugins().await {
+    if let Err(error) = Handle::of(&runtime).close_plugins().await {
         shared.warn(&chain_text(&error));
     }
     if let Err(error) = runtime.shutdown().await {

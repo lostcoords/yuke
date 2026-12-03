@@ -19,8 +19,10 @@ pub(crate) mod term;
 pub(crate) mod tools;
 mod url;
 
+use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::{Ctx, Function, IntoJs, Object};
@@ -142,29 +144,53 @@ pub(crate) fn names(ctx: &Ctx<'_>, module: &str) -> rquickjs::Result<Vec<String>
     exports_object(ctx, module)?.keys::<String>().collect()
 }
 
-/// A value of the host in the userdata of the context. The context keeps one value of each type.
-struct State<T>(T);
+/// The app data of a runtime: one value of each type, which the host and the natives share. The runtime holds it, and
+/// the context holds the same store, so a native reads it with its context alone.
+#[derive(Default)]
+pub(crate) struct AppData(RefCell<HashMap<TypeId, Box<dyn Any>>>);
 
-#[expect(
-    unsafe_code,
-    reason = "context user data needs a lifetime, and a host value has none"
-)]
-// SAFETY: `T` is `'static`, so it holds no value with the lifetime of the context.
-unsafe impl<T: 'static> rquickjs::JsLifetime<'_> for State<T> {
-    type Changed<'to> = State<T>;
-}
+impl AppData {
+    /// Store `value`. A later value of the same type replaces it.
+    pub(crate) fn set<T: 'static>(&self, value: T) {
+        self.0.borrow_mut().insert(TypeId::of::<T>(), Box::new(value));
+    }
 
-/// Store `value` for the natives. A later value of the same type replaces it.
-pub(crate) fn store_state<T: 'static>(ctx: &Ctx<'_>, value: T) -> rquickjs::Result<()> {
-    match ctx.store_userdata(State(value)) {
-        Ok(_) => Ok(()),
-        Err(_) => Err(throw(ctx, ErrorClass::Error, "the context is reading its state")),
+    /// A copy of the value of type `T`, or `None` when the store has none.
+    pub(crate) fn get<T: Clone + 'static>(&self) -> Option<T> {
+        self.0
+            .borrow()
+            .get(&TypeId::of::<T>())
+            .and_then(|value| value.downcast_ref::<T>())
+            .cloned()
     }
 }
 
-/// A copy of the stored value of type `T`, or `None` when the engine stored none.
+/// The app data in the userdata of the context.
+pub(crate) struct ContextAppData(pub(crate) Rc<AppData>);
+
+#[expect(
+    unsafe_code,
+    reason = "context user data needs a lifetime, and the app data has none"
+)]
+// SAFETY: the app data holds only `'static` values, so it holds no value with the lifetime of the context.
+unsafe impl rquickjs::JsLifetime<'_> for ContextAppData {
+    type Changed<'to> = ContextAppData;
+}
+
+/// Store `value` in the app data of the context. A later value of the same type replaces it.
+pub(crate) fn store_state<T: 'static>(ctx: &Ctx<'_>, value: T) -> rquickjs::Result<()> {
+    match ctx.userdata::<ContextAppData>() {
+        Some(data) => {
+            data.0.set(value);
+            Ok(())
+        }
+        None => Err(throw(ctx, ErrorClass::Error, "the context has no app data")),
+    }
+}
+
+/// A copy of the value of type `T` in the app data of the context, or `None` when it has none.
 pub(crate) fn find_state<T: Clone + 'static>(ctx: &Ctx<'_>) -> Option<T> {
-    ctx.userdata::<State<T>>().map(|stored| stored.0.clone())
+    ctx.userdata::<ContextAppData>().and_then(|data| data.0.get())
 }
 
 /// A copy of the stored value of type `T`. A native group reads it once, when the engine adds the group.
