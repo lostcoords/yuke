@@ -212,3 +212,64 @@ async fn a_run_into_a_used_folder_fails_before_its_tests() {
     assert_eq!(statuses(&first.unwrap()), [("only".to_owned(), "passed".to_owned())]);
     assert!(matches!(second, Err(TestFileError::Runtime(_))), "{second:?}");
 }
+
+// The types become spaces, so the line of a stack is the line of the source.
+#[tokio::test(flavor = "local")]
+async fn a_stack_names_the_source_line_of_a_typescript_file() {
+    let outcomes = ran(
+        "a_stack_names_the_source_line_of_a_typescript_file",
+        r#"import { assertEquals, test } from "yuke:test";
+
+/** A point. */
+type Point = {
+  x: number;
+};
+
+test("line", () => {
+  const stack: string = new Error("here").stack ?? "";
+  assertEquals(/a\.test\.ts:(\d+)/.exec(stack)?.[1], "9");
+});"#,
+        TIME_LIMIT,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(statuses(&outcomes), [("line".to_owned(), "passed".to_owned())]);
+}
+
+// Without the `;` of a removed statement, `call` and `(0)` join into a call.
+#[tokio::test(flavor = "local")]
+async fn a_removed_statement_ends_the_statement_before_it() {
+    let outcomes = ran(
+        "a_removed_statement_ends_the_statement_before_it",
+        r#"import { assertEquals, test } from "yuke:test";
+let calls = 0;
+const call = () => { calls += 1; };
+const kept = call
+interface Unused {}
+(0)
+test("calls", () => assertEquals([calls, typeof kept], [0, "function"]));"#,
+        TIME_LIMIT,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(statuses(&outcomes), [("calls".to_owned(), "passed".to_owned())]);
+}
+
+#[tokio::test(flavor = "local")]
+async fn an_enum_fails_the_import_with_its_place() {
+    let error = ran(
+        "an_enum_fails_the_import_with_its_place",
+        "import { test } from \"yuke:test\";\nenum Color { Red }\ntest(\"never\", () => {});",
+        TIME_LIMIT,
+    )
+    .await
+    .unwrap_err();
+
+    let text = error.to_string();
+    assert!(
+        text.contains("a.test.ts:2:1: an enum has no erasable form: use an object"),
+        "{text}"
+    );
+}
