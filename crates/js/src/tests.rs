@@ -632,6 +632,27 @@ async fn an_uncatchable_internal_error_is_a_script_error_and_not_a_stop() {
     assert_eq!(after, 2);
 }
 
+// A script can throw the same uncatchable error as the interrupt handler, but no stop or deadline is due.
+#[tokio::test(flavor = "local")]
+async fn a_script_throw_like_the_interrupt_is_a_script_error_and_not_a_stop() {
+    let folder = folder("a_script_throw_like_the_interrupt_is_a_script_error_and_not_a_stop");
+    let (runtime, mut faults) = start(&folder).await;
+
+    let direct = evaluate::<()>(&runtime, "throw new InternalError('interrupted');").await;
+    evaluate::<()>(
+        &runtime,
+        "queueMicrotask(() => { throw new InternalError('interrupted'); });",
+    )
+    .await
+    .unwrap();
+    let fault = next_fault(&mut faults).await;
+
+    let Err(Error::Script(direct)) = direct else {
+        panic!("{direct:?}");
+    };
+    assert_eq!([direct.message, fault.message], ["interrupted", "interrupted"]);
+}
+
 #[tokio::test(flavor = "local")]
 async fn a_rejection_without_a_handler_is_a_fault() {
     let folder = folder("a_rejection_without_a_handler_is_a_fault");
