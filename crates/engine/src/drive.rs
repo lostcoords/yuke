@@ -23,7 +23,8 @@ use crate::model::{ModelAccess, RoundError};
 use crate::search::{self, Declared};
 use crate::tool::{Concurrency, DisplayBlock, Finished, TOOL_CALL_NAME, ToolContext, ToolOutcome, Toolset};
 use crate::turn_state::{
-    Action, CANCELLED_REASON, CallDisplay, Commit, CommitDisplay, Outcome, Replaced, TurnState, not_executed,
+    Action, CANCELLED_REASON, CallDisplay, Commit, CommitDisplay, Outcome, Replaced, TurnState, duration_ms,
+    not_executed,
 };
 
 /// One fact of a turn, for an observer. It borrows turn data until the observer returns, so an observer copies the
@@ -570,7 +571,7 @@ impl<'a> Turn<'a> {
 
                 Action::Done { mut commit, result } => {
                     if let Some(ended) = &mut commit.end {
-                        ended.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                        ended.duration_ms = duration_ms(started.elapsed());
                     }
                     parts.save(&commit).await?;
                     return result.map_err(TurnError::Round);
