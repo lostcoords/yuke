@@ -4,6 +4,16 @@ Each release has one section. The release job publishes the section of each tag 
 
 ## Unreleased
 
+### Breaking changes
+
+- `CommitDisplay` in `yuke:protocol` has `reasoning`: the duration of each reasoning block of an answer. A reasoning
+  transcript entry has `durationMs`. Old sessions have no durations.
+
+### Features
+
+- Saved thoughts show their duration: `Thought for 12s`. A thought without text, such as an encrypted thought, also
+  shows its duration.
+
 ## 0.5.1
 
 ### Breaking changes

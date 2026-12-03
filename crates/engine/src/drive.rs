@@ -20,11 +20,12 @@ use yuke_ai::{
 
 use crate::hooks::{Hooks, NoHooks, RoundDecision, RoundStart, ToolDecision};
 use crate::model::{ModelAccess, RoundError};
+use crate::reasoning_clock::ReasoningClock;
 use crate::search::{self, Declared};
 use crate::tool::{Concurrency, DisplayBlock, Finished, TOOL_CALL_NAME, ToolContext, ToolOutcome, Toolset};
 use crate::turn_state::{
-    Action, CANCELLED_REASON, CallDisplay, Commit, CommitDisplay, Outcome, Replaced, TurnState, duration_ms,
-    not_executed,
+    Action, CANCELLED_REASON, CallDisplay, Commit, CommitDisplay, Outcome, ReasoningDisplay, Replaced, TurnState,
+    duration_ms, not_executed,
 };
 
 /// One fact of a turn, for an observer. It borrows turn data until the observer returns, so an observer copies the
@@ -254,7 +255,7 @@ impl<'a> Driver<'a> {
             )
             .await
         {
-            Sent::Answered { response, .. } => Ok(Some(response)),
+            Sent::Answered { response, .. } => Ok(Some(*response)),
             Sent::Failed(error) => Err(error),
             Sent::Cancelled(_) => Ok(None),
         }
@@ -362,9 +363,13 @@ impl<'a> Driver<'a> {
             };
 
             // No await comes between an event and its delivery, so a cancel cannot lose an event.
+            let mut reasoning_clock = ReasoningClock::default();
             loop {
                 match race(reply.next(), cancelled.as_mut()).await {
-                    Raced::Done(Some(Ok(event))) => observer.event(&TurnEvent::Model(event)),
+                    Raced::Done(Some(Ok(event))) => {
+                        reasoning_clock.event(&event, Instant::now());
+                        observer.event(&TurnEvent::Model(event));
+                    }
                     Raced::Done(_) => break,
                     Raced::Cancelled => {
                         let mut blocks = reply.cancel();
@@ -379,9 +384,10 @@ impl<'a> Driver<'a> {
             let error = match reply.finish().await {
                 Ok(response) => {
                     return Sent::Answered {
-                        response,
+                        response: Box::new(response),
                         origin: Origin::from(OriginRef::of(&model.target)),
                         native_search: model.target.tool_search,
+                        reasoning: reasoning_clock.durations(),
                     };
                 }
                 Err(error) => error,
@@ -531,9 +537,10 @@ impl<'a> Turn<'a> {
                             response,
                             origin,
                             native_search: native,
+                            reasoning,
                         } => {
                             native_search = native;
-                            turn_state.model_finished(response.completion, origin)
+                            turn_state.model_finished(response.completion, origin, reasoning)
                         }
                         Sent::Failed(error) => turn_state.fail(error),
                         Sent::Cancelled(partial) => turn_state.model_cancelled(partial),
@@ -590,7 +597,7 @@ impl TurnParts<'_> {
         };
         let display = CommitDisplay {
             calls: self.call_display(&commit.blocks),
-            results: commit.display.results.clone(),
+            ..commit.display.clone()
         };
         journal
             .commit(&Commit {
@@ -873,12 +880,14 @@ impl Error for TurnError {
 enum Sent {
     /// The model answered.
     Answered {
-        /// The answer.
-        response: Response,
+        /// The answer, boxed so that the other variants stay small.
+        response: Box<Response>,
         /// The model and host of the target that answered.
         origin: Origin,
         /// Whether the target that answered has a native tool search, so a search result loads its matches.
         native_search: bool,
+        /// The duration of each reasoning block, by the index of the block in the completion.
+        reasoning: Vec<ReasoningDisplay>,
     },
     /// The request or a round hook failed.
     Failed(RoundError),

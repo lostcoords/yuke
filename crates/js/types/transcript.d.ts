@@ -50,10 +50,19 @@ declare module "yuke:transcript" {
   /**
    * One run of consecutive reasoning blocks in one model response. Readable block texts keep their content, with a
    * blank line between them. Empty or whitespace-only blocks add no text. An empty live run stays until its response
-   * ends; an empty saved run has no entry. `draft` is true until the response saves. The id anchors the first source
-   * block, also when that block has no text. A saved response replaces its draft with saved ids.
+   * ends; an empty saved run without a duration has no entry. `draft` is true until the response saves. The id anchors
+   * the first source block, also when that block has no text. A saved response replaces its draft with saved ids.
+   *
+   * `durationMs` is the time that the model spent on the blocks of the run, without the answer text that the stream
+   * mixes in. It is `undefined` for a draft, for a cancelled response, and for a response saved without durations.
    */
-  export type ReasoningEntry = Frozen<{ kind: "reasoning"; id: string; text: string; draft: boolean }>;
+  export type ReasoningEntry = Frozen<{
+    kind: "reasoning";
+    id: string;
+    text: string;
+    durationMs: number | undefined;
+    draft: boolean;
+  }>;
 
   /**
    * A tool call of the model.

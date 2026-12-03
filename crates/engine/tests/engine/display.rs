@@ -119,6 +119,7 @@ fn the_answer_saves_the_hints_and_the_folder_of_each_call_and_the_results_save_t
     assert_eq!(
         saved[0].display,
         CommitDisplay {
+            reasoning: Vec::new(),
             calls: vec![call(0, hints()), call(1, ToolHints::default())],
             results: Vec::new(),
         }
@@ -355,4 +356,50 @@ fn a_call_cancelled_before_it_starts_has_no_duration() {
 #[test]
 fn a_call_of_an_unknown_tool_has_no_duration() {
     assert_no_duration("missing", &Before::Allow, CancellationToken::new());
+}
+
+// The observer gets each event between the reads of the stream, so a wait in the observer makes the thought last.
+#[test]
+fn the_answer_saves_how_long_the_model_spent_on_each_thought() {
+    let reply = [
+        r#"{"type":"message_start","message":{"usage":{"input_tokens":0}}}"#,
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Easy."}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig"}}"#,
+        r#"{"type":"content_block_stop","index":0}"#,
+        r#"{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}"#,
+        r#"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Done."}}"#,
+        r#"{"type":"content_block_stop","index":1}"#,
+        r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}"#,
+        r#"{"type":"message_stop"}"#,
+    ]
+    .map(|json| format!("data: {json}\n\n"))
+    .concat();
+    let transport = ScriptedTransport::new([reply]);
+    let model = model();
+    let journal = Replay::default();
+    let driver = Driver::new(&transport, &model, &NoWait);
+
+    block_on(
+        driver
+            .turn(&mut Vec::new(), vec![yuke_ai::Block::user_text("go")])
+            .journal(&journal)
+            .observer(&|event: &TurnEvent<'_>| {
+                if matches!(event, TurnEvent::Model(yuke_ai::Event::ReasoningDelta(_))) {
+                    std::thread::sleep(Duration::from_millis(30));
+                }
+            })
+            .run(),
+    )
+    .unwrap();
+
+    let saved = journal.saved();
+    let answer = saved.iter().find(|commit| commit.answer.is_some()).unwrap();
+    let [thought] = answer.display.reasoning.as_slice() else {
+        panic!("expected one thought, got {:?}", answer.display.reasoning);
+    };
+    assert_eq!(thought.block_index, 0);
+    assert!(matches!(answer.blocks[0], yuke_ai::Block::Reasoning(_)));
+    // The text block starts after the stop, so its time does not count.
+    assert!((30..1000).contains(&thought.duration_ms), "{thought:?}");
 }

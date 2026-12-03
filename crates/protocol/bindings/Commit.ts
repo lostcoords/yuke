@@ -27,6 +27,6 @@ answer?: Answer,
  */
 end?: Ended, 
 /**
- * What a frontend shows for the tool calls and results in `blocks`. The model never sees it.
+ * What a frontend shows for the reasoning, the tool calls, and the results in `blocks`. The model never sees it.
  */
 display?: CommitDisplay, };
