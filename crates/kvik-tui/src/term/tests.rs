@@ -6,7 +6,7 @@ fn rows(text: &str, width: usize) -> Vec<i32> {
 
 #[test]
 fn wrap_breaks_after_the_last_space_and_keeps_utf16_offsets() {
-    // These cases come from the Zig version of yuke, which first had this wrap.
+    // These cases come from an earlier Zig version of this wrap.
     assert_eq!(rows("", 1), [0, 0, 0]);
     assert_eq!(rows("hello world", 5), [0, 6, 1, 6, 11, 0]);
     assert_eq!(rows("  keep   spaces", 7), [0, 9, 1, 9, 15, 0]);
