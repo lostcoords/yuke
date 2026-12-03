@@ -141,10 +141,15 @@ pub(crate) fn store_state<T: 'static>(ctx: &Ctx<'_>, value: T) -> rquickjs::Resu
     }
 }
 
+/// A copy of the stored value of type `T`, or `None` when the engine stored none.
+pub(crate) fn find_state<T: Clone + 'static>(ctx: &Ctx<'_>) -> Option<T> {
+    ctx.userdata::<State<T>>().map(|stored| stored.0.clone())
+}
+
 /// A copy of the stored value of type `T`. A native group reads it once, when the engine adds the group.
 pub(crate) fn state<T: Clone + 'static>(ctx: &Ctx<'_>) -> rquickjs::Result<T> {
-    match ctx.userdata::<State<T>>() {
-        Some(stored) => Ok(stored.0.clone()),
+    match find_state(ctx) {
+        Some(stored) => Ok(stored),
         None => Err(throw(
             ctx,
             ErrorClass::Error,

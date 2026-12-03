@@ -120,6 +120,20 @@ impl Drop for Stopping {
     }
 }
 
+/// When the engine stops each stretch of JavaScript: after a stop, or after the deadline. The interrupt handler asks
+/// it, and so does the check of an interrupt throw, because a script can throw an equal error itself.
+#[derive(Debug, Clone)]
+pub(crate) struct Interrupt {
+    stopping: Rc<Cell<bool>>,
+    deadline: Rc<Cell<Option<Instant>>>,
+}
+
+impl Interrupt {
+    pub(crate) fn due(&self) -> bool {
+        self.stopping.get() || self.deadline.get().is_some_and(|deadline| Instant::now() >= deadline)
+    }
+}
+
 /// A weak handle that opens sessions on a runtime.
 #[derive(Clone)]
 pub struct Handle {
@@ -400,11 +414,11 @@ impl Engine {
                 ModuleLoader::new(Cache::new(options.cache.clone())),
             )
             .await;
+        let interrupt = Interrupt { stopping, deadline };
+        let handler = interrupt.clone();
         // The engine asks once for each 10,000 interrupt checks.
         runtime
-            .set_interrupt_handler(Some(Box::new(move || {
-                stopping.get() || deadline.get().is_some_and(|deadline| Instant::now() >= deadline)
-            })))
+            .set_interrupt_handler(Some(Box::new(move || handler.due())))
             .await;
 
         let rejections = Rc::new(Rejections::default());
@@ -432,6 +446,7 @@ impl Engine {
         engine
             .context
             .with(|ctx| {
+                native::store_state(&ctx, interrupt)?;
                 timers::install(&ctx, &engine.timers, reports.clone())?;
                 crate::error::install_report_error(&ctx, reports.clone())?;
                 native::install(&ctx, &engine.registry, &options, &engine.frames, reports.clone())?;
