@@ -81,6 +81,8 @@ A successful check exits without diagnostics. It checks types only. It does not 
 
 The installed `tsconfig.json` uses recent options, such as `target: "es2025"` and `erasableSyntaxOnly`. Use TypeScript 7.0.2 or later. This is the version that yuke uses for its own checks. An older compiler can reject an option. Check the version with `tsc --version`.
 
+yuke runs a `.ts` file without a type check. It replaces each type with spaces, so a stack names the line and column of your source. That works only for erasable syntax: an `enum`, a `namespace`, or a parameter property stops the load with an error. Import a type with `import type`.
+
 TypeScript 7 has a native `tsc` binary. There are two ways to get it:
 
 - Install it with npm in the profile folder: `npm install -D typescript`. Then run `npx tsc -p tsconfig.json`. The installed `tsconfig.json` excludes `node_modules`.

@@ -18,11 +18,10 @@ clipboard-rs = { version = "0.3.5", default-features = false, features = ["image
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # oxc makes a breaking release each week, so each crate pins one exact version. The cache key holds this file too.
 oxc_allocator = "=0.153.0"
-oxc_codegen = { version = "=0.153.0", default-features = false }
+oxc_ast = "=0.153.0"
+oxc_ast_visit = "=0.153.0"
 oxc_parser = "=0.153.0"
-oxc_semantic = "=0.153.0"
 oxc_span = "=0.153.0"
-oxc_transformer = "=0.153.0"
 # image decodes a whole PNG at once. The rows of png let a large PNG shrink while it decodes. image depends on it too.
 png = "0.18.1"
 rquickjs = { version = "0.14.0", default-features = false, features = ["std", "classes", "futures", "loader", "macro"] }
@@ -44,11 +43,10 @@ yuke-term = { path = "../term" }
 [build-dependencies]
 # build.rs strips and compiles the built-in modules with the same versions as the runtime.
 oxc_allocator = "=0.153.0"
-oxc_codegen = { version = "=0.153.0", default-features = false }
+oxc_ast = "=0.153.0"
+oxc_ast_visit = "=0.153.0"
 oxc_parser = "=0.153.0"
-oxc_semantic = "=0.153.0"
 oxc_span = "=0.153.0"
-oxc_transformer = "=0.153.0"
 rquickjs = { version = "0.14.0", default-features = false, features = ["std", "loader"] }
 
 [dev-dependencies]
