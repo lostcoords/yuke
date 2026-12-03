@@ -2,16 +2,13 @@
 //! - `netConnect` connects to a path. `netRead` reads one chunk, and gives `undefined` at the end.
 //! - `netWrite` writes each byte. `netClose` shuts down both directions of the socket.
 //! - `netListen` binds a path. `netAccept` gives the next connection. `netUnlisten` closes and removes the socket file.
-//! - `testSocketPath` gives `yuke:test` a new socket path.
 //! - A failure rejects with a record `{ code, message }`. A stop or a closed connection rejects with `{ cancelled: true }`.
 
 use std::future::poll_fn;
 use std::io;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Poll, ready};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rquickjs::class::Trace;
 use rquickjs::{Class, Ctx, Function, IntoJs, JsLifetime, Object, Promise, TypedArray};
@@ -69,9 +66,6 @@ impl Drop for Listener {
         }
     }
 }
-
-/// The count of the test socket paths of the process, for the name of the next socket file.
-static LISTENERS: AtomicU64 = AtomicU64::new(0);
 
 /// Add the functions of the connections and of the listeners to `object`, the export object of the native module.
 pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
@@ -191,21 +185,6 @@ fn add_listeners<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<
                     path: path.into(),
                 },
             )
-        })?,
-    )?;
-    object.set(
-        "testSocketPath",
-        Function::new(ctx.clone(), || {
-            // The scratch folder of a test can be too long for a socket path, so the server takes a short one.
-            // The time keeps the name new when a later process gets the pid of a killed one that left its file.
-            let time = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |time| time.as_micros());
-            let id = LISTENERS.fetch_add(1, Ordering::Relaxed);
-            std::env::temp_dir()
-                .join(format!("yuke-{}-{time}-{id}.sock", std::process::id()))
-                .to_string_lossy()
-                .into_owned()
         })?,
     )?;
     object.set(

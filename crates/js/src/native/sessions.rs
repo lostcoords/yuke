@@ -22,8 +22,8 @@ use yuke_protocol::{
 
 use super::delivery::{Delivery, Queue};
 use crate::sessions::{FactSink, Sessions, SessionsError, ViewEvent};
+use kvik::bytes::Bytes;
 use kvik::error::{ErrorClass, throw};
-use kvik::native::fs::Bytes;
 use kvik::native::{Operation, cancelled};
 
 use kvik::json::Json;

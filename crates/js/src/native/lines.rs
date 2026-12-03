@@ -10,10 +10,11 @@ use rquickjs::function::Async;
 use rquickjs::{Ctx, Function, IntoJs, Object, Value};
 use rustix::io::Errno;
 
-use crate::error::{ErrorClass, throw};
+use kvik::error::{ErrorClass, throw};
+use kvik::file::{check_kind, describe};
 
 /// Add `readLines` to `object`, the export object of the native module.
-pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
+pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
     object.set("readLines", Function::new(ctx.clone(), Async(read_lines))?)
 }
 
@@ -82,7 +83,7 @@ struct Image {
 
 /// The text of the failure `error` at `path` for the model: the text that `kvik:fs` gives.
 fn failure(error: &io::Error, path: &Path) -> String {
-    let (_, description) = super::fs::describe(error);
+    let (_, description) = describe(error);
     format!("{description}: {}", path.display())
 }
 
@@ -105,7 +106,7 @@ fn image_type(start: &[u8]) -> Option<&'static str> {
 fn lines(full: &Path, offset: u32, limit: u32, max_bytes: usize) -> Result<Lines, String> {
     let fail = |error: io::Error| failure(&error, full);
     // An open of a FIFO waits for its other end, so the check of the kind comes first.
-    super::fs::check_kind(fs::metadata(full).map_err(fail)?.file_type()).map_err(fail)?;
+    check_kind(fs::metadata(full).map_err(fail)?.file_type()).map_err(fail)?;
     let mut reader = BufReader::new(File::open(full).map_err(fail)?);
 
     let start = reader.fill_buf().map_err(fail)?;

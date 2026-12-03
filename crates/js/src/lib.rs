@@ -43,7 +43,7 @@ pub use jobs::Jobs;
 pub use models::{Attachment, CompleteAnswer, CompleteRequest, Models, SideRequest};
 pub use plugins::{Plugin, PluginCode, PluginFailure};
 pub use processes::Processes;
-pub use session::{ScriptHooks, ScriptSession};
+pub use session::{FolderError, ScriptHooks, ScriptSession};
 pub use sessions::{Fact, FactSink, Sessions, SessionsError, ViewEvent, ViewSink};
 pub use test_host::TestHost;
 pub use test_runner::{

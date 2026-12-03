@@ -128,23 +128,11 @@ declare module "kvik:internal/native" {
    */
   export function netUnlisten(listener: NetListener): void;
 
-  /** A new socket path in the folder for temporary files, with no file yet. */
-  export function testSocketPath(): string;
+  /** Wait until the runtime of the thread has nothing to run, for a test. */
+  export function testWaitForSettled(): Promise<undefined>;
 
   /** Send an entry of `console`, a notice from the source `console`. */
   export function writeConsole(level: "debug" | "info" | "warn" | "error", text: string): void;
-
-  /** Numbered lines, or an image. */
-  export type Lines =
-    | {
-        /** Each line as `N: text` and a line feed. */
-        readonly text: string;
-        /** The first line that the read left out. */
-        readonly next: number | undefined;
-        /** A line that the read cut, because it alone is longer than the limit. */
-        readonly cut: number | undefined;
-      }
-    | { readonly image: { readonly path: string; readonly mimeType: string } };
 
   /** What `processSpawn` starts: a program with its arguments, without a shell. */
   export interface ProcessRequest {
@@ -258,15 +246,6 @@ declare module "kvik:internal/native" {
   ): Operation<undefined>;
 
   export function fsRename(source: string, destination: string, folder: string | undefined): Operation<undefined>;
-
-  /** At most `limit` lines from line `offset`, while they fit in `maxBytes`. */
-  export function readLines(
-    path: string,
-    folder: string,
-    offset: number,
-    limit: number,
-    maxBytes: number,
-  ): Promise<Lines>;
 
   /** A color of the terminal grid: a palette index from 0 to 255, `#` and six hex digits, or `reset`. */
   export type TermColor = number | `#${string}` | "reset";

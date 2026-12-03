@@ -19,6 +19,7 @@ use yuke_engine::{
 use crate::models::Attachment;
 use crate::native::call;
 use crate::processes::Processes;
+use crate::session::FolderError;
 use kvik::Handle as EngineAccess;
 use kvik::error::{Error, caught};
 use kvik::json::{Json, JsonText};
@@ -383,7 +384,7 @@ impl ScriptTool {
         // One folder for the whole call: the context, the commands, and the media paths of the answer.
         let folder = self.host.folder();
         let Some(folder_text) = folder.to_str().map(str::to_owned) else {
-            return Err(Error::Folder(folder).into());
+            return Err(FolderError(folder).into());
         };
         let (id, open) = (self.id, self.open);
         let host = Rc::clone(&self.host);

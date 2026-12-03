@@ -10,8 +10,8 @@ use image::metadata::Orientation;
 use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, ImageResult};
 use rquickjs::{Ctx, Function, IntoJs, Object, Promise, TypedArray};
 
+use kvik::bytes::Bytes;
 use kvik::error::{ErrorClass, throw};
-use kvik::native::fs::Bytes;
 
 /// The longest side of a stored image. The Anthropic API rejects a side above 2000 pixels when a request carries more
 /// than 20 images.

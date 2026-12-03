@@ -3,6 +3,7 @@
 
 import { underSignal } from "kvik:internal/events";
 import type { Operation } from "kvik:internal/native";
+import { testWaitForSettled } from "kvik:internal/native";
 import { jsonCopy } from "kvik:internal/values";
 import { addListener } from "yuke:internal/facts";
 import { setResponder } from "yuke:internal/hooks";
@@ -13,7 +14,6 @@ import {
   testHostCreate,
   testHostRecord,
   testHostRun,
-  testWaitForSettled,
 } from "yuke:internal/native";
 import { give } from "yuke:internal/plugins";
 import { sessionsOf } from "yuke:internal/sessions";

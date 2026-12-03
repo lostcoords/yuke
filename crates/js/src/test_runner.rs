@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 use kvik::{Error, Runtime, ScriptError};
 
 use crate::Report;
+use crate::session::FolderError;
 use kvik::error::caught;
 
 /// The internal module that holds the tests of the file.
@@ -352,7 +353,7 @@ async fn run_test(
 ) -> Result<Ran, TestFileError> {
     let scratch = scratch
         .to_str()
-        .ok_or_else(|| Error::Folder(scratch.to_owned()))?
+        .ok_or_else(|| TestFileError::Runtime(Box::new(FolderError(scratch.to_owned()))))?
         .to_owned();
     runtime
         .handle()

@@ -13,6 +13,7 @@ mod baked;
 pub mod bytes;
 mod display;
 pub mod error;
+pub mod file;
 pub mod json;
 mod loader;
 pub mod native;

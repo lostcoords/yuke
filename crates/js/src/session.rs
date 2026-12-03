@@ -52,17 +52,32 @@ impl std::fmt::Debug for ScriptSession {
     }
 }
 
+/// The workspace folder of a session is not UTF-8, so the JavaScript cannot name it.
+#[derive(Debug)]
+pub struct FolderError(pub std::path::PathBuf);
+
+impl Display for FolderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the workspace folder {} is not UTF-8", self.0.display())
+    }
+}
+
+impl StdError for FolderError {}
+
 impl Handle {
     /// Open the session of `host`: start `session(s)` of each loaded plugin. The open does not wait for them;
     /// [`ScriptSession::tools`] does. Keep `host` for the whole session: its jobs report to it.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Folder`] when the folder of `host` is not UTF-8, and [`Error::Stopped`] when the engine task
+    /// Returns a [`FolderError`] when the folder of `host` is not UTF-8, and [`Error::Stopped`] when the engine task
     /// has ended.
-    pub async fn open_session(&self, host: Rc<dyn SessionHost>) -> Result<ScriptSession, Error> {
+    pub async fn open_session(
+        &self,
+        host: Rc<dyn SessionHost>,
+    ) -> Result<ScriptSession, Box<dyn StdError + Send + Sync>> {
         let folder = host.folder();
-        let folder = folder.to_str().ok_or_else(|| Error::Folder(folder.clone()))?.to_owned();
+        let folder = folder.to_str().ok_or_else(|| FolderError(folder.clone()))?.to_owned();
         let session_id = host.session_id().to_string();
         let parent = host.parent().map(|parent| parent.to_string());
         let job_host = Rc::clone(&host);
