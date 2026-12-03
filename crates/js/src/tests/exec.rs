@@ -399,60 +399,24 @@ fn a_child_gets_the_home_folder_of_the_user_when_home_is_missing_or_empty() {
     assert_eq!(recovered_home(Some(OsStr::new("/home/someone"))), None);
 }
 
+// kvik checks its own native modules.
 #[tokio::test(flavor = "local")]
-async fn each_native_module_declares_the_names_that_it_exports() {
-    const TUI: &str = "kvik:internal/tui/native";
-    let folder = folder("each_native_module_declares_the_names_that_it_exports");
+async fn the_native_module_of_yuke_declares_the_names_that_it_exports() {
+    let folder = folder("the_native_module_of_yuke_declares_the_names_that_it_exports");
     let (runtime, _reports) = start(&folder).await;
-    let declarations = [
-        include_str!("../../../kvik/types/native.d.ts"),
-        include_str!("../../../kvik-tui/types/native.d.ts"),
-        include_str!("../../types/native.d.ts"),
-    ]
-    .concat();
-    // The names that the block of `module` declares. Each overload declares its name again.
-    let declared = |module: &str| -> Vec<String> {
-        let start = declarations.find(&format!("declare module \"{module}\" {{")).unwrap();
-        let block = declarations[start..].split("\n}\n").next().unwrap_or_default();
-        let mut names: Vec<String> = block
-            .lines()
-            .filter_map(|line| {
-                let line = line.trim();
-                line.strip_prefix("export function ")
-                    .or_else(|| line.strip_prefix("export class "))
-            })
-            .map(|line| line.split(['(', '<', ' ']).next().unwrap_or_default().to_owned())
-            .collect();
-        names.sort_unstable();
-        names.dedup();
-        names
-    };
 
     let exported = runtime
-        .handle()
         .with(async |ctx: rquickjs::Ctx<'_>| {
-            let exported = |module: &str| {
-                let mut names = kvik::native::names(&ctx, module).unwrap();
-                names.sort_unstable();
-                names
-            };
-            Ok([
-                exported(kvik::native::GENERAL),
-                exported(TUI),
-                exported(crate::native::YUKE),
-            ])
+            let mut names = kvik::native::names(&ctx, crate::native::YUKE).unwrap();
+            names.sort_unstable();
+            Ok(names)
         })
         .await
         .unwrap();
 
-    assert_eq!(
-        exported,
-        [
-            declared(kvik::native::GENERAL),
-            declared(TUI),
-            declared(crate::native::YUKE)
-        ]
-    );
+    let declared = kvik_build::declared_names(include_str!("../../types/native.d.ts"), crate::native::YUKE);
+    assert_ne!(declared, Vec::<String>::new());
+    assert_eq!(exported, declared);
 }
 
 #[tokio::test(flavor = "local")]

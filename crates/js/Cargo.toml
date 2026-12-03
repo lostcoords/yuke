@@ -9,7 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-kvik = { path = "../kvik", features = ["fs", "net", "process"] }
+kvik = { workspace = true, features = ["fs", "net", "process"] }
 async-trait = "0.1.92"
 # clipboard-rs reads the image of the clipboard on macOS (PNG or TIFF), X11, and Wayland. `to_png` encodes it.
 clipboard-rs = { version = "0.3.5", default-features = false, features = ["image", "wayland"] }
@@ -31,11 +31,13 @@ yuke-protocol = { path = "../protocol" }
 
 [build-dependencies]
 # build.rs strips and compiles the built-in modules with the stripper of the runtime.
-kvik-build = { path = "../kvik-build" }
+kvik-build = { workspace = true }
 
 [dev-dependencies]
-kvik-http = { path = "../kvik-http", features = ["testing"] }
-kvik-tui = { path = "../kvik-tui" }
+# A test reads the names of the native declaration.
+kvik-build = { workspace = true }
+kvik-http = { workspace = true, features = ["testing"] }
+kvik-tui = { workspace = true }
 yuke-testing = { path = "../testing" }
 
 [lints]

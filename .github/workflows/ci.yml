@@ -46,7 +46,9 @@ jobs:
 
       - name: Check TypeScript
         if: ${{ !cancelled() }}
-        run: mise exec -- tsc -p crates/js/tsconfig.json
+        run: |
+          mise exec -- python3 tools/kvik.py
+          mise exec -- tsc -p crates/js/tsconfig.json
 
       - name: Check documentation TypeScript
         if: ${{ !cancelled() }}
