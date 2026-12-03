@@ -1,8 +1,10 @@
 // The declaration of the public module `kvik:tui`.
 
 /**
- * The types of the terminal interface and its stateless helpers. An import of this module starts nothing, so a plugin
- * can import it in each mode. Coordinates are local cells from 0. Text offsets are UTF-16 units, as in JavaScript
+ * The terminal interface: `run` starts it, and the types and the stateless helpers serve its views. An import of this
+ * module starts nothing, so code that does not run the interface can use the helpers. Each registration has an owner,
+ * a name of letters, digits, and `-`, `_`, `.`: the `Tui` of `run` has the owner `app`, and a host that hosts several
+ * parts gives each part a `Tui` of its own owner. A bare name gets the prefix `<owner>:`. Coordinates are local cells from 0. Text offsets are UTF-16 units, as in JavaScript
  * strings. An `add*` or `set*` method that registers something returns a remover, `() => void`. A second call of a
  * remover does nothing. `wrapRoot`, `overlay`, and `dialog` return a `Mount`: its `close` removes the view.
  * `setDocument`, `setText`, and `setItems` change the content of a widget, so they return nothing.
@@ -217,8 +219,8 @@ declare module "kvik:tui" {
   /** A command: a key binding names it, and `commands.list` gives it to a list of commands, such as the slash list. */
   export interface Command {
     /**
-     * The name: letters, digits, and `:`, `-`, `_`, `.`. A bare name gets the prefix `<plugin>:` of the plugin, so
-     * `open` of the plugin `notes` is `notes:open`. A qualified name must start with the prefix of the plugin. A name
+     * The name: letters, digits, and `:`, `-`, `_`, `.`. A bare name gets the prefix `<owner>:` of the owner, so
+     * `open` of the owner `notes` is `notes:open`. A qualified name must start with the prefix of the owner. A name
      * that exists already makes `commands.add` throw a `TypeError`.
      */
     readonly name: string;
@@ -254,7 +256,7 @@ declare module "kvik:tui" {
     readonly enabled: boolean;
   }
 
-  /** An item of the status bar: plain data that a bar plugin draws. */
+  /** An item of the status bar: plain data that a view of a bar draws. */
   export interface StatusEntry {
     readonly text: string;
     readonly side: "left" | "right";
@@ -265,7 +267,7 @@ declare module "kvik:tui" {
     readonly style?: CanvasStyle | undefined;
   }
 
-  /** An item of the status bar with its id, `<plugin>:<id>`. */
+  /** An item of the status bar with its id, `<owner>:<id>`. */
   export interface StatusItem extends StatusEntry {
     readonly id: string;
     readonly priority: number;
@@ -275,12 +277,12 @@ declare module "kvik:tui" {
   export type NoticeLevel = "debug" | "info" | "warn" | "error";
 
   /**
-   * A notice of the host or of a plugin. A notice with the same fields as the last one raises `count`. The host can add
+   * A notice of the host or of an owner. A notice with the same fields as the last one raises `count`. The host can add
    * its own fields: it declares them in an augmentation of this interface.
    */
   export interface Notice {
     readonly level: NoticeLevel;
-    /** The plugin name, `console`, `core`, or `host:…`. */
+    /** The owner, `console`, `core`, or a source of the host. */
     readonly source: string;
     readonly text: string;
     readonly count: number;
@@ -326,7 +328,7 @@ declare module "kvik:tui" {
   }
 
   /**
-   * An image whose frames a plugin replaces, for a live pane such as a simulator. It keeps one image in the terminal,
+   * An image whose frames its owner replaces, for a live pane such as a simulator. It keeps one image in the terminal,
    * so each frame only uploads again. With kitty images, a draw scales a frame to the pixels of its cells. A frame fits
    * the cells of the draw before its `update`, so after the pane grows the frame looks soft until the next `update`.
    */
@@ -410,7 +412,7 @@ declare module "kvik:tui" {
   }
 
   /**
-   * The part of one plugin in a text widget: key contexts, an appearance, decorations, and handlers. Each `set` method
+   * The part of one owner in a text widget: key contexts, an appearance, decorations, and handlers. Each `set` method
    * replaces only this part, and its remover brings back the value before it, unless a later call replaced it. A later
    * extension wins per appearance field and per decoration style field. `close()` and the abort of the signal of
    * `extend` remove the whole part. After that, each call does nothing.
@@ -432,7 +434,7 @@ declare module "kvik:tui" {
     addMouseHandler: (handler: (event: MouseEvent) => boolean) => () => void;
     addPasteHandler: (handler: (event: PasteEvent) => boolean) => () => void;
     addChangeListener: (listener: (event: E) => void) => () => void;
-    /** Remove the whole part of the plugin. A second call does nothing. */
+    /** Remove the whole part of the owner. A second call does nothing. */
     close: () => void;
   }
 
@@ -462,14 +464,14 @@ declare module "kvik:tui" {
     point: (position: P, unit?: ColumnUnit, bias?: Bias) => Point | undefined;
   }
 
-  /** A view of text that plugins extend: an editor or a text view. Points are cells local to the widget. */
+  /** A view of text that each owner can extend: an editor or a text view. Points are cells local to the widget. */
   export interface TextWidget<P, E> extends View {
     readonly role: string;
     /** The display rows: soft wraps make rows, and a label shows in place of its source. */
     readonly rows: TextCoordinates<P>;
     /** The rows that the widget shows. */
     readonly visibleRows: OffsetRange;
-    /** A new part of the plugin that owns `signal`. */
+    /** A new part of the owner of `signal`. */
     extend: (signal: AbortSignal) => TextExtension<P, E>;
     /**
      * The position at a cell of the widget. A column past a row gives the row end. A row outside the text gives
@@ -708,7 +710,7 @@ declare module "kvik:tui" {
     readonly signal: AbortSignal;
   }
 
-  /** The placed text widgets of all plugins. */
+  /** The placed text widgets of all owners. */
   export interface WidgetRegistry {
     readonly list: () => readonly PlacedWidget[];
     /** Give `attach` the current mounts, then each new mount. Run a cleanup when its mount leaves or the watch ends. */
@@ -946,7 +948,7 @@ declare module "kvik:tui" {
   export type RootFactory = (mount: Mount, inner: View) => View;
 
   /**
-   * Make the main view. `saved` is the value of `View.snapshot` of the main view before a reload, when this plugin made
+   * Make the main view. `saved` is the value of `View.snapshot` of the main view before a reload, when this owner made
    * that view, else `null`. A throw closes the mount, gives one fault, and leaves the main view empty.
    */
   export type MainFactory = (mount: Mount, saved: JsonValue) => View;
@@ -1046,22 +1048,14 @@ declare module "kvik:tui" {
     | readonly JsonValue[]
     | { readonly [key: string]: JsonValue };
 
-  /**
-   * How the terminal interface started: the fields that the host gives, such as its folder and its version. The host
-   * declares them in an augmentation of this interface.
-   */
-  export interface Startup {}
-
-  /** The surface of one plugin: `ctx.get("tui")`. Each registration and mount belongs to the plugin. */
+  /** The surface of one owner. Each registration and mount belongs to the owner, and the stop of the owner removes it. */
   export interface Tui {
     /** The size of the terminal now, in cells. */
     readonly size: Size;
-    /** The background of the terminal now. `ctx.addListener("theme.changed")` tells each change. */
+    /** The background of the terminal now. A change draws a new frame. */
     readonly background: "dark" | "light";
     /** Whether the terminal shows 24-bit colors. Else a color maps to the 256 colors of the terminal. */
     readonly truecolor: boolean;
-    /** How the terminal interface started. */
-    readonly startup: Startup;
     /**
      * Make the main view with `create`: the view below each root of `wrapRoot` and each overlay. It covers the screen,
      * takes the focus, and takes a press without `focusable`. The last call wins, and the remover brings back the
@@ -1084,14 +1078,13 @@ declare module "kvik:tui" {
     readonly addFocusListener: (listener: (change: FocusChange) => void) => () => void;
     /**
      * Call `callback` once after `delay` milliseconds, and draw a frame after it. The remover cancels the call, and the
-     * stop of the plugin cancels it too. A frame test moves this time with `advance`.
+     * stop of the owner cancels it too. A frame test moves this time with `advance`.
      */
     readonly addTimer: (delay: number, callback: () => void) => () => void;
     /** The time in milliseconds on the clock of `addTimer`. The difference of two times is a duration. `advance` moves it. */
     readonly now: () => number;
     /**
-     * Add a root view around the current root. Bundled plugins load first, then the plugins in config order. A later
-     * call wraps this root. The close removes only this root. A root that does not place `inner` covers the screen.
+     * Add a root view around the current root. A later call wraps this root. The close removes only this root. A root that does not place `inner` covers the screen.
      *
      * ```ts
      * tui.wrapRoot((mount, inner) => stack("row", [{ view: inner, size: "fill" }, { view: sidebar, size: 42 }]));
@@ -1130,19 +1123,19 @@ declare module "kvik:tui" {
     readonly addInputHandler: (handler: (event: InputEvent) => boolean) => () => void;
     /**
      * Add a guard of each quit: `guard` gets the function that lets the quit go on, and it can call that function later
-     * or never. Each guard in add order gets a call after the guard before it lets the quit go on, so one plugin cannot
+     * or never. Each guard in add order gets a call after the guard before it lets the quit go on, so one owner cannot
      * drop the guard of another. The host writes the `text` of each call, when there is one, after it restores the
      * terminal. A kill of the process does not ask.
      */
     readonly addQuitGuard: (guard: (quit: (text?: string) => void) => void) => () => void;
     /**
      * Let the user choose one of `items` in a dialog. Gives the item, or `undefined` for Esc, an abort of `signal`, and
-     * a stop of the plugin during the wait. A call after the stop throws, as each call of a stopped plugin does.
+     * a stop of the owner during the wait. A call after the stop throws, as each call of a stopped owner does.
      */
     readonly select: <T>(options: SelectOptions<T>) => Promise<T | undefined>;
     /**
      * Ask the user for a line of text in a dialog. Gives the text that Enter accepts, or `undefined` for Esc, an abort of
-     * `signal`, and a stop of the plugin during the wait.
+     * `signal`, and a stop of the owner during the wait.
      */
     readonly prompt: (options: PromptOptions) => Promise<string | undefined>;
     /** Ask the user a question in a dialog. Gives `true` for Enter, and `false` for Esc, an abort, and a stop. */
@@ -1154,7 +1147,7 @@ declare module "kvik:tui" {
        */
       readonly add: (command: Command) => () => void;
       /**
-       * Run a command. A bare name gets the prefix of this plugin, and a qualified name runs a command of any plugin,
+       * Run a command. A bare name gets the prefix of this owner, and a qualified name runs a command of any owner,
        * such as `core:quit`. `false` when the command is missing or disabled, or when its run gives `false`,
        * else `true`.
        */
@@ -1165,8 +1158,8 @@ declare module "kvik:tui" {
     readonly keys: {
       /**
        * Bind the key spec `spec`, as `parseKeys` reads it, to the command `command`. `options.in` is the context atom
-       * of the keymap that the binding needs, and the default is `root`. A bare `command` gets the prefix `<plugin>:`
-       * of this plugin, and a qualified one names a command of any plugin, also one that comes later. A binding of a
+       * of the keymap that the binding needs, and the default is `root`. A bare `command` gets the prefix `<owner>:`
+       * of this owner, and a qualified one names a command of any owner, also one that comes later. A binding of a
        * missing or disabled command passes the key on. When a binding of one key is deeper than a sequence that starts
        * with that key, the binding runs first, and the sequence waits only when its command gives `false`.
        */
@@ -1186,18 +1179,17 @@ declare module "kvik:tui" {
       readonly addTheme: (name: string, theme: Theme) => () => void;
       /** The names of the themes, `default` first. */
       readonly themes: () => readonly string[];
-      /** The name of the active theme. `ctx.addListener("theme.changed")` tells each change. */
+      /** The name of the active theme. A change draws a new frame. */
       readonly theme: string;
       /**
        * Make `name` the active theme, also before that theme comes. The last call wins, and the remover brings back the
-       * theme before it. The stop of the plugin removes its calls.
+       * theme before it. The stop of the owner removes its calls.
        */
       readonly setTheme: (name: string) => () => void;
     };
     /**
      * The notice history of the terminal interface: the last 100 notices with their repeat counts, also the notices from
-     * before the load of the plugin. For the live notices of the whole process, also without this interface, a plugin
-     * uses `ctx.addListener("notice")`.
+     * before the start of the owner.
      */
     readonly notices: {
       /** The kept notices, the oldest first. */
@@ -1206,22 +1198,22 @@ declare module "kvik:tui" {
       readonly addListener: (listener: (notice: Notice) => void) => () => void;
     };
     /**
-     * The items of the status bar. A bare id gets the prefix of the plugin. When the plugin stops, the core deletes its
+     * The items of the status bar. A bare id gets the prefix of the owner. When the owner stops, the core deletes its
      * items. The core sets `core:keys` while a key sequence waits for its next stroke.
      */
     readonly status: {
       /**
-       * Set the item `id`. A bare id gets the prefix `<plugin>:` of this plugin, and a qualified id must start with it.
+       * Set the item `id`. A bare id gets the prefix `<owner>:` of this owner, and a qualified id must start with it.
        * The same id replaces the item. The returned function deletes the item while this entry is
        * the newest one of `id`.
        */
       readonly set: (id: string, entry: StatusEntry) => () => void;
-      /** Each item of each plugin, in no set order: a bar orders them. */
+      /** Each item of each owner, in no set order: a bar orders them. */
       readonly list: () => readonly StatusItem[];
       /** Call `listener` after each later change of the items. A throw of `listener` goes to the call that changed them. */
       readonly addChangeListener: (listener: () => void) => () => void;
     };
-    /** The text widgets that are placed now, with a watch for each new one: the way to extend the composer of the chat. */
+    /** The text widgets that are placed now, with a watch for each new one: the way to extend the widget of another owner. */
     readonly widgets: WidgetRegistry;
     /** Ask for a frame in `delay` milliseconds. Many asks give one frame. Ask after a state change outside the input. */
     readonly requestFrame: (delay?: number) => void;
@@ -1248,6 +1240,18 @@ declare module "kvik:tui" {
       readonly readImage: () => Promise<ClipboardImage | undefined>;
     };
   }
+
+  /**
+   * Start the terminal interface of the program on the display of the host, and give its `Tui`, whose owner is `app`.
+   * The keys `ctrl+c ctrl+c` quit and `ctrl+z` suspends. A second call in a runtime throws, and so does a call in a
+   * runtime without a display.
+   *
+   * ```ts
+   * const tui = run();
+   * tui.setMain(() => ({ draw: (canvas) => canvas.text(0, 0, "Hello") }));
+   * ```
+   */
+  export function run(): Tui;
 
   /** A layout of children in a row or a column. Sized children take their cells in order; `fill` shares the rest. */
   export function stack(direction: Direction, children: readonly StackChild[]): View;

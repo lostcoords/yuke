@@ -92,6 +92,8 @@ def main():
         for folder in (ROOT / "crates/kvik/types", ROOT / "crates/kvik-tui/types", ROOT / "crates/js/types"):
             for path in sorted(folder.glob("*.d.ts")):
                 if path.name != "native.d.ts":
+                    if path.name in declarations:
+                        raise RuntimeError("two crates give the declaration file " + path.name)
                     copy_typescript(folder, library / "types", path.name)
                     declarations.append(path.name)
         declarations.sort()

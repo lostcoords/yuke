@@ -21,7 +21,6 @@ import {
   SPINNER_INTERVAL,
   TextEditor,
   TextView,
-  type Tui,
   truncate,
   type View,
 } from "kvik:tui";
@@ -47,6 +46,7 @@ import { ChatSession } from "yuke:internal/chat/session";
 import { ChatWorking } from "yuke:internal/chat/working";
 import type { Frozen, PluginContext, SessionHandle } from "yuke:plugins";
 import type { Input, InputId, SessionId, SessionSettings, Usage } from "yuke:protocol";
+import type { Tui } from "yuke:tui";
 
 /** The frame when no plugin sets a frame: one rule above the input, and one rule below it. */
 const RULES: ComposerFrame = {

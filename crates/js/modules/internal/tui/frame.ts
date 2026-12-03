@@ -8,12 +8,13 @@ import { Core } from "kvik:internal/tui/core";
 import { parseKeys, splitStroke } from "kvik:internal/tui/keys";
 import { createMount } from "kvik:internal/tui/mount";
 import { TestScreen, termCreateImage, termCreateLiveImage, termUpdateLiveImage } from "kvik:internal/tui/native";
-import type { ClipboardImage, KeyCode, KeyEvent, MouseEvent, Point, Size, Startup, ViewFactory } from "kvik:tui";
+import type { ClipboardImage, KeyCode, KeyEvent, MouseEvent, Point, Size, ViewFactory } from "kvik:tui";
 import { announce } from "yuke:internal/facts";
 import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
-import { createSurface } from "yuke:internal/tui/surface";
+import { pluginSurface } from "yuke:internal/tui/host";
 import type { NoticeParams } from "yuke:protocol";
 import type { Frame, FrameTest, TestSurface } from "yuke:test";
+import type { Startup } from "yuke:tui";
 
 const NONE = Object.freeze({ shift: false, alt: false, ctrl: false, super: false, hyper: false, meta: false });
 
@@ -66,7 +67,6 @@ export function createFrame(
       quits.push(text);
     },
     suspend: () => {},
-    startup: () => shown,
   });
   core.addThemeListener((change) => announce("theme.changed", change));
   const root = create === undefined ? undefined : core.scene.wrapRoot("test", create);
@@ -124,7 +124,7 @@ export function createFrame(
       const surface: TestSurface = {
         close: mount.close,
         signal: mount.signal,
-        tui: createSurface(core, name, mount.signal),
+        tui: pluginSurface(core, name, mount.signal, shown),
       };
       surfaces.add(surface);
       return surface;

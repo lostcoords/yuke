@@ -4,8 +4,9 @@
  */
 
 import { FileSystemError, readTextFile, writeTextFile } from "kvik:fs";
-import { Picker, type Tui } from "kvik:tui";
+import { Picker } from "kvik:tui";
 import type { PluginContext } from "yuke:plugins";
+import type { Tui } from "yuke:tui";
 
 const FILE = "theme.json";
 const DEFAULT = "default";
