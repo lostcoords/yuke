@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rquickjs::{Ctx, FromJs, Promise};
+use rquickjs::{Ctx, Exception, FromJs, Function, Promise};
 use tokio::sync::mpsc;
 use yuke_engine::CancellationToken;
 
@@ -589,6 +589,47 @@ async fn a_throw_in_a_microtask_is_a_fault() {
 
     assert_eq!(refused, "TypeError");
     assert_eq!(next_fault(&mut faults).await.message, "direct");
+}
+
+// The engine makes each `InternalError` uncatchable, not only the throw of the interrupt handler. Such an error is a
+// failure of the script, and the runtime goes on.
+#[tokio::test(flavor = "local")]
+async fn an_uncatchable_internal_error_is_a_script_error_and_not_a_stop() {
+    let folder = folder("an_uncatchable_internal_error_is_a_script_error_and_not_a_stop");
+    let (runtime, mut faults) = start(&folder).await;
+    runtime
+        .access()
+        .run(async |ctx: Ctx<'_>, _registry| {
+            let throw_internal = Function::new(ctx.clone(), |ctx: Ctx<'_>, message: String| -> rquickjs::Result<()> {
+                Err(Exception::throw_internal(&ctx, &message))
+            });
+            caught(
+                &ctx,
+                throw_internal.and_then(|function| ctx.globals().set("throwInternal", function)),
+            )
+        })
+        .await
+        .unwrap();
+
+    let direct = evaluate::<String>(
+        &runtime,
+        "try { throwInternal('out of memory'); } catch { return 'caught'; } return 'none';",
+    )
+    .await;
+    evaluate::<()>(&runtime, "queueMicrotask(() => throwInternal('string too long'));")
+        .await
+        .unwrap();
+    let fault = next_fault(&mut faults).await;
+    let after = evaluate::<i32>(&runtime, "return 1 + 1;").await.unwrap();
+
+    let Err(Error::Script(direct)) = direct else {
+        panic!("{direct:?}");
+    };
+    assert_eq!(
+        [direct.message, fault.message],
+        ["out of memory".to_owned(), "string too long".to_owned()]
+    );
+    assert_eq!(after, 2);
 }
 
 #[tokio::test(flavor = "local")]
