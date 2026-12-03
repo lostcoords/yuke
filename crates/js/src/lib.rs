@@ -46,8 +46,8 @@ mod timers;
 mod tools;
 
 pub use display::{Display, DisplayInput, DisplayRequest, Interface, Notice};
-pub use error::{Error, Level, Report, ScriptError};
-pub use install::{Yuke, install};
+pub use error::{Error, Level, ScriptError};
+pub use install::{Report, Yuke, install};
 pub use jobs::Jobs;
 pub use models::{Attachment, CompleteAnswer, CompleteRequest, Models, SideRequest};
 pub use plugins::{Plugin, PluginCode, PluginFailure};

@@ -27,7 +27,7 @@ use std::rc::Rc;
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::{Ctx, Function, IntoJs, Object};
 
-use yuke_engine::CancellationToken;
+use tokio_util::sync::CancellationToken;
 
 use crate::error::{ErrorClass, throw};
 use crate::runtime::NativeGroup;
@@ -119,11 +119,6 @@ impl ModuleDef for Native {
         }
         Ok(())
     }
-}
-
-/// The protocol notice level of `name`: `debug`, `info`, `warn`, or `error`.
-pub(crate) fn notice_level(name: &str) -> Option<yuke_protocol::NoticeLevel> {
-    serde_json::from_value(serde_json::Value::String(name.to_owned())).ok()
 }
 
 /// The export object that [`install`] built for the native module `module`.

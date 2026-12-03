@@ -12,7 +12,7 @@ use rquickjs::FromJs;
 use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::watch;
-use yuke_engine::CancellationToken;
+use tokio_util::sync::CancellationToken;
 
 /// The time between SIGTERM and SIGKILL when a process group stops.
 pub(crate) const GRACE: Duration = Duration::from_secs(2);

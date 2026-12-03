@@ -9,7 +9,7 @@ use rquickjs::{Class, Ctx, Function, JsLifetime, Object, Promise, TypedArray, Va
 use rustix::process::Pid;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::watch;
-use yuke_engine::CancellationToken;
+use tokio_util::sync::CancellationToken;
 
 use crate::error::{ErrorClass, throw};
 use crate::programs::{Program, SpawnedStatus, kill_rest_of_group, signal_group, signal_of, spawn_program};
