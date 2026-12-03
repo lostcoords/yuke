@@ -553,10 +553,9 @@ impl Program {
     /// Kill each process that remains in the group, and give the last lines of the stderr. A child that outlives the
     /// server holds the stderr open, so the kill comes first.
     async fn end(self) -> String {
-        if let Some(group) = self.group
-            && kill_process_group(group, Signal::KILL).is_err()
-        {
+        if let Some(group) = self.group {
             // An empty group has nothing to kill, and macOS can refuse the kill of a group that empties.
+            _ = kill_process_group(group, Signal::KILL);
         }
         match self.log {
             Some(log) => log.await.unwrap_or_default(),
