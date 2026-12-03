@@ -18,6 +18,7 @@ use crate::error::{Error, Level, Reporter, ScriptError, caught, report_job};
 use crate::loader::{ModuleLoader, Modules, NameResolver};
 use crate::native;
 use crate::native::term::{Frames, drive};
+use crate::native::{AppData, ContextAppData};
 use crate::strip::Cache;
 use crate::timers::{self, Timers};
 
@@ -81,8 +82,7 @@ fn default_cache() -> PathBuf {
 pub struct Runtime {
     access: EngineAccess,
     reporter: Reporter,
-    /// True while [`Handle::load_plugins`] runs. A turn waits for its end.
-    loading: watch::Sender<bool>,
+    app_data: Rc<AppData>,
     /// Its drop asks the drive task to stop. Handles can still exist.
     stop: oneshot::Sender<()>,
     /// Its drop stops each later stretch of JavaScript, so the task ends at its next poll.
@@ -126,6 +126,9 @@ impl Interrupt {
     }
 }
 
+/// Whether [`Handle::load_plugins`] runs, so a turn waits for its end. [`crate::install`] stores it as app data.
+pub(crate) type Loading = watch::Sender<bool>;
+
 /// A weak handle that opens sessions on a runtime.
 #[derive(Clone)]
 pub struct Handle {
@@ -145,6 +148,19 @@ impl fmt::Debug for Handle {
 #[derive(Debug, Clone)]
 pub(crate) struct EngineAccess {
     pub(crate) engine: Weak<Engine>,
+}
+
+impl Handle {
+    /// The handle of `runtime`, which yuke installed.
+    pub fn of(runtime: &Runtime) -> Self {
+        Self {
+            access: runtime.access(),
+            // A runtime without yuke loads no plugin, so its turns wait for nothing.
+            loading: runtime
+                .app_data::<Loading>()
+                .unwrap_or_else(|| watch::Sender::new(false)),
+        }
+    }
 }
 
 impl Runtime {
@@ -172,6 +188,7 @@ impl Runtime {
     /// Panics outside a [`tokio::runtime::LocalRuntime`] or a [`tokio::task::LocalSet`].
     pub async fn new_with(options: Options) -> Result<Self, Error> {
         let reporter = Reporter::new();
+        let app_data = Rc::new(AppData::default());
         let (stop, stopped) = oneshot::channel();
         let (show, shown) = oneshot::channel();
         let stopping = Rc::new(Cell::new(false));
@@ -180,6 +197,7 @@ impl Runtime {
             Engine::new(
                 options,
                 reporter.clone(),
+                Rc::clone(&app_data),
                 Rc::clone(&stopping),
                 Rc::clone(&deadline),
                 shown,
@@ -194,7 +212,7 @@ impl Runtime {
         Ok(Self {
             access,
             reporter,
-            loading: watch::Sender::new(false),
+            app_data,
             stop,
             stopping: Stopping(stopping),
             deadline,
@@ -216,14 +234,15 @@ impl Runtime {
         self.access.run(f).await
     }
 
-    /// Store `value` for the natives: a native reads it with its type. A later value of the same type replaces it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Stopped`] when the engine has ended.
-    pub async fn set_app_data<T: 'static>(&self, value: T) -> Result<(), Error> {
-        self.with(async move |ctx: Ctx<'_>| caught(&ctx, native::store_state(&ctx, value)))
-            .await
+    /// Store `value` in the app data, which the host and the natives share: a native reads it with its type. A later
+    /// value of the same type replaces it.
+    pub fn set_app_data<T: 'static>(&self, value: T) {
+        self.app_data.set(value);
+    }
+
+    /// A copy of the app data of type `T`, or `None` when the runtime has none.
+    pub fn app_data<T: Clone + 'static>(&self) -> Option<T> {
+        self.app_data.get()
     }
 
     /// Send each entry of `console` to `console`, in place of a line on stdout (`log`, `info`, `debug`) or stderr
@@ -278,14 +297,6 @@ impl Runtime {
         self.access.clone()
     }
 
-    /// A handle that opens sessions on this runtime.
-    pub fn handle(&self) -> Handle {
-        Handle {
-            access: self.access(),
-            loading: self.loading.clone(),
-        }
-    }
-
     /// Start the frame loop on the display. Its start event has `snapshot` when the argument is `Some`. The inputs and
     /// the frames follow. Until this call, the runtime draws nothing and takes no input, so a reload can load a new
     /// runtime while the old one draws. A second call, or a call without a display, does nothing.
@@ -306,7 +317,7 @@ impl Runtime {
         let Self {
             access: _,
             reporter: _,
-            loading: _,
+            app_data: _,
             stop,
             stopping,
             deadline: _,
@@ -444,6 +455,7 @@ impl Engine {
     async fn new(
         options: Options,
         reporter: Reporter,
+        app_data: Rc<AppData>,
         stopping: Rc<Cell<bool>>,
         deadline: Rc<Cell<Option<Instant>>>,
         shown: oneshot::Receiver<Option<String>>,
@@ -500,6 +512,9 @@ impl Engine {
         engine
             .context
             .with(|ctx| {
+                if ctx.store_userdata(ContextAppData(app_data)).is_err() {
+                    return Err(rquickjs::Error::Unknown);
+                }
                 native::store_state(&ctx, interrupt)?;
                 native::store_state(&ctx, Rc::clone(&engine.frames))?;
                 native::store_state(&ctx, http)?;
