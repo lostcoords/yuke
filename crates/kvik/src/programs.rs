@@ -58,12 +58,12 @@ pub(crate) struct Program {
     /// The program: a name that the `PATH` finds, or a path.
     pub(crate) command: String,
     pub(crate) args: Vec<String>,
-    /// The absolute folder of the program.
-    pub(crate) cwd: String,
-    /// The environment variables beside the environment of yuke, or in place of it with `clear_env`.
+    /// The folder of the program. Without it, the program runs in the working folder of the process.
+    pub(crate) cwd: Option<String>,
+    /// The environment variables beside the environment of the process, or in place of it with `clear_env`.
     pub(crate) env: BTreeMap<String, String>,
     pub(crate) clear_env: bool,
-    /// Whether yuke pipes stdout, and stderr. A stream without a pipe goes to the null device.
+    /// Whether the runtime pipes stdout, and stderr. A stream without a pipe goes to the null device.
     pub(crate) stdout: bool,
     pub(crate) stderr: bool,
 }
@@ -158,10 +158,12 @@ pub(crate) fn spawn_program(program: &Program) -> Result<Spawned, String> {
     let mut command = Command::new(&program.command);
     command
         .args(&program.args)
-        .current_dir(&program.cwd)
         .stdin(Stdio::null())
         .stdout(piped(program.stdout))
         .stderr(piped(program.stderr));
+    if let Some(cwd) = &program.cwd {
+        command.current_dir(cwd);
+    }
     if program.clear_env {
         command.env_clear();
     } else if let Some(home) = recovered_home(std::env::var_os("HOME").as_deref()) {

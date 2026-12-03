@@ -8,7 +8,6 @@ import type { UnixConn, UnixConnectOptions, UnixListener, UnixListenOptions } fr
 export { ConnectionError };
 
 export async function connect(options: UnixConnectOptions): Promise<UnixConn> {
-  if (!options.path.startsWith("/")) throw new TypeError("the option path is not an absolute path");
   const signal = options.signal;
   let native: NetConnection;
   try {
@@ -25,7 +24,6 @@ export async function connect(options: UnixConnectOptions): Promise<UnixConn> {
 }
 
 export function listen(options: UnixListenOptions): UnixListener {
-  if (!options.path.startsWith("/")) throw new TypeError("the option path is not an absolute path");
   options.signal?.throwIfAborted();
   return new Listener(options.path, options.signal);
 }

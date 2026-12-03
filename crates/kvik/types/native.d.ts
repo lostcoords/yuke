@@ -150,11 +150,11 @@ declare module "kvik:internal/native" {
   export interface ProcessRequest {
     readonly command: string;
     readonly args: readonly string[];
-    /** The absolute folder of the program. */
-    readonly cwd: string;
+    /** The folder of the program, or the working folder of the process. */
+    readonly cwd: string | undefined;
     readonly env: Readonly<Record<string, string>>;
     readonly clearEnv: boolean;
-    /** Whether yuke pipes stdout, and stderr. A stream without a pipe goes to the null device. The program gets no input. */
+    /** Whether the runtime pipes stdout, and stderr. A stream without a pipe goes to the null device. The program gets no input. */
     readonly stdout: boolean;
     readonly stderr: boolean;
   }
