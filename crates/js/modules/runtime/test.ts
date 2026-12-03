@@ -1,7 +1,8 @@
 /** The code of the public module `yuke:test`. Its declaration is `types/test.d.ts`, and `type-tests/modules.ts` compares the two. */
 
+import { testSocketPath } from "kvik:internal/native";
 import { createHost, reply } from "yuke:internal/host";
-import { testSocketPath, testWaitForSettled } from "yuke:internal/native";
+import { testWaitForSettled } from "yuke:internal/native";
 import { Listener } from "yuke:internal/net";
 import { folder, register } from "yuke:internal/test";
 import { createFrame } from "yuke:internal/tui/frame";

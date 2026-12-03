@@ -21,7 +21,7 @@ import {
   termText,
   termTitle,
   termTruecolor,
-} from "yuke:internal/native";
+} from "kvik:internal/native";
 import type { KeyEvent, MouseEvent, Notice, PasteEvent, Startup } from "yuke:tui";
 
 export type Style = TermStyle;

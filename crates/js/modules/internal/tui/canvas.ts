@@ -2,7 +2,7 @@
  * The canvas of a view: local cells over a screen origin, clipped to a clip rect.
  * A view uses a canvas during its draw call.
  */
-import type { TermStyle } from "yuke:internal/native";
+import type { TermStyle } from "kvik:internal/native";
 import { ImageBitmap } from "yuke:internal/tui/image";
 import type { Canvas, CanvasStyle, Rect, Segment } from "yuke:tui";
 

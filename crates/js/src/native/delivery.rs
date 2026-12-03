@@ -33,6 +33,15 @@ struct Routes<'js> {
     last_key: u64,
 }
 
+/// Add `sessionsListen` and `factsListen` to `object`, and store the queue of the engine.
+pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
+    let queue = Queue::new(ctx, object)?;
+    match ctx.store_userdata(queue) {
+        Ok(_) => Ok(()),
+        Err(_) => Err(throw(ctx, ErrorClass::Error, "the delivery queue cannot be stored")),
+    }
+}
+
 /// `Queue` sends Rust data to the engine dispatcher. A sink holds only a clone of `sender`.
 #[derive(Clone)]
 pub(crate) struct Queue<'js> {
@@ -55,7 +64,7 @@ impl<'js> Queue<'js> {
             .clone()
     }
 
-    pub(super) fn new(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<Self> {
+    fn new(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<Self> {
         let reporter: Reporter = super::state(ctx)?;
         let (sender, receiver) = mpsc::unbounded_channel();
         let routes = Rc::new(RefCell::new(Routes::default()));

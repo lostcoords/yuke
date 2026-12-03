@@ -3,7 +3,7 @@
  * the newest layer wins per field. The active theme sits above each layer, and it changes the palette too. A color can
  * name the palette, which follows the color depth and the background of the terminal.
  */
-import type { TermColor, TermStyle } from "yuke:internal/native";
+import type { TermColor, TermStyle } from "kvik:internal/native";
 import type { CanvasStyle, PaletteColor, Style, StylePatch, Theme, ThemeLook } from "yuke:tui";
 
 const COLORS = ["fg", "bg", "underlineColor"] as const;

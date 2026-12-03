@@ -1,10 +1,11 @@
 // The part of each plugin in each open session: its scope, its tools and hooks, and the runs of the hook points.
 
+import type { Operation } from "kvik:internal/native";
 import type { TextAnswer } from "yuke:ai";
 import { defineTool } from "yuke:internal/define";
 import { hostOperation, hostSignal, underSignal, underStop } from "yuke:internal/events";
 import { failureOf, stackOf } from "yuke:internal/failure";
-import { emit, notify, type Operation, type RoundNatives, removeTool, unregister } from "yuke:internal/native";
+import { emit, notify, type RoundNatives, removeTool, unregister } from "yuke:internal/native";
 import type { Options } from "yuke:internal/plugins";
 import { frozen, jsonCopy } from "yuke:internal/values";
 import type {

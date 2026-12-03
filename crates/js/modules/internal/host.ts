@@ -1,11 +1,11 @@
 // The host of `createHost` in `yuke:test`: the plugins under test in the runtime of the test, their sessions, and the
 // fake model. The app of the test does the work through the natives of the test host.
 
+import type { Operation } from "kvik:internal/native";
 import { underSignal } from "yuke:internal/events";
 import { addListener } from "yuke:internal/facts";
 import { setResponder } from "yuke:internal/hooks";
 import {
-  type Operation,
   sessionRespond,
   testHostCall,
   testHostClose,

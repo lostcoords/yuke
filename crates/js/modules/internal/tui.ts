@@ -1,8 +1,6 @@
 /** The boot of the terminal interface: the core on the terminal and the keys of the core commands. */
 
-import { announce } from "yuke:internal/facts";
 import {
-  clipboardReadImage,
   termCellPixels,
   termCreateImage,
   termCreateLiveImage,
@@ -10,7 +8,9 @@ import {
   termImage,
   termImages,
   termUpdateLiveImage,
-} from "yuke:internal/native";
+} from "kvik:internal/native";
+import { announce } from "yuke:internal/facts";
+import { clipboardReadImage } from "yuke:internal/native";
 import { type TermEvent, term } from "yuke:internal/term";
 import { CORE, Core } from "yuke:internal/tui/core";
 import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";

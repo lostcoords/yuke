@@ -1,5 +1,5 @@
 /** The web classes `TextEncoder` and `TextDecoder`, for UTF-8 only. `yuke:internal/web` installs them as globals. */
-import { decodeText, encodeText } from "yuke:internal/native";
+import { decodeText, encodeText } from "kvik:internal/native";
 import { bytesOf, dictionary, domString, usvString, webClass } from "yuke:internal/webidl";
 
 /** The labels of UTF-8 in the Encoding Standard. */

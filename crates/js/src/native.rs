@@ -19,6 +19,9 @@ pub(crate) mod term;
 pub(crate) mod tools;
 mod url;
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::{Ctx, Function, IntoJs, Object};
 
@@ -69,26 +72,48 @@ impl<'js> Operation<'js> {
     }
 }
 
-/// The name of the native module.
-pub(crate) const NAME: &str = "yuke:internal/native";
+/// The name of the native module of the general natives.
+pub(crate) const GENERAL: &str = "kvik:internal/native";
 
-/// The module definition of the native module. Its exports are the functions of the object that the engine built, so
-/// one place names each function.
+/// The name of the native module of the natives of yuke.
+pub(crate) const YUKE: &str = "yuke:internal/native";
+
+/// The general native groups.
+pub(crate) const GENERAL_GROUPS: [NativeGroup; 9] = [
+    term::add,
+    fs::add,
+    http::add,
+    process::add,
+    net::add,
+    lines::add,
+    encoding::add,
+    url::add,
+    console::add,
+];
+
+/// The export object of each native module, by the name of the module.
+type NativeExports<'js> = RefCell<HashMap<String, Object<'js>>>;
+
+/// The module definition of each native module. Its exports are the functions of the object that [`install`] built
+/// for its name, so one place names each function.
 pub(crate) struct Native;
 
 impl ModuleDef for Native {
     fn declare(declarations: &Declarations<'_>) -> rquickjs::Result<()> {
-        for name in names(declarations.module().ctx())? {
-            declarations.declare(name)?;
+        let module = declarations.module();
+        let name: String = module.name()?;
+        for function in names(module.ctx(), &name)? {
+            declarations.declare(function)?;
         }
         Ok(())
     }
 
     fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> rquickjs::Result<()> {
-        let object = exports_object(ctx)?;
-        for name in names(ctx)? {
-            let function = object.get::<_, Function<'js>>(name.as_str())?;
-            exports.export(name, function)?;
+        let name: String = exports.module().name()?;
+        let object = exports_object(ctx, &name)?;
+        for function in names(ctx, &name)? {
+            let value = object.get::<_, Function<'js>>(function.as_str())?;
+            exports.export(function, value)?;
         }
         Ok(())
     }
@@ -99,16 +124,22 @@ pub(crate) fn notice_level(name: &str) -> Option<yuke_protocol::NoticeLevel> {
     serde_json::from_value(serde_json::Value::String(name.to_owned())).ok()
 }
 
-/// The export object that [`install`] built. It is the only `Object` that the context keeps as user data.
-fn exports_object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
-    ctx.userdata::<Object<'js>>()
-        .map(|object| object.clone())
-        .ok_or_else(|| throw(ctx, ErrorClass::Error, "the native module has no exports"))
+/// The export object that [`install`] built for the native module `module`.
+fn exports_object<'js>(ctx: &Ctx<'js>, module: &str) -> rquickjs::Result<Object<'js>> {
+    ctx.userdata::<NativeExports<'js>>()
+        .and_then(|exports| exports.borrow().get(module).cloned())
+        .ok_or_else(|| {
+            throw(
+                ctx,
+                ErrorClass::Error,
+                &format!("the native module {module} has no exports"),
+            )
+        })
 }
 
-/// The names of the functions of the native module.
-pub(crate) fn names(ctx: &Ctx<'_>) -> rquickjs::Result<Vec<String>> {
-    exports_object(ctx)?.keys::<String>().collect()
+/// The names of the functions of the native module `module`.
+pub(crate) fn names(ctx: &Ctx<'_>, module: &str) -> rquickjs::Result<Vec<String>> {
+    exports_object(ctx, module)?.keys::<String>().collect()
 }
 
 /// A value of the host in the userdata of the context. The context keeps one value of each type.
@@ -148,29 +179,20 @@ pub(crate) fn state<T: Clone + 'static>(ctx: &Ctx<'_>) -> rquickjs::Result<T> {
     }
 }
 
-/// Build the export object of the native module: the general groups, then `natives` of the extensions.
-pub(crate) fn install(ctx: &Ctx<'_>, natives: &[NativeGroup]) -> rquickjs::Result<()> {
+/// Build the export object of the native module `module` from `groups`.
+pub(crate) fn install(ctx: &Ctx<'_>, module: &str, groups: &[NativeGroup]) -> rquickjs::Result<()> {
     let object = Object::new(ctx.clone())?;
-    let queue = delivery::Queue::new(ctx, &object)?;
-    let general: [NativeGroup; 9] = [
-        term::add,
-        fs::add,
-        http::add,
-        process::add,
-        net::add,
-        lines::add,
-        encoding::add,
-        url::add,
-        console::add,
-    ];
-    for add in general.iter().chain(natives) {
+    for add in groups {
         add(ctx, &object)?;
     }
-    if ctx.store_userdata(queue).is_err() {
-        return Err(throw(ctx, ErrorClass::Error, "the delivery queue cannot be stored"));
+    if ctx.userdata::<NativeExports<'_>>().is_none() && ctx.store_userdata(NativeExports::default()).is_err() {
+        return Err(throw(ctx, ErrorClass::Error, "the native modules cannot be stored"));
     }
-    match ctx.store_userdata(object) {
-        Ok(_) => Ok(()),
-        Err(_) => Err(throw(ctx, ErrorClass::Error, "the native module cannot be stored")),
+    match ctx.userdata::<NativeExports<'_>>() {
+        Some(exports) => {
+            exports.borrow_mut().insert(module.to_owned(), object);
+            Ok(())
+        }
+        None => Err(throw(ctx, ErrorClass::Error, "the native modules cannot be stored")),
     }
 }
