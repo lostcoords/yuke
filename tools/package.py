@@ -89,7 +89,7 @@ def main():
         copy_typescript(ROOT / "crates/js/modules", library / "modules", "*.ts")
         # The public declarations of yuke and of kvik share one folder. The native modules stay internal.
         declarations = []
-        for folder in (ROOT / "crates/kvik/types", ROOT / "crates/js/types"):
+        for folder in (ROOT / "crates/kvik/types", ROOT / "crates/kvik-tui/types", ROOT / "crates/js/types"):
             for path in sorted(folder.glob("*.d.ts")):
                 if path.name != "native.d.ts":
                     copy_typescript(folder, library / "types", path.name)

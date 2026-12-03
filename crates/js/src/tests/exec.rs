@@ -401,10 +401,12 @@ fn a_child_gets_the_home_folder_of_the_user_when_home_is_missing_or_empty() {
 
 #[tokio::test(flavor = "local")]
 async fn each_native_module_declares_the_names_that_it_exports() {
+    const TUI: &str = "kvik:internal/tui/native";
     let folder = folder("each_native_module_declares_the_names_that_it_exports");
     let (runtime, _reports) = start(&folder).await;
     let declarations = [
         include_str!("../../../kvik/types/native.d.ts"),
+        include_str!("../../../kvik-tui/types/native.d.ts"),
         include_str!("../../types/native.d.ts"),
     ]
     .concat();
@@ -429,18 +431,27 @@ async fn each_native_module_declares_the_names_that_it_exports() {
     let exported = runtime
         .handle()
         .with(async |ctx: rquickjs::Ctx<'_>| {
-            let mut general = kvik::native::names(&ctx, kvik::native::GENERAL).unwrap();
-            let mut yuke = kvik::native::names(&ctx, crate::native::YUKE).unwrap();
-            general.sort_unstable();
-            yuke.sort_unstable();
-            Ok([general, yuke])
+            let exported = |module: &str| {
+                let mut names = kvik::native::names(&ctx, module).unwrap();
+                names.sort_unstable();
+                names
+            };
+            Ok([
+                exported(kvik::native::GENERAL),
+                exported(TUI),
+                exported(crate::native::YUKE),
+            ])
         })
         .await
         .unwrap();
 
     assert_eq!(
         exported,
-        [declared(kvik::native::GENERAL), declared(crate::native::YUKE)]
+        [
+            declared(kvik::native::GENERAL),
+            declared(TUI),
+            declared(crate::native::YUKE)
+        ]
     );
 }
 

@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use kvik::{Display, DisplayInput};
 use kvik_term::{Capabilities, Code, Event, Key, Size};
+use kvik_tui::{Display, DisplayInput};
 use yuke_agent::{Session, Store};
 use yuke_ai::scripted::ScriptedTransport;
 use yuke_protocol::{ModelReference, SessionId, SessionSettings, SessionState, SessionTitle};
@@ -194,7 +194,7 @@ async fn the_reload_command_asks_the_host_for_a_reload_with_the_snapshot() {
     let app = started(&place, &display).await;
 
     let request = requests.try_recv().unwrap();
-    let kvik::DisplayRequest::Host(value) = request else {
+    let kvik_tui::DisplayRequest::Host(value) = request else {
         panic!("not a host request: {request:?}");
     };
     let super::HostRequest::Reload { snapshot } = serde_json::from_value(value).unwrap();
@@ -414,9 +414,9 @@ async fn a_title_renamed_through_the_terminal_appears_in_the_picker_after_a_rest
 async fn a_quit_during_a_reload_keeps_its_text_and_drops_the_other_requests() {
     let (sender, mut requests) = tokio::sync::mpsc::unbounded_channel();
     for request in [
-        kvik::DisplayRequest::Suspend,
-        kvik::DisplayRequest::Host(serde_json::json!({ "kind": "reload", "snapshot": "{}" })),
-        kvik::DisplayRequest::Quit(Some("bye".to_owned())),
+        kvik_tui::DisplayRequest::Suspend,
+        kvik_tui::DisplayRequest::Host(serde_json::json!({ "kind": "reload", "snapshot": "{}" })),
+        kvik_tui::DisplayRequest::Quit(Some("bye".to_owned())),
     ] {
         sender.send(request).unwrap();
     }

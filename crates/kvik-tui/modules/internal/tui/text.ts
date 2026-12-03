@@ -1,5 +1,5 @@
 /** The text helpers of `kvik:tui`, with the native width rules. Offsets are UTF-16 units. Widths are terminal cells. */
-import { termFit, termGraphemes, termMeasure, termWrap } from "kvik:internal/native";
+import { termFit, termGraphemes, termMeasure, termWrap } from "kvik:internal/tui/native";
 import type { Bias, ColumnUnit } from "kvik:tui";
 
 export function measure(text: string): number {

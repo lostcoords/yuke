@@ -6,7 +6,6 @@
 
 import { failureOf } from "kvik:internal/failure";
 import { Listeners } from "kvik:internal/listeners";
-import type { TermStyle } from "kvik:internal/native";
 import { Stack } from "kvik:internal/stack";
 import type { TermEvent } from "kvik:internal/term";
 import type { After } from "kvik:internal/tui/clock";
@@ -15,6 +14,7 @@ import type { CreatedImage, ImageSize } from "kvik:internal/tui/image";
 import { Keymap } from "kvik:internal/tui/keymap";
 import { strokeOf } from "kvik:internal/tui/keys";
 import { createMount, startView } from "kvik:internal/tui/mount";
+import type { TermStyle } from "kvik:internal/tui/native";
 import { Notices } from "kvik:internal/tui/notices";
 import { Scene } from "kvik:internal/tui/scene";
 import { StatusItems } from "kvik:internal/tui/status";

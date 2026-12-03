@@ -9,12 +9,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-base64 = "0.23.1"
-# image reads the images of the terminal interface. The formats are the four that a terminal image takes.
-image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 kvik-build = { path = "../kvik-build" }
 kvik-http = { path = "../kvik-http" }
-kvik-term = { path = "../kvik-term" }
 rquickjs = { version = "0.15.0", default-features = false, features = ["std", "classes", "futures", "loader", "macro"] }
 # rustix sends process group signals and shuts down sockets through safe system calls.
 rustix = { version = "1.1", default-features = false, features = ["std", "net", "process"] }

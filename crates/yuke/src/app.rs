@@ -648,6 +648,8 @@ impl Shared {
 pub(crate) struct App {
     shared: Rc<Shared>,
     runtime: Runtime,
+    /// Shows the terminal interface of `runtime`.
+    tui: kvik_tui::Tui,
     reporter: JoinHandle<()>,
     processes_folder: PathBuf,
     sessions: Rc<SessionService>,
@@ -724,7 +726,7 @@ impl App {
             last_login: Cell::new(0),
         });
         let sessions = SessionService::new(Rc::clone(&shared));
-        let (runtime, reporter) = match start_runtime(&shared, &sessions).await {
+        let (runtime, tui, reporter) = match start_runtime(&shared, &sessions).await {
             Ok(started) => started,
             Err(error) => {
                 if let Err(shutdown) = shared.processes.shutdown().await {
@@ -737,6 +739,7 @@ impl App {
         let app = App {
             shared,
             runtime,
+            tui,
             reporter,
             processes_folder,
             sessions,
@@ -747,7 +750,7 @@ impl App {
     /// Start the frame loop of the runtime on the display, with `snapshot` for its start event. The terminal interface
     /// calls it after the start and after each reload; without a display it does nothing.
     pub(crate) fn show(&mut self, snapshot: Option<String>) {
-        self.runtime.show(snapshot);
+        self.tui.show(snapshot);
     }
 
     /// Load `plugins`. The plugins that do not load give one notice, and the other plugins load.
@@ -781,7 +784,7 @@ impl App {
         let (profile, plugins) = Profile::load(&self.shared.machine.paths).map_err(AppError::Invalid)?;
         let old_profile = std::mem::replace(&mut *self.shared.profile.borrow_mut(), profile);
         // The new plugins load before the old plugins close. A runtime cannot load plugins after it closes its plugins.
-        let (runtime, reporter) = match start_runtime(&self.shared, &self.sessions).await {
+        let (runtime, tui, reporter) = match start_runtime(&self.shared, &self.sessions).await {
             Ok(started) => started,
             Err(error) => {
                 *self.shared.profile.borrow_mut() = old_profile;
@@ -810,6 +813,7 @@ impl App {
         }
         self.sessions.set_runtime(handle);
         let old_runtime = std::mem::replace(&mut self.runtime, runtime);
+        self.tui = tui;
         let old_reporter = std::mem::replace(&mut self.reporter, reporter);
         stop_runtime(&self.shared, old_runtime, old_reporter).await;
         drop(held);
@@ -864,6 +868,7 @@ impl App {
         let App {
             shared,
             runtime,
+            tui: _,
             reporter,
             processes_folder,
             sessions,
@@ -970,20 +975,13 @@ impl Error for AppError {
 async fn start_runtime(
     shared: &Rc<Shared>,
     sessions: &Rc<SessionService>,
-) -> Result<(Runtime, JoinHandle<()>), kvik::Error> {
+) -> Result<(Runtime, kvik_tui::Tui, JoinHandle<()>), kvik::Error> {
     let test = shared.machine.test.as_ref();
     let cache = test.map_or_else(|| shared.machine.paths.cache.join("js"), |test| test.cache.clone());
     let (reports, receiver) = mpsc::unbounded_channel();
     let runtime = Runtime::new_with(kvik::Options {
         cache: Some(cache),
         http: Some(Arc::clone(&shared.machine.http)),
-        terminal: shared
-            .machine
-            .interface
-            .as_ref()
-            .map_or(kvik::Terminal::None, |interface| {
-                kvik::Terminal::Host(Arc::clone(&interface.display))
-            }),
         modules: yuke_js::modules(),
         internal_imports: shared.machine.internal_imports,
     })
@@ -1008,6 +1006,12 @@ async fn start_runtime(
         },
     )
     .await?;
+    let display = shared
+        .machine
+        .interface
+        .as_ref()
+        .map(|interface| Arc::clone(&interface.display));
+    let tui = kvik_tui::install(&runtime, display).await?;
     let copy = test.map(|test| test.reports.clone());
     let reporter = tokio::task::spawn_local(report(receiver, Rc::clone(&shared.observer), copy));
     if let Err(error) = runtime.import("yuke:internal/builtins").await {
@@ -1021,7 +1025,7 @@ async fn start_runtime(
         stop_runtime(shared, runtime, reporter).await;
         return Err(error);
     }
-    Ok((runtime, reporter))
+    Ok((runtime, tui, reporter))
 }
 
 /// Close the plugins of `runtime`, and stop the runtime. Then wait for the end of `reporter`. The process jobs go on,

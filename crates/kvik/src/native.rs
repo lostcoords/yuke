@@ -8,7 +8,6 @@ mod fs;
 mod http;
 mod net;
 mod process;
-pub(crate) mod term;
 mod url;
 
 use std::any::{Any, TypeId};
@@ -79,8 +78,7 @@ impl<'js> Operation<'js> {
 pub const GENERAL: &str = "kvik:internal/native";
 
 /// The general native groups.
-pub const GENERAL_GROUPS: [NativeGroup; 9] = [
-    term::add,
+pub const GENERAL_GROUPS: [NativeGroup; 8] = [
     fs::add,
     http::add,
     process::add,

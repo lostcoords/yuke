@@ -57,26 +57,33 @@ impl Modules {
     /// The modules of each table of `baked` and the general native module.
     pub(crate) fn new(baked: &[BakedModules]) -> Self {
         let mut modules = Self {
-            table: baked
-                .iter()
-                .flat_map(|table| table.0.iter())
-                .map(|(name, bytes)| (*name, Source::Bytecode(bytes)))
-                .collect(),
+            table: HashMap::new(),
             prefixes: HashSet::new(),
         };
+        for table in baked {
+            modules.insert_baked(table);
+        }
         modules.insert_native(native::GENERAL);
         modules
     }
 
     /// Add the native module `name`.
     pub(crate) fn insert_native(&mut self, name: &'static str) {
-        self.table.insert(name, Source::Native);
-        self.prefixes = self
-            .table
-            .keys()
-            .filter_map(|name| name.split_once(':'))
-            .map(|(prefix, _)| prefix)
-            .collect();
+        self.insert(name, Source::Native);
+    }
+
+    /// Add each module of `baked`.
+    pub(crate) fn insert_baked(&mut self, baked: &BakedModules) {
+        for (name, bytes) in baked.0 {
+            self.insert(name, Source::Bytecode(bytes));
+        }
+    }
+
+    fn insert(&mut self, name: &'static str, source: Source) {
+        if let Some((prefix, _)) = name.split_once(':') {
+            self.prefixes.insert(prefix);
+        }
+        self.table.insert(name, source);
     }
 
     /// The prefix of `name` when it is the prefix of the built-in modules.

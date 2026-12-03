@@ -18,7 +18,7 @@ use tokio::sync::oneshot;
 
 use super::{Frames, cell, edge, position, whole};
 use crate::display::{Decoded, Display, DisplayInput, HalfBlocks, Image, ImageMode, Live, lock};
-use crate::error::{ErrorClass, throw};
+use kvik::error::{ErrorClass, throw};
 
 /// The longest side of an image that the terminal gets, as in Codex. The terminal scales the image to its cells, so more
 /// pixels cost upload time and memory of the terminal for no gain on a usual screen. When the terminal reports the
@@ -59,7 +59,7 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>
         Function::new(
             ctx.clone(),
             move |ctx: Ctx<'js>, bytes: TypedArray<'js, u8>| -> rquickjs::Result<Promise<'js>> {
-                let bytes = crate::bytes::copy(&bytes)?;
+                let bytes = kvik::bytes::copy(&bytes)?;
                 let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
                 // Without a display, as in a test of frames, the image only reads its size.
                 let display = held.image_display();
@@ -178,7 +178,7 @@ fn add_live<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -> r
         Function::new(
             ctx.clone(),
             move |ctx: Ctx<'js>, id: f64, bytes: TypedArray<'js, u8>| -> rquickjs::Result<Promise<'js>> {
-                let bytes = crate::bytes::copy(&bytes)?;
+                let bytes = kvik::bytes::copy(&bytes)?;
                 // The header gives the size, and bytes that are no image reject at once.
                 let (width, height) = size(&bytes)
                     .map_err(|error| throw(&ctx, ErrorClass::Error, &format!("the image does not decode: {error}")))?;

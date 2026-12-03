@@ -138,7 +138,8 @@ shutil.copyfile(os.path.join(os.environ["SERVED_FOLDER"], url[len(prefix):]), sy
     def test_package_files_match_the_checkout(self):
         self.assertEqual(self.identity["commit"], self.expected_commit)
         for sources, installed, pattern in [([ROOT / "crates/js/modules"], "modules", "*.ts"),
-                                            ([ROOT / "crates/kvik/types", ROOT / "crates/js/types"], "types", "*.d.ts"),
+                                            ([ROOT / "crates/kvik/types", ROOT / "crates/kvik-tui/types",
+                                              ROOT / "crates/js/types"], "types", "*.d.ts"),
                                             ([ROOT / "crates/protocol/bindings"], "protocol/bindings", "**/*.ts")]:
             expected = {path.relative_to(source).as_posix(): path.read_bytes()
                         for source in sources

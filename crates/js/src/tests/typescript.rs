@@ -31,10 +31,10 @@ async fn start(place: &Path, cache: &Path) -> Result<(Runtime, mpsc::UnboundedRe
         http: Some(Arc::new(http)),
         modules: crate::modules(),
         internal_imports: true,
-        ..kvik::Options::default()
     })
     .await?;
     crate::install(&runtime, yuke(Rc::new(Processes::new(place.join("processes"))), sender)).await?;
+    kvik_tui::install(&runtime, None).await?;
     Ok((runtime, reports))
 }
 

@@ -278,10 +278,11 @@ fn options(folder: &Path) -> Options {
     }
 }
 
-/// Start a runtime with `options`, and add the parts of yuke `yuke`.
+/// Start a runtime with `options`, and add the parts of yuke `yuke` and a terminal interface with no display.
 async fn started_with(options: Options, yuke: Yuke) -> Runtime {
     let runtime = Runtime::new_with(options).await.unwrap();
     crate::install(&runtime, yuke).await.unwrap();
+    kvik_tui::install(&runtime, None).await.unwrap();
     runtime
 }
 
