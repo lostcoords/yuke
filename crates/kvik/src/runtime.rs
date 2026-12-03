@@ -246,13 +246,6 @@ impl Runtime {
             .await
     }
 
-    /// Run `cleanup` when the engine drops, before the context: it drops the saved JavaScript values of a state.
-    pub fn add_cleanup(&self, cleanup: impl FnOnce() + 'static) {
-        if let Some(engine) = self.access.engine.upgrade() {
-            engine.on_drop.borrow_mut().push(Box::new(cleanup));
-        }
-    }
-
     /// Import the module `name`: a built-in module such as `yuke:tools`, or the absolute path of a file. Wait for its
     /// evaluation, top-level `await` included.
     ///
@@ -437,8 +430,9 @@ pub(crate) struct Engine {
     /// The work of [`Handle::defer`] that has not run yet.
     deferred: RefCell<Vec<Deferred>>,
     deferred_added: Notify,
-    /// The cleanups that drop the saved values of the host state before the context drops.
-    on_drop: RefCell<Vec<Box<dyn FnOnce()>>>,
+    /// The state of the host and of the natives. The engine drops each value before the context, as Deno drops its
+    /// `OpState`.
+    app_data: Rc<AppData>,
     /// The built-in modules, which the loader reads and a host adds to.
     modules: Rc<RefCell<Modules>>,
 }
@@ -512,7 +506,7 @@ impl Engine {
             frames,
             deferred: RefCell::new(Vec::new()),
             deferred_added: Notify::new(),
-            on_drop: RefCell::new(Vec::new()),
+            app_data: Rc::clone(&app_data),
             modules,
         };
         engine
@@ -550,9 +544,7 @@ impl Drop for Engine {
     /// runtime aborts the process. A panic of the task drops the engine this way too.
     fn drop(&mut self) {
         self.timers.clear();
-        for cleanup in self.on_drop.take() {
-            cleanup();
-        }
+        self.app_data.clear();
         self.frames.clear();
         self.rejections.pending.borrow_mut().clear();
     }

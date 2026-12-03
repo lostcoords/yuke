@@ -153,6 +153,12 @@ impl AppData {
         self.0.borrow_mut().insert(TypeId::of::<T>(), Box::new(value));
     }
 
+    /// Drop each value. A value can read the store while it drops, so the store is empty first.
+    pub(crate) fn clear(&self) {
+        let values = std::mem::take(&mut *self.0.borrow_mut());
+        drop(values);
+    }
+
     /// A copy of the value of type `T`, or `None` when the store has none.
     pub(crate) fn get<T: Clone + 'static>(&self) -> Option<T> {
         self.0
@@ -195,7 +201,8 @@ pub fn find_state<T: Clone + 'static>(ctx: &Ctx<'_>) -> Option<T> {
     ctx.userdata::<ContextAppData>().and_then(|data| data.0.get())
 }
 
-/// A copy of the stored value of type `T`. A native group reads it once, when the engine adds the group.
+/// A copy of the stored value of type `T`. A native reads it at each call and keeps no copy, as a Deno op reads its
+/// `OpState`: the engine drops the store before the context, and a copy in a function lives until the context drops.
 ///
 /// # Errors
 ///
