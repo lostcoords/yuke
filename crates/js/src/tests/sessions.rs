@@ -207,7 +207,8 @@ async fn sessions_and_tools_do_not_keep_the_engine_alive_after_shutdown() {
 
     runtime.shutdown().await.unwrap();
 
-    assert!(access.has_ended());
+    let engine_call = access.with(async |_ctx: rquickjs::Ctx<'_>| Ok(())).await;
+    assert!(matches!(engine_call, Err(Error::Stopped)), "{engine_call:?}");
     let session_call = tokio::time::timeout(Duration::ZERO, tools.session.tools())
         .await
         .unwrap();

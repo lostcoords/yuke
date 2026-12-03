@@ -15,8 +15,6 @@ image = { version = "0.25.10", default-features = false, features = ["gif", "jpe
 kvik-build = { path = "../kvik-build" }
 kvik-http = { path = "../kvik-http" }
 kvik-term = { path = "../kvik-term" }
-# image decodes a whole PNG at once. The rows of png let a large PNG shrink while it decodes. image depends on it too.
-png = "0.18.1"
 rquickjs = { version = "0.15.0", default-features = false, features = ["std", "classes", "futures", "loader", "macro"] }
 # rustix sends process group signals and shuts down sockets through safe system calls.
 rustix = { version = "1.1", default-features = false, features = ["std", "net", "process"] }
@@ -32,9 +30,6 @@ url = "2.5.8"
 [build-dependencies]
 # build.rs strips and compiles the built-in modules with the stripper of the runtime.
 kvik-build = { path = "../kvik-build" }
-
-[dev-dependencies]
-kvik-http = { path = "../kvik-http", features = ["testing"] }
 
 [lints]
 workspace = true

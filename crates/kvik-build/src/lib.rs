@@ -4,7 +4,7 @@
 
 mod typescript;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -45,9 +45,8 @@ pub fn bake(modules: &Path, prefix: &str, output: &Path) -> Result<(), Box<dyn E
         return Err("the built-in modules need a target with the byte order of the build host".into());
     }
 
-    let mut sources = Vec::new();
+    let mut sources = BTreeMap::new();
     collect(modules, modules, prefix, &mut sources)?;
-    sources.sort();
 
     let runtime = Runtime::new()?;
     runtime.set_loader(KeepName, EmptyModule);
@@ -71,7 +70,7 @@ fn collect(
     root: &Path,
     folder: &Path,
     prefix: &str,
-    sources: &mut Vec<(String, PathBuf)>,
+    sources: &mut BTreeMap<String, PathBuf>,
 ) -> Result<(), Box<dyn Error>> {
     for entry in std::fs::read_dir(folder)? {
         let path = entry?.path();
@@ -84,10 +83,9 @@ fn collect(
                 .ok_or("a module path is not UTF-8")?
                 .replace('\\', "/");
             let name = format!("{prefix}:{}", relative.strip_prefix("runtime/").unwrap_or(&relative));
-            if sources.iter().any(|(known, _)| *known == name) {
+            if sources.insert(name.clone(), path).is_some() {
                 return Err(format!("two files give the module {name}").into());
             }
-            sources.push((name, path));
         }
     }
     Ok(())

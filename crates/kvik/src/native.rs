@@ -92,7 +92,7 @@ pub const GENERAL_GROUPS: [NativeGroup; 9] = [
 ];
 
 /// The export object of each native module, by the name of the module.
-type NativeExports<'js> = RefCell<HashMap<String, Object<'js>>>;
+pub(crate) type NativeExports<'js> = RefCell<HashMap<String, Object<'js>>>;
 
 /// The module definition of each native module. Its exports are the functions of the object that [`install`] built
 /// for its name, so one place names each function.
@@ -180,23 +180,8 @@ unsafe impl rquickjs::JsLifetime<'_> for ContextAppData {
     type Changed<'to> = ContextAppData;
 }
 
-/// Store `value` in the app data of the context. A later value of the same type replaces it.
-///
-/// # Errors
-///
-/// Returns an error when the context has no app data.
-pub fn store_state<T: 'static>(ctx: &Ctx<'_>, value: T) -> rquickjs::Result<()> {
-    match ctx.userdata::<ContextAppData>() {
-        Some(data) => {
-            data.0.set(value);
-            Ok(())
-        }
-        None => Err(throw(ctx, ErrorClass::Error, "the context has no app data")),
-    }
-}
-
 /// A copy of the value of type `T` in the app data of the context, or `None` when it has none.
-pub fn find_state<T: Clone + 'static>(ctx: &Ctx<'_>) -> Option<T> {
+pub(crate) fn find_state<T: Clone + 'static>(ctx: &Ctx<'_>) -> Option<T> {
     ctx.userdata::<ContextAppData>().and_then(|data| data.0.get())
 }
 
@@ -223,14 +208,9 @@ pub(crate) fn install(ctx: &Ctx<'_>, module: &str, groups: &[NativeGroup]) -> rq
     for add in groups {
         add(ctx, &object)?;
     }
-    if ctx.userdata::<NativeExports<'_>>().is_none() && ctx.store_userdata(NativeExports::default()).is_err() {
-        return Err(throw(ctx, ErrorClass::Error, "the native modules cannot be stored"));
-    }
-    match ctx.userdata::<NativeExports<'_>>() {
-        Some(exports) => {
-            exports.borrow_mut().insert(module.to_owned(), object);
-            Ok(())
-        }
-        None => Err(throw(ctx, ErrorClass::Error, "the native modules cannot be stored")),
-    }
+    ctx.userdata::<NativeExports<'_>>()
+        .unwrap_or_else(|| unreachable!("the engine stores the native exports at its start"))
+        .borrow_mut()
+        .insert(module.to_owned(), object);
+    Ok(())
 }

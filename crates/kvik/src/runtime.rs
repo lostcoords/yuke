@@ -326,11 +326,6 @@ impl Runtime {
 }
 
 impl Handle {
-    /// Whether the engine has ended, so no code runs on it.
-    pub fn has_ended(&self) -> bool {
-        self.engine.strong_count() == 0
-    }
-
     /// Run `f` on the engine before each later [`post`](Self::post), with no wait. A drop, which cannot await the
     /// context, starts its cleanup this way. Nothing runs when the engine has ended.
     pub fn defer(&self, f: impl for<'js> FnOnce(&Ctx<'js>) + 'static) {
@@ -509,16 +504,18 @@ impl Engine {
             app_data: Rc::clone(&app_data),
             modules,
         };
+        app_data.set(interrupt);
+        app_data.set(Rc::clone(&engine.frames));
+        app_data.set(http);
+        app_data.set(reporter.clone());
         engine
             .context
             .with(|ctx| {
-                if ctx.store_userdata(ContextAppData(app_data)).is_err() {
+                if ctx.store_userdata(ContextAppData(app_data)).is_err()
+                    || ctx.store_userdata(native::NativeExports::default()).is_err()
+                {
                     return Err(rquickjs::Error::Unknown);
                 }
-                native::store_state(&ctx, interrupt)?;
-                native::store_state(&ctx, Rc::clone(&engine.frames))?;
-                native::store_state(&ctx, http)?;
-                native::store_state(&ctx, reporter.clone())?;
                 timers::install(&ctx, &engine.timers, reporter.clone())?;
                 crate::error::install_report_error(&ctx, reporter.clone())?;
                 native::install(&ctx, native::GENERAL, &native::GENERAL_GROUPS)?;
