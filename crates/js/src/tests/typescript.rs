@@ -29,7 +29,6 @@ async fn start(place: &Path, cache: &Path) -> Result<(Runtime, mpsc::UnboundedRe
     let runtime = Runtime::new_with(kvik::Options {
         cache: Some(cache.to_owned()),
         http: Some(Arc::new(http)),
-        modules: crate::modules(),
         internal_imports: true,
     })
     .await?;

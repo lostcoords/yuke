@@ -301,7 +301,7 @@ async fn every_built_in_module_loads_from_its_bytecode() {
         .handle()
         .with(async |ctx: Ctx<'_>| {
             let mut loaded = Vec::new();
-            for (_, bytes) in baked::table() {
+            for (_, bytes) in baked::MODULES {
                 #[expect(unsafe_code, reason = "the engine reads the bytecode without checks")]
                 // SAFETY: build.rs wrote the bytecode with `kvik_build::bake` and the rquickjs version of this build.
                 let declared = unsafe { rquickjs::Module::load(ctx.clone(), bytes) };

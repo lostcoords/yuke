@@ -107,6 +107,15 @@ impl Reporter {
         self.functions.borrow_mut().fault = fault;
     }
 
+    /// End a callback of an event loop: send the throw of `called` as a fault, then run the waiting promise jobs, so
+    /// their reactions settle before the next step, as on the web. An interrupt is no fault.
+    pub fn finish_callback(&self, ctx: &Ctx<'_>, called: Result<(), Error>) {
+        if let Err(Error::Script(error)) = called {
+            self.fault(error);
+        }
+        drain_jobs(ctx, self);
+    }
+
     /// Send `text` at `level` to the console function.
     pub(crate) fn console(&self, level: Level, text: String) {
         // The copy ends the borrow, so the function can set a new one.
@@ -287,9 +296,8 @@ pub fn caught<T>(ctx: &Ctx<'_>, result: rquickjs::Result<T>) -> Result<T, Error>
     })
 }
 
-/// Run the waiting promise jobs, and give the failure of each one to `reporter` as a fault. A host calls it after it
-/// calls JavaScript from its own task, so the reactions settle before its next step.
-pub fn drain_jobs(ctx: &Ctx<'_>, reporter: &Reporter) {
+/// Run each waiting promise job, and send the exception of each failed job as a fault.
+pub(crate) fn drain_jobs(ctx: &Ctx<'_>, reporter: &Reporter) {
     while let Err(job) = ctx.drain_jobs() {
         report_job(ctx, &job, reporter);
     }

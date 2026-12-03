@@ -19,7 +19,7 @@ use tokio::sync::{Notify, oneshot};
 use tokio::time::Instant;
 
 use crate::display::{Display, DisplayInput, DisplayRequest, Scheme, scheme_of};
-use kvik::error::{Error, ErrorClass, Reporter, caught, drain_jobs, throw};
+use kvik::error::{ErrorClass, Reporter, caught, throw};
 use kvik::json::Json;
 
 /// The shortest time between two asked frames: at most 60 frames each second. A frame after input does not wait.
@@ -402,8 +402,7 @@ fn restore<'js>(ctx: &Ctx<'js>) -> Option<(Function<'js>, Function<'js>)> {
 /// Call `event` with `value`, then run the promise reactions, so they settle before the frame.
 fn dispatch<'js>(ctx: &Ctx<'js>, event: &Function<'js>, value: rquickjs::Result<Object<'js>>, reporter: &Reporter) {
     let called = value.and_then(|value| event.call::<_, ()>((value,)));
-    report(ctx, called, reporter);
-    drain_jobs(ctx, reporter);
+    reporter.finish_callback(ctx, caught(ctx, called));
 }
 
 /// Clear the grid, call `draw`, and give the changed cells to the writer. While the output writes, the frame waits for
@@ -413,17 +412,8 @@ fn paint<'js>(ctx: &Ctx<'js>, display: &Display, draw: &Function<'js>, reporter:
         return;
     }
     display.frame().screen.clear();
-    report(ctx, draw.call::<_, ()>(()), reporter);
-    drain_jobs(ctx, reporter);
+    reporter.finish_callback(ctx, caught(ctx, draw.call::<_, ()>(())));
     display.render(&mut display.frame());
-}
-
-/// Send the throw of a handler as a fault. The loop goes on, so one broken handler does not stop the interface.
-fn report(ctx: &Ctx<'_>, result: rquickjs::Result<()>, reporter: &Reporter) {
-    // An interrupt is no fault, so a handler reports only its throw.
-    if let Err(Error::Script(error)) = caught(ctx, result) {
-        reporter.fault(error);
-    }
 }
 
 /// The JavaScript event of `input`, or `None` for an input that gives none, such as an unchanged background.

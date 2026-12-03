@@ -83,5 +83,6 @@ pub async fn install(runtime: &Runtime, yuke: Yuke) -> Result<(), Error> {
     runtime.set_app_data(yuke.reports);
     runtime.set_app_data(native::tui::Startup(yuke.tui_startup.map(Rc::new)));
     runtime.set_app_data(Loading::new(false));
+    runtime.register_modules(crate::baked::modules())?;
     runtime.register_native_module(native::YUKE, &native::GROUPS).await
 }

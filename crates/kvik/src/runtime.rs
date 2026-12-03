@@ -46,8 +46,6 @@ pub struct Options {
     /// The client of `fetch`, so a host shares its own. The default is a new client with the user agent
     /// `kvik/<version>`.
     pub http: Option<Arc<kvik_http::Client>>,
-    /// The built-in modules of the host, beside those of kvik.
-    pub modules: BakedModules,
     /// Let every module import the `<prefix>:internal/` modules. Only a test runner of the host sets it; a
     /// user module can never import them.
     pub internal_imports: bool,
@@ -227,13 +225,16 @@ impl Runtime {
             .await
     }
 
-    /// Add the built-in modules of `modules`, as [`Options::modules`] does at the start. Call it before the first
-    /// import of one of them.
+    /// Add the built-in modules of `modules`. Call it before the first import of one of them.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Stopped`] when the engine has ended.
-    pub fn register_modules(&self, modules: &BakedModules) -> Result<(), Error> {
+    ///
+    /// # Panics
+    ///
+    /// Panics when kvik or an earlier table gives a module of the same name.
+    pub fn register_modules(&self, modules: BakedModules) -> Result<(), Error> {
         let engine = self.access.engine.upgrade().ok_or(Error::Stopped)?;
         engine.modules.borrow_mut().insert_baked(modules);
         Ok(())
@@ -433,7 +434,7 @@ impl Engine {
     ) -> Result<Self, Error> {
         let engine_error = |error: rquickjs::Error| Error::Script(ScriptError::from_engine(&error));
         let runtime = AsyncRuntime::new().map_err(engine_error)?;
-        let modules = Rc::new(RefCell::new(Modules::new(&[crate::baked::modules(), options.modules])));
+        let modules = Rc::new(RefCell::new(Modules::new(crate::baked::modules())));
         runtime.set_max_stack_size(STACK).await;
         runtime
             .set_loader(

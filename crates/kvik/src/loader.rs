@@ -54,15 +54,13 @@ pub(crate) struct Modules {
 }
 
 impl Modules {
-    /// The modules of each table of `baked` and the general native module.
-    pub(crate) fn new(baked: &[BakedModules]) -> Self {
+    /// The modules of `baked` and the general native module.
+    pub(crate) fn new(baked: BakedModules) -> Self {
         let mut modules = Self {
             table: HashMap::new(),
             prefixes: HashSet::new(),
         };
-        for table in baked {
-            modules.insert_baked(table);
-        }
+        modules.insert_baked(baked);
         modules.insert_native(native::GENERAL);
         modules
     }
@@ -73,17 +71,25 @@ impl Modules {
     }
 
     /// Add each module of `baked`.
-    pub(crate) fn insert_baked(&mut self, baked: &BakedModules) {
+    pub(crate) fn insert_baked(&mut self, baked: BakedModules) {
         for (name, bytes) in baked.0 {
             self.insert(name, Source::Bytecode(bytes));
         }
     }
 
+    /// Add the module `name`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a module of the name exists already: two tables of the host give it, a fault of the host.
     fn insert(&mut self, name: &'static str, source: Source) {
         if let Some((prefix, _)) = name.split_once(':') {
             self.prefixes.insert(prefix);
         }
-        self.table.insert(name, source);
+        assert!(
+            self.table.insert(name, source).is_none(),
+            "two tables give the built-in module {name}"
+        );
     }
 
     /// The prefix of `name` when it is the prefix of the built-in modules.
@@ -266,6 +272,18 @@ mod tests {
     use crate::strip::Cache;
 
     #[test]
+    #[should_panic(expected = "two tables give the built-in module kvik:fs")]
+    fn a_second_table_with_a_name_of_kvik_panics() {
+        static TABLE: [(&str, &[u8]); 1] = [("kvik:fs", &[])];
+        // SAFETY: the test reads no bytecode: the insert panics first.
+        #[expect(unsafe_code, reason = "the test needs a table")]
+        let table = unsafe { BakedModules::new(&TABLE) };
+        let mut modules = Modules::new(crate::baked::modules());
+
+        modules.insert_baked(table);
+    }
+
+    #[test]
     fn a_built_in_module_has_its_name_as_its_url_and_no_folder() {
         let folder = crate::testing::folder("a_built_in_module_has_its_name_as_its_url_and_no_folder");
         let runtime = Runtime::new().unwrap();
@@ -280,7 +298,7 @@ mod tests {
         let baked = unsafe { BakedModules::new(table) };
 
         let (url, dirname) = context.with(|ctx| {
-            let module = ModuleLoader::new(Rc::new(RefCell::new(Modules::new(&[baked]))), Cache::new(folder))
+            let module = ModuleLoader::new(Rc::new(RefCell::new(Modules::new(baked))), Cache::new(folder))
                 .load(&ctx, "test:module", None)
                 .unwrap();
             let meta = module.meta().unwrap();
