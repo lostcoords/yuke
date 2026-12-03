@@ -6,6 +6,8 @@
       "crates/kvik/types/**/*.ts",
       "crates/kvik-tui/modules/**/*.ts",
       "crates/kvik-tui/types/**/*.ts",
+      "crates/kvik/type-tests/**/*.ts",
+      "crates/kvik-tui/type-tests/**/*.ts",
       "crates/js/modules/**/*.ts",
       "!crates/js/modules/protocol.ts",
       "crates/js/types/**/*.ts",
