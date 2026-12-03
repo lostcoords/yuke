@@ -1,12 +1,12 @@
 //! The errors of the runtime, and the conversion of a thrown JavaScript value into a Rust value.
 
 use std::fmt;
+use std::io::{self, Write};
+use std::rc::Rc;
 
 use rquickjs::{
     CatchResultExt, CaughtError, Coerced, Constructor, Ctx, Exception, FromJs, Function, JobError, Object, Value,
 };
-
-use tokio::sync::mpsc;
 
 use crate::native::find_state;
 use crate::runtime::Interrupt;
@@ -27,7 +27,76 @@ pub enum Error {
     Folder(std::path::PathBuf),
 }
 
-/// What the runtime reports outside of a call.
+/// The level of an entry of `console`: `debug` for `console.log` and `console.debug`, and `info`, `warn`, and `error`
+/// for the methods of those names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsoleLevel {
+    /// `console.log` and `console.debug`.
+    Debug,
+    /// `console.info`.
+    Info,
+    /// `console.warn`.
+    Warn,
+    /// `console.error`.
+    Error,
+}
+
+impl ConsoleLevel {
+    /// The level of the name `name`, as the console module sends it.
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        match name {
+            "debug" => Some(Self::Debug),
+            "info" => Some(Self::Info),
+            "warn" => Some(Self::Warn),
+            "error" => Some(Self::Error),
+            _ => None,
+        }
+    }
+}
+
+/// Receives each entry of `console`: its level and its formatted text. An error gives its stack frames on more lines.
+pub(crate) type ConsoleFunction = Rc<dyn Fn(ConsoleLevel, String)>;
+
+/// Receives each fault: a throw that belongs to no call, such as a throw in a timer callback or a promise rejection
+/// with no handler.
+pub(crate) type FaultFunction = Rc<dyn Fn(ScriptError)>;
+
+/// Where the runtime sends what it reports outside of a call. Without a function of the host, each report is a line on
+/// stderr.
+#[derive(Clone)]
+pub(crate) struct Reporter {
+    console: ConsoleFunction,
+    fault: FaultFunction,
+}
+
+impl Reporter {
+    pub(crate) fn new(console: Option<ConsoleFunction>, fault: Option<FaultFunction>) -> Self {
+        Self {
+            console: console.unwrap_or_else(|| {
+                Rc::new(|_, text| {
+                    // A closed stderr has no reader.
+                    _ = writeln!(io::stderr(), "{text}");
+                })
+            }),
+            fault: fault.unwrap_or_else(|| {
+                Rc::new(|fault| {
+                    // A closed stderr has no reader.
+                    _ = writeln!(io::stderr(), "{fault}");
+                })
+            }),
+        }
+    }
+
+    pub(crate) fn console(&self, level: ConsoleLevel, text: String) {
+        (self.console)(level, text);
+    }
+
+    pub(crate) fn fault(&self, fault: ScriptError) {
+        (self.fault)(fault);
+    }
+}
+
+/// What yuke reports outside of a call: the reports of the runtime and the notices and the events of the plugins.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Report {
     /// A timer callback threw, or a promise rejection got no handler in the drive that settled it.
@@ -38,8 +107,8 @@ pub enum Report {
     Event(yuke_protocol::ExtensionEventParams),
     /// A script wrote an entry with `console`. The host shows it as a notice from the source `console`.
     Console {
-        /// `debug` for `console.log` and `console.debug`. `info`, `warn`, and `error` for the methods of those names.
-        level: yuke_protocol::NoticeLevel,
+        /// The level of the entry.
+        level: ConsoleLevel,
         /// The formatted entry. An error gives its stack frames on more lines.
         text: String,
     },
@@ -209,28 +278,26 @@ pub(crate) fn caught<T>(ctx: &Ctx<'_>, result: rquickjs::Result<T>) -> Result<T,
 }
 
 /// Run each pending job, and send the exception of each failed job as a fault.
-pub(crate) fn drain_jobs(ctx: &Ctx<'_>, faults: &mpsc::UnboundedSender<Report>) {
+pub(crate) fn drain_jobs(ctx: &Ctx<'_>, reporter: &Reporter) {
     while let Err(job) = ctx.drain_jobs() {
-        report_job(ctx, &job, faults);
+        report_job(ctx, &job, reporter);
     }
 }
 
 /// Send the exception of the failed job `job` as a fault. An interrupt is no fault: a stop or a deadline makes it.
-pub(crate) fn report_job(ctx: &Ctx<'_>, job: &JobError, faults: &mpsc::UnboundedSender<Report>) {
+pub(crate) fn report_job(ctx: &Ctx<'_>, job: &JobError, reporter: &Reporter) {
     let fault = match job.into_value(ctx) {
         Ok(value) if is_interrupt(ctx, &value) => return,
         Ok(value) => ScriptError::from_value(ctx, &value),
         Err(error) => ScriptError::from_engine(&error),
     };
-    // The owner dropped the receiver, so it ignores faults.
-    _ = faults.send(Report::Fault(fault));
+    reporter.fault(fault);
 }
 
 /// Add the global `reportError(error)` of the web: it reports `error` as a fault without a throw.
-pub(crate) fn install_report_error<'js>(ctx: &Ctx<'js>, faults: mpsc::UnboundedSender<Report>) -> rquickjs::Result<()> {
+pub(crate) fn install_report_error<'js>(ctx: &Ctx<'js>, reporter: Reporter) -> rquickjs::Result<()> {
     let report = Function::new(ctx.clone(), move |ctx: Ctx<'js>, error: Value<'js>| {
-        // The owner dropped the receiver, so it ignores faults.
-        _ = faults.send(Report::Fault(ScriptError::from_value(&ctx, &error)));
+        reporter.fault(ScriptError::from_value(&ctx, &error));
     })?;
     ctx.globals().set("reportError", report)
 }

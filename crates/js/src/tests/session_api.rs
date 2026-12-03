@@ -18,6 +18,7 @@ use yuke_protocol::{
 use super::{builder, evaluate, folder, load_entry, write, yuke};
 use crate::Yuke;
 use crate::{Fact, FactSink, Processes, Runtime, Sessions, SessionsError, ViewEvent, ViewSink};
+use tokio::sync::mpsc;
 
 /// A consumer that records each request and keeps the sink of each view.
 #[derive(Default)]
@@ -402,11 +403,12 @@ async fn started(name: &str, scripted: &Rc<Scripted>) -> Runtime {
     let folder = folder(name);
     let processes = Rc::new(Processes::new(folder.join("processes")));
     // The plugin of the test reaches the credentials and the plugin manager, as the bundled plugins do.
-    let (runtime, _reports) = builder(&folder)
+    let (sender, _reports) = mpsc::unbounded_channel();
+    let runtime = builder(&folder)
         .internal_imports(true)
         .extension(Yuke {
             sessions: Rc::clone(scripted) as Rc<dyn Sessions>,
-            ..yuke(processes)
+            ..yuke(processes, sender)
         })
         .build()
         .await

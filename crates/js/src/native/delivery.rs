@@ -9,7 +9,7 @@ use rquickjs::{Ctx, Function, IntoJs, Object, Promise};
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinError};
 
-use crate::error::{Error, ErrorClass, Report, caught, throw};
+use crate::error::{Error, ErrorClass, Reporter, caught, throw};
 use crate::json::Json;
 use crate::sessions::{Fact, ViewEvent};
 
@@ -56,7 +56,7 @@ impl<'js> Queue<'js> {
     }
 
     pub(super) fn new(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<Self> {
-        let faults: mpsc::UnboundedSender<Report> = super::state(ctx)?;
+        let reporter: Reporter = super::state(ctx)?;
         let (sender, receiver) = mpsc::unbounded_channel();
         let routes = Rc::new(RefCell::new(Routes::default()));
         for (name, views) in [("sessionsListen", true), ("factsListen", false)] {
@@ -77,7 +77,7 @@ impl<'js> Queue<'js> {
             sender,
             routes: Rc::downgrade(&routes),
         };
-        ctx.spawn(dispatch(ctx.clone(), receiver, routes, faults));
+        ctx.spawn(dispatch(ctx.clone(), receiver, routes, reporter));
         Ok(queue)
     }
 
@@ -140,7 +140,7 @@ async fn dispatch<'js>(
     ctx: Ctx<'js>,
     mut received: mpsc::UnboundedReceiver<Delivery>,
     routes: Rc<RefCell<Routes<'js>>>,
-    faults: mpsc::UnboundedSender<Report>,
+    reporter: Reporter,
 ) {
     while let Some(first) = received.recv().await {
         for delivery in std::iter::once(first)
@@ -166,8 +166,7 @@ async fn dispatch<'js>(
                 }
             };
             if let Err(Error::Script(error)) = caught(&ctx, result) {
-                // The owner dropped the receiver, so it ignores faults.
-                _ = faults.send(Report::Fault(error));
+                reporter.fault(error);
             }
         }
         tokio::task::yield_now().await;

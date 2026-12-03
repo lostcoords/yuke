@@ -23,12 +23,13 @@ const SHORT_LIMIT: Option<Duration> = Some(Duration::from_secs(1));
 /// Start a bare runtime in `place` with the TypeScript cache `cache`.
 async fn start(place: &Path, cache: &Path) -> Result<(Runtime, mpsc::UnboundedReceiver<Report>), TestError> {
     let http = yuke_http::Client::new(yuke_http::http::HeaderValue::from_static("yuke-js-test"));
-    let started = Runtime::builder(cache.to_owned(), Arc::new(http))
+    let (sender, reports) = mpsc::unbounded_channel();
+    let runtime = Runtime::builder(cache.to_owned(), Arc::new(http))
         .internal_imports(true)
-        .extension(yuke(Rc::new(Processes::new(place.join("processes")))))
+        .extension(yuke(Rc::new(Processes::new(place.join("processes"))), sender))
         .build()
         .await?;
-    Ok(started)
+    Ok((runtime, reports))
 }
 
 #[test]

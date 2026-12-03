@@ -75,11 +75,12 @@ impl Models for Recorded {
 async fn runtime_with(name: &str, models: &Rc<Recorded>) -> Runtime {
     let folder = folder(name);
     let processes = Rc::new(Processes::new(folder.join("processes")));
+    let (sender, _reports) = tokio::sync::mpsc::unbounded_channel();
     let extension = Yuke {
         models: Rc::clone(models) as Rc<dyn Models>,
-        ..yuke(processes)
+        ..yuke(processes, sender)
     };
-    builder(&folder).extension(extension).build().await.unwrap().0
+    builder(&folder).extension(extension).build().await.unwrap()
 }
 
 fn reference(provider: &str, model: &str) -> ModelReference {

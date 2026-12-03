@@ -15,6 +15,7 @@ use crate::native;
 use crate::processes::Request;
 use crate::programs::recovered_home;
 use crate::{Processes, Runtime};
+use tokio::sync::mpsc;
 
 /// The id of the job that the start text `started` names, for example `job-a1b2`.
 fn job_id(started: &str) -> String {
@@ -46,7 +47,7 @@ async fn a_cancel_stops_the_command_and_the_tool_still_answers() {
     let folder = folder("a_cancel_stops_the_command_and_the_tool_still_answers");
     let (_runtime, _host, tools) = tools_of(&folder, &["yuke:internal/builtins"]).await;
     let token = CancellationToken::new();
-    let (output, mut texts) = tokio::sync::mpsc::unbounded_channel();
+    let (output, mut texts) = mpsc::unbounded_channel();
     let answer = tools["exec"].answer(
         r#"{"command": "echo ready; exec sleep 30"}"#,
         "call-1",
@@ -79,7 +80,7 @@ async fn a_dropped_exec_call_stops_its_command() {
     );
 
     {
-        let (output, mut texts) = tokio::sync::mpsc::unbounded_channel();
+        let (output, mut texts) = mpsc::unbounded_channel();
         let answer = tools["exec"].answer(&command, "call-1", CancellationToken::new(), output);
         tokio::pin!(answer);
         let ready = tokio::select! {
@@ -143,8 +144,9 @@ async fn a_background_job_starts_and_its_end_reaches_the_session() {
 #[tokio::test(flavor = "local")]
 async fn a_background_start_fails_when_the_processes_start_no_jobs() {
     let folder = folder("a_background_start_fails_when_the_processes_start_no_jobs");
-    let (runtime, _faults) = builder(&folder)
-        .extension(yuke(Rc::new(Processes::without_jobs(folder.join("processes")))))
+    let (sender, _faults) = mpsc::unbounded_channel();
+    let runtime = builder(&folder)
+        .extension(yuke(Rc::new(Processes::without_jobs(folder.join("processes"))), sender))
         .build()
         .await
         .unwrap();
@@ -211,9 +213,10 @@ async fn a_background_job_with_a_timeout_ends_and_reports_it() {
 
 /// A runtime with `processes` and the built-in tools, for the session of `host`.
 async fn runtime_with(folder: &Path, processes: &Rc<Processes>, host: &Rc<TestHost>) -> (Runtime, Tools) {
+    let (sender, _faults) = mpsc::unbounded_channel();
     let mut builder = builder(folder);
-    let started = builder.extension(yuke(Rc::clone(processes))).build();
-    let (runtime, _faults) = tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
+    let started = builder.extension(yuke(Rc::clone(processes), sender)).build();
+    let runtime = tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
     let (runtime, _host, tools) = tools_in(runtime, Rc::clone(host), &["yuke:internal/builtins"]).await;
     (runtime, tools)
 }
@@ -668,7 +671,7 @@ async fn a_call_dropped_after_a_move_leaves_a_job_that_a_stop_ends() {
     let processes = Processes::new(folder.join("processes"));
     let host = Rc::new(TestHost::new(&folder));
     let pid_file = folder.join("pid");
-    let (chunks, _texts) = tokio::sync::mpsc::unbounded_channel();
+    let (chunks, _texts) = mpsc::unbounded_channel();
     let running = processes.run(
         Request {
             command: format!(

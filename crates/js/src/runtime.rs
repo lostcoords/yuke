@@ -11,10 +11,10 @@ use std::task::Poll;
 use std::time::Instant;
 
 use rquickjs::{AsyncContext, AsyncRuntime, Ctx, Module, Object, Persistent, Value};
-use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::sync::{Notify, oneshot, watch};
 
 use crate::display::Interface;
-use crate::error::{Error, Report, ScriptError, caught, report_job};
+use crate::error::{ConsoleFunction, ConsoleLevel, Error, FaultFunction, Reporter, ScriptError, caught, report_job};
 use crate::loader::{ModuleLoader, NameResolver};
 use crate::native;
 use crate::native::term::{Frames, drive};
@@ -50,6 +50,8 @@ pub struct Builder {
     states: Vec<StoreState>,
     natives: Vec<NativeGroup>,
     on_drop: Vec<Box<dyn FnOnce()>>,
+    console: Option<ConsoleFunction>,
+    fault: Option<FaultFunction>,
 }
 
 impl fmt::Debug for Builder {
@@ -96,6 +98,19 @@ impl Builder {
         self
     }
 
+    /// Send each entry of `console` to `console`, in place of a line on stderr.
+    pub fn set_console_function(&mut self, console: impl Fn(ConsoleLevel, String) + 'static) -> &mut Self {
+        self.console = Some(Rc::new(console));
+        self
+    }
+
+    /// Send each fault to `fault`, in place of a line on stderr. A fault is a throw that belongs to no call, such as
+    /// a throw in a timer callback or a promise rejection with no handler.
+    pub fn set_fault_function(&mut self, fault: impl Fn(ScriptError) + 'static) -> &mut Self {
+        self.fault = Some(Rc::new(fault));
+        self
+    }
+
     /// Store `value` in the context before the natives start. A later value of the same type replaces it.
     pub(crate) fn state<T: 'static>(&mut self, value: T) -> &mut Self {
         self.states.push(Box::new(move |ctx| native::store_state(ctx, value)));
@@ -115,8 +130,7 @@ impl Builder {
     }
 
     /// Build the engine and start its local drive task. The parts of the extensions go to this runtime, and the
-    /// builder keeps only its settings. The receiver gets each [`Report`]: a script failure that belongs to no call,
-    /// a notice or an event of a plugin, or a `console` entry.
+    /// builder keeps only its settings.
     ///
     /// # Errors
     ///
@@ -125,7 +139,7 @@ impl Builder {
     /// # Panics
     ///
     /// Panics outside a [`tokio::runtime::LocalRuntime`] or a [`tokio::task::LocalSet`].
-    pub async fn build(&mut self) -> Result<(Runtime, mpsc::UnboundedReceiver<Report>), Error> {
+    pub async fn build(&mut self) -> Result<Runtime, Error> {
         let parts = Parts {
             cache: self.cache.clone(),
             http: Arc::clone(&self.http),
@@ -134,6 +148,7 @@ impl Builder {
             states: std::mem::take(&mut self.states),
             natives: std::mem::take(&mut self.natives),
             on_drop: std::mem::take(&mut self.on_drop),
+            reporter: Reporter::new(self.console.take(), self.fault.take()),
         };
         Runtime::start(parts).await
     }
@@ -148,6 +163,7 @@ struct Parts {
     states: Vec<StoreState>,
     natives: Vec<NativeGroup>,
     on_drop: Vec<Box<dyn FnOnce()>>,
+    reporter: Reporter,
 }
 
 /// A QuickJS runtime with a local drive task. A drop of the runtime asks the task to stop and does not wait.
@@ -232,29 +248,22 @@ impl Runtime {
             states: Vec::new(),
             natives: Vec::new(),
             on_drop: Vec::new(),
+            console: None,
+            fault: None,
         }
     }
 
-    async fn start(parts: Parts) -> Result<(Self, mpsc::UnboundedReceiver<Report>), Error> {
-        let (reports, report_receiver) = mpsc::unbounded_channel();
+    async fn start(parts: Parts) -> Result<Self, Error> {
+        let reporter = parts.reporter.clone();
         let (stop, stopped) = oneshot::channel();
         let (show, shown) = oneshot::channel();
         let stopping = Rc::new(Cell::new(false));
         let deadline = Rc::new(Cell::new(None));
-        let engine = Rc::new(
-            Engine::new(
-                parts,
-                Rc::clone(&stopping),
-                Rc::clone(&deadline),
-                shown,
-                reports.clone(),
-            )
-            .await?,
-        );
+        let engine = Rc::new(Engine::new(parts, Rc::clone(&stopping), Rc::clone(&deadline), shown).await?);
         let access = EngineAccess {
             engine: Rc::downgrade(&engine),
         };
-        let task = tokio::task::spawn_local(drive_engine(engine, stopped, reports));
+        let task = tokio::task::spawn_local(drive_engine(engine, stopped, reporter));
 
         let runtime = Self {
             access,
@@ -265,7 +274,7 @@ impl Runtime {
             show: Some(show),
             task,
         };
-        Ok((runtime, report_receiver))
+        Ok(runtime)
     }
 
     /// Import the module `name`: a built-in module such as `yuke:tools`, or the absolute path of a file. Wait for its
@@ -406,7 +415,7 @@ impl EngineAccess {
     }
 }
 
-async fn drive_engine(engine: Rc<Engine>, mut stopped: oneshot::Receiver<()>, reports: mpsc::UnboundedSender<Report>) {
+async fn drive_engine(engine: Rc<Engine>, mut stopped: oneshot::Receiver<()>, reporter: Reporter) {
     // The drive runs the promise reactions and the spawned futures. It holds the runtime, so it drops before the engine.
     let mut drive = pin!(engine.runtime.drive());
     loop {
@@ -424,8 +433,7 @@ async fn drive_engine(engine: Rc<Engine>, mut stopped: oneshot::Receiver<()>, re
                 // the next poll too, and a handler that comes in it is in time. A rejection that waits wakes the drive.
                 let mut pending = engine.rejections.pending.borrow_mut();
                 for (_, error, _) in pending.extract_if(.., |(_, _, seen)| *seen) {
-                    // The owner dropped the receiver, so it ignores faults.
-                    _ = reports.send(Report::Fault(error));
+                    reporter.fault(error);
                 }
                 if !pending.is_empty() {
                     for (_, _, seen) in pending.iter_mut() {
@@ -434,7 +442,7 @@ async fn drive_engine(engine: Rc<Engine>, mut stopped: oneshot::Receiver<()>, re
                     context.waker().wake_by_ref();
                 }
                 Poll::Pending
-            }) => engine.context.with(|ctx| report_job(&ctx, &job, &reports)).await,
+            }) => engine.context.with(|ctx| report_job(&ctx, &job, &reporter)).await,
         }
     }
 }
@@ -469,8 +477,8 @@ impl Engine {
         stopping: Rc<Cell<bool>>,
         deadline: Rc<Cell<Option<Instant>>>,
         shown: oneshot::Receiver<Option<String>>,
-        reports: mpsc::UnboundedSender<Report>,
     ) -> Result<Self, Error> {
+        let reporter = parts.reporter;
         let engine_error = |error: rquickjs::Error| Error::Script(ScriptError::from_engine(&error));
         let runtime = AsyncRuntime::new().map_err(engine_error)?;
         runtime.set_max_stack_size(STACK).await;
@@ -516,14 +524,14 @@ impl Engine {
                 native::store_state(&ctx, interrupt)?;
                 native::store_state(&ctx, Rc::clone(&engine.frames))?;
                 native::store_state(&ctx, parts.http)?;
-                native::store_state(&ctx, reports.clone())?;
+                native::store_state(&ctx, reporter.clone())?;
                 for store in parts.states {
                     store(&ctx)?;
                 }
-                timers::install(&ctx, &engine.timers, reports.clone())?;
-                crate::error::install_report_error(&ctx, reports.clone())?;
+                timers::install(&ctx, &engine.timers, reporter.clone())?;
+                crate::error::install_report_error(&ctx, reporter.clone())?;
                 native::install(&ctx, &parts.natives)?;
-                ctx.spawn(drive(ctx.clone(), Rc::clone(&engine.frames), shown, reports));
+                ctx.spawn(drive(ctx.clone(), Rc::clone(&engine.frames), shown, reporter));
                 Ok(())
             })
             .await
