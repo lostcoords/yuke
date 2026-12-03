@@ -1,9 +1,9 @@
 /**
- * The images of `yuke:tui`: `ImageBitmap`, an image that is decoded once, as the `ImageBitmap` of the web, and
+ * The images of `kvik:tui`: `ImageBitmap`, an image that is decoded once, as the `ImageBitmap` of the web, and
  * `LiveImage`, an image whose frames a plugin replaces.
  */
-import type { Driver } from "yuke:internal/tui/core";
-import type { ImageBitmap as Bitmap, LiveImage as Live } from "yuke:tui";
+import type { Driver } from "kvik:internal/tui/core";
+import type { ImageBitmap as Bitmap, LiveImage as Live } from "kvik:tui";
 
 /** The size of an image in pixels. */
 export interface ImageSize {

@@ -3,7 +3,7 @@
  * them. The history serves a listener that starts late.
  */
 import { Listeners } from "kvik:internal/listeners";
-import type { Notice } from "yuke:tui";
+import type { Notice } from "kvik:tui";
 
 /** A notice before its count: the level, the source, the text, and the fields that the host adds. */
 export type NoticeFields = Omit<Notice, "count">;

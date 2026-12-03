@@ -1,7 +1,7 @@
 // `tui.dialog`: its head and footer rows, the order of the keys, the scroll of its body, and its close. `tui.select`: its answers.
 
+import { type KeyEvent, Picker, strokeOf, TextView, type View } from "kvik:tui";
 import { assertEquals, createFrame, type FrameTest, test, waitForSettled } from "yuke:test";
-import { type KeyEvent, Picker, strokeOf, TextView, type View } from "yuke:tui";
 
 /** A text view with the lines `count` lines. */
 function lines(count: number): TextView {

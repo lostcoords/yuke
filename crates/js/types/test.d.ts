@@ -26,6 +26,18 @@
  */
 declare module "yuke:test" {
   import type { UnixListener } from "kvik:net";
+  import type {
+    ClipboardImage,
+    Cursor,
+    KeyEvent,
+    Mount,
+    MouseEvent,
+    Point,
+    Size,
+    Startup,
+    Tui,
+    ViewFactory,
+  } from "kvik:tui";
   import type { ParsedToolCall, PluginApply, PluginSession, RoundFailureKind, ToolCallResult } from "yuke:plugins";
   import type {
     Block,
@@ -44,18 +56,6 @@ declare module "yuke:test" {
   } from "yuke:protocol";
   import type { ObjectSchema, ToolMedia } from "yuke:tools";
   import type { Interaction, Transcript } from "yuke:transcript";
-  import type {
-    ClipboardImage,
-    Cursor,
-    KeyEvent,
-    Mount,
-    MouseEvent,
-    Point,
-    Size,
-    Startup,
-    Tui,
-    ViewFactory,
-  } from "yuke:tui";
 
   /** A color of a frame cell: a palette index from 0 to 255, or `#` and six lower-case hex digits. */
   export type ScreenColor = number | `#${string}`;

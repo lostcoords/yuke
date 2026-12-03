@@ -1,10 +1,10 @@
 /**
- * `ScrollList` of `yuke:tui`: items rendered to rows, scrolled by display rows. Each item object keeps its height for
+ * `ScrollList` of `kvik:tui`: items rendered to rows, scrolled by display rows. Each item object keeps its height for
  * one width, and prefix heights find the first visible item. Only recent items keep their rows. The top item and its
  * row offset stay across a prepend, an update, and a resize. A list that follows the tail stays at the bottom.
  */
 import { Listeners } from "kvik:internal/listeners";
-import { registerHost, type WidgetHost } from "yuke:internal/tui/widgets";
+import { registerHost, type WidgetHost } from "kvik:internal/tui/widgets";
 import type {
   Canvas,
   MouseEvent,
@@ -15,7 +15,7 @@ import type {
   Size,
   TextRow,
   View,
-} from "yuke:tui";
+} from "kvik:tui";
 
 /** A wheel step moves this many rows. */
 const WHEEL_ROWS = 3;

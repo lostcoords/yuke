@@ -4,16 +4,16 @@
  */
 
 import { TestScreen, termCreateImage, termCreateLiveImage, termUpdateLiveImage } from "kvik:internal/native";
+import { ManualClock } from "kvik:internal/tui/clock";
+import { Core } from "kvik:internal/tui/core";
+import { parseKeys, splitStroke } from "kvik:internal/tui/keys";
+import { createMount } from "kvik:internal/tui/mount";
+import type { ClipboardImage, KeyCode, KeyEvent, MouseEvent, Point, Size, Startup, ViewFactory } from "kvik:tui";
 import { announce } from "yuke:internal/facts";
-import { ManualClock } from "yuke:internal/tui/clock";
-import { Core } from "yuke:internal/tui/core";
 import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
-import { parseKeys, splitStroke } from "yuke:internal/tui/keys";
-import { createMount } from "yuke:internal/tui/mount";
 import { createSurface } from "yuke:internal/tui/surface";
 import type { NoticeParams } from "yuke:protocol";
 import type { Frame, FrameTest, TestSurface } from "yuke:test";
-import type { ClipboardImage, KeyCode, KeyEvent, MouseEvent, Point, Size, Startup, ViewFactory } from "yuke:tui";
 
 const NONE = Object.freeze({ shift: false, alt: false, ctrl: false, super: false, hyper: false, meta: false });
 

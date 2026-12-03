@@ -1,8 +1,8 @@
 // The view of `tui.dialog`: an optional head row, a body, and a footer of the keys that work now. The body gets each key first,
 // and the dialog gets what the body leaves, as the scene routes a key from the focused view up to its parents.
 
-import { parseKeys, strokeOf } from "yuke:internal/tui/keys";
-import type { DialogKey, DialogOptions, Size, View } from "yuke:tui";
+import { parseKeys, strokeOf } from "kvik:internal/tui/keys";
+import type { DialogKey, DialogOptions, Size, View } from "kvik:tui";
 
 const TITLE = "dialog.title";
 const KEYS = "dialog.keys";

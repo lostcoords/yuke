@@ -1,14 +1,14 @@
 // The registries of the core of the terminal interface: the keys, the keymap, the commands, the styles, and the
 // notices.
 
-import { ManualClock } from "yuke:internal/tui/clock";
-import { Commands } from "yuke:internal/tui/commands";
+import { ManualClock } from "kvik:internal/tui/clock";
+import { Commands } from "kvik:internal/tui/commands";
+import { Keymap } from "kvik:internal/tui/keymap";
+import { Notices } from "kvik:internal/tui/notices";
+import { Styles } from "kvik:internal/tui/styles";
+import { type Command, parseKeys, strokeOf } from "kvik:tui";
 import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
-import { Keymap } from "yuke:internal/tui/keymap";
-import { Notices } from "yuke:internal/tui/notices";
-import { Styles } from "yuke:internal/tui/styles";
 import { assert, assertEquals, assertThrows, test, waitForSettled } from "yuke:test";
-import { type Command, parseKeys, strokeOf } from "yuke:tui";
 import { key, named } from "./terminal.ts";
 
 /** The wait of a sequence for its next stroke. */

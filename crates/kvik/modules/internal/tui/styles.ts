@@ -4,7 +4,7 @@
  * name the palette, which follows the color depth and the background of the terminal.
  */
 import type { TermColor, TermStyle } from "kvik:internal/native";
-import type { CanvasStyle, PaletteColor, Style, StylePatch, Theme, ThemeLook } from "yuke:tui";
+import type { CanvasStyle, PaletteColor, Style, StylePatch, Theme, ThemeLook } from "kvik:tui";
 
 const COLORS = ["fg", "bg", "underlineColor"] as const;
 /** The field of the cell style for each color field: the native style names the underline color `ul`. */

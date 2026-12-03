@@ -4,10 +4,10 @@
  */
 
 import { Listeners } from "kvik:internal/listeners";
+import { measure, spinner, truncate } from "kvik:tui";
 import type { ChatWorkingOptions, ChatWorkingTextOptions } from "yuke:chat";
 import type { ChatSession } from "yuke:internal/chat/session";
 import type { Transcript, TurnFailure } from "yuke:transcript";
-import { measure, spinner, truncate } from "yuke:tui";
 
 /** How long a tool call waits before the row offers to move it, so a quick call does not flash the hint. */
 const BACKGROUND_HINT_MS = 2000;

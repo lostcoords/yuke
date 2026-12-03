@@ -4,9 +4,9 @@
  * switches to the sessions of every folder.
  */
 
+import { fuzzyMatch, Picker, type PickerMatch, type Tui } from "kvik:tui";
 import type { PluginContext } from "yuke:plugins";
 import type { SessionRow } from "yuke:protocol";
-import { fuzzyMatch, Picker, type PickerMatch, type Tui } from "yuke:tui";
 
 /** The list shows at most this count of sessions. */
 const PAGE = 100;

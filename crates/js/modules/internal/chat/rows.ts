@@ -3,8 +3,7 @@
  * row. It wraps a text with a style and a link for each range of its source.
  */
 
-import type { ChatImageSource, ComposerRow, ComposerView } from "yuke:chat";
-import { wrap } from "yuke:internal/tui/text";
+import { wrap } from "kvik:internal/tui/text";
 import {
   type ImageBitmap,
   measure,
@@ -14,7 +13,8 @@ import {
   type TextRow,
   type TextSection,
   truncate,
-} from "yuke:tui";
+} from "kvik:tui";
+import type { ChatImageSource, ComposerRow, ComposerView } from "yuke:chat";
 
 /** The style groups of the chat. The default theme gives their look. */
 export const STYLE = {

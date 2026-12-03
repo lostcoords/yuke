@@ -2,7 +2,7 @@
  * Key specs and key strokes. `parseKeys` folds a written spec and `strokeOf` folds a key event, so the two always
  * agree.
  */
-import type { KeyEvent } from "yuke:tui";
+import type { KeyEvent } from "kvik:tui";
 
 /** The named keys: the codes of the host, and `space`. */
 const NAMED = new Set([

@@ -1,4 +1,4 @@
-//! The terminal module `yuke:internal/term`: the frame loop on a test display.
+//! The terminal module `kvik:internal/term`: the frame loop on a test display.
 
 use std::io::Write;
 use std::rc::Rc;
@@ -113,12 +113,12 @@ impl Output {
     }
 }
 
-/// Put the `term` of `yuke:internal/term` on the global object. Only the host imports an internal module.
+/// Put the `term` of `kvik:internal/term` on the global object. Only the host imports an internal module.
 async fn global_term(runtime: &Runtime) {
     runtime
         .handle()
         .with(async move |ctx: Ctx<'_>| {
-            let promise = caught(&ctx, Module::import(&ctx, "yuke:internal/term"))?;
+            let promise = caught(&ctx, Module::import(&ctx, "kvik:internal/term"))?;
             let namespace = caught(&ctx, promise.into_future::<Object<'_>>().await)?;
             let term = caught(&ctx, namespace.get::<_, Value<'_>>("term"))?;
             caught(&ctx, ctx.globals().set("term", term))

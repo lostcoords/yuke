@@ -8,8 +8,9 @@ Each release has one section. The release job publishes the section of each tag 
 
 - `CommitDisplay` in `yuke:protocol` has `reasoning`: the duration of each reasoning block of an answer. A reasoning
   transcript entry has `durationMs`. Old sessions have no durations.
-- The general modules move to the runtime kvik: `yuke:fs`, `yuke:net` and `yuke:process` are now `kvik:fs`,
-  `kvik:net` and `kvik:process`. Change the imports of each plugin.
+- The general modules move to the runtime kvik: `yuke:fs`, `yuke:net`, `yuke:process` and `yuke:tui` are now
+  `kvik:fs`, `kvik:net`, `kvik:process` and `kvik:tui`. Change the imports of each plugin. yuke adds its fields to
+  the `kvik:tui` types `Notice`, `Startup` and `EditorMedia`.
 
 ### Features
 

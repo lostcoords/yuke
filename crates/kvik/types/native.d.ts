@@ -3,8 +3,8 @@
 
 // The general natives, which kvik keeps: the terminal, the file system, HTTP, processes, sockets, URLs, the console.
 declare module "kvik:internal/native" {
+  import type { Cursor } from "kvik:tui";
   import type { Frame } from "yuke:test";
-  import type { Cursor } from "yuke:tui";
 
   /** The UTF-8 bytes of `text`, a well-formed string. */
   export function encodeText(text: string): Uint8Array;
@@ -405,7 +405,7 @@ declare module "kvik:internal/native" {
   /** True when the terminal draws 24-bit color. */
   export function termTruecolor(): boolean;
 
-  /** How the terminal interface started, as the JSON text of a `Startup` of `yuke:tui`. */
+  /** How the terminal interface started, as the JSON text of a `Startup` of `kvik:tui`. */
   export function termStartup(): string;
 
   /** The cells of `text`, a well-formed string. */

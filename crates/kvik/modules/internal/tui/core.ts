@@ -8,19 +8,19 @@ import { failureOf } from "kvik:internal/failure";
 import { Listeners } from "kvik:internal/listeners";
 import type { TermStyle } from "kvik:internal/native";
 import { Stack } from "kvik:internal/stack";
+import type { TermEvent } from "kvik:internal/term";
+import type { After } from "kvik:internal/tui/clock";
+import { Commands } from "kvik:internal/tui/commands";
+import type { CreatedImage, ImageSize } from "kvik:internal/tui/image";
+import { Keymap } from "kvik:internal/tui/keymap";
+import { strokeOf } from "kvik:internal/tui/keys";
+import { createMount, startView } from "kvik:internal/tui/mount";
+import { Notices } from "kvik:internal/tui/notices";
+import { Scene } from "kvik:internal/tui/scene";
+import { StatusItems } from "kvik:internal/tui/status";
+import { type DefaultTheme, Styles } from "kvik:internal/tui/styles";
+import { PlacedWidgets } from "kvik:internal/tui/widgets";
 import { frozen } from "kvik:internal/values";
-import type { TermEvent } from "yuke:internal/term";
-import type { After } from "yuke:internal/tui/clock";
-import { Commands } from "yuke:internal/tui/commands";
-import type { CreatedImage, ImageSize } from "yuke:internal/tui/image";
-import { Keymap } from "yuke:internal/tui/keymap";
-import { strokeOf } from "yuke:internal/tui/keys";
-import { createMount, startView } from "yuke:internal/tui/mount";
-import { Notices } from "yuke:internal/tui/notices";
-import { Scene } from "yuke:internal/tui/scene";
-import { StatusItems } from "yuke:internal/tui/status";
-import { type DefaultTheme, Styles } from "yuke:internal/tui/styles";
-import { PlacedWidgets } from "yuke:internal/tui/widgets";
 import type {
   CanvasStyle,
   ClipboardImage,
@@ -33,7 +33,7 @@ import type {
   Mount,
   Startup,
   View,
-} from "yuke:tui";
+} from "kvik:tui";
 
 /** A factory of the main view and its plugin. */
 interface MainSlot {

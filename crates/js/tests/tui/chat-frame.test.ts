@@ -1,9 +1,9 @@
 // The frame around the input of the chat: its insets, its paint, its context, and its owner.
 
+import { type Canvas, TextEditor } from "kvik:tui";
 import { ChatDocument, type ComposerFrameContext, composerRows } from "yuke:chat";
 import type { InteractionRequest } from "yuke:protocol";
 import { assertEquals, createFrame, test, waitForSettled } from "yuke:test";
-import { type Canvas, TextEditor } from "yuke:tui";
 import { fakeSessions, loadChat, replies, row } from "./chat.ts";
 
 const QUESTION: InteractionRequest = {

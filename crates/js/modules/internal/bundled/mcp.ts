@@ -4,11 +4,11 @@
  * a browser that cannot reach yuke. `/mcp logout <server>` removes the stored login of a server.
  */
 
+import type { Canvas, Tui, View } from "kvik:tui";
 import { openBrowser } from "yuke:internal/browser";
 import { mcp as logins, type McpLoginInProgress, type McpLogins } from "yuke:internal/sessions";
 import type { PluginContext } from "yuke:plugins";
 import type { LoginOutcome, McpServer, McpServerState, SessionId } from "yuke:protocol";
-import type { Canvas, Tui, View } from "yuke:tui";
 
 /** The text of a server state in a list. */
 function stateText(state: McpServerState): string {

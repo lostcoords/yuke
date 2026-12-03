@@ -1,12 +1,12 @@
 // The styles of the core: its theme listeners, and a theme against the palette, the plugin styles, and Markdown.
 
+import { Core } from "kvik:internal/tui/core";
+import { Styles } from "kvik:internal/tui/styles";
+import { Markdown } from "kvik:tui";
 import { addListener, announce } from "yuke:internal/facts";
-import { Core } from "yuke:internal/tui/core";
 import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
-import { Styles } from "yuke:internal/tui/styles";
 import { createSurface } from "yuke:internal/tui/surface";
 import { assert, assertEquals, createFrame, test } from "yuke:test";
-import { Markdown } from "yuke:tui";
 import { fakeTerminal } from "./terminal.ts";
 
 test("a theme listener hears each new theme and each new background until its remover runs", () => {

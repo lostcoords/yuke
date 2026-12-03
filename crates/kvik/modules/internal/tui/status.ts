@@ -3,7 +3,7 @@
  * none of them: a bar plugin reads them and draws them.
  */
 import { Listeners } from "kvik:internal/listeners";
-import type { StatusEntry, StatusItem } from "yuke:tui";
+import type { StatusEntry, StatusItem } from "kvik:tui";
 
 export class StatusItems {
   readonly #items = new Map<string, StatusItem>();

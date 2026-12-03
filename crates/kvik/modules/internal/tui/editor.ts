@@ -1,12 +1,13 @@
 /**
- * `TextEditor` of `yuke:tui`: a text draft with spans, a selection, and the default editing keys. The display text
+ * `TextEditor` of `kvik:tui`: a text draft with spans, a selection, and the default editing keys. The display text
  * shows the label of each span in place of its source. `lines` splits the display text at its line ends. `rows` wraps
  * each line at the width of the editor. Each position is a source offset.
  */
-import { drawMarked, type Mark } from "yuke:internal/tui/canvas";
-import { strokeOf } from "yuke:internal/tui/keys";
-import { graphemes, measure, offsetAtColumn, wrap } from "yuke:internal/tui/text";
-import { registerWidget, TextSupport } from "yuke:internal/tui/widgets";
+import { drawMarked, type Mark } from "kvik:internal/tui/canvas";
+import { strokeOf } from "kvik:internal/tui/keys";
+import { graphemes, measure, offsetAtColumn, wrap } from "kvik:internal/tui/text";
+import { registerWidget, TextSupport } from "kvik:internal/tui/widgets";
+import { frozen, jsonCopy } from "kvik:internal/values";
 import type {
   Bias,
   Canvas,
@@ -30,7 +31,7 @@ import type {
   TextEdit,
   TextExtension,
   TextWidget,
-} from "yuke:tui";
+} from "kvik:tui";
 
 const SELECTION = "editor.selection";
 const LABEL = "editor.label";
@@ -641,18 +642,7 @@ function checkSpans(text: string, spans: readonly EditorSpan[]): readonly Editor
       end = to;
       if (span.kind === "paste") return Object.freeze({ from, to, kind: "paste", label });
       if (text.slice(from, to) !== "￼") throw new RangeError("an image span covers one U+FFFC");
-      const { media } = span;
-      const copy = {
-        blob: Object.freeze({ digest: media.blob.digest, len: media.blob.len }),
-        mimeType: media.mimeType,
-      };
-      return Object.freeze({
-        from,
-        to,
-        kind: "image",
-        label,
-        media: Object.freeze(media.filename === undefined ? copy : { ...copy, filename: media.filename }),
-      });
+      return Object.freeze({ from, to, kind: "image", label, media: frozen(jsonCopy(span.media)) });
     }),
   );
 }

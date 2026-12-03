@@ -22,11 +22,11 @@ import {
   termTitle,
   termTruecolor,
 } from "kvik:internal/native";
-import type { KeyEvent, MouseEvent, Notice, PasteEvent, Startup } from "yuke:tui";
+import type { KeyEvent, MouseEvent, Notice, PasteEvent, Startup } from "kvik:tui";
 
 export type Style = TermStyle;
 
-/** An event of the frame loop. The key and the mouse events are the public ones of `yuke:tui`. */
+/** An event of the frame loop. The key and the mouse events are the public ones of `kvik:tui`. */
 export type TermEvent =
   /** The first event of a runtime. After a reload, `snapshot` is the text that the old runtime gave `term.reload`. */
   | { readonly type: "start"; readonly snapshot?: string }

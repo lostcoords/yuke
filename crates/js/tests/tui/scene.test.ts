@@ -1,10 +1,10 @@
 // The core of the terminal interface on a fake 20×6 driver: placement, clipping, input routing, focus, overlays, the
 // main view, the plugin surface, and the snapshot of a reload.
 
-import { Core } from "yuke:internal/tui/core";
+import { Core } from "kvik:internal/tui/core";
+import { type Cursor, type JsonValue, type Mount, type MouseEvent, stack, type View } from "kvik:tui";
 import { createSurface } from "yuke:internal/tui/surface";
 import { assert, assertEquals, assertThrows, test } from "yuke:test";
-import { type Cursor, type JsonValue, type Mount, type MouseEvent, stack, type View } from "yuke:tui";
 import { atoms, click, fakeTerminal, key, named } from "./terminal.ts";
 
 test("a placed child draws in its rect and is cut to it", () => {

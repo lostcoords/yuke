@@ -1,12 +1,12 @@
 /**
- * `TextView` of `yuke:tui`: a read-only document of items and sections, drawn from the rows of a scroll list. Each
+ * `TextView` of `kvik:tui`: a read-only document of items and sections, drawn from the rows of a scroll list. Each
  * row knows its section, and the source of each segment maps a display offset to a section offset. A copy joins rows
  * by their joins, and puts one line end between two sections and between two items.
  */
-import { drawMarked, type Mark } from "yuke:internal/tui/canvas";
-import { ScrollList } from "yuke:internal/tui/scroll";
-import { graphemes, measure, offsetAtColumn, wrap } from "yuke:internal/tui/text";
-import { attachHost, registerWidget, TextSupport } from "yuke:internal/tui/widgets";
+import { drawMarked, type Mark } from "kvik:internal/tui/canvas";
+import { ScrollList } from "kvik:internal/tui/scroll";
+import { graphemes, measure, offsetAtColumn, wrap } from "kvik:internal/tui/text";
+import { attachHost, registerWidget, TextSupport } from "kvik:internal/tui/widgets";
 import type {
   Bias,
   Canvas,
@@ -36,7 +36,7 @@ import type {
   TextViewChange,
   TextViewOptions,
   TextWidget,
-} from "yuke:tui";
+} from "kvik:tui";
 
 const SELECTION = "textView.selection";
 

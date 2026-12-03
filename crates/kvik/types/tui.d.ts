@@ -1,4 +1,4 @@
-// The declaration of the public module `yuke:tui`.
+// The declaration of the public module `kvik:tui`.
 
 /**
  * The types of the terminal interface and its stateless helpers. An import of this module starts nothing, so a plugin
@@ -7,9 +7,7 @@
  * remover does nothing. `wrapRoot`, `overlay`, and `dialog` return a `Mount`: its `close` removes the view.
  * `setDocument`, `setText`, and `setItems` change the content of a widget, so they return nothing.
  */
-declare module "yuke:tui" {
-  import type { Media, NoticeLevel, SessionId } from "yuke:protocol";
-
+declare module "kvik:tui" {
   /** A size in cells. */
   export interface Size {
     readonly width: number;
@@ -273,17 +271,18 @@ declare module "yuke:tui" {
     readonly priority: number;
   }
 
+  /** The level of a notice. */
+  export type NoticeLevel = "debug" | "info" | "warn" | "error";
+
   /**
-   * A notice of the host or of a plugin. A notice with the level, source, text, and session of the last one raises
-   * `count`.
+   * A notice of the host or of a plugin. A notice with the same fields as the last one raises `count`. The host can add
+   * its own fields: it declares them in an augmentation of this interface.
    */
   export interface Notice {
     readonly level: NoticeLevel;
     /** The plugin name, `console`, `core`, or `host:…`. */
     readonly source: string;
     readonly text: string;
-    /** The session of the notice, when it has one. */
-    readonly sessionId?: SessionId | undefined;
     readonly count: number;
   }
 
@@ -483,11 +482,17 @@ declare module "yuke:tui" {
     ensureVisible: (position: P) => boolean;
   }
 
+  /**
+   * The image of an image span: a JSON value that the host gives, such as a reference to its stored bytes. The host
+   * declares its fields in an augmentation of this interface. The editor keeps a frozen copy.
+   */
+  export interface EditorMedia {}
+
   /** A range of an editor that shows a label and edits as one unit: a long paste, or an image (one U+FFFC). */
   export type EditorSpan = OffsetRange &
     (
       | { readonly kind: "paste"; readonly label: string }
-      | { readonly kind: "image"; readonly label: string; readonly media: Readonly<Media> }
+      | { readonly kind: "image"; readonly label: string; readonly media: Readonly<EditorMedia> }
     );
 
   /** The draft of an editor: its text, its selection, and its spans. */
@@ -1042,17 +1047,10 @@ declare module "yuke:tui" {
     | { readonly [key: string]: JsonValue };
 
   /**
-   * How the terminal interface started.
-   * A reload keeps the folder and the session.
+   * How the terminal interface started: the fields that the host gives, such as its folder and its version. The host
+   * declares them in an augmentation of this interface.
    */
-  export interface Startup {
-    /** The folder that yuke started in. */
-    readonly folder: string;
-    /** The session of `--continue` or `--resume`. The chat shows it at the start, and a reload keeps its own session. */
-    readonly sessionId?: SessionId | undefined;
-    /** The version of yuke, such as `0.1.0`. */
-    readonly version: string;
-  }
+  export interface Startup {}
 
   /** The surface of one plugin: `ctx.get("tui")`. Each registration and mount belongs to the plugin. */
   export interface Tui {
@@ -1113,7 +1111,7 @@ declare module "yuke:tui" {
      * title, and after the quit, the terminal shows the title of the shell. The terminal drops control characters.
      *
      * ```ts
-     * tui.setTitle(() => `yuke · ${sessionTitle}`);
+     * tui.setTitle(() => `notes · ${fileName}`);
      * ```
      */
     readonly setTitle: (title: () => string) => () => void;
@@ -1133,7 +1131,7 @@ declare module "yuke:tui" {
     /**
      * Add a guard of each quit: `guard` gets the function that lets the quit go on, and it can call that function later
      * or never. Each guard in add order gets a call after the guard before it lets the quit go on, so one plugin cannot
-     * drop the guard of another. yuke writes the `text` of each call, when there is one, after it restores the
+     * drop the guard of another. The host writes the `text` of each call, when there is one, after it restores the
      * terminal. A kill of the process does not ask.
      */
     readonly addQuitGuard: (guard: (quit: (text?: string) => void) => void) => () => void;
@@ -1183,7 +1181,7 @@ declare module "yuke:tui" {
       readonly add: (groups: Readonly<Record<string, StylePatch>>) => () => void;
       /**
        * Add a theme, and return its remover. It applies nothing until it is active. The newest of a name wins. The name
-       * `default` is reserved for the look of yuke.
+       * `default` is reserved for the look of the host.
        */
       readonly addTheme: (name: string, theme: Theme) => () => void;
       /** The names of the themes, `default` first. */

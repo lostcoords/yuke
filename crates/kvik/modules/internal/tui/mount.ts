@@ -1,6 +1,6 @@
 /** A mount: one close path for a main view, an overlay, or a root. */
 import { failureOf } from "kvik:internal/failure";
-import type { Mount, View } from "yuke:tui";
+import type { Mount, View } from "kvik:tui";
 
 /**
  * A mount whose first `close()` aborts its signal, then runs `closed`. Later calls do nothing, so each close path (a

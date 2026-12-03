@@ -4,10 +4,10 @@
  * newest binding. The first enabled command runs. `key` returns `false` when no enabled command takes the key, and the
  * caller then gives it to the focused view.
  */
-import type { After } from "yuke:internal/tui/clock";
-import type { Commands } from "yuke:internal/tui/commands";
-import { parseKeys, strokeOf } from "yuke:internal/tui/keys";
-import type { KeyEvent } from "yuke:tui";
+import type { After } from "kvik:internal/tui/clock";
+import type { Commands } from "kvik:internal/tui/commands";
+import { parseKeys, strokeOf } from "kvik:internal/tui/keys";
+import type { KeyEvent } from "kvik:tui";
 
 /** The wait for the next stroke of a sequence. Then the prefix runs alone, unless it ran before the wait. */
 const SEQUENCE_MS = 1000;
