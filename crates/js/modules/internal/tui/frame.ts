@@ -2,6 +2,7 @@
  * `createFrame` of `yuke:test`: the real core on a `TestScreen` instead of the terminal. Each input goes to
  * `Core.event`, and a frame follows each input. The timers of the core run on a manual clock that `advance` moves.
  */
+import { announce } from "yuke:internal/facts";
 import { TestScreen, termCreateImage, termCreateLiveImage, termUpdateLiveImage } from "yuke:internal/native";
 import { ManualClock } from "yuke:internal/tui/clock";
 import { Core } from "yuke:internal/tui/core";
@@ -65,6 +66,7 @@ export function createFrame(
     reload: () => {},
     startup: () => shown,
   });
+  core.addThemeListener((change) => announce("theme.changed", change));
   const root = create === undefined ? undefined : core.scene.wrapRoot("test", create);
   let frame: Frame;
   const draw = (): Frame => {

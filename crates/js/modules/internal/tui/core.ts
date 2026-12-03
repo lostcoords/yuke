@@ -4,7 +4,6 @@
  * and along the focus path. An Escape that nothing takes closes the top modal.
  */
 
-import { announce } from "yuke:internal/facts";
 import { failureOf } from "yuke:internal/failure";
 import { Listeners } from "yuke:internal/listeners";
 import type { TermStyle } from "yuke:internal/native";
@@ -110,6 +109,12 @@ export const CORE = "core";
 /** The status item of the pending keys of a sequence. */
 const KEYS_ITEM = `${CORE}:keys`;
 
+/** The theme after a change of the theme or of the terminal background. */
+export interface ThemeChange {
+  readonly name: string;
+  readonly background: "dark" | "light";
+}
+
 export class Core {
   readonly notices = new Notices();
   readonly status: StatusItems;
@@ -130,6 +135,7 @@ export class Core {
   /** The guards that decide on a quit, in add order. */
   readonly #quitGuards = new Set<{ readonly guard: QuitGuard }>();
   readonly #focusListeners = new Listeners<[FocusChange]>();
+  readonly #themeListeners = new Listeners<[ThemeChange]>();
   readonly #inputHandlers = new Set<{ readonly handler: (event: InputEvent) => boolean }>();
   /** A frame request or a resize came after the last layout, so the next event needs a new layout. */
   #stale = true;
@@ -145,9 +151,9 @@ export class Core {
     };
     this.startup = frozen(driver.startup());
     const frame = (): void => this.driver.requestFrame();
-    const report = (source: string, text: string): void => this.notices.add("error", source, text);
+    const report = (source: string, text: string): void => this.notices.add({ level: "error", source, text });
     const themeChanged = (): void =>
-      announce("theme.changed", { name: this.styles.theme, background: driver.background() });
+      this.#themeListeners.call({ name: this.styles.theme, background: driver.background() });
     this.styles = new Styles(driver.truecolor, driver.background, frame, themeChanged);
     // A notice changes what a listener, such as the toasts, draws.
     this.notices.addListener(frame);
@@ -213,6 +219,16 @@ export class Core {
     return this.#focusListeners.add(listener);
   }
 
+  /**
+   * Give each change of the theme or of the terminal background to `listener`.
+   *
+   * @param listener Gets the theme name and the background after the change.
+   * @returns The remover.
+   */
+  addThemeListener(listener: (change: ThemeChange) => void): () => void {
+    return this.#themeListeners.add(listener);
+  }
+
   /** Give each input event to `handler` before the scene and the keymap. A `true` answer takes the event. */
   addInputHandler(handler: (event: InputEvent) => boolean): () => void {
     const entry = { handler };
@@ -228,7 +244,7 @@ export class Core {
       try {
         callback();
       } catch (error) {
-        this.notices.add("error", owner, `A timer failed: ${failureOf(error)}`);
+        this.notices.add({ level: "error", source: owner, text: `A timer failed: ${failureOf(error)}` });
       }
       this.driver.requestFrame();
     });
@@ -302,9 +318,11 @@ export class Core {
           this.keymap.cancel();
         }
         return;
-      case "notice":
-        this.notices.add(event.level, event.source, event.text, event.sessionId);
+      case "notice": {
+        const { type, ...fields } = event;
+        this.notices.add(fields);
         return;
+      }
       case "start":
         // The plugins of a first start load after this event, and those of a reload before it.
         this.#started = true;
@@ -315,7 +333,7 @@ export class Core {
         return;
       case "background":
         this.styles.refresh();
-        announce("theme.changed", { name: this.styles.theme, background: event.background });
+        this.#themeListeners.call({ name: this.styles.theme, background: event.background });
         return;
       case "resize":
         this.#stale = true;
@@ -373,7 +391,7 @@ export class Core {
       slot.owner,
       (own) => slot.create(own, saved),
       main.mount,
-      (source, text) => this.notices.add("error", source, text),
+      (source, text) => this.notices.add({ level: "error", source, text }),
     );
     if (main.view !== undefined) this.scene.focusRoot(main.view);
   }

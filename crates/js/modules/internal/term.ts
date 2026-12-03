@@ -22,8 +22,7 @@ import {
   termTitle,
   termTruecolor,
 } from "yuke:internal/native";
-import type { SessionId } from "yuke:protocol";
-import type { KeyEvent, MouseEvent, PasteEvent, Startup } from "yuke:tui";
+import type { KeyEvent, MouseEvent, Notice, PasteEvent, Startup } from "yuke:tui";
 
 export type Style = TermStyle;
 
@@ -37,15 +36,8 @@ export type TermEvent =
   | { readonly type: "resize"; readonly w: number; readonly h: number }
   | { readonly type: "focus"; readonly focused: boolean }
   | { readonly type: "background"; readonly background: "dark" | "light" }
-  /** A notice of the host or of a plugin. `source` is the plugin name, `console`, or `host:…`. */
-  | {
-      readonly type: "notice";
-      readonly level: "debug" | "info" | "warn" | "error";
-      readonly source: string;
-      readonly text: string;
-      /** The session of the notice, when it has one. */
-      readonly sessionId?: SessionId | undefined;
-    };
+  /** A notice of the host or of a plugin, with the fields that the host adds. */
+  | ({ readonly type: "notice" } & Omit<Notice, "count">);
 
 /** What `term.run` takes. */
 interface Handler {
