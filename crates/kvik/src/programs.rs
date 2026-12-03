@@ -51,7 +51,7 @@ pub fn new_session(command: &mut Command) {
     }
 }
 
-/// A program of a plugin, with its arguments and without a shell.
+/// A program that a script starts, with its arguments and without a shell.
 #[derive(Debug, FromJs)]
 #[qjs(rename_all = "camelCase")]
 pub(crate) struct Program {

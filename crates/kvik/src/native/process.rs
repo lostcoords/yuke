@@ -1,4 +1,4 @@
-//! The native of `kvik:process`: a program of a plugin, without a shell.
+//! The native of `kvik:process`: a program that a script starts, without a shell.
 //! - `processSpawn` starts a program and gives its child. `processStatus` gives the status of the leader at its exit.
 //! - `processRead` reads one chunk of stdout or stderr, and gives `undefined` at the end. `processClose` closes a pipe.
 //! - `processKill` sends a signal to the group. `processStop` stops the group, and a free of the child does too.
@@ -102,7 +102,7 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result
         Function::new(ctx.clone(), |ctx: Ctx<'js>, child: Class<'js, Child>| {
             let mut status = child.borrow().status.clone();
             Promise::wrap_future(&ctx.clone(), async move {
-                // The future holds the child, so the program runs until its exit without a reference of the plugin.
+                // The future holds the child, so the program runs until its exit without a reference of the script.
                 let exited = status
                     .wait_for(Option::is_some)
                     .await

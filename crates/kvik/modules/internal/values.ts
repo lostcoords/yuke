@@ -1,6 +1,6 @@
-// The copies of the values that plugins give the host.
+// The copies of the values that user code gives the host.
 
-/** A copy of the JSON value `value`, so a later change by the plugin does not reach the host. */
+/** A copy of the JSON value `value`, so a later change by the user code does not reach the host. */
 export function jsonCopy<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }

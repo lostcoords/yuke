@@ -1,4 +1,4 @@
-//! `TestScreen`: a cell grid for the frame tests of `yuke:test`. It draws with the rules of the terminal grid.
+//! `TestScreen`: a cell grid for frame tests. It draws with the rules of the terminal grid.
 //! `frame()` gives its cells and its cursor without a terminal.
 
 use std::cell::RefCell;

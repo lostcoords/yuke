@@ -94,7 +94,7 @@ pub(crate) enum Image {
     Decoded(Decoded),
     /// The decode failed, so the image draws nothing.
     Failed,
-    /// An image whose frames a plugin replaces.
+    /// An image whose frames a script replaces.
     Live(Live),
 }
 

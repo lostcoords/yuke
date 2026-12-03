@@ -471,3 +471,12 @@ fn the_device_stays_canonical_while_a_suspend_stops_the_process() {
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
     }
 }
+
+#[test]
+fn a_copy_is_osc_52_and_also_a_tmux_passthrough_in_tmux() {
+    assert_eq!(clipboard_copy("hi", false), b"\x1b]52;c;aGk=\x07");
+    assert_eq!(
+        clipboard_copy("hi", true),
+        b"\x1b]52;c;aGk=\x07\x1bPtmux;\x1b\x1b]52;c;aGk=\x07\x1b\\"
+    );
+}
