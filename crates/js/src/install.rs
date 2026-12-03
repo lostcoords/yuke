@@ -46,6 +46,9 @@ pub struct Yuke {
     /// Gets each report: the faults and the `console` entries of the runtime, and the notices and the events of the
     /// plugins. A dropped receiver ignores them.
     pub reports: mpsc::UnboundedSender<Report>,
+    /// The value of `tui.startup` when the runtime has a terminal interface: the folder, the session, and the version
+    /// of the start.
+    pub tui_startup: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl std::fmt::Debug for Yuke {
@@ -78,6 +81,7 @@ pub async fn install(runtime: &Runtime, yuke: Yuke) -> Result<(), Error> {
     runtime.set_app_data(registry);
     runtime.set_app_data(yuke.test_host);
     runtime.set_app_data(yuke.reports);
+    runtime.set_app_data(native::tui::Startup(yuke.tui_startup.map(Rc::new)));
     runtime.set_app_data(Loading::new(false));
     runtime.register_native_module(native::YUKE, &native::GROUPS).await
 }

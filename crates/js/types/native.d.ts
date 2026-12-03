@@ -4,6 +4,7 @@
 // The natives of yuke: the tools, the sessions, the models, the plugins, the clipboard, and the test host.
 declare module "yuke:internal/native" {
   import type { Operation } from "kvik:internal/native";
+  import type { Startup } from "kvik:tui";
   import type { HostEvents } from "yuke:plugins";
   import type {
     AddPluginsParams,
@@ -326,6 +327,9 @@ declare module "yuke:internal/native" {
 
   /** Close the sessions and the plugins of the host, then check the model script. */
   export function testHostClose(request: null): Operation<undefined>;
+
+  /** How the terminal interface of yuke started. A runtime without a terminal interface throws. */
+  export function tuiStartup(): Startup;
 
   /** A new socket path in the folder for temporary files, with no file yet. */
   export function testSocketPath(): string;

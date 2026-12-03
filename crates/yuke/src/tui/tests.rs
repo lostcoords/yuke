@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use kvik::{Display, DisplayInput, Interface};
+use kvik::{Display, DisplayInput};
 use kvik_term::{Capabilities, Code, Event, Key, Size};
 use yuke_agent::{Session, Store};
 use yuke_ai::scripted::ScriptedTransport;
@@ -120,7 +120,7 @@ async fn started(place: &Place, display: &Arc<Display>) -> App {
 async fn started_on(place: &Place, display: &Arc<Display>, session: Option<SessionId>) -> App {
     let startup = super::startup("/work".to_owned(), session);
     let machine = crate::app::Machine {
-        interface: Some(Interface {
+        interface: Some(super::Interface {
             display: Arc::clone(display),
             startup,
         }),
@@ -173,6 +173,34 @@ async fn the_console_of_a_plugin_reaches_the_screen_as_a_notice() {
     let app = started(&place, &display).await;
 
     output.shows("info console: hello from a plugin").await;
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_reload_command_asks_the_host_for_a_reload_with_the_snapshot() {
+    let place = Place::new("tui", "reload_command");
+    place.plugin(
+        "reloader",
+        "export function apply(ctx) { ctx.get('tui').commands.run('core:reload'); }",
+    );
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["reloader"] }"#).unwrap();
+    let (display, mut requests) = Display::new(
+        Size { columns: 20, rows: 3 },
+        Box::new(Output::default()),
+        Capabilities::default(),
+    )
+    .unwrap();
+
+    let app = started(&place, &display).await;
+
+    let request = requests.try_recv().unwrap();
+    let kvik::DisplayRequest::Host(value) = request else {
+        panic!("not a host request: {request:?}");
+    };
+    let super::HostRequest::Reload { snapshot } = serde_json::from_value(value).unwrap();
+    // The bundled chat is the main view, so the snapshot keeps it.
+    let snapshot: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(snapshot["main"]["owner"], "chat");
     app.shutdown().await;
 }
 
@@ -325,7 +353,14 @@ async fn a_reload_while_the_first_plugins_load_gives_a_notice() {
 
     reload(None, &display, "{}".to_owned()).await;
 
-    let messages: Vec<String> = display.take_notices().into_iter().map(|notice| notice.text).collect();
+    let messages: Vec<String> = display
+        .take_host_values()
+        .into_iter()
+        .filter_map(|value| match serde_json::from_value(value) {
+            Ok(super::HostValue::Notice { notice }) => Some(notice.text),
+            Err(_) => None,
+        })
+        .collect();
     assert_eq!(messages, ["The reload failed: yuke is still loading the plugins"]);
 }
 
@@ -380,7 +415,7 @@ async fn a_quit_during_a_reload_keeps_its_text_and_drops_the_other_requests() {
     let (sender, mut requests) = tokio::sync::mpsc::unbounded_channel();
     for request in [
         kvik::DisplayRequest::Suspend,
-        kvik::DisplayRequest::Reload("{}".to_owned()),
+        kvik::DisplayRequest::Host(serde_json::json!({ "kind": "reload", "snapshot": "{}" })),
         kvik::DisplayRequest::Quit(Some("bye".to_owned())),
     ] {
         sender.send(request).unwrap();

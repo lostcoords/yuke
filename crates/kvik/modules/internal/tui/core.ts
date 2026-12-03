@@ -103,7 +103,6 @@ export interface Driver {
   /** Quit. The host writes `text`, when there is one, after it restores the terminal. */
   readonly quit: (text?: string) => void;
   readonly suspend: () => void;
-  readonly reload: (snapshot: string) => void;
   /** How the terminal interface started. The core reads it once. */
   readonly startup: () => Startup;
 }
@@ -323,11 +322,9 @@ export class Core {
           this.keymap.cancel();
         }
         return;
-      case "notice": {
-        const { type, ...fields } = event;
-        this.notices.add(fields);
+      case "host":
+        // The host code reads its own values before the core.
         return;
-      }
       case "start":
         // The plugins of a first start load after this event, and those of a reload before it.
         this.#started = true;
@@ -443,6 +440,5 @@ export class Core {
       "quit",
     );
     add("suspend", "Suspend to the shell", () => driver.suspend());
-    add("reload", "Reload the plugins", () => driver.reload(this.snapshot()), "reload");
   }
 }

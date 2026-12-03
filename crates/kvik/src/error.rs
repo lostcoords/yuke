@@ -40,16 +40,6 @@ pub enum Level {
 }
 
 impl Level {
-    /// The name of the level, as JavaScript writes it.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Debug => "debug",
-            Self::Info => "info",
-            Self::Warn => "warn",
-            Self::Error => "error",
-        }
-    }
-
     /// The level of the name `name`, as the console module sends it.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         match name {

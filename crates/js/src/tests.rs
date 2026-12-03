@@ -293,6 +293,7 @@ fn yuke(processes: Rc<Processes>, reports: mpsc::UnboundedSender<Report>) -> Yuk
         processes,
         test_host: None,
         reports,
+        tui_startup: None,
     }
 }
 

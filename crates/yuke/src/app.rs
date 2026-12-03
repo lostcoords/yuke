@@ -88,7 +88,7 @@ pub(crate) struct Machine {
     pub(crate) http: Arc<kvik_http::Client>,
     /// The terminal interface, or `None` with no view.
     /// Each runtime of a reload draws on its display.
-    pub(crate) interface: Option<kvik::Interface>,
+    pub(crate) interface: Option<crate::tui::Interface>,
     /// Every module can import the `yuke:internal/` modules, as in the tests of yuke. It is `false` in production.
     pub(crate) internal_imports: bool,
     /// What the app of a test needs beyond production, or `None` outside a test.
@@ -980,8 +980,10 @@ async fn start_runtime(
         terminal: shared
             .machine
             .interface
-            .clone()
-            .map_or(kvik::Terminal::None, kvik::Terminal::Host),
+            .as_ref()
+            .map_or(kvik::Terminal::None, |interface| {
+                kvik::Terminal::Host(Arc::clone(&interface.display))
+            }),
         modules: yuke_js::modules(),
         internal_imports: shared.machine.internal_imports,
     })
@@ -998,6 +1000,11 @@ async fn start_runtime(
             processes: Rc::clone(&shared.processes),
             test_host: test.map(|test| Rc::clone(&test.host) as Rc<dyn yuke_js::TestHost>),
             reports,
+            tui_startup: shared
+                .machine
+                .interface
+                .as_ref()
+                .map(|interface| interface.startup.clone()),
         },
     )
     .await?;
