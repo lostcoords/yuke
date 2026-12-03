@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+kvik-build = { path = "../kvik-build" }
 async-trait = "0.1.92"
 base64 = "0.23.1"
 # clipboard-rs reads the image of the clipboard on macOS (PNG or TIFF), X11, and Wayland. `to_png` encodes it.
@@ -16,12 +17,6 @@ clipboard-rs = { version = "0.3.5", default-features = false, features = ["image
 # image scales a large image of a tool result or an attachment before the session stores it. The formats are the four
 # that the providers take.
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
-# oxc makes a breaking release each week, so each crate pins one exact version. The cache key holds this file too.
-oxc_allocator = "=0.153.0"
-oxc_ast = "=0.153.0"
-oxc_ast_visit = "=0.153.0"
-oxc_parser = "=0.153.0"
-oxc_span = "=0.153.0"
 # image decodes a whole PNG at once. The rows of png let a large PNG shrink while it decodes. image depends on it too.
 png = "0.18.1"
 rquickjs = { version = "0.15.0", default-features = false, features = ["std", "classes", "futures", "loader", "macro"] }
@@ -41,13 +36,8 @@ yuke-protocol = { path = "../protocol" }
 kvik-term = { path = "../kvik-term" }
 
 [build-dependencies]
-# build.rs strips and compiles the built-in modules with the same versions as the runtime.
-oxc_allocator = "=0.153.0"
-oxc_ast = "=0.153.0"
-oxc_ast_visit = "=0.153.0"
-oxc_parser = "=0.153.0"
-oxc_span = "=0.153.0"
-rquickjs = { version = "0.15.0", default-features = false, features = ["std", "loader"] }
+# build.rs strips and compiles the built-in modules with the stripper of the runtime.
+kvik-build = { path = "../kvik-build" }
 
 [dev-dependencies]
 kvik-http = { path = "../kvik-http", features = ["testing"] }

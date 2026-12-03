@@ -9,11 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
 
-use crate::typescript::strip;
-
-/// The sources that decide the JavaScript of a TypeScript file: the oxc versions of `Cargo.toml` and the transform.
-/// The cache key holds them, so a change of either one makes new cache entries.
-const TRANSFORM: [&str; 2] = [include_str!("../Cargo.toml"), include_str!("typescript.rs")];
+use kvik_build::strip;
 
 /// The start of the name of each temporary file. No cache file name starts with a dot.
 const TEMPORARY_PREFIX: &str = ".tmp-";
@@ -80,13 +76,13 @@ impl Cache {
     }
 }
 
-/// The cache key of `source`: the lowercase hex SHA-256 of each text of [`TRANSFORM`] and of the source, each one
-/// after a zero byte.
+/// The cache key of `source`: the lowercase hex SHA-256 of each text of [`kvik_build::STRIP_SOURCES`] and of the
+/// source, each one after a zero byte.
 fn key(source: &str) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
 
     let mut hasher = Sha256::new();
-    for text in TRANSFORM.iter().chain([&source]) {
+    for text in kvik_build::STRIP_SOURCES.iter().chain([&source]) {
         hasher.update([0]);
         hasher.update(text.as_bytes());
     }
