@@ -14,13 +14,13 @@ use yuke_engine::chain_text;
 use yuke_js::{FactSink, Handle, ViewSink};
 use yuke_protocol::{
     EventNumber, Input, InputId, InteractionId, InteractionResponse, Job, JobId, ListSessionsParams,
-    ListSessionsResult, LoginOutcome, McpLoginResult, NoticeLevel, NoticeParams, ServerNotification, SessionId,
-    SessionRow, SessionSettings, SessionState, SessionSummary, SessionTitle, StoredEvent,
+    ListSessionsResult, LoginOutcome, McpLoginResult, NoticeLevel, ServerNotification, SessionId, SessionRow,
+    SessionSettings, SessionState, SessionSummary, SessionTitle, StoredEvent,
 };
 
 use super::facts::Watch;
 use super::live::{LiveSession, View};
-use super::{AppError, SOURCE, Shared, canonical, model_of, save_settings, system_prompt};
+use super::{AppError, Shared, canonical, model_of, notice, save_settings, system_prompt};
 use crate::providers::Providers;
 
 /// The open sessions of the app and the calls on them.
@@ -368,12 +368,9 @@ impl SessionService {
         let session = Session::new(Arc::clone(&self.shared.store), settings, prompt.sections, parent);
         let id = self.start_new(session).await?;
         for warning in prompt.warnings {
-            self.shared.observer.notify(ServerNotification::Notice(NoticeParams {
-                session_id: Some(id),
-                level: NoticeLevel::Warn,
-                source: SOURCE.to_owned(),
-                text: warning,
-            }));
+            self.shared
+                .observer
+                .notify(ServerNotification::Notice(notice(Some(id), NoticeLevel::Warn, warning)));
         }
         Ok(id)
     }
