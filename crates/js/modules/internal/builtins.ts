@@ -1,9 +1,9 @@
 import { mkdir, readTextFile, writeTextFile } from "kvik:fs";
 import { TextEncoder } from "kvik:internal/encoding";
-import { readLines } from "kvik:internal/native";
 import { env } from "kvik:process";
 import { callOf } from "yuke:internal/call";
 import { defineTool } from "yuke:internal/define";
+import { readLines } from "yuke:internal/native";
 
 /** The most bytes of the output of `read` and `exec`. A cut adds one line that tells the model what the cut left out. */
 const OUTPUT_BYTES = 50 * 1024;

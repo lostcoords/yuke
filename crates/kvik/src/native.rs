@@ -4,9 +4,8 @@
 
 mod console;
 mod encoding;
-pub mod fs;
+mod fs;
 mod http;
-mod lines;
 mod net;
 mod process;
 pub(crate) mod term;
@@ -86,10 +85,10 @@ pub const GENERAL_GROUPS: [NativeGroup; 9] = [
     http::add,
     process::add,
     net::add,
-    lines::add,
     encoding::add,
     url::add,
     console::add,
+    crate::settled::add,
 ];
 
 /// The export object of each native module, by the name of the module.

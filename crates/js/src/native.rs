@@ -7,6 +7,7 @@ pub(crate) mod clipboard;
 pub(crate) mod delivery;
 mod exec;
 pub(crate) mod images;
+mod lines;
 pub(crate) mod sessions;
 pub(crate) mod tools;
 
@@ -16,8 +17,9 @@ use kvik::NativeGroup;
 pub(crate) const YUKE: &str = "yuke:internal/native";
 
 /// The native groups of yuke. Each one reads its state from the app data that [`crate::install`] stores.
-pub(crate) const GROUPS: [NativeGroup; 7] = [
+pub(crate) const GROUPS: [NativeGroup; 8] = [
     delivery::add,
+    lines::add,
     sessions::add,
     ai::add,
     clipboard::add,

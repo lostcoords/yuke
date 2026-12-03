@@ -23,9 +23,6 @@ pub enum Error {
 
     /// The engine task panicked. The text is the message of the panic.
     Panicked(String),
-
-    /// The workspace folder of a session is not UTF-8, so the JavaScript cannot name it.
-    Folder(std::path::PathBuf),
 }
 
 /// The level of an entry of `console` or of a notice: `debug` for `console.log` and `console.debug`, and `info`,
@@ -140,7 +137,6 @@ impl fmt::Display for Error {
             Self::Script(error) => error.fmt(f),
             Self::Stopped => f.write_str("the JavaScript runtime has ended"),
             Self::Panicked(message) => write!(f, "the JavaScript runtime panicked: {message}"),
-            Self::Folder(folder) => write!(f, "the workspace folder {} is not UTF-8", folder.display()),
         }
     }
 }
@@ -150,7 +146,7 @@ impl std::error::Error for Error {
         match self {
             // The text is the text of the inner error, so the source is the source of the inner error.
             Self::Script(error) => error.source(),
-            Self::Stopped | Self::Panicked(_) | Self::Folder(_) => None,
+            Self::Stopped | Self::Panicked(_) => None,
         }
     }
 }

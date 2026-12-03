@@ -1,10 +1,11 @@
 //! The host of `createHost` in `yuke:test`: a capability that the consumer gives to the runtime of a test, and the
-//! natives that reach it. Without it, each `testHost` native fails with a clear text. `testWaitForSettled` needs no host.
+//! natives that reach it. Without it, each `testHost` native fails with a clear text. `testSocketPath` needs no host.
 
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use rquickjs::prelude::Async;
 use rquickjs::{Ctx, FromJs, Function, IntoJs, Object};
 use yuke_ai::Blob;
 use yuke_engine::CancellationToken;
@@ -17,6 +18,9 @@ use crate::test_runner::TestError;
 use kvik::error::{ErrorClass, throw};
 use kvik::json::Json;
 use kvik::native::Operation;
+
+/// The count of the socket paths that `testSocketPath` gave, so each one is new.
+static SOCKETS: AtomicU64 = AtomicU64::new(0);
 
 /// The text of a native call in a runtime without a test host.
 const NO_HOST: &str = "no test host: run this file with yuke test";
@@ -63,14 +67,19 @@ pub trait TestHost {
 /// Add the natives of the test host to `object`, the export object of the native module.
 pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
     object.set(
-        "testWaitForSettled",
-        Function::new(
-            ctx.clone(),
-            Async(|| async {
-                kvik::wait_for_settled().await;
-                rquickjs::Result::Ok(())
-            }),
-        )?,
+        "testSocketPath",
+        Function::new(ctx.clone(), || {
+            // The scratch folder of a test can be too long for a socket path, so the server takes a short one.
+            // The time keeps the name new when a later process gets the pid of a killed one that left its file.
+            let time = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |time| time.as_micros());
+            let id = SOCKETS.fetch_add(1, Ordering::Relaxed);
+            std::env::temp_dir()
+                .join(format!("yuke-{}-{time}-{id}.sock", std::process::id()))
+                .to_string_lossy()
+                .into_owned()
+        })?,
     )?;
     object.set(
         "testHostRecord",

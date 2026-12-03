@@ -88,7 +88,7 @@ impl LiveSession {
         let script = runtime
             .open_session(Rc::clone(&host) as Rc<dyn SessionHost>)
             .await
-            .map_err(|error| AppError::Internal(chain_text(&error)))?;
+            .map_err(|error| AppError::Internal(chain_text(&*error)))?;
         let servers = start_servers(&host, &folder);
         let parts = Rc::new(Parts {
             session,
@@ -208,7 +208,7 @@ impl LiveSession {
         runtime
             .open_session(Rc::clone(&self.parts.host) as Rc<dyn SessionHost>)
             .await
-            .map_err(|error| AppError::Internal(chain_text(&error)))
+            .map_err(|error| AppError::Internal(chain_text(&*error)))
     }
 
     /// Give the next turn the tools and hooks of `script`, and close the old plugins. The caller holds the guard of

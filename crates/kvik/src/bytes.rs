@@ -1,6 +1,16 @@
-//! The bytes of a `Uint8Array`, copied out of the engine, and their UTF-8 decode.
+//! The bytes of a `Uint8Array`: a copy out of the engine, a value that crosses into it, and their UTF-8 decode.
 
-use rquickjs::TypedArray;
+use rquickjs::{Ctx, IntoJs, TypedArray, Value};
+
+/// Bytes that JavaScript gets as a `Uint8Array`.
+#[derive(Debug)]
+pub struct Bytes(pub Vec<u8>);
+
+impl<'js> IntoJs<'js> for Bytes {
+    fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+        Ok(TypedArray::<u8>::new(ctx.clone(), self.0)?.into_value())
+    }
+}
 
 /// A copy of the bytes of `array`. A detached buffer fails.
 ///

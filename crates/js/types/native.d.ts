@@ -327,8 +327,29 @@ declare module "yuke:internal/native" {
   /** Close the sessions and the plugins of the host, then check the model script. */
   export function testHostClose(request: null): Operation<undefined>;
 
-  /** See `waitForSettled` of `yuke:test`. */
-  export function testWaitForSettled(): Promise<undefined>;
+  /** A new socket path in the folder for temporary files, with no file yet. */
+  export function testSocketPath(): string;
+
+  /** Numbered lines, or an image. */
+  export type Lines =
+    | {
+        /** Each line as `N: text` and a line feed. */
+        readonly text: string;
+        /** The first line that the read left out. */
+        readonly next: number | undefined;
+        /** A line that the read cut, because it alone is longer than the limit. */
+        readonly cut: number | undefined;
+      }
+    | { readonly image: { readonly path: string; readonly mimeType: string } };
+
+  /** At most `limit` lines from line `offset`, while they fit in `maxBytes`. */
+  export function readLines(
+    path: string,
+    folder: string,
+    offset: number,
+    limit: number,
+    maxBytes: number,
+  ): Promise<Lines>;
 
   /** Run the hook point `point` of the session `id` with `event`. The answer is the decision of the host. */
   export function testHostRun(request: readonly [id: SessionId, point: string, event: unknown]): Operation<unknown>;

@@ -15,7 +15,9 @@ use rustix::io::Errno;
 use tokio_util::sync::CancellationToken;
 
 use super::{Operation, cancelled, reject};
+use crate::bytes::Bytes;
 use crate::error::{ErrorClass, throw};
+use crate::file::{check_kind, describe};
 
 /// The bytes of one chunk of a read or a write. A stop takes effect between two chunks.
 const CHUNK: usize = 1 << 20;
@@ -253,16 +255,6 @@ fn rename_path<'js>(
     })
 }
 
-/// The bytes of a read, which JavaScript gets as a `Uint8Array`.
-#[derive(Debug)]
-pub struct Bytes(pub Vec<u8>);
-
-impl<'js> IntoJs<'js> for Bytes {
-    fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
-        Ok(TypedArray::<u8>::new(ctx.clone(), self.0)?.into_value())
-    }
-}
-
 /// The path of `path` in `folder`. An absolute `path` ignores `folder`, and the system resolves a relative result in
 /// the working folder of the process, as Deno does.
 fn resolve(path: &str, folder: Option<&str>) -> PathBuf {
@@ -329,50 +321,6 @@ struct FileError {
     message: String,
     path: String,
     destination: Option<String>,
-}
-
-/// The stable code and the description of `error`. The codes are the POSIX names that most runtimes give.
-pub(super) fn describe(error: &io::Error) -> (&'static str, String) {
-    const CODES: &[(Errno, &str, &str)] = &[
-        (Errno::NOENT, "ENOENT", "the path does not exist"),
-        (Errno::EXIST, "EEXIST", "the path exists already"),
-        (Errno::ACCESS, "EACCES", "the file system denied access to the path"),
-        (
-            Errno::PERM,
-            "EPERM",
-            "the file system does not permit the operation on the path",
-        ),
-        (Errno::NOTDIR, "ENOTDIR", "a part of the path is not a directory"),
-        (Errno::ISDIR, "EISDIR", "the path is a directory"),
-        (Errno::NOTEMPTY, "ENOTEMPTY", "the directory is not empty"),
-        (Errno::XDEV, "EXDEV", "the paths are on different file systems"),
-        (Errno::NOSPC, "ENOSPC", "the disk is full"),
-        (Errno::ROFS, "EROFS", "the file system is read-only"),
-        (Errno::LOOP, "ELOOP", "the path has too many symbolic links"),
-        (Errno::NAMETOOLONG, "ENAMETOOLONG", "the path is too long"),
-        (Errno::ILSEQ, "EILSEQ", "the bytes are not valid UTF-8"),
-        (Errno::INVAL, "EINVAL", "the path names a special file"),
-        (Errno::MFILE, "EMFILE", "the process has too many open files"),
-        (Errno::NFILE, "ENFILE", "the system has too many open files"),
-        (
-            Errno::BUSY,
-            "EBUSY",
-            "a device or a resource that the path needs is busy",
-        ),
-        (
-            Errno::TXTBSY,
-            "ETXTBSY",
-            "the system uses the file, for example as a running program",
-        ),
-        (Errno::FBIG, "EFBIG", "the file is too large"),
-        (Errno::DQUOT, "EDQUOT", "the quota of the user on the disk is full"),
-        (Errno::AGAIN, "EAGAIN", "the resource is not available now; try again"),
-    ];
-    let errno = Errno::from_io_error(error);
-    match CODES.iter().find(|(known, _, _)| Some(*known) == errno) {
-        Some((_, code, description)) => (code, (*description).to_owned()),
-        None => ("EIO", format!("the file system reported a failure ({error})")),
-    }
 }
 
 /// Start `work` on a blocking thread. The worker sees a call of `cancel` at its next check.
@@ -513,18 +461,6 @@ fn write_chunks(file: &mut File, bytes: &[u8], path: &Path, stop: &CancellationT
         file.write_all(chunk).map_err(|error| Failure::new(error, path))?;
     }
     Ok(())
-}
-
-/// Refuse a directory with `EISDIR` and a special file with `EINVAL`. An open of a FIFO waits for its other end, so
-/// the check comes before each open.
-pub(super) fn check_kind(kind: fs::FileType) -> io::Result<()> {
-    if kind.is_dir() {
-        Err(io::Error::from(Errno::ISDIR))
-    } else if kind.is_file() {
-        Ok(())
-    } else {
-        Err(io::Error::from(Errno::INVAL))
-    }
 }
 
 /// One entry of a directory. The three kind checks are exclusive: a link is only a link.
