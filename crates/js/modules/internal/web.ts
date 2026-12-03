@@ -6,11 +6,7 @@ import * as headers from "yuke:internal/headers";
 import * as streams from "yuke:internal/streams";
 import * as url from "yuke:internal/url";
 
-const {
-  FinalizationRegistry: EngineFinalizationRegistry,
-  queueMicrotask: engineQueueMicrotask,
-  reportError,
-} = globalThis;
+const { FinalizationRegistry: EngineFinalizationRegistry, reportError } = globalThis;
 
 // The engine drops the throw of a finalization callback, so the callback reports its own throw, as on the web. The
 // property key names the constructor, and the prototype of the engine stays, so a registry keeps its standard shape.
@@ -61,23 +57,10 @@ const performance: typeof globalThis.performance = Object.freeze({
   toJSON: () => ({ timeOrigin }),
 });
 
-// The engine drops the throw of a queued callback, so the callback reports its own throw, as on the web.
-function queueMicrotask(callback: () => void): void {
-  if (typeof callback !== "function") throw new TypeError("queueMicrotask: the callback is no function");
-  engineQueueMicrotask(() => {
-    try {
-      callback();
-    } catch (error) {
-      reportError(error);
-    }
-  });
-}
-
-const objects = { console, fetch: fetch.fetch, performance, queueMicrotask } satisfies {
+const objects = { console, fetch: fetch.fetch, performance } satisfies {
   console: typeof globalThis.console;
   fetch: typeof globalThis.fetch;
   performance: typeof globalThis.performance;
-  queueMicrotask: typeof globalThis.queueMicrotask;
 };
 
 // Web IDL gives each global a property that a script can replace: writable, configurable, and not enumerable.

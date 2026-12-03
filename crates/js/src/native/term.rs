@@ -20,7 +20,7 @@ use yuke_term::{
 };
 
 use crate::display::{Display, DisplayInput, DisplayRequest, Interface, Scheme, scheme_of};
-use crate::error::{Error, ErrorClass, Report, caught, throw};
+use crate::error::{Error, ErrorClass, Report, caught, drain_jobs, throw};
 
 /// The shortest time between two asked frames: at most 60 frames each second. A frame after input does not wait.
 const FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
@@ -423,7 +423,7 @@ fn dispatch<'js>(
 ) {
     let called = value.and_then(|value| event.call::<_, ()>((value,)));
     report(ctx, called, faults);
-    while ctx.execute_pending_job() {}
+    drain_jobs(ctx, faults);
 }
 
 /// Clear the grid, call `draw`, and give the changed cells to the writer. While the output writes, the frame waits for
@@ -434,7 +434,7 @@ fn paint<'js>(ctx: &Ctx<'js>, display: &Display, draw: &Function<'js>, faults: &
     }
     display.frame().screen.clear();
     report(ctx, draw.call::<_, ()>(()), faults);
-    while ctx.execute_pending_job() {}
+    drain_jobs(ctx, faults);
     display.render(&mut display.frame());
 }
 
