@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-use rquickjs::{CatchResultExt, CaughtError, Coerced, Constructor, Ctx, Exception, FromJs, Function, Object, Value};
+use rquickjs::{
+    CatchResultExt, CaughtError, Coerced, Constructor, Ctx, Exception, FromJs, Function, JobError, Object, Value,
+};
 
 use tokio::sync::mpsc;
 
@@ -186,6 +188,24 @@ pub(crate) fn caught<T>(ctx: &Ctx<'_>, result: rquickjs::Result<T>) -> Result<T,
         CaughtError::Value(value) => Error::Script(ScriptError::from_value(ctx, &value)),
         CaughtError::Error(error) => Error::Script(ScriptError::from_engine(&error)),
     })
+}
+
+/// Run each pending job, and send the exception of each failed job as a fault.
+pub(crate) fn drain_jobs(ctx: &Ctx<'_>, faults: &mpsc::UnboundedSender<Report>) {
+    while let Err(job) = ctx.drain_jobs() {
+        report_job(ctx, &job, faults);
+    }
+}
+
+/// Send the exception of the failed job `job` as a fault. An interrupt is no fault: the stop of the runtime makes it.
+pub(crate) fn report_job(ctx: &Ctx<'_>, job: &JobError, faults: &mpsc::UnboundedSender<Report>) {
+    let fault = match job.into_value(ctx) {
+        Ok(value) if value.is_uncatchable_error() => return,
+        Ok(value) => ScriptError::from_value(ctx, &value),
+        Err(error) => ScriptError::from_engine(&error),
+    };
+    // The owner dropped the receiver, so it ignores faults.
+    _ = faults.send(Report::Fault(fault));
 }
 
 /// Add the global `reportError(error)` of the web: it reports `error` as a fault without a throw.

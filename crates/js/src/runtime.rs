@@ -14,7 +14,7 @@ use rquickjs::{AsyncContext, AsyncRuntime, Ctx, Module, Persistent, Value};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 use crate::display::Interface;
-use crate::error::{Error, Report, ScriptError, caught};
+use crate::error::{Error, Report, ScriptError, caught, report_job};
 use crate::loader::{ModuleLoader, NameResolver};
 use crate::models::Models;
 use crate::native;
@@ -336,10 +336,12 @@ async fn drive_engine(engine: Rc<Engine>, mut stopped: oneshot::Receiver<()>, re
         tokio::select! {
             _ = &mut stopped => break,
             () = engine.close_requested.notified() => {},
-            () = std::future::poll_fn(|context| {
-                // The drive ends only with the runtime, and the runtime outlives it.
-                let polled = drive.as_mut().poll(context);
-                debug_assert!(polled.is_pending());
+            job = std::future::poll_fn(|context| {
+                // The drive ends only with the runtime, and the runtime outlives it. So a ready drive has a failed job,
+                // and the next poll goes on with the rest of the queue.
+                if let Poll::Ready(Err(job)) = drive.as_mut().poll(context) {
+                    return Poll::Ready(job);
+                }
                 // A poll can end before it runs each job: the lock is busy, or the futures yield. So a rejection gets
                 // the next poll too, and a handler that comes in it is in time. A rejection that waits wakes the drive.
                 let mut pending = engine.rejections.pending.borrow_mut();
@@ -354,7 +356,7 @@ async fn drive_engine(engine: Rc<Engine>, mut stopped: oneshot::Receiver<()>, re
                     context.waker().wake_by_ref();
                 }
                 Poll::Pending
-            }) => {}
+            }) => engine.context.with(|ctx| report_job(&ctx, &job, &reports)).await,
         }
     }
 }
