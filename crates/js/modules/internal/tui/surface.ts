@@ -102,7 +102,7 @@ function closed(mount: Mount): Promise<void> {
 
 /** The surface of the plugin `owner`, which stops with `signal`. */
 export function createSurface(core: Core, owner: string, signal: AbortSignal): Tui {
-  const scope = new Scope(owner, signal, (text) => core.notices.add("error", owner, text));
+  const scope = new Scope(owner, signal, (text) => core.notices.add({ level: "error", source: owner, text }));
   // The stop of the plugin deletes its status items.
   scope.own(() => core.status.deleteOwned(owner));
   const prefix = `${owner}:`;

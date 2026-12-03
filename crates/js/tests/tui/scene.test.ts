@@ -734,7 +734,7 @@ test("the stop of a plugin removes its registrations and mounts and later calls 
   }));
   assertEquals(terminal.screen(core)[0], "root");
   stop.abort();
-  core.notices.add("info", "core", "after");
+  core.notices.add({ level: "info", source: "core", text: "after" });
   assert(assertThrows(() => tui.commands.add({ name: "late", run() {} })) instanceof TypeError);
   once();
   root.close();

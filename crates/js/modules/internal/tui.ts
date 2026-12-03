@@ -1,4 +1,6 @@
 /** The boot of the terminal interface: the core on the terminal and the keys of the core commands. */
+
+import { announce } from "yuke:internal/facts";
 import {
   clipboardReadImage,
   termCellPixels,
@@ -48,6 +50,7 @@ const core = new Core({
   startup: () => term.startup,
 });
 
+core.addThemeListener((change) => announce("theme.changed", change));
 core.keymap.add("ctrl+c ctrl+c", `${CORE}:quit`);
 core.keymap.add("ctrl+z", `${CORE}:suspend`);
 setSurfaces((owner, signal) => createSurface(core, owner, signal));

@@ -3,8 +3,10 @@
  * them. The history serves a listener that starts late.
  */
 import { Listeners } from "yuke:internal/listeners";
-import type { NoticeLevel, SessionId } from "yuke:protocol";
 import type { Notice } from "yuke:tui";
+
+/** A notice before its count: the level, the source, the text, and the fields that the host adds. */
+export type NoticeFields = Omit<Notice, "count">;
 
 /** The notices that the history keeps. */
 const HISTORY = 100;
@@ -15,23 +17,23 @@ export class Notices {
   readonly #listeners = new Listeners<[Notice]>();
 
   /**
-   * Add a notice and give it to each listener. A notice with the level, source, text, and session of the last one
-   * raises its count.
+   * Add a notice and give it to each listener. A notice with the same fields as the last one raises its count.
+   *
+   * @param fields The fields of the notice.
    */
-  add(level: NoticeLevel, source: string, text: string, sessionId?: SessionId): void {
+  add(fields: NoticeFields): void {
     const last = this.#entries.at(-1);
+    const entries = Object.entries(fields);
     let notice: Notice;
     if (
       last !== undefined &&
-      last.level === level &&
-      last.source === source &&
-      last.text === text &&
-      last.sessionId === sessionId
+      Object.keys(last).length === entries.length + 1 &&
+      entries.every(([key, value]) => Reflect.get(last, key) === value)
     ) {
       notice = Object.freeze({ ...last, count: last.count + 1 });
       this.#entries[this.#entries.length - 1] = notice;
     } else {
-      notice = Object.freeze({ level, source, text, ...(sessionId === undefined ? {} : { sessionId }), count: 1 });
+      notice = Object.freeze({ ...fields, count: 1 });
       this.#entries.push(notice);
       if (this.#entries.length > HISTORY) this.#entries.shift();
     }
