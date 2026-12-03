@@ -179,11 +179,8 @@ pub(crate) fn tokens<'js>(ctx: &Ctx<'js>, round: Rc<Round>) -> rquickjs::Result<
 
 /// The native `sideRequest(options)` of a round event: the request of `round`, with the context as the handler sees
 /// it, cut to `blocks`, then `prompt`. A head that is not a list of blocks throws a `TypeError`.
-pub(crate) fn side_request<'js>(
-    ctx: &Ctx<'js>,
-    round: Rc<Round>,
-    models: Rc<dyn Models>,
-) -> rquickjs::Result<Function<'js>> {
+pub(crate) fn side_request<'js>(ctx: &Ctx<'js>, round: Rc<Round>) -> rquickjs::Result<Function<'js>> {
+    let models: Rc<dyn Models> = crate::native::state(ctx)?;
     Function::new(
         ctx.clone(),
         move |ctx: Ctx<'js>, options: SideOptions| -> rquickjs::Result<Operation<'js>> {
