@@ -11,10 +11,9 @@ use yuke_protocol::{Input, JobState};
 
 use super::tools::{TestHost, Tools, error_of, text_of, tools_in, tools_of};
 use super::{folder, options, start, started_with, yuke};
-use crate::native;
 use crate::processes::Request;
-use crate::programs::recovered_home;
 use crate::{Processes, Runtime};
+use kvik::programs::recovered_home;
 use tokio::sync::mpsc;
 
 /// The id of the job that the start text `started` names, for example `job-a1b2`.
@@ -423,10 +422,10 @@ async fn each_native_module_declares_the_names_that_it_exports() {
     };
 
     let exported = runtime
-        .access()
-        .run(async |ctx: rquickjs::Ctx<'_>| {
-            let mut general = native::names(&ctx, native::GENERAL).unwrap();
-            let mut yuke = native::names(&ctx, native::YUKE).unwrap();
+        .handle()
+        .with(async |ctx: rquickjs::Ctx<'_>| {
+            let mut general = kvik::native::names(&ctx, kvik::native::GENERAL).unwrap();
+            let mut yuke = kvik::native::names(&ctx, crate::native::YUKE).unwrap();
             general.sort_unstable();
             yuke.sort_unstable();
             Ok([general, yuke])
@@ -434,7 +433,10 @@ async fn each_native_module_declares_the_names_that_it_exports() {
         .await
         .unwrap();
 
-    assert_eq!(exported, [declared(native::GENERAL), declared(native::YUKE)]);
+    assert_eq!(
+        exported,
+        [declared(kvik::native::GENERAL), declared(crate::native::YUKE)]
+    );
 }
 
 #[tokio::test(flavor = "local")]

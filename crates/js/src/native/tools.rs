@@ -9,15 +9,15 @@ use yuke_engine::{Concurrency, ToolHints};
 use tokio::sync::mpsc;
 use yuke_protocol::{ExtensionEventParams, NoticeLevel, NoticeParams, SessionId};
 
-use crate::error::{ErrorClass, throw};
 use crate::install::Report;
-use crate::json::Json;
 use crate::tools::{Registration, Registry, ToolChange, ToolOwner};
+use kvik::error::{ErrorClass, throw};
+use kvik::json::Json;
 
 /// Add the native tool functions to the export object.
 pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
-    let registry: Rc<Registry> = super::state(ctx)?;
-    let reports: mpsc::UnboundedSender<Report> = super::state(ctx)?;
+    let registry: Rc<Registry> = kvik::native::state(ctx)?;
+    let reports: mpsc::UnboundedSender<Report> = kvik::native::state(ctx)?;
     let removing = Rc::clone(&registry);
     object.set(
         "unregister",

@@ -297,12 +297,15 @@ async fn every_built_in_module_loads_from_its_bytecode() {
     let (runtime, _faults) = start(&folder).await;
 
     let loaded = runtime
-        .access()
-        .run(async |ctx: Ctx<'_>| {
+        .handle()
+        .with(async |ctx: Ctx<'_>| {
             let mut loaded = Vec::new();
-            for (_, bytes) in baked::modules() {
-                let module = crate::error::caught(&ctx, baked::load(&ctx, bytes))?;
-                let module_name: String = crate::error::caught(&ctx, module.name())?;
+            for (_, bytes) in baked::table() {
+                #[expect(unsafe_code, reason = "the engine reads the bytecode without checks")]
+                // SAFETY: build.rs wrote the bytecode with `kvik_build::bake` and the rquickjs version of this build.
+                let declared = unsafe { rquickjs::Module::load(ctx.clone(), bytes) };
+                let module = kvik::error::caught(&ctx, declared)?;
+                let module_name: String = kvik::error::caught(&ctx, module.name())?;
                 loaded.push(module_name);
             }
             Ok(loaded)

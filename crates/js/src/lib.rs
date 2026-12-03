@@ -20,43 +20,36 @@
 //! call.
 
 mod baked;
-mod bytes;
-mod display;
-mod error;
+mod handle;
 mod install;
 mod jobs;
-mod json;
-mod loader;
 mod models;
 mod native;
 mod plugins;
 mod processes;
-mod programs;
-mod runtime;
 mod session;
 mod sessions;
-mod settled;
-mod strip;
 mod test_drive;
 mod test_host;
 mod test_runner;
 #[cfg(test)]
 mod tests;
-mod timers;
 mod tools;
 
-pub use display::{Display, DisplayInput, DisplayRequest, Interface, Notice};
-pub use error::{Error, Level, ScriptError};
+pub use baked::modules;
+pub use handle::Handle;
 pub use install::{Report, Yuke, install};
 pub use jobs::Jobs;
+pub use kvik::programs::shell;
+pub use kvik::{
+    Display, DisplayInput, DisplayRequest, Error, Interface, Level, Notice, Options, Runtime, ScriptError,
+    THREAD_STACK, Terminal, wait_for_settled,
+};
 pub use models::{Attachment, CompleteAnswer, CompleteRequest, Models, SideRequest};
 pub use plugins::{Plugin, PluginCode, PluginFailure};
 pub use processes::Processes;
-pub use programs::shell;
-pub use runtime::{Handle, Options, Runtime, THREAD_STACK, Terminal};
 pub use session::{ScriptHooks, ScriptSession};
 pub use sessions::{Fact, FactSink, Sessions, SessionsError, ViewEvent, ViewSink};
-pub use settled::wait_for_settled;
 pub use test_host::TestHost;
 pub use test_runner::{
     TestError, TestFileError, TestOutcome, TestRuntime, TestStatus, TestSummary, find_test_files, run_test_file,

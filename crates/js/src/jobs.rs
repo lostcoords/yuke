@@ -11,8 +11,8 @@ use rustix::process::{Pid, Signal};
 use yuke_engine::CancellationToken;
 use yuke_protocol::{Input, JobKind, JobState, SessionId};
 
-use crate::programs::signal_group;
 use crate::tools::SessionHost;
+use kvik::programs::signal_group;
 
 /// The answer to a job start after the shutdown.
 const SHUTTING_DOWN: &str = "the job did not start: yuke is shutting down";

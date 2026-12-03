@@ -26,12 +26,12 @@ use yuke_engine::CancellationToken;
 use self::plugins::plugin;
 use self::tools::TestHost;
 use crate::Handle;
-use crate::error::caught;
 use crate::{
     CompleteAnswer, CompleteRequest, Error, Models, Plugin, PluginCode, Processes, Report, Runtime, ScriptError,
     ScriptSession, SideRequest,
 };
 use crate::{Options, Yuke};
+use kvik::error::caught;
 
 /// A new empty folder for the test `name`.
 fn folder(name: &str) -> PathBuf {
@@ -272,6 +272,7 @@ fn options(folder: &Path) -> Options {
     Options {
         cache: Some(folder.join("cache")),
         http: Some(Arc::new(http)),
+        modules: crate::modules(),
         ..Options::default()
     }
 }
@@ -337,8 +338,8 @@ where
 {
     let source = format!("(async () => {{ {body} }})()");
     runtime
-        .access()
-        .run(async move |ctx: Ctx<'_>| {
+        .handle()
+        .with(async move |ctx: Ctx<'_>| {
             let promise: Promise<'_> = caught(&ctx, ctx.eval(source))?;
             caught(&ctx, promise.into_future::<T>().await)
         })
@@ -367,8 +368,8 @@ where
 /// Free each unreachable value, and run the finalization callbacks.
 async fn collect_garbage(runtime: &Runtime) {
     runtime
-        .access()
-        .run(async |ctx: Ctx<'_>| {
+        .handle()
+        .with(async |ctx: Ctx<'_>| {
             ctx.run_gc();
             Ok(())
         })
@@ -412,10 +413,10 @@ async fn concurrent_callers_get_the_values_of_their_promises() {
 
     let mut calls = Vec::new();
     for number in 0..50 {
-        let access = runtime.access();
+        let access = runtime.handle();
         calls.push(tokio::task::spawn_local(async move {
             access
-                .run(async move |ctx: Ctx<'_>| {
+                .with(async move |ctx: Ctx<'_>| {
                     let promise: Promise<'_> = caught(
                         &ctx,
                         ctx.eval(format!(
@@ -439,11 +440,11 @@ async fn concurrent_callers_get_the_values_of_their_promises() {
 async fn a_dropped_call_stops_its_future() {
     let folder = folder("a_dropped_call_stops_its_future");
     let (runtime, _faults) = start(&folder).await;
-    let access = runtime.access();
+    let access = runtime.handle();
     let (started, entered) = tokio::sync::oneshot::channel();
 
     {
-        let call = access.run(async move |ctx: Ctx<'_>| {
+        let call = access.with(async move |ctx: Ctx<'_>| {
             let promise: Promise<'_> = caught(
                 &ctx,
                 ctx.eval("new Promise(resolve => { globalThis.finishCall = resolve; })"),
@@ -474,11 +475,11 @@ async fn shutdown_ends_a_pending_call_and_releases_reports_while_handles_live() 
     let folder = folder("shutdown_ends_a_pending_call_and_releases_reports_while_handles_live");
     let (runtime, mut reports) = start(&folder).await;
     let handle = Handle::of(&runtime);
-    let access = runtime.access();
+    let access = runtime.handle();
     let (started, entered) = tokio::sync::oneshot::channel();
     let call = tokio::task::spawn_local(async move {
         access
-            .run(async move |ctx: Ctx<'_>| {
+            .with(async move |ctx: Ctx<'_>| {
                 let promise: Promise<'_> = caught(&ctx, ctx.eval("new Promise(() => {})"))?;
                 started.send(()).unwrap();
                 caught(&ctx, promise.into_future::<()>().await)
@@ -499,11 +500,11 @@ async fn a_drive_panic_stops_pending_and_later_calls() {
     let folder = folder("a_drive_panic_stops_pending_and_later_calls");
     let (runtime, _reports) = start(&folder).await;
     let handle = Handle::of(&runtime);
-    let access = runtime.access();
+    let access = runtime.handle();
     let (started, entered) = tokio::sync::oneshot::channel();
     let call = tokio::task::spawn_local(async move {
         access
-            .run(async move |ctx: Ctx<'_>| {
+            .with(async move |ctx: Ctx<'_>| {
                 let promise: Promise<'_> = caught(&ctx, ctx.eval("new Promise(() => {})"))?;
                 started.send(()).unwrap();
                 caught(&ctx, promise.into_future::<()>().await)
@@ -513,7 +514,7 @@ async fn a_drive_panic_stops_pending_and_later_calls() {
     entered.await.unwrap();
 
     runtime
-        .access()
+        .handle()
         .post(async move |_ctx: Ctx<'_>| panic!("drive failure"))
         .await
         .unwrap();
@@ -642,8 +643,8 @@ async fn an_uncatchable_internal_error_is_a_script_error_and_not_a_stop() {
     let folder = folder("an_uncatchable_internal_error_is_a_script_error_and_not_a_stop");
     let (runtime, mut faults) = start(&folder).await;
     runtime
-        .access()
-        .run(async |ctx: Ctx<'_>| {
+        .handle()
+        .with(async |ctx: Ctx<'_>| {
             let throw_internal = Function::new(ctx.clone(), |ctx: Ctx<'_>, message: String| -> rquickjs::Result<()> {
                 Err(Exception::throw_internal(&ctx, &message))
             });

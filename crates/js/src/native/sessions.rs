@@ -21,12 +21,12 @@ use yuke_protocol::{
 };
 
 use super::delivery::{Delivery, Queue};
-use super::{Operation, cancelled};
-use crate::error::{ErrorClass, throw};
-use crate::native::fs::Bytes;
 use crate::sessions::{FactSink, Sessions, SessionsError, ViewEvent};
+use kvik::error::{ErrorClass, throw};
+use kvik::native::fs::Bytes;
+use kvik::native::{Operation, cancelled};
 
-use crate::json::Json;
+use kvik::json::Json;
 
 /// The JSON of an event for JavaScript: `{ kind: "snapshot", snapshot }`, `{ kind: "update", update }`, or `"closed"`.
 impl Serialize for ViewEvent {
@@ -53,7 +53,7 @@ impl Serialize for ViewEvent {
 /// Add the session functions to `object`, the export object of the native module. Each request runs as a local task,
 /// so a request that JavaScript stops awaiting still ends.
 pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
-    let sessions: Rc<dyn Sessions> = super::state(ctx)?;
+    let sessions: Rc<dyn Sessions> = kvik::native::state(ctx)?;
     // The hold and the view of each open handle, by its key. The drop of an entry ends both.
     let held: Rc<RefCell<HashMap<u32, Box<dyn Any>>>> = Rc::default();
 
@@ -362,7 +362,7 @@ fn add_put_blob<'js>(object: &Object<'js>, sessions: &Rc<dyn Sessions>) -> rquic
         Function::new(
             object.ctx().clone(),
             move |ctx: Ctx<'js>, id: Json<SessionId>, bytes: TypedArray<'js, u8>| -> rquickjs::Result<Promise<'js>> {
-                let bytes = crate::bytes::copy(&bytes)?;
+                let bytes = kvik::bytes::copy(&bytes)?;
                 let sessions = Rc::clone(&sessions);
                 let (promise, _abort) = Queue::of(&ctx).request(
                     &ctx,

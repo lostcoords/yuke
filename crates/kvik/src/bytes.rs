@@ -3,7 +3,11 @@
 use rquickjs::TypedArray;
 
 /// A copy of the bytes of `array`. A detached buffer fails.
-pub(crate) fn copy(array: &TypedArray<'_, u8>) -> rquickjs::Result<Vec<u8>> {
+///
+/// # Errors
+///
+/// Returns an error when the array has no buffer, such as a detached one.
+pub fn copy(array: &TypedArray<'_, u8>) -> rquickjs::Result<Vec<u8>> {
     #[expect(
         unsafe_code,
         reason = "rquickjs reads the bytes of a typed array only through an unsafe borrow"
@@ -16,7 +20,7 @@ pub(crate) fn copy(array: &TypedArray<'_, u8>) -> rquickjs::Result<Vec<u8>> {
 
 /// Decode `bytes` as UTF-8. Each invalid sequence becomes U+FFFD, or fails with `None` when `fatal`. With `stream`, an
 /// incomplete sequence at the end stays undecoded, and the second value is the byte count of that sequence.
-pub(crate) fn decode(bytes: &[u8], fatal: bool, stream: bool) -> Option<(String, usize)> {
+pub fn decode(bytes: &[u8], fatal: bool, stream: bool) -> Option<(String, usize)> {
     let mut text = String::with_capacity(bytes.len());
     let mut rest = bytes;
     loop {

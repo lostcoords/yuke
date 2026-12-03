@@ -8,8 +8,8 @@ use clipboard_rs::{Clipboard, ClipboardContext, ContentFormat};
 use rquickjs::{Ctx, Function, Object, Promise};
 use yuke_engine::chain_text;
 
-use crate::error::{ErrorClass, throw};
-use crate::native::fs::Bytes;
+use kvik::error::{ErrorClass, throw};
+use kvik::native::fs::Bytes;
 
 /// The clipboard of the process, made at the first read. A context of X11 keeps a thread, so the reads share one.
 static CLIPBOARD: Mutex<Option<ClipboardContext>> = Mutex::new(None);

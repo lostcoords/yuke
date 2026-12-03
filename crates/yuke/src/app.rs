@@ -981,6 +981,7 @@ async fn start_runtime(
             .interface
             .clone()
             .map_or(yuke_js::Terminal::None, yuke_js::Terminal::Host),
+        modules: yuke_js::modules(),
         internal_imports: shared.machine.internal_imports,
     })
     .await?;

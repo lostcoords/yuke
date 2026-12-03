@@ -15,14 +15,14 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 /// The time between SIGTERM and SIGKILL when a process group stops.
-pub(crate) const GRACE: Duration = Duration::from_secs(2);
+pub const GRACE: Duration = Duration::from_secs(2);
 
 /// The wait between two checks for a process that remains in a stopping group.
 const GROUP_POLL: Duration = Duration::from_millis(20);
 
 /// The home folder for a child when the inherited `HOME` is missing or empty: the home folder of the user in the
 /// system user database. A service or a container can start yuke without `HOME`, and many tools need it.
-pub(crate) fn recovered_home(inherited: Option<&OsStr>) -> Option<PathBuf> {
+pub fn recovered_home(inherited: Option<&OsStr>) -> Option<PathBuf> {
     match inherited {
         Some(home) if !home.is_empty() => None,
         _ => std::env::home_dir().filter(|home| home.is_absolute()),
@@ -41,7 +41,7 @@ pub fn shell() -> &'static Path {
     unsafe_code,
     reason = "the hook runs between fork and exec, where only async-signal-safe calls are sound"
 )]
-pub(crate) fn new_session(command: &mut Command) {
+pub fn new_session(command: &mut Command) {
     // SAFETY: the hook makes one system call, `setsid`, which POSIX lists as async-signal-safe, and it allocates nothing.
     unsafe {
         command.pre_exec(|| match rustix::process::setsid() {
@@ -92,7 +92,11 @@ pub(crate) struct Spawned {
 }
 
 /// The process group that a child leads.
-pub(crate) fn group_of(child: &Child) -> io::Result<Pid> {
+///
+/// # Errors
+///
+/// Returns an error when the child has no process id.
+pub fn group_of(child: &Child) -> io::Result<Pid> {
     child
         .id()
         .and_then(|id| i32::try_from(id).ok())
@@ -101,7 +105,11 @@ pub(crate) fn group_of(child: &Child) -> io::Result<Pid> {
 }
 
 /// Send `signal` to `group`. A group with no process left counts as done.
-pub(crate) fn signal_group(group: Pid, signal: Signal) -> io::Result<()> {
+///
+/// # Errors
+///
+/// Returns the error of the signal, other than a group with no process left.
+pub fn signal_group(group: Pid, signal: Signal) -> io::Result<()> {
     match kill_process_group(group, signal) {
         Ok(()) => Ok(()),
         Err(error) if error == rustix::io::Errno::SRCH => Ok(()),
@@ -111,7 +119,11 @@ pub(crate) fn signal_group(group: Pid, signal: Signal) -> io::Result<()> {
 
 /// Stop `group`: SIGTERM, then SIGKILL to each process that remains after the grace. The grace covers every process of
 /// the group, not only the leader `child`. Answer the status of the leader.
-pub(crate) async fn stop_group(group: Pid, child: &mut Child) -> io::Result<ExitStatus> {
+///
+/// # Errors
+///
+/// Returns the error of a signal or of the wait for the leader.
+pub async fn stop_group(group: Pid, child: &mut Child) -> io::Result<ExitStatus> {
     signal_group(group, Signal::TERM)?;
     let deadline = tokio::time::Instant::now() + GRACE;
     let Ok(status) = tokio::time::timeout_at(deadline, child.wait()).await else {
@@ -128,7 +140,7 @@ pub(crate) async fn stop_group(group: Pid, child: &mut Child) -> io::Result<Exit
 
 /// Kill each process that remains in `group` after the wait reaped its leader. macOS can refuse this kill with `EPERM`
 /// although no process of the group remains, so a refusal is no failure: a process that the kill misses ends by itself.
-pub(crate) fn kill_rest_of_group(group: Pid) {
+pub fn kill_rest_of_group(group: Pid) {
     // A refused kill leaves nothing that the caller can do.
     _ = signal_group(group, Signal::KILL);
 }

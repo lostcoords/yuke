@@ -201,12 +201,12 @@ async fn sessions_and_tools_do_not_keep_the_engine_alive_after_shutdown() {
         &format!("export function session(s) {{ s.tools.add({}); }}", tool("held")),
     )
     .await;
-    let access = runtime.access();
+    let access = runtime.handle();
     let tools = Tools::open(&runtime, Rc::new(TestHost::new(&folder))).await;
 
     runtime.shutdown().await.unwrap();
 
-    assert!(access.engine.upgrade().is_none());
+    assert!(access.has_ended());
     let session_call = tokio::time::timeout(Duration::ZERO, tools.session.tools())
         .await
         .unwrap();

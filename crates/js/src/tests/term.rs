@@ -31,10 +31,10 @@ const TRUECOLOR: Capabilities = Capabilities {
 };
 
 use super::{NAMES, evaluate, folder, next_fault, options, start, started_with, yuke};
-use crate::error::caught;
 use crate::{
     Display, DisplayInput, DisplayRequest, Interface, Level, Notice, Options, Processes, Report, Runtime, Terminal,
 };
+use kvik::error::caught;
 
 /// An output that keeps what the frames write, and wakes a waiter at each flush. A closed gate holds each write, as a
 /// slow terminal does, and a planned failure fails the next write.
@@ -117,8 +117,8 @@ impl Output {
 /// Put the `term` of `yuke:internal/term` on the global object. Only the host imports an internal module.
 async fn global_term(runtime: &Runtime) {
     runtime
-        .access()
-        .run(async move |ctx: Ctx<'_>| {
+        .handle()
+        .with(async move |ctx: Ctx<'_>| {
             let promise = caught(&ctx, Module::import(&ctx, "yuke:internal/term"))?;
             let namespace = caught(&ctx, promise.into_future::<Object<'_>>().await)?;
             let term = caught(&ctx, namespace.get::<_, Value<'_>>("term"))?;
@@ -792,8 +792,8 @@ async fn image_runtime(name: &str, capabilities: Capabilities) -> (Runtime, Arc<
     .await;
     global_term(&runtime).await;
     runtime
-        .access()
-        .run(async move |ctx: Ctx<'_>| {
+        .handle()
+        .with(async move |ctx: Ctx<'_>| {
             let promise = caught(&ctx, Module::import(&ctx, "kvik:internal/native"))?;
             let native = caught(&ctx, promise.into_future::<Object<'_>>().await)?;
             caught(&ctx, ctx.globals().set("native", native))
@@ -1153,7 +1153,11 @@ async fn an_image_uploads_to_fit_the_cells_of_its_first_draw_but_not_past_the_lo
         ..TRUECOLOR
     };
     let (mut runtime, display, output) = image_runtime("an_image_uploads_to_fit_its_cells", images).await;
-    display.frame().cell_pixels = Some(Pixels { width: 10, height: 10 });
+    // A terminal tells its cell size with a resize, which the frame loop takes before its first draw.
+    display.send(DisplayInput::Event(Event::Resize(WindowSize {
+        cells: Size { columns: 20, rows: 3 },
+        cell_pixels: Some(Pixels { width: 10, height: 10 }),
+    })));
     let ids = evaluate::<Vec<u32>>(
         &runtime,
         &format!(
@@ -1191,7 +1195,11 @@ async fn a_live_frame_fits_the_last_draw_with_cells_and_an_empty_draw_does_not_s
         ..TRUECOLOR
     };
     let (mut runtime, display, output) = image_runtime("a_live_frame_fits_the_last_draw", images).await;
-    display.frame().cell_pixels = Some(Pixels { width: 10, height: 10 });
+    // A terminal tells its cell size with a resize, which the frame loop takes before its first draw.
+    display.send(DisplayInput::Event(Event::Resize(WindowSize {
+        cells: Size { columns: 20, rows: 3 },
+        cell_pixels: Some(Pixels { width: 10, height: 10 }),
+    })));
     let id = evaluate::<u32>(
         &runtime,
         "globalThis.id = native.termCreateLiveImage();
