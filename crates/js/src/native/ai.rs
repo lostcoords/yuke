@@ -41,14 +41,13 @@ struct Completion {
 
 /// Add `aiComplete` to `object`, the export object of the native module.
 pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
-    let models: Rc<dyn Models> = kvik::native::state(ctx)?;
     object.set(
         "aiComplete",
         Function::new(
             ctx.clone(),
             move |ctx: Ctx<'js>, request: Request| -> rquickjs::Result<Operation<'js>> {
                 let (mut request, files) = checked(&ctx, request)?;
-                let models = Rc::clone(&models);
+                let models: Rc<dyn Models> = kvik::native::state(&ctx)?;
                 Operation::start(&ctx, move |ctx, stop| async move {
                     // Each path is absolute, so the join keeps it. A read can block, as on a FIFO, so a stop ends the wait.
                     let read = tokio::select! {
@@ -180,7 +179,6 @@ pub(crate) fn tokens<'js>(ctx: &Ctx<'js>, round: Rc<Round>) -> rquickjs::Result<
 /// The native `sideRequest(options)` of a round event: the request of `round`, with the context as the handler sees
 /// it, cut to `blocks`, then `prompt`. A head that is not a list of blocks throws a `TypeError`.
 pub(crate) fn side_request<'js>(ctx: &Ctx<'js>, round: Rc<Round>) -> rquickjs::Result<Function<'js>> {
-    let models: Rc<dyn Models> = kvik::native::state(ctx)?;
     Function::new(
         ctx.clone(),
         move |ctx: Ctx<'js>, options: SideOptions| -> rquickjs::Result<Operation<'js>> {
@@ -203,7 +201,7 @@ pub(crate) fn side_request<'js>(ctx: &Ctx<'js>, round: Rc<Round>) -> rquickjs::R
                 blocks,
                 prompt: options.prompt,
             };
-            let models = Rc::clone(&models);
+            let models: Rc<dyn Models> = kvik::native::state(&ctx)?;
             Operation::start(&ctx, move |ctx, stop| async move {
                 // The guard cancels the request token when a shutdown drops this future.
                 let guard = stop.clone().drop_guard();

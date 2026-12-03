@@ -285,12 +285,6 @@ impl Registry {
     pub(crate) fn of(ctx: &Ctx<'_>) -> Result<Rc<Self>, Error> {
         caught(ctx, kvik::native::state(ctx))
     }
-
-    /// Drop each saved function. The engine calls this before it drops the runtime, because a saved value that
-    /// outlives the runtime aborts the process.
-    pub(crate) fn clear(&self) {
-        self.tools.borrow_mut().clear();
-    }
 }
 
 /// One tool of an open session: its id, its definition, how its calls run, and how a chat shows them.

@@ -73,8 +73,6 @@ pub async fn install(runtime: &Runtime, yuke: Yuke) -> Result<(), Error> {
         _ = fault.send(Report::Fault(error));
     });
     let registry = Rc::new(Registry::new(yuke.processes));
-    let cleared = Rc::clone(&registry);
-    runtime.add_cleanup(move || cleared.clear());
     runtime.set_app_data(yuke.models);
     runtime.set_app_data(yuke.sessions);
     runtime.set_app_data(registry);

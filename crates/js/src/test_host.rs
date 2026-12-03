@@ -62,8 +62,6 @@ pub trait TestHost {
 
 /// Add the natives of the test host to `object`, the export object of the native module.
 pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
-    let host: Option<Rc<dyn TestHost>> = kvik::native::state(ctx)?;
-    let host = host.as_ref();
     object.set(
         "testWaitForSettled",
         Function::new(
@@ -74,43 +72,27 @@ pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result
             }),
         )?,
     )?;
-    let record_host = host.cloned();
     object.set(
         "testHostRecord",
         Function::new(
             ctx.clone(),
-            move |ctx: Ctx<'js>| -> rquickjs::Result<Json<serde_json::Value>> {
-                let host = record_host
-                    .as_ref()
-                    .ok_or_else(|| throw(&ctx, ErrorClass::Error, NO_HOST))?;
-                Ok(Json(host.record()))
-            },
+            |ctx: Ctx<'js>| -> rquickjs::Result<Json<serde_json::Value>> { Ok(Json(host_of(&ctx)?.record())) },
         )?,
     )?;
     add_operation(
         object,
         "testHostCreate",
-        host,
         |host, request: Json<serde_json::Value>, _token| async move { host.create(request.0).await.map(Json) },
     )?;
-    add_operation(
-        object,
-        "testHostClose",
-        host,
-        |host, _request: Json<()>, _token| async move { host.close().await.map(Json) },
-    )?;
-    add_operation(
-        object,
-        "testHostRun",
-        host,
-        |host, request: RunRequest, token| async move { run_point(&*host, request, token).await },
-    )?;
-    add_operation(
-        object,
-        "testHostCall",
-        host,
-        |host, request: CallRequest, token| async move { call_tool(&*host, request, token).await },
-    )
+    add_operation(object, "testHostClose", |host, _request: Json<()>, _token| async move {
+        host.close().await.map(Json)
+    })?;
+    add_operation(object, "testHostRun", |host, request: RunRequest, token| async move {
+        run_point(&*host, request, token).await
+    })?;
+    add_operation(object, "testHostCall", |host, request: CallRequest, token| async move {
+        call_tool(&*host, request, token).await
+    })
 }
 
 /// Add the native `name`. The engine task reads its argument, and `run` runs as a local task. It
@@ -118,7 +100,6 @@ pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result
 fn add_operation<'js, A, T, F>(
     object: &Object<'js>,
     name: &str,
-    host: Option<&Rc<dyn TestHost>>,
     run: impl Fn(Rc<dyn TestHost>, A, CancellationToken) -> F + 'js,
 ) -> rquickjs::Result<()>
 where
@@ -126,13 +107,12 @@ where
     T: IntoJs<'js> + 'static,
     F: Future<Output = Result<T, TestError>> + 'static,
 {
-    let host = host.cloned();
     object.set(
         name,
         Function::new(
             object.ctx().clone(),
             move |ctx: Ctx<'js>, argument: A| -> rquickjs::Result<Operation<'js>> {
-                let host = host.clone().ok_or_else(|| throw(&ctx, ErrorClass::Error, NO_HOST))?;
+                let host = host_of(&ctx)?;
                 let token = CancellationToken::new();
                 let (promise, _abort) = Queue::of(&ctx).request(&ctx, run(host, argument, token.clone()), joined)?;
                 let cancel = Function::new(ctx, move || token.cancel())?;
@@ -140,6 +120,11 @@ where
             },
         )?,
     )
+}
+
+/// The test host of the runtime of `ctx`. A runtime without one throws [`NO_HOST`].
+fn host_of(ctx: &Ctx<'_>) -> rquickjs::Result<Rc<dyn TestHost>> {
+    kvik::native::state::<Option<Rc<dyn TestHost>>>(ctx)?.ok_or_else(|| throw(ctx, ErrorClass::Error, NO_HOST))
 }
 
 /// The answer of a host task for JavaScript: its value, or a throw with the text of its failure.
