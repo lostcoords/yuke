@@ -46,8 +46,8 @@ mod timers;
 mod tools;
 mod typescript;
 
-pub use display::{Display, DisplayInput, DisplayRequest, Interface, Startup};
-pub use error::{ConsoleLevel, Error, Report, ScriptError};
+pub use display::{Display, DisplayInput, DisplayRequest, Interface, Notice};
+pub use error::{Error, Level, Report, ScriptError};
 pub use extension::Yuke;
 pub use jobs::Jobs;
 pub use models::{Attachment, CompleteAnswer, CompleteRequest, Models, SideRequest};

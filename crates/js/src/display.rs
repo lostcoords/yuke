@@ -7,33 +7,33 @@ use std::io::{self, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 
+use crate::error::Level;
 use image::RgbaImage;
-use serde::Serialize;
 use tokio::sync::{Notify, mpsc, oneshot};
-use yuke_protocol::{NoticeParams, SessionId};
 use yuke_term::{Capabilities, Event, Pixels, Rgb, Screen, Size};
 
-/// The terminal interface of a runtime: the display, and how yuke started. Give each runtime of a reload the same
+/// The terminal interface of a runtime: the display, and how the host started. Give each runtime of a reload the same
 /// display.
 #[derive(Debug, Clone)]
 pub struct Interface {
     /// The display that the frames draw on.
     pub display: Arc<Display>,
-    /// The value of `tui.startup`.
-    pub startup: Startup,
+    /// The value of `tui.startup`: the fields of the host, such as its folder and its version. The runtime does not
+    /// read them.
+    pub startup: serde_json::Map<String, serde_json::Value>,
 }
 
-/// How the terminal interface started: the value of `tui.startup`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Startup {
-    /// The folder that yuke started in.
-    pub folder: String,
-    /// The session of `--continue` or `--resume`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<SessionId>,
-    /// The version of yuke.
-    pub version: String,
+/// A notice for the user: its level, its source, its text, and the fields that the host adds, such as a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    /// How much the notice matters.
+    pub level: Level,
+    /// The plugin name, `console`, or a source of the host.
+    pub source: String,
+    /// What the user reads.
+    pub text: String,
+    /// The fields of the host. JavaScript gets each one on the notice.
+    pub fields: serde_json::Map<String, serde_json::Value>,
 }
 
 /// What the host gives the display.
@@ -42,7 +42,7 @@ pub enum DisplayInput {
     /// An event of the terminal. After an [`Event::Resize`] the next frame writes every cell.
     Event(Event),
     /// A notice of the host or of a plugin, for the user.
-    Notice(NoticeParams),
+    Notice(Notice),
     /// Draw a frame at once, with no wait for the frame limit.
     Redraw,
 }
@@ -267,7 +267,7 @@ impl Display {
     }
 
     /// Take the notices that no frame loop took, such as those of the shutdown, and drop the other inputs.
-    pub fn take_notices(&self) -> Vec<NoticeParams> {
+    pub fn take_notices(&self) -> Vec<Notice> {
         self.take_inputs()
             .into_iter()
             .filter_map(|input| match input {

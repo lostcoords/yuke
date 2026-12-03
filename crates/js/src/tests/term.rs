@@ -9,7 +9,7 @@ use std::time::Duration;
 use base64::Engine;
 use rquickjs::{Ctx, Module, Object, Value};
 use tokio::sync::mpsc;
-use yuke_protocol::{NoticeLevel, NoticeParams, SessionId};
+use yuke_protocol::SessionId;
 use yuke_term::{
     Button, Capabilities, Code, Direction, Event, Key, Modifiers, Mouse, MouseKind, Pixels, Rgb, Size, WindowSize,
 };
@@ -32,7 +32,7 @@ const TRUECOLOR: Capabilities = Capabilities {
 
 use super::{NAMES, builder, evaluate, folder, next_fault, start, yuke};
 use crate::error::caught;
-use crate::{Display, DisplayInput, DisplayRequest, Interface, Processes, Report, Runtime, Startup};
+use crate::{Display, DisplayInput, DisplayRequest, Interface, Level, Notice, Processes, Report, Runtime};
 
 /// An output that keeps what the frames write, and wakes a waiter at each flush. A closed gate holds each write, as a
 /// slow terminal does, and a planned failure fails the next write.
@@ -130,11 +130,10 @@ async fn global_term(runtime: &Runtime) {
 fn interface(display: Arc<Display>) -> Interface {
     Interface {
         display,
-        startup: Startup {
-            folder: "/".to_owned(),
-            session_id: None,
-            version: "0.0.0".to_owned(),
-        },
+        startup: serde_json::json!({ "folder": "/", "version": "0.0.0" })
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
     }
 }
 
@@ -195,12 +194,12 @@ async fn started(name: &str) -> Started {
     (runtime, reports, display, output, requests)
 }
 
-fn notice(level: NoticeLevel, source: &str, text: &str) -> DisplayInput {
-    DisplayInput::Notice(NoticeParams {
-        session_id: None,
+fn notice(level: Level, source: &str, text: &str) -> DisplayInput {
+    DisplayInput::Notice(Notice {
         level,
         source: source.to_owned(),
         text: text.to_owned(),
+        fields: serde_json::Map::new(),
     })
 }
 
@@ -274,7 +273,7 @@ async fn a_runtime_draws_and_takes_input_only_after_the_show() {
 async fn a_notice_comes_as_an_event_with_its_level_source_and_text() {
     let (runtime, _reports, display, _output, _requests) =
         started("a_notice_comes_as_an_event_with_its_level_source_and_text").await;
-    display.send(notice(NoticeLevel::Warn, "notes", "the index is stale"));
+    display.send(notice(Level::Warn, "notes", "the index is stale"));
     crate::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return seen.length === 2;").await.unwrap());
     assert_eq!(
@@ -286,14 +285,16 @@ async fn a_notice_comes_as_an_event_with_its_level_source_and_text() {
 }
 
 #[tokio::test(flavor = "local")]
-async fn a_notice_of_a_session_keeps_its_session_id() {
-    let (runtime, _reports, display, _output, _requests) = started("a_notice_of_a_session_keeps_its_session_id").await;
+async fn a_notice_keeps_the_fields_of_the_host() {
+    let (runtime, _reports, display, _output, _requests) = started("a_notice_keeps_the_fields_of_the_host").await;
     let session = SessionId::generate();
-    display.send(DisplayInput::Notice(NoticeParams {
-        session_id: Some(session),
-        level: NoticeLevel::Error,
+    let mut fields = serde_json::Map::new();
+    fields.insert("sessionId".to_owned(), session.to_string().into());
+    display.send(DisplayInput::Notice(Notice {
+        level: Level::Error,
         source: "host:session".to_owned(),
         text: "the turn failed".to_owned(),
+        fields,
     }));
     crate::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return seen.length === 2;").await.unwrap());
@@ -308,9 +309,9 @@ async fn take_notices_gives_the_waiting_notices_and_drops_the_other_inputs() {
     let (display, _requests) =
         Display::new(Size { columns: 20, rows: 3 }, Box::new(Output::default()), TRUECOLOR).unwrap();
     display.send(key('a'));
-    display.send(notice(NoticeLevel::Error, "host:yuke", "first"));
+    display.send(notice(Level::Error, "host:yuke", "first"));
     display.send(DisplayInput::Event(Event::Resize(window(30, 4))));
-    display.send(notice(NoticeLevel::Debug, "console", "second"));
+    display.send(notice(Level::Debug, "console", "second"));
 
     let messages: Vec<String> = display.take_notices().into_iter().map(|notice| notice.text).collect();
     assert_eq!(messages, ["first", "second"]);
