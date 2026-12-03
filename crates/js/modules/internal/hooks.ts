@@ -6,7 +6,7 @@ import { hostOperation, hostSignal, underSignal, underStop } from "yuke:internal
 import { failureOf, stackOf } from "yuke:internal/failure";
 import { emit, notify, type Operation, type RoundNatives, removeTool, unregister } from "yuke:internal/native";
 import type { Options } from "yuke:internal/plugins";
-import { frozen, jsonCopy, mediaCopy } from "yuke:internal/values";
+import { frozen, jsonCopy } from "yuke:internal/values";
 import type {
   AskOptions,
   AskRequest,
@@ -42,6 +42,13 @@ import type {
   SessionSettings,
 } from "yuke:protocol";
 import type { ObjectSchema, Tool, ToolMedia } from "yuke:tools";
+
+/** A copy of the media item `item`: its path, or a copy of its bytes, so a later change of the bytes does not reach the host. */
+function mediaCopy(item: ToolMedia): ToolMedia {
+  return item.path !== undefined
+    ? { mimeType: item.mimeType, path: item.path }
+    : { mimeType: item.mimeType, bytes: new Uint8Array(item.bytes) };
+}
 
 /** The handlers of each hook point, in the order of their addition. Each point of `SessionHooks` is a key. */
 type HookLists = { readonly [K in keyof SessionHooks]: SessionHooks[K][] };
