@@ -403,7 +403,7 @@ async fn started(name: &str, scripted: &Rc<Scripted>) -> Runtime {
     let processes = Rc::new(Processes::new(folder.join("processes")));
     // The plugin of the test reaches the credentials and the plugin manager, as the bundled plugins do.
     let (runtime, _reports) = builder(&folder)
-        .internal_imports()
+        .internal_imports(true)
         .extension(Yuke {
             sessions: Rc::clone(scripted) as Rc<dyn Sessions>,
             ..yuke(processes)
