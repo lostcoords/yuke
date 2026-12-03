@@ -128,7 +128,7 @@ export class Transcript {
     this.interactions.clear();
     this.jobs.clear();
     this.#state = "idle";
-    this.#settings = event.snapshot.settings;
+    this.#settings = undefined;
     this.#status = undefined;
     this.#usage = undefined;
     this.#missingEvents = undefined;
@@ -197,6 +197,9 @@ export class Transcript {
       return;
     }
     switch (update.kind) {
+      case "settings":
+        this.#settings = { model: update.model, settings: update.settings, folder: update.folder };
+        break;
       case "state":
         this.#state = update.state;
         break;

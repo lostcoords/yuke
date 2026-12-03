@@ -245,7 +245,8 @@ test("a plugin creates a session, sends input, and sees the turn of that session
         tail: 10,
         onEvent: (event) => {
           if (event.kind === "snapshot") {
-            used = event.snapshot.settings.model.model;
+            const first = event.snapshot.updates[0];
+            if (first !== undefined && !("seq" in first) && first.kind === "settings") used = first.model.model;
             return;
           }
           const update = event.update;

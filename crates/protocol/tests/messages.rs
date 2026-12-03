@@ -103,16 +103,6 @@ fn each_request_reads_and_writes_its_json() {
             ),
         ),
         (
-            json!({ "jsonrpc": "2.0", "id": 3, "method": "session/load", "params": { "sessionId": SESSION } }),
-            request(
-                3,
-                ClientRequest::LoadSession(yuke_protocol::LoadSessionParams {
-                    session_id: session(),
-                    after: None,
-                }),
-            ),
-        ),
-        (
             json!({ "jsonrpc": "2.0", "id": 4, "method": "session/input", "params": {
                 "sessionId": SESSION, "content": [{ "kind": "userText", "text": "hello" }]
             } }),
@@ -164,6 +154,52 @@ fn each_request_reads_and_writes_its_json() {
             }),
         },
     );
+}
+
+#[test]
+fn each_load_and_an_events_page_read_and_write_their_json() {
+    let cases = [
+        (
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "session/load", "params": {
+                "sessionId": SESSION, "history": { "kind": "tail", "limit": 200 }
+            } }),
+            request(
+                1,
+                ClientRequest::LoadSession(yuke_protocol::LoadSessionParams {
+                    session_id: session(),
+                    history: yuke_protocol::LoadHistory::Tail { limit: 200 },
+                }),
+            ),
+        ),
+        (
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "session/load", "params": {
+                "sessionId": SESSION, "history": { "kind": "after", "after": 7 }
+            } }),
+            request(
+                1,
+                ClientRequest::LoadSession(yuke_protocol::LoadSessionParams {
+                    session_id: session(),
+                    history: yuke_protocol::LoadHistory::After { after: EventNumber(7) },
+                }),
+            ),
+        ),
+        (
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "session/events", "params": {
+                "sessionId": SESSION, "before": 101, "limit": 100
+            } }),
+            request(
+                1,
+                ClientRequest::ListEvents(yuke_protocol::ListEventsParams {
+                    session_id: session(),
+                    before: Some(EventNumber(101)),
+                    limit: 100,
+                }),
+            ),
+        ),
+    ];
+    for (json, request) in cases {
+        assert_json(&json, &request);
+    }
 }
 
 #[test]
@@ -233,9 +269,22 @@ fn an_input_request_reads_and_writes_its_model_content() {
 }
 
 #[test]
+fn a_load_without_a_history_or_with_an_unknown_kind_does_not_read() {
+    let missing = json!({ "jsonrpc": "2.0", "id": 1, "method": "session/load", "params": { "sessionId": SESSION } });
+    let unknown = json!({ "jsonrpc": "2.0", "id": 1, "method": "session/load", "params": {
+        "sessionId": SESSION, "history": { "kind": "all" }
+    } });
+
+    assert!(serde_json::from_value::<Request<ClientRequest>>(missing).is_err());
+    assert!(serde_json::from_value::<Request<ClientRequest>>(unknown).is_err());
+}
+
+#[test]
 fn a_request_with_an_unknown_method_or_another_version_does_not_read() {
     let unknown = json!({ "jsonrpc": "2.0", "id": 1, "method": "session/delete", "params": { "sessionId": SESSION } });
-    let version = json!({ "jsonrpc": "1.0", "id": 1, "method": "session/load", "params": { "sessionId": SESSION } });
+    let version = json!({ "jsonrpc": "1.0", "id": 1, "method": "session/events", "params": {
+        "sessionId": SESSION, "limit": 1
+    } });
 
     assert!(serde_json::from_value::<Request<ClientRequest>>(unknown).is_err());
     assert!(serde_json::from_value::<Request<ClientRequest>>(version).is_err());
@@ -749,6 +798,17 @@ fn cancel_and_update_notifications_read_and_write_their_json() {
                 event_number: EventNumber(1),
                 event: SessionEvent::Settings(settings()),
             }),
+        },
+    );
+
+    // Without `seq`, the same fields are the live settings of a snapshot.
+    let mut live_settings = settings_json();
+    live_settings["kind"] = json!("settings");
+    assert_json(
+        &json!({ "sessionId": SESSION, "update": live_settings }),
+        &SessionUpdateParams {
+            session_id: session(),
+            update: SessionUpdate::Live(LiveUpdate::Settings(settings())),
         },
     );
 }

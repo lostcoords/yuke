@@ -67,7 +67,7 @@ async fn a_turn_outlives_its_socket_client_and_the_next_client_takes_it_over() {
     drop(first);
     let mut second = listening.client().await;
     let second_instance = second.initialize().await["instanceId"].clone();
-    let loaded = second.load(&session, json!({})).await;
+    let loaded = second.load(&session, all_events()).await;
     second.notify("session/cancel", json!({ "sessionId": session })).await;
     let ended = second.until(is_idle).await;
 

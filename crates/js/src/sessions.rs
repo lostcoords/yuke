@@ -22,6 +22,10 @@ pub type SessionsError = Box<dyn Error + Send + Sync>;
 /// What a view of a session receives: first its snapshot, then each later update that the snapshot does not hold, and at
 /// the close of the session its end.
 #[derive(Debug, Clone, PartialEq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "an update is the common event, so a box of it costs an allocation for each update"
+)]
 pub enum ViewEvent {
     /// The session when the view starts.
     Snapshot(SessionSnapshot),

@@ -689,9 +689,9 @@ nextCursor?: string, };
 
 /**
  * A live fact of a session. Saved events remain authoritative after reconnect. Each variant holds a type of the same
- * name, apart from `state`, `job`, and `model`.
+ * name, apart from `settings`, `state`, `job`, and `model`.
  */
-export type LiveUpdate = { "kind": "state" } & StateUpdate | { "kind": "job" } & JobUpdate | { "kind": "inputAccepted" } & InputAccepted | { "kind": "interactionRequested" } & InteractionRequested | { "kind": "interactionClosed" } & InteractionClosed | { "kind": "mcpServer" } & McpServer | { "kind": "inputRemoved" } & InputRemoved | { "kind": "turnUnconfirmed" } | { "kind": "draftStarted" } & DraftStarted | { "kind": "model" } & DraftModelUpdate | { "kind": "draftCommitted" } & DraftCommitted | { "kind": "draftDiscarded" } & DraftDiscarded | { "kind": "toolStarted" } & ToolStarted | { "kind": "toolOutput" } & ToolOutput | { "kind": "toolFinished" } & ToolFinished | { "kind": "retryScheduled" } & RetryScheduled | { "kind": "roundFailed" } & RoundFailed;
+export type LiveUpdate = { "kind": "settings" } & SessionSettings | { "kind": "state" } & StateUpdate | { "kind": "job" } & JobUpdate | { "kind": "inputAccepted" } & InputAccepted | { "kind": "interactionRequested" } & InteractionRequested | { "kind": "interactionClosed" } & InteractionClosed | { "kind": "mcpServer" } & McpServer | { "kind": "inputRemoved" } & InputRemoved | { "kind": "turnUnconfirmed" } | { "kind": "draftStarted" } & DraftStarted | { "kind": "model" } & DraftModelUpdate | { "kind": "draftCommitted" } & DraftCommitted | { "kind": "draftDiscarded" } & DraftDiscarded | { "kind": "toolStarted" } & ToolStarted | { "kind": "toolOutput" } & ToolOutput | { "kind": "toolFinished" } & ToolFinished | { "kind": "retryScheduled" } & RetryScheduled | { "kind": "roundFailed" } & RoundFailed;
 
 /**
  * A Git plugin and its commit in `plugins.lock`.
@@ -1460,14 +1460,10 @@ settings: RequestSettings,
 folder: string, };
 
 /**
- * A session for a new viewer: its settings, and the updates that show it. The updates are its last saved events, its
+ * A session for a new viewer: the updates that show it. The updates are its settings, its last saved events, its
  * state, its pending inputs, its running jobs, its MCP servers, and its open questions. The later updates follow it.
  */
 export type SessionSnapshot = { 
-/**
- * The settings of the session when the snapshot starts. A later change comes as a saved event.
- */
-settings: SessionSettings, 
 /**
  * The updates that show the session, in order.
  */

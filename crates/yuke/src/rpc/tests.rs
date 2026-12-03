@@ -233,6 +233,11 @@ impl Listening {
     }
 }
 
+/// A load history that holds each saved event of a test session.
+fn all_events() -> Value {
+    json!({ "kind": "tail", "limit": 1000 })
+}
+
 /// What a load sent before its empty answer: its messages, and the state, the pending inputs, and the running jobs that
 /// its updates told.
 struct LoadedSession {
@@ -243,13 +248,11 @@ struct LoadedSession {
 }
 
 impl Client {
-    /// Load `session` with the params `extra`, and answer what the load sent.
-    async fn load(&mut self, session: &Value, extra: Value) -> LoadedSession {
-        let mut params = json!({ "sessionId": session });
-        for (key, value) in extra.as_object().unwrap() {
-            params[key] = value.clone();
-        }
-        let id = self.request("session/load", params).await;
+    /// Load `session` with `history`, and answer what the load sent.
+    async fn load(&mut self, session: &Value, history: Value) -> LoadedSession {
+        let id = self
+            .request("session/load", json!({ "sessionId": session, "history": history }))
+            .await;
         let messages = self.until(|message| is_response(message, id)).await;
         assert_eq!(messages.last().unwrap()["result"], json!({}), "{messages:?}");
         let updates = |kind: &str| -> Vec<Value> {
@@ -281,6 +284,7 @@ fn label(message: &Value) -> Option<String> {
     }
     let update = &message["params"]["update"];
     match update["kind"].as_str()? {
+        "settings" if update.get("seq").is_none() => Some("live settings".to_owned()),
         "state" => Some(format!("state {}", update["state"].as_str()?)),
         "model" => None,
         "commit" => Some(format!("saved {}", update["seq"])),

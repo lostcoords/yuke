@@ -46,7 +46,7 @@ export function model(draftId: DraftId, event: ModelUpdate): LiveUpdate {
 /** A transcript after a snapshot with `updates`. */
 export function opened(updates: SessionUpdate[] = []): Transcript {
   const transcript = new Transcript();
-  transcript.apply({ kind: "snapshot", snapshot: { settings, updates } });
+  transcript.apply({ kind: "snapshot", snapshot: { updates: [{ kind: "settings", ...settings }, ...updates] } });
   return transcript;
 }
 

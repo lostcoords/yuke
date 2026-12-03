@@ -35,12 +35,12 @@ pub use mcp::{
 pub use message::{
     ClientNotification, ClientRequest, EmptyParams, EmptyResult, ExtensionCancelParams, ExtensionEventParams,
     ExtensionRequestParams, ForkSessionParams, GetBlobParams, GetBlobResult, GetSessionParams, Implementation,
-    InitializeParams, InitializeResult, InputParams, InputResult, Job, JobKind, JobState, JsonRpc, ListJobsResult,
-    ListSessionsParams, ListSessionsResult, LoadSessionParams, NewSessionParams, NoticeLevel, NoticeParams,
-    Notification, PROTOCOL_VERSION, PutBlobParams, RemoveInputParams, RemoveInputResult, RemoveSessionParams,
-    RenameSessionParams, Request, RequestId, Response, ResponseError, ResponseOutcome, ServerNotification,
-    ServerRequest, ServerResult, SessionParams, SessionResult, SetSettingsParams, StopJobParams,
-    UpdateCredentialParams,
+    InitializeParams, InitializeResult, InputParams, InputResult, Job, JobKind, JobState, JsonRpc, ListEventsParams,
+    ListEventsResult, ListJobsResult, ListSessionsParams, ListSessionsResult, LoadHistory, LoadSessionParams,
+    NewSessionParams, NoticeLevel, NoticeParams, Notification, PROTOCOL_VERSION, PutBlobParams, RemoveInputParams,
+    RemoveInputResult, RemoveSessionParams, RenameSessionParams, Request, RequestId, Response, ResponseError,
+    ResponseOutcome, ServerNotification, ServerRequest, ServerResult, SessionParams, SessionResult, SetSettingsParams,
+    StopJobParams, UpdateCredentialParams,
 };
 pub use plugin::{
     AddPluginsParams, AddPluginsResult, AddedPlugin, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult,

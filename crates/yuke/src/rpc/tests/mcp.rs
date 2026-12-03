@@ -38,7 +38,7 @@ async fn a_user_mcp_server_gives_its_tool_to_the_model_and_its_state_to_the_clie
     client.request("session/input", input_params(&session, "ping it")).await;
     client.until(is_idle).await;
     let listed = client.call("mcp/list", json!({ "sessionId": session })).await.unwrap();
-    let loaded = client.load(&session, json!({})).await;
+    let loaded = client.load(&session, all_events()).await;
 
     let servers = json!([
         { "name": "off", "source": "user", "state": { "kind": "disabled" } },

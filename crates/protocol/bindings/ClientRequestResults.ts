@@ -8,6 +8,7 @@ import type { GetBlobResult } from "./GetBlobResult.ts";
 import type { InitializeResult } from "./InitializeResult.ts";
 import type { InputResult } from "./InputResult.ts";
 import type { ListCatalogResult } from "./ListCatalogResult.ts";
+import type { ListEventsResult } from "./ListEventsResult.ts";
 import type { ListJobsResult } from "./ListJobsResult.ts";
 import type { ListMcpServersResult } from "./ListMcpServersResult.ts";
 import type { ListPluginsResult } from "./ListPluginsResult.ts";
@@ -37,13 +38,18 @@ initialize: InitializeResult,
  */
 "session/fork": SessionResult, 
 /**
- * Open a session, and send it as `session/update` notifications: the saved events, a `state` update, an
- * `inputAccepted` update for each pending input, a `job` update for each running job, an `mcpServer` update for
- * each MCP server, and an `interactionRequested` update for each open question. The live updates that come during
- * the load and that these updates do not hold follow them. The result comes last. A load starts no turn, also when
- * input waits.
+ * Open a session, and send it as `session/update` notifications: a `settings` update, the saved events of
+ * `history`, a `state` update, an `inputAccepted` update for each pending input, a `job` update for each running
+ * job, an `mcpServer` update for each MCP server, and an `interactionRequested` update for each open question. The
+ * live updates that come during the load and that these updates do not hold follow them. The result comes last. A
+ * load starts no turn, also when input waits.
  */
 "session/load": EmptyResult, 
+/**
+ * At most `limit` saved events of a session before the event `before`, or its last ones, in number order. The
+ * session can be closed, and an open session can be unsaved. The request does not open the session.
+ */
+"session/events": ListEventsResult, 
 /**
  * Stop the running turn and the background jobs of a session, and free the session. The session stays saved, and
  * a load opens it again.

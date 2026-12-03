@@ -183,7 +183,7 @@ async fn a_close_ends_the_running_jobs_and_their_updates_come_first() {
 
     let id = client.request("session/close", json!({ "sessionId": session })).await;
     let closed = client.until(|message| message["id"] == json!(id)).await;
-    let loaded = client.load(&session, json!({})).await;
+    let loaded = client.load(&session, all_events()).await;
 
     assert!(runs_before_close);
     let labels: Vec<String> = closed.iter().filter_map(label).collect();
@@ -203,7 +203,7 @@ async fn job_stop_waits_for_the_end_and_its_job_update_comes_first() {
     let (mut client, session, _transport) = session_with_a_job(&place).await;
     let job = the_job(&mut client, &session).await;
 
-    let loaded = client.load(&session, json!({})).await;
+    let loaded = client.load(&session, all_events()).await;
     let id = client
         .request("job/stop", json!({ "sessionId": session, "jobId": job }))
         .await;

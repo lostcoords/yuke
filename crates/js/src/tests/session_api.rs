@@ -184,8 +184,10 @@ impl Sessions for Scripted {
     async fn open(&self, id: SessionId, tail: usize, sink: ViewSink) -> Result<Box<dyn Any>, SessionsError> {
         self.record(format!("open {id} {tail}"));
         sink(ViewEvent::Snapshot(SessionSnapshot {
-            settings: settings(),
-            updates: vec![state(SessionState::Idle)],
+            updates: vec![
+                SessionUpdate::Live(LiveUpdate::Settings(settings())),
+                state(SessionState::Idle),
+            ],
         }));
         self.sinks.borrow_mut().push(sink);
         Ok(Box::new(Hold(Rc::clone(&self.released))))
@@ -457,8 +459,10 @@ async fn idle_delivers_each_update_in_order_after_the_snapshot() {
     assert_eq!(
         serde_json::from_str::<SessionSnapshot>(&snapshot).unwrap(),
         SessionSnapshot {
-            settings: settings(),
-            updates: vec![state(SessionState::Idle)],
+            updates: vec![
+                SessionUpdate::Live(LiveUpdate::Settings(settings())),
+                state(SessionState::Idle),
+            ],
         }
     );
     assert_eq!(updates, ["running", "idle"].repeat(600));

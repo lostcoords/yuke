@@ -90,7 +90,7 @@ async fn a_load_sends_the_saved_events_then_the_state_then_an_empty_answer() {
     client.request("session/input", input_params(&session, "hi")).await;
     client.until(is_idle).await;
 
-    let loaded = client.load(&session, json!({})).await;
+    let loaded = client.load(&session, all_events()).await;
 
     let numbers: Vec<&Value> = loaded
         .messages
@@ -356,21 +356,123 @@ async fn saved_session(place: &Place, provider: &str, model: &str) -> SessionId 
     id
 }
 
+/// A saved and closed session with the settings events 1 (folder `work`) and 2 (folder `other`), and the commits 3 to
+/// 5 of one turn.
+async fn closed_session_with_new_settings(place: &Place, client: &mut Client) -> Value {
+    let session = client.call("session/new", settings(place)).await.unwrap()["sessionId"].clone();
+    let other = place.work.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let mut changed = settings(place);
+    changed["sessionId"] = session.clone();
+    changed["folder"] = json!(other);
+    client.call("session/setSettings", changed).await.unwrap();
+    client.request("session/input", input_params(&session, "first")).await;
+    client.until(is_idle).await;
+    client
+        .call("session/close", json!({ "sessionId": session }))
+        .await
+        .unwrap();
+    session
+}
+
+/// The `seq` of each saved event in `events`.
+fn numbers(events: &[Value]) -> Vec<u64> {
+    events.iter().filter_map(|event| event["seq"].as_u64()).collect()
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_tail_load_sends_the_current_settings_first_and_only_the_last_events() {
+    let place = Place::new(
+        "rpc",
+        "a_tail_load_sends_the_current_settings_first_and_only_the_last_events",
+    );
+    let mut client = Client::initialized(&place, Box::new(ScriptedTransport::new([text_reply("one")]))).await;
+    let session = closed_session_with_new_settings(&place, &mut client).await;
+
+    let loaded = client.load(&session, json!({ "kind": "tail", "limit": 1 })).await;
+    let reloaded = client.load(&session, json!({ "kind": "after", "after": 3 })).await;
+    let empty = client.load(&session, json!({ "kind": "tail", "limit": 0 })).await;
+    client.end().await;
+
+    let updates: Vec<Value> = loaded
+        .messages
+        .iter()
+        .map(|message| message["params"]["update"].clone())
+        .collect();
+    assert_eq!(updates[0]["kind"], "settings");
+    assert_eq!(updates[0].get("seq"), None);
+    assert_eq!(updates[0]["folder"], json!(place.work.join("other")));
+    assert_eq!(numbers(&updates), [5]);
+    let reloaded: Vec<Value> = reloaded
+        .messages
+        .iter()
+        .map(|message| message["params"]["update"].clone())
+        .collect();
+    assert_eq!(reloaded[0]["folder"], json!(place.work.join("other")));
+    assert_eq!(numbers(&reloaded), [4, 5]);
+    let labels: Vec<String> = empty.messages.iter().filter_map(label).collect();
+    assert_eq!(labels, ["live settings", "state idle", "response"]);
+}
+
+#[tokio::test(flavor = "local")]
+async fn event_pages_go_back_to_the_first_event_and_leave_a_closed_session_closed() {
+    let place = Place::new(
+        "rpc",
+        "event_pages_go_back_to_the_first_event_and_leave_a_closed_session_closed",
+    );
+    let mut client = Client::initialized(&place, Box::new(ScriptedTransport::new([text_reply("one")]))).await;
+    let session = closed_session_with_new_settings(&place, &mut client).await;
+
+    let mut pages = Vec::new();
+    let mut before = None;
+    loop {
+        let mut params = json!({ "sessionId": session, "limit": 2 });
+        if let Some(before) = before {
+            params["before"] = json!(before);
+        }
+        let page = client.call("session/events", params).await.unwrap();
+        let page = numbers(page["events"].as_array().unwrap());
+        let Some(first) = page.first().copied() else { break };
+        pages.push(page);
+        before = Some(first);
+    }
+    let row = client
+        .call("session/get", json!({ "sessionId": session }))
+        .await
+        .unwrap();
+    let unknown = client
+        .call(
+            "session/events",
+            json!({ "sessionId": SessionId::generate(), "limit": 2 }),
+        )
+        .await;
+    client.end().await;
+
+    assert_eq!(pages, [vec![4, 5], vec![2, 3], vec![1]]);
+    assert_eq!(row["state"], "closed");
+    assert_eq!(unknown.unwrap_err()["code"], json!(ResponseError::SESSION_NOT_FOUND));
+}
+
 #[tokio::test(flavor = "local")]
 async fn a_load_only_reads_and_waiting_input_blocks_new_settings() {
     let place = Place::new("rpc", "a_load_only_reads_and_waiting_input_blocks_new_settings");
     let session = saved_session(&place, "minimax", "MiniMax-M3").await;
     let mut client = Client::initialized(&place, Box::new(Stalled)).await;
 
-    let loaded = client.load(&json!(session), json!({})).await;
+    let loaded = client.load(&json!(session), all_events()).await;
     let mut settings = settings(&place);
     settings["sessionId"] = json!(session);
     let id = client.request("session/setSettings", settings).await;
     let refused = client.until(|message| message["id"] == json!(id)).await;
-    let reloaded = client.load(&json!(session), json!({ "after": 1 })).await;
+    let reloaded = client
+        .load(&json!(session), json!({ "kind": "after", "after": 1 }))
+        .await;
 
     let labels: Vec<String> = loaded.messages.iter().filter_map(label).collect();
-    assert_eq!(labels, ["settings", "state idle", "inputAccepted", "response"]);
+    assert_eq!(
+        labels,
+        ["live settings", "settings", "state idle", "inputAccepted", "response"]
+    );
     // No turn started: the session is still idle, and the input still waits.
     assert!(
         !refused
@@ -463,7 +565,7 @@ async fn a_plugin_sends_the_model_on_once_after_its_final_answer() {
 
     client.request("session/input", input_params(&session, "fix it")).await;
     client.until(is_idle).await;
-    let loaded = client.load(&session, json!({})).await;
+    let loaded = client.load(&session, all_events()).await;
 
     let requests = transport.requests();
     assert_eq!(requests.len(), 2);
@@ -550,7 +652,7 @@ async fn a_close_ends_the_turn_keeps_waiting_input_and_a_load_opens_the_session_
     let closed = client.until(|message| message["id"] == json!(id)).await;
     let refused = client.call("session/input", input_params(&session, "third")).await;
     let closed_again = client.call("session/close", json!({ "sessionId": session })).await;
-    let loaded = client.load(&session, json!({})).await;
+    let loaded = client.load(&session, all_events()).await;
 
     let labels: Vec<String> = closed.iter().filter_map(label).collect();
     assert_eq!(labels.last().unwrap(), "response");
@@ -597,7 +699,9 @@ async fn a_closed_session_without_input_leaves_nothing_in_the_store() {
         .unwrap();
 
     let listed = client.call("session/list", json!({})).await.unwrap();
-    let loaded = client.call("session/load", json!({ "sessionId": session })).await;
+    let loaded = client
+        .call("session/load", json!({ "sessionId": session, "history": all_events() }))
+        .await;
     client.end().await;
     assert_eq!(states(&listed), BTreeMap::new());
     assert_eq!(loaded.unwrap_err()["code"], json!(ResponseError::SESSION_NOT_FOUND));

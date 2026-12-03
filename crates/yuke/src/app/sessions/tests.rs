@@ -3,8 +3,8 @@ use yuke_ai::scripted::{ScriptedTransport, Stalled, overloaded_reply, text_reply
 use yuke_ai::transport::Transport;
 use yuke_js::ViewEvent;
 use yuke_protocol::{
-    EventNumber, Input, InputKind, InputSource, ListSessionsParams, ModelReference, SessionEvent, SessionSettings,
-    SessionUpdate,
+    EventNumber, Input, InputKind, InputSource, ListSessionsParams, LiveUpdate, ModelReference, SessionEvent,
+    SessionSettings, SessionUpdate,
 };
 
 use super::*;
@@ -147,10 +147,10 @@ async fn a_reserved_session_refuses_other_calls_until_the_reservation_drops() {
     sessions.close(id).await.unwrap();
 
     let opening = sessions.reserve(id).unwrap();
-    let second = sessions.load(id, None).await;
+    let second = sessions.load(id, EventPage::After(None)).await;
     let input = sessions.input(id, said("Hi.")).await;
     drop(opening);
-    let after = sessions.load(id, None).await;
+    let after = sessions.load(id, EventPage::After(None)).await;
 
     assert!(matches!(second, Err(AppError::Changing(changing)) if changing == id));
     assert!(matches!(input, Err(AppError::NotOpen(_))));
@@ -169,7 +169,7 @@ async fn no_session_opens_or_closes_during_a_reload() {
 
     let reload = sessions.start_reload().unwrap();
     let close = sessions.close(id).await;
-    let load = sessions.load(closed, None).await;
+    let load = sessions.load(closed, EventPage::After(None)).await;
     let create = sessions.create(settings(&place), None).await;
     let during = saved(sessions).await;
     drop(reload);
@@ -207,7 +207,7 @@ async fn after_the_shutdown_starts_no_session_opens() {
     sessions.close_all().await;
     let closed = sessions.jobs(id);
     let create = sessions.create(settings(&place), None).await;
-    let load = sessions.load(id, None).await;
+    let load = sessions.load(id, EventPage::After(None)).await;
 
     assert!(matches!(closed, Err(AppError::NotOpen(_))));
     assert!(matches!(create, Err(AppError::Stopped)));
@@ -363,7 +363,7 @@ async fn an_attachment_of_an_earlier_open_does_not_release_a_later_open() {
     let id = saved_session(sessions, &place, None).await;
     let earlier = sessions.attach(id).unwrap();
     sessions.close(id).await.unwrap();
-    sessions.load(id, None).await.unwrap();
+    sessions.load(id, EventPage::After(None)).await.unwrap();
     let later = sessions.attach(id).unwrap();
     tokio::time::pause();
 
@@ -559,7 +559,10 @@ async fn a_view_gets_the_last_events_and_the_next_turn_and_older_events_come_in_
     let ViewEvent::Snapshot(snapshot) = &events[0] else {
         panic!("the first view event is no snapshot: {events:?}");
     };
-    assert_eq!(snapshot.settings.folder, settings(&place).folder);
+    let SessionUpdate::Live(LiveUpdate::Settings(first)) = &snapshot.updates[0] else {
+        panic!("the snapshot does not start with the settings: {snapshot:?}");
+    };
+    assert_eq!(first.folder, settings(&place).folder);
     let saved: Vec<u64> = snapshot
         .updates
         .iter()

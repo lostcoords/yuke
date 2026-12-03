@@ -7,14 +7,12 @@ use crate::{
     SessionSettings, StoredEvent,
 };
 
-/// A session for a new viewer: its settings, and the updates that show it. The updates are its last saved events, its
+/// A session for a new viewer: the updates that show it. The updates are its settings, its last saved events, its
 /// state, its pending inputs, its running jobs, its MCP servers, and its open questions. The later updates follow it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSnapshot {
-    /// The settings of the session when the snapshot starts. A later change comes as a saved event.
-    pub settings: SessionSettings,
     /// The updates that show the session, in order.
     pub updates: Vec<SessionUpdate>,
 }
@@ -79,11 +77,14 @@ pub enum SessionState {
 }
 
 /// A live fact of a session. Saved events remain authoritative after reconnect. Each variant holds a type of the same
-/// name, apart from `state`, `job`, and `model`.
+/// name, apart from `settings`, `state`, `job`, and `model`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum LiveUpdate {
+    /// The settings of the session from here on. A snapshot starts with it, so a client has the settings also when its
+    /// saved events hold no `settings` event. A later change comes as a saved `settings` event.
+    Settings(SessionSettings),
     /// The session starts or ends a turn.
     State(StateUpdate),
     /// A background job of the session started or ended.

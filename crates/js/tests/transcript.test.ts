@@ -438,7 +438,10 @@ test("usage is the token counts of the last saved answer, and a replaced context
   const counts = (input: number) => ({ input, output: 10 });
   const withUsage = (input: number): Answer => ({ ...answer("stop"), usage: counts(input) });
   const transcript = new Transcript();
-  transcript.apply({ kind: "snapshot", snapshot: { settings, updates: [commit(2, { answer: withUsage(100) })] } });
+  transcript.apply({
+    kind: "snapshot",
+    snapshot: { updates: [{ kind: "settings", ...settings }, commit(2, { answer: withUsage(100) })] },
+  });
   const first = transcript.usage?.input;
   transcript.apply({ kind: "update", update: commit(3, { answer: withUsage(200) }) });
   transcript.apply({ kind: "update", update: commit(4, { blocks: [userText] }) });
@@ -447,7 +450,7 @@ test("usage is the token counts of the last saved answer, and a replaced context
   const compacted = transcript.usage;
   transcript.apply({ kind: "update", update: commit(6, { answer: withUsage(300) }) });
   const next = transcript.usage?.input;
-  transcript.apply({ kind: "snapshot", snapshot: { settings, updates: [] } });
+  transcript.apply({ kind: "snapshot", snapshot: { updates: [{ kind: "settings", ...settings }] } });
   assertEquals([first, last, compacted, next, transcript.usage], [100, 200, undefined, 300, undefined]);
 });
 
@@ -460,7 +463,7 @@ test("the jobs hold each running job of the snapshot and the updates, and an end
   transcript.apply({ kind: "update", update: job("b", "running") });
   transcript.apply({ kind: "update", update: job("a", "ended") });
   const live = [...transcript.jobs.keys()];
-  transcript.apply({ kind: "snapshot", snapshot: { settings, updates: [] } });
+  transcript.apply({ kind: "snapshot", snapshot: { updates: [{ kind: "settings", ...settings }] } });
 
   assertEquals([live, transcript.jobs.size], [["b"], 0]);
 });

@@ -22,13 +22,13 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinHandle};
-use yuke_agent::StoreError;
+use yuke_agent::{EventPage, StoreError};
 use yuke_protocol::{
     ClientNotification, ClientRequest, EmptyParams, EmptyResult, ExtensionCancelParams, ExtensionRequestParams,
     GetBlobResult, Implementation, InitializeResult, Input, InputKind, InputResult, InputSource, InstanceId, JsonRpc,
-    ListJobsResult, ListMcpServersResult, Notification, PROTOCOL_VERSION, RemoveInputResult, Request, RequestId,
-    Response, ResponseError, ResponseOutcome, ServerNotification, ServerRequest, ServerResult, SessionId,
-    SessionResult,
+    ListEventsResult, ListJobsResult, ListMcpServersResult, LoadHistory, Notification, PROTOCOL_VERSION,
+    RemoveInputResult, Request, RequestId, Response, ResponseError, ResponseOutcome, ServerNotification, ServerRequest,
+    ServerResult, SessionId, SessionResult,
 };
 
 use crate::app::{Answer, App, AppError, Attachment, Machine, Observer, RunMode, TokioTimer, open_store, warn};
@@ -392,12 +392,25 @@ impl Server {
                 Ok(ServerResult::ForkSession(SessionResult { session_id }))
             }
             ClientRequest::LoadSession(params) => {
-                app.sessions().load(params.session_id, params.after).await?;
+                let page = match params.history {
+                    LoadHistory::Tail { limit } => EventPage::Before {
+                        before: None,
+                        limit: limit as usize,
+                    },
+                    LoadHistory::After { after } => EventPage::After(Some(after)),
+                };
+                app.sessions().load(params.session_id, page).await?;
                 // A new attachment replaces the one of an earlier open of the same id.
                 let attachment = app.sessions().attach(params.session_id)?;
                 self.attachments.insert(params.session_id, attachment);
                 Ok(ServerResult::LoadSession(EmptyResult {}))
             }
+            ClientRequest::ListEvents(params) => Ok(ServerResult::ListEvents(ListEventsResult {
+                events: app
+                    .sessions()
+                    .events_before(params.session_id, params.before, params.limit as usize)
+                    .await?,
+            })),
             ClientRequest::CloseSession(params) => {
                 app.sessions().close(params.session_id).await?;
                 self.attachments.remove(&params.session_id);

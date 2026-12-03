@@ -185,7 +185,7 @@ async fn a_new_client_fails_the_requests_of_the_old_one() {
 
     let mut second = listening.client().await;
     second.initialize().await;
-    let loaded = second.load(&session, json!({})).await;
+    let loaded = second.load(&session, all_events()).await;
     if loaded.state == "running" {
         second.until(is_idle).await;
     }

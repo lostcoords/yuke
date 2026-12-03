@@ -554,21 +554,21 @@ impl SessionService {
         self.start_session(transition, session).await
     }
 
-    /// Open session `id` when it is not open, and send it as updates: its saved events after `after`, its state, its
-    /// pending inputs, its running jobs, its MCP servers, and its open questions. The live updates that come during the
-    /// load and that the snapshot does not hold follow them.
+    /// Open session `id` when it is not open, and send it as updates: its settings, its saved events of `page`, its
+    /// state, its pending inputs, its running jobs, its MCP servers, and its open questions. The live updates that come
+    /// during the load and that the snapshot does not hold follow them.
     ///
     /// # Errors
     ///
     /// Returns [`AppError::Store`] when the store fails, [`AppError::Invalid`] for a model that cannot run, and
     /// [`AppError::Changing`] while another call opens or closes the session. An open also returns the errors of
     /// [`SessionService::open`].
-    pub(crate) async fn load(&self, id: SessionId, after: Option<EventNumber>) -> Result<(), AppError> {
+    pub(crate) async fn load(&self, id: SessionId, page: EventPage) -> Result<(), AppError> {
         let live = match self.live(id) {
             Ok(live) => live,
             Err(_) => self.open_live(id, |_, _| Ok(None)).await?,
         };
-        live.load(after).await
+        live.load(page).await
     }
 
     /// Watch the open session `id`: `sink` receives its snapshot with its last `tail` saved events, then each later

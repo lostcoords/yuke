@@ -92,7 +92,7 @@ async fn a_load_sends_an_open_question_again() {
     client.request("session/input", input_params(&session, "keep it")).await;
     client.until(is_question).await;
 
-    let loaded = client.load(&session, json!({})).await;
+    let loaded = client.load(&session, all_events()).await;
     let response = json!({ "kind": "questions", "answers": [{ "id": "keep", "values": ["Yes"] }] });
     let answer = json!({ "sessionId": session, "interactionId": 1, "response": response });
     client.call("interaction/respond", answer).await.unwrap();
@@ -157,7 +157,7 @@ async fn a_question_after_a_close_and_a_load_has_a_new_id() {
         .call("session/close", json!({ "sessionId": session }))
         .await
         .unwrap();
-    client.load(&session, json!({})).await;
+    client.load(&session, all_events()).await;
     client
         .request("session/input", input_params(&session, "keep it again"))
         .await;

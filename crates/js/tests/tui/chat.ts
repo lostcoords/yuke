@@ -190,7 +190,9 @@ export function fakeSessions(saved: StoredEvent[] = []) {
       let last = events.at(-1)?.seq ?? 0;
       open.onEvent({
         kind: "snapshot",
-        snapshot: { settings: fresh ?? SETTINGS, updates: [...events.slice(-open.tail), ...jobs] },
+        snapshot: {
+          updates: [{ kind: "settings", ...(fresh ?? SETTINGS) }, ...events.slice(-open.tail), ...jobs],
+        },
       });
       return Promise.resolve({
         signal: end.signal,

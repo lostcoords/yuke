@@ -14,7 +14,7 @@ use yuke_ai::Blob;
 use crate::{
     AddPluginsResult, CheckPluginsResult, EventNumber, FindPluginsResult, InputId, InstanceId,
     InteractionRespondParams, ListCatalogResult, ListMcpServersResult, ListPluginsResult, LoginResult, McpLoginResult,
-    SessionId, SessionRow, SessionSettings, SessionTitle, SessionUpdateParams, SyncPluginsResult,
+    SessionId, SessionRow, SessionSettings, SessionTitle, SessionUpdateParams, StoredEvent, SyncPluginsResult,
 };
 
 /// The protocol version that this crate speaks.
@@ -102,12 +102,15 @@ client_requests!(
     "session/new" => NewSession(NewSessionParams) -> SessionResult,
     /// Fork a session at the end of a completed turn.
     "session/fork" => ForkSession(ForkSessionParams) -> SessionResult,
-    /// Open a session, and send it as `session/update` notifications: the saved events, a `state` update, an
-    /// `inputAccepted` update for each pending input, a `job` update for each running job, an `mcpServer` update for
-    /// each MCP server, and an `interactionRequested` update for each open question. The live updates that come during
-    /// the load and that these updates do not hold follow them. The result comes last. A load starts no turn, also when
-    /// input waits.
+    /// Open a session, and send it as `session/update` notifications: a `settings` update, the saved events of
+    /// `history`, a `state` update, an `inputAccepted` update for each pending input, a `job` update for each running
+    /// job, an `mcpServer` update for each MCP server, and an `interactionRequested` update for each open question. The
+    /// live updates that come during the load and that these updates do not hold follow them. The result comes last. A
+    /// load starts no turn, also when input waits.
     "session/load" => LoadSession(LoadSessionParams) -> EmptyResult,
+    /// At most `limit` saved events of a session before the event `before`, or its last ones, in number order. The
+    /// session can be closed, and an open session can be unsaved. The request does not open the session.
+    "session/events" => ListEvents(ListEventsParams) -> ListEventsResult,
     /// Stop the running turn and the background jobs of a session, and free the session. The session stays saved, and
     /// a load opens it again.
     "session/close" => CloseSession(SessionParams) -> EmptyResult,
@@ -506,14 +509,55 @@ pub struct NewSessionParams {
 
 /// The params of `session/load`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct LoadSessionParams {
     /// The session.
     pub session_id: SessionId,
-    /// The last event that the client has. Without it, the load sends every event.
+    /// The saved events that the load sends.
+    pub history: LoadHistory,
+}
+
+/// The saved events that `session/load` sends. An older page comes from `session/events`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum LoadHistory {
+    /// The last `limit` events. A limit of 0 sends no saved event.
+    Tail {
+        /// The most events.
+        limit: u32,
+    },
+    /// The events after `after`, for a client that has the events up to it, for example after a reconnect.
+    After {
+        /// The last event that the client has.
+        after: EventNumber,
+    },
+}
+
+/// The params of `session/events`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct ListEventsParams {
+    /// The session.
+    pub session_id: SessionId,
+    /// The page ends before this event. Without it, the page holds the last events. The first event of a page is the
+    /// `before` of the older page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<EventNumber>,
+    pub before: Option<EventNumber>,
+    /// The most events of the page.
+    pub limit: u32,
+}
+
+/// The result of `session/events`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ListEventsResult {
+    /// The events of the page, in number order. A page that is empty or that starts at event 1 is the start of the
+    /// session.
+    pub events: Vec<StoredEvent>,
 }
 
 /// The params of `session/list`.

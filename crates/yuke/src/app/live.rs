@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use yuke_protocol::{
-    CommitEvent, EventNumber, ExtensionRequestParams, Input, InputAccepted, InputId, InputRemoved, InteractionClosed,
-    InteractionId, InteractionRequest, InteractionRequested, InteractionResponse, Job, JobUpdate, LiveUpdate,
-    McpServer, McpServerState, ModelReference, NoticeLevel, NoticeParams, ServerNotification, SessionEvent, SessionId,
+    CommitEvent, ExtensionRequestParams, Input, InputAccepted, InputId, InputRemoved, InteractionClosed, InteractionId,
+    InteractionRequest, InteractionRequested, InteractionResponse, Job, JobUpdate, LiveUpdate, McpServer,
+    McpServerState, ModelReference, NoticeLevel, NoticeParams, ServerNotification, SessionEvent, SessionId,
     SessionSettings, SessionSnapshot, SessionState, SessionSummary, SessionUpdate, SessionUpdateParams, StateUpdate,
     StoredEvent,
 };
@@ -248,36 +248,34 @@ impl LiveSession {
         }
     }
 
-    /// Send the session as updates: the events after `after`, the state, the pending inputs, and the running jobs. The
-    /// live updates that come during the load and that the snapshot does not hold follow them.
-    pub(super) async fn load(&self, after: Option<EventNumber>) -> Result<(), AppError> {
-        let host = &self.parts.host;
-        let _hold = Hold::start(&host.output);
-        let settings = host.settings.borrow().clone();
-        let loaded = host.load(EventPage::After(after)).await?;
-        host.output.show(OBSERVER, settings, loaded, || {
-            (self.state(), self.jobs(), self.mcp_servers())
-        });
-        Ok(())
+    /// Send the observer a snapshot with the saved events of `page`, then the updates that the snapshot does not hold.
+    pub(super) async fn load(&self, page: EventPage) -> Result<(), AppError> {
+        let _hold = Hold::start(&self.parts.host.output);
+        self.show(OBSERVER, page).await
     }
 
     /// Watch the session: `sink` receives its snapshot with its last `tail` events, then each later update that the
     /// snapshot does not hold, until the drop of the result.
     pub(super) async fn view(&self, tail: usize, sink: ViewSink) -> Result<View, AppError> {
-        let host = &self.parts.host;
         // The drop of the view removes its listener, also after a failed read.
-        let view = host.output.watch(sink);
-        // Before the read, so a later change of the settings comes as a saved event in the page or after it.
-        let settings = host.settings.borrow().clone();
+        let view = self.parts.host.output.watch(sink);
         let page = EventPage::Before {
             before: None,
             limit: tail,
         };
-        let loaded = host.load(page).await?;
-        host.output.show(view.id, settings, loaded, || {
-            (self.state(), self.jobs(), self.mcp_servers())
-        });
+        self.show(view.id, page).await?;
         Ok(view)
+    }
+
+    /// Send the listener `id` a snapshot with the saved events of `page`.
+    async fn show(&self, id: u64, page: EventPage) -> Result<(), AppError> {
+        let host = &self.parts.host;
+        // Before the read, so a later change of the settings comes as a saved event in the page or after it.
+        let settings = host.settings.borrow().clone();
+        let loaded = host.load(page).await?;
+        host.output
+            .show(id, settings, loaded, || (self.state(), self.jobs(), self.mcp_servers()));
+        Ok(())
     }
 
     /// Save `settings`. It fails while a turn runs or input waits, and it never waits for a turn. The session keeps its
@@ -416,11 +414,17 @@ impl Sent {
         &mut self.listeners[0]
     }
 
-    /// The updates that show the session: the events and pending inputs of `loaded`, the live state of `now`, and the
-    /// open questions.
-    fn snapshot(&self, loaded: Loaded, now: (SessionState, Vec<Job>, Vec<McpServer>)) -> Vec<SessionUpdate> {
+    /// The updates that show the session: `settings`, the events and pending inputs of `loaded`, the live state of
+    /// `now`, and the open questions.
+    fn snapshot(
+        &self,
+        settings: SessionSettings,
+        loaded: Loaded,
+        now: (SessionState, Vec<Job>, Vec<McpServer>),
+    ) -> Vec<SessionUpdate> {
         let (state, jobs, servers) = now;
-        let mut updates: Vec<SessionUpdate> = loaded.events.into_iter().map(SessionUpdate::Saved).collect();
+        let mut updates = vec![SessionUpdate::Live(LiveUpdate::Settings(settings))];
+        updates.extend(loaded.events.into_iter().map(SessionUpdate::Saved));
         updates.push(SessionUpdate::Live(LiveUpdate::State(StateUpdate { state })));
         updates.extend(loaded.pending.into_iter().map(|pending| {
             SessionUpdate::Live(LiveUpdate::InputAccepted(InputAccepted {
@@ -599,9 +603,9 @@ impl Output {
         };
         let (sink, waiting) = (Rc::clone(&listener.sink), listener.waiting.take().unwrap_or_default());
         let kept = after(&loaded, waiting);
-        let updates = sent.snapshot(loaded, now());
+        let updates = sent.snapshot(settings, loaded, now());
         drop(sent);
-        sink(ViewEvent::Snapshot(SessionSnapshot { settings, updates }));
+        sink(ViewEvent::Snapshot(SessionSnapshot { updates }));
         for update in kept {
             sink(ViewEvent::Update(update));
         }
@@ -1233,7 +1237,9 @@ mod tests {
 
     use crate::app::{TokioTimer, open_store};
     use yuke_ai::scripted::ScriptedTransport;
-    use yuke_protocol::{InputKind, InputSource, JobId, ModelReference, Question, QuestionAnswer, QuestionOption};
+    use yuke_protocol::{
+        EventNumber, InputKind, InputSource, JobId, ModelReference, Question, QuestionAnswer, QuestionOption,
+    };
 
     use super::*;
     use crate::app::App;
@@ -1376,10 +1382,12 @@ mod tests {
             *events.borrow(),
             [
                 ViewEvent::Snapshot(SessionSnapshot {
-                    settings: settings(),
-                    updates: vec![SessionUpdate::Live(LiveUpdate::State(StateUpdate {
-                        state: SessionState::Idle
-                    }))],
+                    updates: vec![
+                        SessionUpdate::Live(LiveUpdate::Settings(settings())),
+                        SessionUpdate::Live(LiveUpdate::State(StateUpdate {
+                            state: SessionState::Idle
+                        })),
+                    ],
                 }),
                 ViewEvent::Update(requested(id.0, confirm())),
                 ViewEvent::Update(closed(id.0)),
@@ -1417,8 +1425,8 @@ mod tests {
             *events.borrow_mut(),
             [
                 ViewEvent::Snapshot(SessionSnapshot {
-                    settings: settings(),
                     updates: vec![
+                        SessionUpdate::Live(LiveUpdate::Settings(settings())),
                         saved(4),
                         saved(5),
                         SessionUpdate::Live(LiveUpdate::State(StateUpdate {
@@ -1469,6 +1477,7 @@ mod tests {
             *recorder.0.borrow_mut(),
             [
                 removed(1),
+                SessionUpdate::Live(LiveUpdate::Settings(settings())),
                 saved(4),
                 SessionUpdate::Saved(consuming(5, 8)),
                 SessionUpdate::Live(LiveUpdate::State(StateUpdate {
@@ -1675,6 +1684,7 @@ mod tests {
             *recorder.0.borrow_mut(),
             [
                 requested(1, confirm()),
+                SessionUpdate::Live(LiveUpdate::Settings(settings())),
                 SessionUpdate::Live(LiveUpdate::State(StateUpdate {
                     state: SessionState::Idle
                 })),
