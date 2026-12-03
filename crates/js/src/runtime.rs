@@ -76,16 +76,17 @@ impl<F: FnOnce(&mut Builder)> Extension for F {
 }
 
 impl Builder {
-    /// Draw the frames of the terminal interface on `interface`. Without it the runtime has no view, as `yuke -p`.
-    pub fn display(&mut self, interface: Interface) -> &mut Self {
-        self.display = Some(interface);
+    /// Draw the frames of the terminal interface on `interface`. With `None`, the default, the runtime has no view, as
+    /// `yuke -p`.
+    pub fn display(&mut self, interface: Option<Interface>) -> &mut Self {
+        self.display = interface;
         self
     }
 
-    /// Let every module import the `yuke:internal/` modules. Only the runner of the tests of yuke sets it; a plugin
-    /// can never import them.
-    pub fn internal_imports(&mut self) -> &mut Self {
-        self.internal_imports = true;
+    /// Let every module import the `yuke:internal/` modules when `allowed` is true. The default is false. Only the
+    /// runner of the tests of yuke allows it; a plugin can never import them.
+    pub fn internal_imports(&mut self, allowed: bool) -> &mut Self {
+        self.internal_imports = allowed;
         self
     }
 

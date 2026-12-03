@@ -24,7 +24,7 @@ const SHORT_LIMIT: Option<Duration> = Some(Duration::from_secs(1));
 async fn start(place: &Path, cache: &Path) -> Result<(Runtime, mpsc::UnboundedReceiver<Report>), TestError> {
     let http = yuke_http::Client::new(yuke_http::http::HeaderValue::from_static("yuke-js-test"));
     let started = Runtime::builder(cache.to_owned(), Arc::new(http))
-        .internal_imports()
+        .internal_imports(true)
         .extension(yuke(Rc::new(Processes::new(place.join("processes")))))
         .build()
         .await?;
