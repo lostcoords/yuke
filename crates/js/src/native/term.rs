@@ -10,14 +10,14 @@ use std::time::Duration;
 use crate::json::Json;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use kvik_term::{
+    Attributes, BACKGROUND_QUERY, Button, Code, Color, Cursor, CursorShape, Direction, Event, Modifiers, MouseKind,
+    Rgb, Screen, Style, graphemes,
+};
 use rquickjs::function::Opt;
 use rquickjs::{Coerced, Ctx, Function, Object, Persistent, TypedArray, Value};
 use tokio::sync::{Notify, oneshot};
 use tokio::time::Instant;
-use yuke_term::{
-    Attributes, BACKGROUND_QUERY, Button, Code, Color, Cursor, CursorShape, Direction, Event, Modifiers, MouseKind,
-    Rgb, Screen, Style, graphemes,
-};
 
 use crate::display::{Display, DisplayInput, DisplayRequest, Interface, Scheme, scheme_of};
 use crate::error::{Error, ErrorClass, Reporter, caught, drain_jobs, throw};
@@ -507,7 +507,7 @@ fn event_object<'js>(ctx: &Ctx<'js>, display: &Display, input: DisplayInput) -> 
     Some(value)
 }
 
-fn mouse_object<'js>(ctx: &Ctx<'js>, mouse: yuke_term::Mouse) -> rquickjs::Result<Object<'js>> {
+fn mouse_object<'js>(ctx: &Ctx<'js>, mouse: kvik_term::Mouse) -> rquickjs::Result<Object<'js>> {
     let object = kind(ctx, "mouse")?;
     object.set("column", mouse.column)?;
     object.set("row", mouse.row)?;

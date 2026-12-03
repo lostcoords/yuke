@@ -5,11 +5,11 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use kvik_term::{Capabilities, Code, Event, Key, Size};
 use yuke_agent::{Session, Store};
 use yuke_ai::scripted::ScriptedTransport;
 use yuke_js::{Display, DisplayInput, Interface};
 use yuke_protocol::{ModelReference, SessionId, SessionSettings, SessionState, SessionTitle};
-use yuke_term::{Capabilities, Code, Event, Key, Size};
 
 use super::{Notices, reload};
 use crate::app::{App, RunMode};

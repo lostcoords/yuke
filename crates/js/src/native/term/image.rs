@@ -12,9 +12,9 @@ use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::imageops::FilterType as ScaleFilter;
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader, ImageResult, Rgba};
+use kvik_term::{Color, Pixels, Rgb, Screen, Style, kitty};
 use rquickjs::{Ctx, Function, IntoJs, Object, Promise, TypedArray};
 use tokio::sync::oneshot;
-use yuke_term::{Color, Pixels, Rgb, Screen, Style, kitty};
 
 use super::{Frames, cell, edge, position, whole};
 use crate::display::{Decoded, Display, DisplayInput, HalfBlocks, Image, ImageMode, Live, lock};

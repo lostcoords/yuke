@@ -7,12 +7,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use base64::Engine;
+use kvik_term::{
+    Button, Capabilities, Code, Direction, Event, Key, Modifiers, Mouse, MouseKind, Pixels, Rgb, Size, WindowSize,
+};
 use rquickjs::{Ctx, Module, Object, Value};
 use tokio::sync::mpsc;
 use yuke_protocol::SessionId;
-use yuke_term::{
-    Button, Capabilities, Code, Direction, Event, Key, Modifiers, Mouse, MouseKind, Pixels, Rgb, Size, WindowSize,
-};
 
 /// The size of a terminal of `columns` × `rows` cells that reports no pixels.
 fn window(columns: u16, rows: u16) -> WindowSize {

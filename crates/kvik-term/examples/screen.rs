@@ -1,13 +1,13 @@
 //! Draw one page with each part of a `Screen`: colors, attributes, wide text, a clip, the cursor, the title, and a kitty
 //! image.
 //!
-//! Run `mise exec -- cargo run -p yuke-term --example screen`. The arrow keys move the text in the box, tab changes
+//! Run `mise exec -- cargo run -p kvik-term --example screen`. The arrow keys move the text in the box, tab changes
 //! the shape of the cursor, and q or ctrl+c quits.
 
 use std::io;
 use std::sync::mpsc::{self, RecvError};
 
-use yuke_term::{
+use kvik_term::{
     Attributes, Code, Color, Cursor, CursorShape, Event, Input, Modifiers, Pixels, Rgb, Screen, Style, Terminal, kitty,
 };
 
@@ -119,7 +119,7 @@ fn main() -> io::Result<()> {
 fn draw(screen: &mut Screen, page: &Page) {
     screen.clear();
     let (column, row) = page.scroll;
-    screen.set_title(Some(&format!("yuke-term screen · text at {column},{row}")));
+    screen.set_title(Some(&format!("kvik-term screen · text at {column},{row}")));
 
     header(screen);
     colors(screen, 2);
@@ -137,7 +137,7 @@ fn header(screen: &mut Screen) {
         ..Style::default()
     };
     screen.fill(0, 0, columns, 1, bar);
-    screen.text(1, 0, "yuke-term screen", bar, 0..columns);
+    screen.text(1, 0, "kvik-term screen", bar, 0..columns);
     let keys = "arrows move · tab cursor · q quits";
     let keys_column = i32::from(columns) - 1 - width(keys);
     screen.text(keys_column, 0, keys, bar, 0..columns);
@@ -303,6 +303,6 @@ fn background(color: Color) -> Style {
 
 /// The cells of `text`, with the width rules of the grid.
 fn width(text: &str) -> i32 {
-    let cells: usize = yuke_term::graphemes(text).map(|(_, cells)| cells).sum();
+    let cells: usize = kvik_term::graphemes(text).map(|(_, cells)| cells).sum();
     i32::try_from(cells).unwrap_or(i32::MAX)
 }

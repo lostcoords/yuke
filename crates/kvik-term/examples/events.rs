@@ -1,12 +1,12 @@
 //! Show each event of the terminal, newest first, the background color of the terminal, and what the probe found.
 //!
-//! Run `mise exec -- cargo run -p yuke-term --example events`, and press ctrl+c to quit.
+//! Run `mise exec -- cargo run -p kvik-term --example events`, and press ctrl+c to quit.
 
 use std::collections::VecDeque;
 use std::io;
 use std::sync::mpsc::{self, RecvError};
 
-use yuke_term::{
+use kvik_term::{
     Attributes, BACKGROUND_QUERY, Capabilities, Code, Color, Event, Input, Modifiers, Rgb, Screen, Style, Terminal,
 };
 
@@ -70,7 +70,7 @@ fn draw(screen: &mut Screen, capabilities: Capabilities, background: Option<Rgb>
         ..Style::default()
     };
     screen.fill(0, 0, size.columns, 1, bar);
-    screen.text(1, 0, "yuke-term events", bar, everywhere.clone());
+    screen.text(1, 0, "kvik-term events", bar, everywhere.clone());
     let hint = "ctrl+c quits";
     let hint_column = i32::from(size.columns) - 1 - i32::try_from(hint.len()).unwrap_or(0);
     screen.text(hint_column, 0, hint, bar, everywhere.clone());
