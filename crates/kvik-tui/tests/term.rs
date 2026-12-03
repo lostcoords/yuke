@@ -1,7 +1,8 @@
 //! The terminal module `kvik:internal/term`: the frame loop on a test display.
+#![expect(clippy::unwrap_used, clippy::expect_used, reason = "a test fails by panicking")]
 
 use std::io::Write;
-use std::rc::Rc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -10,7 +11,7 @@ use base64::Engine;
 use kvik_term::{
     Button, Capabilities, Code, Direction, Event, Key, Modifiers, Mouse, MouseKind, Pixels, Rgb, Size, WindowSize,
 };
-use rquickjs::{Ctx, Module, Object, Value};
+use rquickjs::{Ctx, FromJs, Module, Object, Promise, Value};
 use tokio::sync::mpsc;
 
 /// The size of a terminal of `columns` × `rows` cells that reports no pixels.
@@ -29,14 +30,67 @@ const TRUECOLOR: Capabilities = Capabilities {
     kitty_images: false,
 };
 
-use super::{NAMES, evaluate, folder, next_fault, options, start, yuke};
-use crate::{Processes, Report};
-use kvik::Runtime;
 use kvik::error::caught;
+use kvik::{Options, Runtime, ScriptError};
 use kvik_tui::{Display, DisplayInput, DisplayRequest, Tui};
 
 /// An output that keeps what the frames write, and wakes a waiter at each flush. A closed gate holds each write, as a
 /// slow terminal does, and a planned failure fails the next write.
+/// A new empty folder for the test `name`, below the temporary folder.
+fn folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir()
+        .join(format!("kvik-tui-tests-{}", std::process::id()))
+        .join(name);
+    match std::fs::remove_dir_all(&folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        result => result.unwrap(),
+    }
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+/// A runtime with its cache in `folder`, which sends its faults to `faults`.
+async fn runtime(folder: &Path, faults: mpsc::UnboundedSender<ScriptError>) -> Runtime {
+    let runtime = Runtime::new_with(Options {
+        cache: Some(folder.join("cache")),
+        ..Options::default()
+    })
+    .await
+    .unwrap();
+    runtime.set_fault_function(move |fault| {
+        // A test that reads no faults drops the receiver.
+        _ = faults.send(fault);
+    });
+    runtime
+}
+
+/// Run the body of an async function, and return the value of its promise.
+async fn evaluate<T>(runtime: &Runtime, body: &str) -> Result<T, kvik::Error>
+where
+    T: for<'js> FromJs<'js> + 'static,
+{
+    let source = format!("(async () => {{ {body} }})()");
+    runtime
+        .with(async move |ctx: Ctx<'_>| {
+            let promise: Promise<'_> = caught(&ctx, ctx.eval(source))?;
+            caught(&ctx, promise.into_future::<T>().await)
+        })
+        .await
+}
+
+/// The next fault. A missing fault fails the test after five seconds.
+async fn next_fault(faults: &mut mpsc::UnboundedReceiver<ScriptError>) -> ScriptError {
+    tokio::time::timeout(Duration::from_secs(5), faults.recv())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// A JavaScript function `names(calls)`: the name of the error that each call throws, or `none`.
+const NAMES: &str = "const names = (calls) => calls.map((call) => {
+       try { call(); return 'none'; } catch (error) { return error.name; }
+     }).join(' ');";
+
 #[derive(Clone, Default)]
 struct Output {
     bytes: Arc<Mutex<Vec<u8>>>,
@@ -129,7 +183,9 @@ async fn global_term(runtime: &Runtime) {
 
 /// Run `body` in a new runtime with no display and the global `term`, as the body of an async function.
 async fn run_without_display(name: &str, body: &str) -> String {
-    let (runtime, _reports) = start(&folder(name)).await;
+    let (faults, _received) = mpsc::unbounded_channel();
+    let runtime = runtime(&folder(name), faults).await;
+    kvik_tui::install(&runtime, None).await.unwrap();
     global_term(&runtime).await;
     evaluate::<String>(&runtime, body).await.unwrap()
 }
@@ -137,7 +193,7 @@ async fn run_without_display(name: &str, body: &str) -> String {
 /// The runtime, its reports, its display, the output of the display, and the requests of the JavaScript.
 type Started = (
     Runtime,
-    mpsc::UnboundedReceiver<Report>,
+    mpsc::UnboundedReceiver<ScriptError>,
     Arc<Display>,
     Output,
     mpsc::UnboundedReceiver<DisplayRequest>,
@@ -167,19 +223,13 @@ async fn hidden(name: &str) -> (Started, Tui) {
     ((runtime, reports, display, output, requests), tui)
 }
 
-/// A runtime with the parts of yuke, which send their reports to `reports`, and a terminal interface on `display`.
+/// A runtime that sends its faults to `faults`, with a terminal interface on `display`.
 async fn on_display(
-    folder: &std::path::Path,
+    folder: &Path,
     display: Arc<Display>,
-    reports: mpsc::UnboundedSender<Report>,
+    faults: mpsc::UnboundedSender<ScriptError>,
 ) -> (Runtime, Tui) {
-    let runtime = Runtime::new_with(options(folder)).await.unwrap();
-    crate::install(
-        &runtime,
-        yuke(Rc::new(Processes::new(folder.join("processes"))), reports),
-    )
-    .await
-    .unwrap();
+    let runtime = runtime(folder, faults).await;
     let tui = kvik_tui::install(&runtime, Some(display)).await.unwrap();
     (runtime, tui)
 }

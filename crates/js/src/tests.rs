@@ -8,7 +8,6 @@ mod plugins;
 mod process;
 mod session_api;
 mod sessions;
-mod term;
 mod tools;
 mod typescript;
 mod web;
