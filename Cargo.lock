@@ -1064,6 +1064,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "kvik-http"
+version = "0.6.0-dev"
+dependencies = [
+ "bytes",
+ "http",
+ "hyper",
+ "hyper-util",
+ "openssl-probe",
+ "rustls",
+ "rustls-native-certs",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
+name = "kvik-term"
+version = "0.6.0-dev"
+dependencies = [
+ "base64",
+ "libc",
+ "rustix",
+ "signal-hook",
+ "unicode-segmentation",
+ "unicode-width",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.190"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3041,6 +3068,8 @@ dependencies = [
  "async-trait",
  "bytes",
  "clap",
+ "kvik-http",
+ "kvik-term",
  "serde",
  "serde_json",
  "tokio",
@@ -3048,12 +3077,10 @@ dependencies = [
  "yuke-ai",
  "yuke-credentials",
  "yuke-engine",
- "yuke-http",
  "yuke-js",
  "yuke-mcp",
  "yuke-protocol",
  "yuke-store",
- "yuke-term",
  "yuke-testing",
 ]
 
@@ -3078,12 +3105,12 @@ version = "0.6.0-dev"
 dependencies = [
  "base64",
  "bytes",
+ "kvik-http",
  "memchr",
  "serde",
  "serde_json",
  "tokio",
  "ts-rs",
- "yuke-http",
 ]
 
 [[package]]
@@ -3101,29 +3128,14 @@ dependencies = [
  "async-trait",
  "fastrand",
  "futures-util",
+ "kvik-http",
  "serde",
  "serde_json",
  "tokio",
  "tokio-util",
  "ts-rs",
  "yuke-ai",
- "yuke-http",
  "yuke-testing",
-]
-
-[[package]]
-name = "yuke-http"
-version = "0.6.0-dev"
-dependencies = [
- "bytes",
- "http",
- "hyper",
- "hyper-util",
- "openssl-probe",
- "rustls",
- "rustls-native-certs",
- "tokio",
- "tokio-rustls",
 ]
 
 [[package]]
@@ -3134,6 +3146,8 @@ dependencies = [
  "base64",
  "clipboard-rs",
  "image",
+ "kvik-http",
+ "kvik-term",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
@@ -3150,9 +3164,7 @@ dependencies = [
  "yuke-agent",
  "yuke-ai",
  "yuke-engine",
- "yuke-http",
  "yuke-protocol",
- "yuke-term",
  "yuke-testing",
 ]
 
@@ -3163,6 +3175,7 @@ dependencies = [
  "async-trait",
  "base64",
  "futures-util",
+ "kvik-http",
  "process-wrap",
  "rmcp",
  "rustix",
@@ -3175,7 +3188,6 @@ dependencies = [
  "yuke-ai",
  "yuke-credentials",
  "yuke-engine",
- "yuke-http",
  "yuke-protocol",
  "yuke-testing",
 ]
@@ -3206,18 +3218,6 @@ dependencies = [
  "yuke-engine",
  "yuke-protocol",
  "yuke-testing",
-]
-
-[[package]]
-name = "yuke-term"
-version = "0.6.0-dev"
-dependencies = [
- "base64",
- "libc",
- "rustix",
- "signal-hook",
- "unicode-segmentation",
- "unicode-width",
 ]
 
 [[package]]

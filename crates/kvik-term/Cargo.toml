@@ -1,5 +1,5 @@
 [package]
-name = "yuke-term"
+name = "kvik-term"
 version.workspace = true
 description = "The terminal of yuke: raw mode, an input parser, and a cell grid that diffs frames."
 edition.workspace = true

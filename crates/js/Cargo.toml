@@ -38,7 +38,7 @@ yuke-ai = { path = "../ai", default-features = false }
 yuke-engine = { path = "../engine" }
 kvik-http = { path = "../kvik-http" }
 yuke-protocol = { path = "../protocol" }
-yuke-term = { path = "../term" }
+kvik-term = { path = "../kvik-term" }
 
 [build-dependencies]
 # build.rs strips and compiles the built-in modules with the same versions as the runtime.

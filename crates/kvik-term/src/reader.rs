@@ -43,7 +43,7 @@ impl Reader {
         // process does not keep the stop open.
         let (stopped, stop) = io::pipe()?;
         let thread = thread::Builder::new()
-            .name("yuke-term input".to_owned())
+            .name("kvik-term input".to_owned())
             .spawn(move || {
                 if let Err(error) = read_events(&input, &signals, &stopped, parser, early, &mut callback) {
                     callback(Input::Ended(error));

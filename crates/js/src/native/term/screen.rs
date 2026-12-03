@@ -3,10 +3,10 @@
 
 use std::cell::RefCell;
 
+use kvik_term::{Attributes, Color, CursorShape, Rgb, Screen, Size, Style};
 use rquickjs::class::Trace;
 use rquickjs::function::Opt;
 use rquickjs::{Array, Class, Ctx, JsLifetime, Object, Value};
-use yuke_term::{Attributes, Color, CursorShape, Rgb, Screen, Size, Style};
 
 use super::image::{Area, image_id, write_image};
 use super::{cell, cursor_of, style_of, write_text};

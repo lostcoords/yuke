@@ -5,12 +5,12 @@ use std::io::{self, Write};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use kvik_term::{Input, Terminal};
 use tokio::sync::mpsc;
 use yuke_agent::Store;
 use yuke_engine::{CancellationToken, chain_text};
 use yuke_js::{Display, DisplayInput, DisplayRequest, Interface, Level, Notice};
 use yuke_protocol::{NoticeLevel, NoticeParams, ServerNotification, SessionId};
-use yuke_term::{Input, Terminal};
 
 use crate::app::{App, Machine, Observer, RunMode, TokioTimer, notice, open_store, warn};
 use crate::print::{SessionChoice, newest_session};

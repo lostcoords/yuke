@@ -1,4 +1,4 @@
-# yuke-term
+# kvik-term
 
 The terminal layer of the yuke coding agent. It puts the terminal in raw mode, reads input as events, and draws a
 cell grid that diffs frames. It uses no terminal library. It runs on Unix only.
@@ -21,7 +21,7 @@ terminal ──► reader thread ──► Event ──► your code ──► S
 
 ```rust,no_run
 use std::sync::mpsc;
-use yuke_term::{Screen, Style, Terminal};
+use kvik_term::{Screen, Style, Terminal};
 
 let mut terminal = Terminal::open()?;
 let (send, inputs) = mpsc::channel();
@@ -44,6 +44,6 @@ Two full programs show the crate:
   window title, and a kitty image.
 
 ```sh
-mise exec -- cargo run -p yuke-term --example events
-mise exec -- cargo run -p yuke-term --example screen
+mise exec -- cargo run -p kvik-term --example events
+mise exec -- cargo run -p kvik-term --example screen
 ```

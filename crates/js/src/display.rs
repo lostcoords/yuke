@@ -9,8 +9,8 @@ use std::thread;
 
 use crate::error::Level;
 use image::RgbaImage;
+use kvik_term::{Capabilities, Event, Pixels, Rgb, Screen, Size};
 use tokio::sync::{Notify, mpsc, oneshot};
-use yuke_term::{Capabilities, Event, Pixels, Rgb, Screen, Size};
 
 /// The terminal interface of a runtime: the display, and how the host started. Give each runtime of a reload the same
 /// display.
