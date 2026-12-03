@@ -72,7 +72,7 @@ pub(crate) type ConsoleFunction = Rc<dyn Fn(Level, String)>;
 pub(crate) type FaultFunction = Rc<dyn Fn(ScriptError)>;
 
 /// Where the runtime sends what it reports outside of a call. Without a function of the host, each report is a line on
-/// stderr.
+/// stdout or stderr.
 #[derive(Clone)]
 pub(crate) struct Reporter {
     console: ConsoleFunction,
@@ -82,10 +82,14 @@ pub(crate) struct Reporter {
 impl Reporter {
     pub(crate) fn new(console: Option<ConsoleFunction>, fault: Option<FaultFunction>) -> Self {
         Self {
+            // As in Node, Deno, and Bun: `log`, `info`, and `debug` go to stdout, `warn` and `error` to stderr.
             console: console.unwrap_or_else(|| {
-                Rc::new(|_, text| {
-                    // A closed stderr has no reader.
-                    _ = writeln!(io::stderr(), "{text}");
+                Rc::new(|level, text| {
+                    // A closed stream has no reader.
+                    _ = match level {
+                        Level::Debug | Level::Info => writeln!(io::stdout(), "{text}"),
+                        Level::Warn | Level::Error => writeln!(io::stderr(), "{text}"),
+                    };
                 })
             }),
             fault: fault.unwrap_or_else(|| {
