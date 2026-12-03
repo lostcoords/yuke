@@ -210,7 +210,7 @@ pub(crate) fn drain_jobs(ctx: &Ctx<'_>, faults: &mpsc::UnboundedSender<Report>) 
     }
 }
 
-/// Send the exception of the failed job `job` as a fault. An interrupt is no fault: the stop of the runtime makes it.
+/// Send the exception of the failed job `job` as a fault. An interrupt is no fault: a stop or a deadline makes it.
 pub(crate) fn report_job(ctx: &Ctx<'_>, job: &JobError, faults: &mpsc::UnboundedSender<Report>) {
     let fault = match job.into_value(ctx) {
         Ok(value) if is_interrupt(&value) => return,
