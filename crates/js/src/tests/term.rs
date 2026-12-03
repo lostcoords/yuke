@@ -30,9 +30,11 @@ const TRUECOLOR: Capabilities = Capabilities {
     kitty_images: false,
 };
 
-use super::{NAMES, builder, evaluate, folder, next_fault, start, yuke};
+use super::{NAMES, evaluate, folder, next_fault, options, start, started_with, yuke};
 use crate::error::caught;
-use crate::{Display, DisplayInput, DisplayRequest, Interface, Level, Notice, Processes, Report, Runtime};
+use crate::{
+    Display, DisplayInput, DisplayRequest, Interface, Level, Notice, Options, Processes, Report, Runtime, Terminal,
+};
 
 /// An output that keeps what the frames write, and wakes a waiter at each flush. A closed gate holds each write, as a
 /// slow terminal does, and a planned failure fails the next write.
@@ -161,12 +163,14 @@ async fn hidden(name: &str) -> Started {
     let size = Size { columns: 20, rows: 3 };
     let (display, requests) = Display::new(size, Box::new(output.clone()), TRUECOLOR).unwrap();
     let (sender, reports) = mpsc::unbounded_channel();
-    let runtime = builder(&folder)
-        .display(Some(interface(Arc::clone(&display))))
-        .extension(yuke(Rc::new(Processes::new(folder.join("processes"))), sender))
-        .build()
-        .await
-        .unwrap();
+    let runtime = started_with(
+        Options {
+            terminal: Terminal::Host(interface(Arc::clone(&display))),
+            ..options(&folder)
+        },
+        yuke(Rc::new(Processes::new(folder.join("processes"))), sender),
+    )
+    .await;
     global_term(&runtime).await;
     evaluate::<()>(
         &runtime,
@@ -566,12 +570,14 @@ async fn each_event_of_a_batch_comes_alone_with_the_state_of_its_time() {
     let (display, _requests) =
         Display::new(Size { columns: 20, rows: 3 }, Box::new(Output::default()), TRUECOLOR).unwrap();
     let (sender, _reports) = mpsc::unbounded_channel();
-    let mut runtime = builder(&folder)
-        .display(Some(interface(Arc::clone(&display))))
-        .extension(yuke(Rc::new(Processes::new(folder.join("processes"))), sender))
-        .build()
-        .await
-        .unwrap();
+    let mut runtime = started_with(
+        Options {
+            terminal: Terminal::Host(interface(Arc::clone(&display))),
+            ..options(&folder)
+        },
+        yuke(Rc::new(Processes::new(folder.join("processes"))), sender),
+    )
+    .await;
     runtime.show(None);
     global_term(&runtime).await;
     // The inputs wait for `term.run`, so they come in one batch after the start event.
@@ -694,12 +700,14 @@ async fn a_frame_asked_before_the_run_waits_for_it() {
     let (display, _requests) =
         Display::new(Size { columns: 20, rows: 3 }, Box::new(Output::default()), TRUECOLOR).unwrap();
     let (sender, _reports) = mpsc::unbounded_channel();
-    let mut runtime = builder(&folder)
-        .display(Some(interface(display)))
-        .extension(yuke(Rc::new(Processes::new(folder.join("processes"))), sender))
-        .build()
-        .await
-        .unwrap();
+    let mut runtime = started_with(
+        Options {
+            terminal: Terminal::Host(interface(display)),
+            ..options(&folder)
+        },
+        yuke(Rc::new(Processes::new(folder.join("processes"))), sender),
+    )
+    .await;
     runtime.show(None);
     global_term(&runtime).await;
     evaluate::<()>(&runtime, "term.requestFrame();").await.unwrap();
@@ -774,12 +782,14 @@ async fn image_runtime(name: &str, capabilities: Capabilities) -> (Runtime, Arc<
     let size = Size { columns: 20, rows: 3 };
     let (display, _requests) = Display::new(size, Box::new(output.clone()), capabilities).unwrap();
     let (sender, _reports) = mpsc::unbounded_channel();
-    let runtime = builder(&folder)
-        .display(Some(interface(Arc::clone(&display))))
-        .extension(yuke(Rc::new(Processes::new(folder.join("processes"))), sender))
-        .build()
-        .await
-        .unwrap();
+    let runtime = started_with(
+        Options {
+            terminal: Terminal::Host(interface(Arc::clone(&display))),
+            ..options(&folder)
+        },
+        yuke(Rc::new(Processes::new(folder.join("processes"))), sender),
+    )
+    .await;
     global_term(&runtime).await;
     runtime
         .access()

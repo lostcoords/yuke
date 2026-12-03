@@ -9,7 +9,7 @@ use yuke_engine::{CancellationToken, Hooks, RoundStart};
 use yuke_protocol::ModelReference;
 
 use super::tools::{TestHost, Tools};
-use super::{builder, evaluate, folder, load_entry, write, yuke};
+use super::{evaluate, folder, load_entry, options, started_with, write, yuke};
 use crate::Yuke;
 use crate::{Attachment, CompleteAnswer, CompleteRequest, Models, Processes, Runtime, SessionHost, SideRequest};
 
@@ -80,7 +80,7 @@ async fn runtime_with(name: &str, models: &Rc<Recorded>) -> Runtime {
         models: Rc::clone(models) as Rc<dyn Models>,
         ..yuke(processes, sender)
     };
-    builder(&folder).extension(extension).build().await.unwrap()
+    started_with(options(&folder), extension).await
 }
 
 fn reference(provider: &str, model: &str) -> ModelReference {

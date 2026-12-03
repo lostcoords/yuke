@@ -24,11 +24,14 @@ const SHORT_LIMIT: Option<Duration> = Some(Duration::from_secs(1));
 async fn start(place: &Path, cache: &Path) -> Result<(Runtime, mpsc::UnboundedReceiver<Report>), TestError> {
     let http = yuke_http::Client::new(yuke_http::http::HeaderValue::from_static("yuke-js-test"));
     let (sender, reports) = mpsc::unbounded_channel();
-    let runtime = Runtime::builder(cache.to_owned(), Arc::new(http))
-        .internal_imports(true)
-        .extension(yuke(Rc::new(Processes::new(place.join("processes"))), sender))
-        .build()
-        .await?;
+    let runtime = Runtime::new_with(crate::Options {
+        cache: Some(cache.to_owned()),
+        http: Some(Arc::new(http)),
+        internal_imports: true,
+        ..crate::Options::default()
+    })
+    .await?;
+    crate::install(&runtime, yuke(Rc::new(Processes::new(place.join("processes"))), sender)).await?;
     Ok((runtime, reports))
 }
 

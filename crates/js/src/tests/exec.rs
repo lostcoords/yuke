@@ -10,7 +10,7 @@ use yuke_engine::CancellationToken;
 use yuke_protocol::{Input, JobState};
 
 use super::tools::{TestHost, Tools, error_of, text_of, tools_in, tools_of};
-use super::{builder, folder, start, yuke};
+use super::{folder, options, start, started_with, yuke};
 use crate::native;
 use crate::processes::Request;
 use crate::programs::recovered_home;
@@ -145,11 +145,11 @@ async fn a_background_job_starts_and_its_end_reaches_the_session() {
 async fn a_background_start_fails_when_the_processes_start_no_jobs() {
     let folder = folder("a_background_start_fails_when_the_processes_start_no_jobs");
     let (sender, _faults) = mpsc::unbounded_channel();
-    let runtime = builder(&folder)
-        .extension(yuke(Rc::new(Processes::without_jobs(folder.join("processes"))), sender))
-        .build()
-        .await
-        .unwrap();
+    let runtime = started_with(
+        options(&folder),
+        yuke(Rc::new(Processes::without_jobs(folder.join("processes"))), sender),
+    )
+    .await;
     let (_runtime, host, tools) = tools_in(runtime, Rc::new(TestHost::new(&folder)), &["yuke:internal/builtins"]).await;
 
     let error = error_of(&tools["exec"], r#"{"command": "touch started", "background": true}"#).await;
@@ -214,9 +214,8 @@ async fn a_background_job_with_a_timeout_ends_and_reports_it() {
 /// A runtime with `processes` and the built-in tools, for the session of `host`.
 async fn runtime_with(folder: &Path, processes: &Rc<Processes>, host: &Rc<TestHost>) -> (Runtime, Tools) {
     let (sender, _faults) = mpsc::unbounded_channel();
-    let mut builder = builder(folder);
-    let started = builder.extension(yuke(Rc::clone(processes), sender)).build();
-    let runtime = tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
+    let started = started_with(options(folder), yuke(Rc::clone(processes), sender));
+    let runtime = tokio::time::timeout(WAIT, started).await.unwrap();
     let (runtime, _host, tools) = tools_in(runtime, Rc::clone(host), &["yuke:internal/builtins"]).await;
     (runtime, tools)
 }

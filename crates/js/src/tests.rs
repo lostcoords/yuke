@@ -25,12 +25,12 @@ use yuke_engine::CancellationToken;
 
 use self::plugins::plugin;
 use self::tools::TestHost;
-use crate::Yuke;
 use crate::error::caught;
 use crate::{
-    Builder, CompleteAnswer, CompleteRequest, Error, Models, Plugin, PluginCode, Processes, Report, Runtime,
-    ScriptError, ScriptSession, SideRequest,
+    CompleteAnswer, CompleteRequest, Error, Models, Plugin, PluginCode, Processes, Report, Runtime, ScriptError,
+    ScriptSession, SideRequest,
 };
+use crate::{Options, Yuke};
 
 /// A new empty folder for the test `name`.
 fn folder(name: &str) -> PathBuf {
@@ -265,13 +265,24 @@ impl crate::Sessions for NoSessions {
 }
 
 /// The options of a test runtime in `folder` with `processes`.
-/// A builder of a runtime with the TypeScript cache in `folder`.
-fn builder(folder: &Path) -> Builder {
+/// The options of a runtime with the TypeScript cache in `folder`.
+fn options(folder: &Path) -> Options {
     let http = yuke_http::Client::new(yuke_http::http::HeaderValue::from_static("yuke-js-test"));
-    Runtime::builder(folder.join("cache"), Arc::new(http))
+    Options {
+        cache: Some(folder.join("cache")),
+        http: Some(Arc::new(http)),
+        ..Options::default()
+    }
 }
 
-/// The extension of yuke with no models, no sessions, no test host, `processes`, and the report channel `reports`.
+/// Start a runtime with `options`, and add the parts of yuke `yuke`.
+async fn started_with(options: Options, yuke: Yuke) -> Runtime {
+    let runtime = Runtime::new_with(options).await.unwrap();
+    crate::install(&runtime, yuke).await.unwrap();
+    runtime
+}
+
+/// The parts of yuke with no models, no sessions, no test host, `processes`, and the report channel `reports`.
 fn yuke(processes: Rc<Processes>, reports: mpsc::UnboundedSender<Report>) -> Yuke {
     Yuke {
         models: Rc::new(NoModels),
@@ -284,11 +295,11 @@ fn yuke(processes: Rc<Processes>, reports: mpsc::UnboundedSender<Report>) -> Yuk
 
 async fn start(folder: &Path) -> (Runtime, mpsc::UnboundedReceiver<Report>) {
     let (sender, reports) = mpsc::unbounded_channel();
-    let runtime = builder(folder)
-        .extension(yuke(Rc::new(Processes::new(folder.join("processes"))), sender))
-        .build()
-        .await
-        .unwrap();
+    let runtime = started_with(
+        options(folder),
+        yuke(Rc::new(Processes::new(folder.join("processes"))), sender),
+    )
+    .await;
     (runtime, reports)
 }
 
@@ -556,12 +567,9 @@ async fn a_runtime_without_yuke_sends_the_console_and_the_faults_to_its_function
     let folder = folder("a_runtime_without_yuke_sends_the_console_and_the_faults_to_its_functions");
     let (sender, mut seen) = mpsc::unbounded_channel();
     let fault_sender = sender.clone();
-    let runtime = builder(&folder)
-        .set_console_function(move |level, text| sender.send(format!("{level:?}: {text}")).unwrap())
-        .set_fault_function(move |fault| fault_sender.send(format!("fault: {}", fault.message)).unwrap())
-        .build()
-        .await
-        .unwrap();
+    let runtime = Runtime::new_with(options(&folder)).await.unwrap();
+    runtime.set_console_function(move |level, text| sender.send(format!("{level:?}: {text}")).unwrap());
+    runtime.set_fault_function(move |fault| fault_sender.send(format!("fault: {}", fault.message)).unwrap());
 
     evaluate::<()>(
         &runtime,

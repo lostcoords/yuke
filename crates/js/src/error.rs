@@ -1,5 +1,6 @@
 //! The errors of the runtime, and the conversion of a thrown JavaScript value into a Rust value.
 
+use std::cell::RefCell;
 use std::fmt;
 use std::io::{self, Write};
 use std::rc::Rc;
@@ -75,38 +76,53 @@ pub(crate) type FaultFunction = Rc<dyn Fn(ScriptError)>;
 /// stdout or stderr.
 #[derive(Clone)]
 pub(crate) struct Reporter {
+    /// Shared, so a function that the host sets later reaches each copy.
+    functions: Rc<RefCell<ReportFunctions>>,
+}
+
+struct ReportFunctions {
     console: ConsoleFunction,
     fault: FaultFunction,
 }
 
 impl Reporter {
-    pub(crate) fn new(console: Option<ConsoleFunction>, fault: Option<FaultFunction>) -> Self {
-        Self {
+    pub(crate) fn new() -> Self {
+        let functions = ReportFunctions {
             // As in Node, Deno, and Bun: `log`, `info`, and `debug` go to stdout, `warn` and `error` to stderr.
-            console: console.unwrap_or_else(|| {
-                Rc::new(|level, text| {
-                    // A closed stream has no reader.
-                    _ = match level {
-                        Level::Debug | Level::Info => writeln!(io::stdout(), "{text}"),
-                        Level::Warn | Level::Error => writeln!(io::stderr(), "{text}"),
-                    };
-                })
+            console: Rc::new(|level, text| {
+                // A closed stream has no reader.
+                _ = match level {
+                    Level::Debug | Level::Info => writeln!(io::stdout(), "{text}"),
+                    Level::Warn | Level::Error => writeln!(io::stderr(), "{text}"),
+                };
             }),
-            fault: fault.unwrap_or_else(|| {
-                Rc::new(|fault| {
-                    // A closed stderr has no reader.
-                    _ = writeln!(io::stderr(), "{fault}");
-                })
+            fault: Rc::new(|fault| {
+                // A closed stderr has no reader.
+                _ = writeln!(io::stderr(), "{fault}");
             }),
+        };
+        Self {
+            functions: Rc::new(RefCell::new(functions)),
         }
     }
 
+    pub(crate) fn set_console(&self, console: ConsoleFunction) {
+        self.functions.borrow_mut().console = console;
+    }
+
+    pub(crate) fn set_fault(&self, fault: FaultFunction) {
+        self.functions.borrow_mut().fault = fault;
+    }
+
     pub(crate) fn console(&self, level: Level, text: String) {
-        (self.console)(level, text);
+        // The copy ends the borrow, so the function can set a new one.
+        let console = Rc::clone(&self.functions.borrow().console);
+        console(level, text);
     }
 
     pub(crate) fn fault(&self, fault: ScriptError) {
-        (self.fault)(fault);
+        let report = Rc::clone(&self.functions.borrow().fault);
+        report(fault);
     }
 }
 
