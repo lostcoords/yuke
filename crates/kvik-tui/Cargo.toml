@@ -17,6 +17,11 @@ rquickjs = { version = "0.15.0", default-features = false, features = ["std", "c
 serde_json = "1.0.151"
 tokio = { version = "1.53", features = ["macros", "rt", "sync", "time"] }
 
+[dev-dependencies]
+# The image tests write their images in base64.
+base64 = "0.23.1"
+tokio = { version = "1.53", features = ["macros", "rt", "sync", "test-util", "time"] }
+
 [build-dependencies]
 # build.rs strips and compiles the built-in modules with the stripper of the runtime.
 kvik-build = { path = "../kvik-build" }

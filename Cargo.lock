@@ -1122,6 +1122,7 @@ dependencies = [
 name = "kvik-tui"
 version = "0.6.0-dev"
 dependencies = [
+ "base64",
  "image",
  "kvik",
  "kvik-build",
@@ -3186,13 +3187,11 @@ name = "yuke-js"
 version = "0.6.0-dev"
 dependencies = [
  "async-trait",
- "base64",
  "clipboard-rs",
  "image",
  "kvik",
  "kvik-build",
  "kvik-http",
- "kvik-term",
  "kvik-tui",
  "png",
  "rquickjs",
