@@ -9,7 +9,8 @@ use yuke_engine::{CancellationToken, Hooks, RoundStart};
 use yuke_protocol::ModelReference;
 
 use super::tools::{TestHost, Tools};
-use super::{evaluate, folder, load_entry, options, write};
+use super::{builder, evaluate, folder, load_entry, write, yuke};
+use crate::Yuke;
 use crate::{Attachment, CompleteAnswer, CompleteRequest, Models, Processes, Runtime, SessionHost, SideRequest};
 
 /// Records each request. With `answer`, it returns that answer. Without one, it waits for
@@ -74,11 +75,11 @@ impl Models for Recorded {
 async fn runtime_with(name: &str, models: &Rc<Recorded>) -> Runtime {
     let folder = folder(name);
     let processes = Rc::new(Processes::new(folder.join("processes")));
-    let options = crate::Options {
+    let extension = Yuke {
         models: Rc::clone(models) as Rc<dyn Models>,
-        ..options(&folder, processes)
+        ..yuke(processes)
     };
-    Runtime::start(options).await.unwrap().0
+    builder(&folder).extension(extension).build().await.unwrap().0
 }
 
 fn reference(provider: &str, model: &str) -> ModelReference {

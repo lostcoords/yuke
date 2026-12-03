@@ -30,7 +30,7 @@ const TRUECOLOR: Capabilities = Capabilities {
     kitty_images: false,
 };
 
-use super::{NAMES, evaluate, folder, next_fault, options, start};
+use super::{NAMES, builder, evaluate, folder, next_fault, start, yuke};
 use crate::error::caught;
 use crate::{Display, DisplayInput, DisplayRequest, Interface, Processes, Report, Runtime, Startup};
 
@@ -161,9 +161,12 @@ async fn hidden(name: &str) -> Started {
     let output = Output::default();
     let size = Size { columns: 20, rows: 3 };
     let (display, requests) = Display::new(size, Box::new(output.clone()), TRUECOLOR).unwrap();
-    let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
-    options.interface = Some(interface(Arc::clone(&display)));
-    let (runtime, reports) = Runtime::start(options).await.unwrap();
+    let (runtime, reports) = builder(&folder)
+        .display(interface(Arc::clone(&display)))
+        .extension(yuke(Rc::new(Processes::new(folder.join("processes")))))
+        .build()
+        .await
+        .unwrap();
     global_term(&runtime).await;
     evaluate::<()>(
         &runtime,
@@ -560,9 +563,12 @@ async fn each_event_of_a_batch_comes_alone_with_the_state_of_its_time() {
     let folder = folder("each_event_of_a_batch_comes_alone_with_the_state_of_its_time");
     let (display, _requests) =
         Display::new(Size { columns: 20, rows: 3 }, Box::new(Output::default()), TRUECOLOR).unwrap();
-    let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
-    options.interface = Some(interface(Arc::clone(&display)));
-    let (mut runtime, _reports) = Runtime::start(options).await.unwrap();
+    let (mut runtime, _reports) = builder(&folder)
+        .display(interface(Arc::clone(&display)))
+        .extension(yuke(Rc::new(Processes::new(folder.join("processes")))))
+        .build()
+        .await
+        .unwrap();
     runtime.show(None);
     global_term(&runtime).await;
     // The inputs wait for `term.run`, so they come in one batch after the start event.
@@ -684,9 +690,12 @@ async fn a_frame_asked_before_the_run_waits_for_it() {
     let folder = folder("a_frame_asked_before_the_run_waits_for_it");
     let (display, _requests) =
         Display::new(Size { columns: 20, rows: 3 }, Box::new(Output::default()), TRUECOLOR).unwrap();
-    let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
-    options.interface = Some(interface(display));
-    let (mut runtime, _reports) = Runtime::start(options).await.unwrap();
+    let (mut runtime, _reports) = builder(&folder)
+        .display(interface(display))
+        .extension(yuke(Rc::new(Processes::new(folder.join("processes")))))
+        .build()
+        .await
+        .unwrap();
     runtime.show(None);
     global_term(&runtime).await;
     evaluate::<()>(&runtime, "term.requestFrame();").await.unwrap();
@@ -760,9 +769,12 @@ async fn image_runtime(name: &str, capabilities: Capabilities) -> (Runtime, Arc<
     let output = Output::default();
     let size = Size { columns: 20, rows: 3 };
     let (display, _requests) = Display::new(size, Box::new(output.clone()), capabilities).unwrap();
-    let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
-    options.interface = Some(interface(Arc::clone(&display)));
-    let (runtime, _reports) = Runtime::start(options).await.unwrap();
+    let (runtime, _reports) = builder(&folder)
+        .display(interface(Arc::clone(&display)))
+        .extension(yuke(Rc::new(Processes::new(folder.join("processes")))))
+        .build()
+        .await
+        .unwrap();
     global_term(&runtime).await;
     runtime
         .access()

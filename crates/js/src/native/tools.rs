@@ -14,7 +14,7 @@ use crate::json::Json;
 use crate::tools::{Registration, Registry, ToolChange, ToolOwner};
 
 /// Add the native tool functions to the export object.
-pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
+pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
     let registry: Rc<Registry> = super::state(ctx)?;
     let reports: mpsc::UnboundedSender<Report> = super::state(ctx)?;
     let removing = Rc::clone(&registry);

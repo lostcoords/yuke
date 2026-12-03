@@ -52,7 +52,7 @@ impl Serialize for ViewEvent {
 
 /// Add the session functions to `object`, the export object of the native module. Each request runs as a local task,
 /// so a request that JavaScript stops awaiting still ends.
-pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
+pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
     let sessions: Rc<dyn Sessions> = super::state(ctx)?;
     // The hold and the view of each open handle, by its key. The drop of an entry ends both.
     let held: Rc<RefCell<HashMap<u32, Box<dyn Any>>>> = Rc::default();
