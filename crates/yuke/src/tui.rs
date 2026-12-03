@@ -9,10 +9,10 @@ use tokio::sync::mpsc;
 use yuke_agent::Store;
 use yuke_engine::{CancellationToken, chain_text};
 use yuke_js::{Display, DisplayInput, DisplayRequest, Interface, Startup};
-use yuke_protocol::{NoticeLevel, NoticeParams, ServerNotification};
+use yuke_protocol::{NoticeLevel, ServerNotification};
 use yuke_term::{Input, Terminal};
 
-use crate::app::{App, Machine, Observer, RunMode, SOURCE, TokioTimer, open_store, warn};
+use crate::app::{App, Machine, Observer, RunMode, TokioTimer, notice, open_store, warn};
 use crate::print::{SessionChoice, newest_session};
 
 /// Gives each notice to the display. The chat reads session updates through the session service, and plugins share data
@@ -203,12 +203,11 @@ async fn reload(app: Option<&mut App>, display: &Display, snapshot: String) {
         },
         None => "yuke is still loading the plugins".to_owned(),
     };
-    display.send(DisplayInput::Notice(NoticeParams {
-        session_id: None,
-        level: NoticeLevel::Error,
-        source: SOURCE.to_owned(),
-        text: format!("The reload failed: {failure}"),
-    }));
+    display.send(DisplayInput::Notice(notice(
+        None,
+        NoticeLevel::Error,
+        format!("The reload failed: {failure}"),
+    )));
 }
 
 #[cfg(test)]

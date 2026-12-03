@@ -57,6 +57,16 @@ use crate::providers::Providers;
 /// The source of the notices of yuke. A plugin name has no `:`, so no plugin notice has this source.
 pub(crate) const SOURCE: &str = "host:yuke";
 
+/// A notice of yuke for the session `session_id`, or for the whole app when it is `None`.
+pub(crate) fn notice(session_id: Option<SessionId>, level: NoticeLevel, text: impl Into<String>) -> NoticeParams {
+    NoticeParams {
+        session_id,
+        level,
+        source: SOURCE.to_owned(),
+        text: text.into(),
+    }
+}
+
 /// A function that reads one environment variable.
 pub(crate) type Variable = dyn Fn(&str) -> Option<OsString>;
 
@@ -236,22 +246,14 @@ impl Shared {
                 )
             }
         };
-        self.observer.notify(ServerNotification::Notice(NoticeParams {
-            session_id: None,
-            level: NoticeLevel::Error,
-            source: SOURCE.to_owned(),
-            text,
-        }));
+        self.observer
+            .notify(ServerNotification::Notice(notice(None, NoticeLevel::Error, text)));
     }
 
     /// Send `text` to the observer as a warning of yuke.
     fn warn(&self, text: &str) {
-        self.observer.notify(ServerNotification::Notice(NoticeParams {
-            session_id: None,
-            level: NoticeLevel::Warn,
-            source: SOURCE.to_owned(),
-            text: text.to_owned(),
-        }));
+        self.observer
+            .notify(ServerNotification::Notice(notice(None, NoticeLevel::Warn, text)));
     }
 
     /// The providers now.
@@ -1158,12 +1160,9 @@ async fn report(
             // The runner of the test has left.
         }
         let notification = match report {
-            Report::Fault(fault) => ServerNotification::Notice(NoticeParams {
-                session_id: None,
-                level: NoticeLevel::Warn,
-                source: SOURCE.to_owned(),
-                text: format!("A script failed: {fault}"),
-            }),
+            Report::Fault(fault) => {
+                ServerNotification::Notice(notice(None, NoticeLevel::Warn, format!("A script failed: {fault}")))
+            }
             Report::Notice(notice) => ServerNotification::Notice(notice),
             Report::Event(event) => ServerNotification::ExtensionEvent(event),
             Report::Console { level, text } => ServerNotification::Notice(NoticeParams {
