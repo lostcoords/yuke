@@ -3,8 +3,8 @@
  * an error stays until a dismissal, and debug shows no toast.
  */
 
-import { sourceName } from "kvik:internal/source-name";
 import { fit, type Notice, Picker, type Size, truncate, type View, wrap } from "kvik:tui";
+import { sourceName } from "yuke:internal/source-name";
 import type { PluginContext } from "yuke:plugins";
 
 /** The screen shows at most this many toasts. A new one drops the oldest info toast, else the oldest toast. */

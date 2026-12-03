@@ -435,8 +435,8 @@ export function hostSignal(): { readonly signal: AbortSignal; readonly abort: (m
 }
 
 /**
- * Start `run` with a host signal and its abort. The `cancel` of the operation aborts the signal with `message`. A hook
- * host stops its wait at a cancel, and a tool host awaits the result.
+ * Start `run` with a host signal and its abort. The `cancel` of the operation aborts the signal with `message`. The host
+ * can stop its wait at a cancel, or await the result.
  */
 export function hostOperation<T>(
   run: (signal: AbortSignal, abort: (message: string) => void) => Promise<T>,
