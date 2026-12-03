@@ -178,13 +178,26 @@ fn string_form<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> String {
     format!("{value:?}")
 }
 
-/// Turn the result of an engine call into a runtime result. An interrupt at the shutdown of the runtime becomes
-/// [`Error::Stopped`].
+/// The message of the throw of the interrupt handler, in `JS_ThrowInterrupted` of the engine.
+const INTERRUPTED: &str = "interrupted";
+
+/// Whether `value` is the throw of the interrupt handler, which stops the JavaScript. The engine makes each
+/// `InternalError` uncatchable, such as `out of memory`, so the message tells the interrupt apart.
+fn is_interrupt(value: &Value<'_>) -> bool {
+    value.is_uncatchable_error()
+        && value
+            .as_object()
+            .and_then(|error| error.get::<_, String>("message").ok())
+            .is_some_and(|message| message == INTERRUPTED)
+}
+
+/// Turn the result of an engine call into a runtime result. An interrupt, at the shutdown of the runtime or at a
+/// deadline, becomes [`Error::Stopped`].
 pub(crate) fn caught<T>(ctx: &Ctx<'_>, result: rquickjs::Result<T>) -> Result<T, Error> {
     result.catch(ctx).map_err(|error| match error {
-        CaughtError::Exception(exception) if exception.as_value().is_uncatchable_error() => Error::Stopped,
+        CaughtError::Exception(exception) if is_interrupt(exception.as_value()) => Error::Stopped,
         CaughtError::Exception(exception) => Error::Script(ScriptError::from_value(ctx, exception.as_value())),
-        CaughtError::Value(value) if value.is_uncatchable_error() => Error::Stopped,
+        CaughtError::Value(value) if is_interrupt(&value) => Error::Stopped,
         CaughtError::Value(value) => Error::Script(ScriptError::from_value(ctx, &value)),
         CaughtError::Error(error) => Error::Script(ScriptError::from_engine(&error)),
     })
@@ -200,7 +213,7 @@ pub(crate) fn drain_jobs(ctx: &Ctx<'_>, faults: &mpsc::UnboundedSender<Report>) 
 /// Send the exception of the failed job `job` as a fault. An interrupt is no fault: the stop of the runtime makes it.
 pub(crate) fn report_job(ctx: &Ctx<'_>, job: &JobError, faults: &mpsc::UnboundedSender<Report>) {
     let fault = match job.into_value(ctx) {
-        Ok(value) if value.is_uncatchable_error() => return,
+        Ok(value) if is_interrupt(&value) => return,
         Ok(value) => ScriptError::from_value(ctx, &value),
         Err(error) => ScriptError::from_engine(&error),
     };
