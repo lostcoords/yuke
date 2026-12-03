@@ -21,6 +21,7 @@ yuke-credentials = { path = "../credentials" }
 yuke-engine = { path = "../engine" }
 kvik = { path = "../kvik" }
 kvik-http = { path = "../kvik-http" }
+kvik-tui = { path = "../kvik-tui" }
 yuke-js = { path = "../js" }
 kvik-term = { path = "../kvik-term" }
 yuke-mcp = { path = "../mcp" }

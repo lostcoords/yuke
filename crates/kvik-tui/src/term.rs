@@ -7,7 +7,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::json::Json;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use kvik_term::{
@@ -20,16 +19,18 @@ use tokio::sync::{Notify, oneshot};
 use tokio::time::Instant;
 
 use crate::display::{Display, DisplayInput, DisplayRequest, Scheme, scheme_of};
-use crate::error::{Error, ErrorClass, Reporter, caught, drain_jobs, throw};
+use kvik::error::{Error, ErrorClass, Reporter, caught, drain_jobs, throw};
+use kvik::json::Json;
 
 /// The shortest time between two asked frames: at most 60 frames each second. A frame after input does not wait.
 const FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
 
-/// The frame loop state of one runtime.
+/// The frame loop state of one runtime. It holds no JavaScript value, so the natives and the loop can keep a copy.
 #[derive(Debug)]
 pub(crate) struct Frames {
     display: Option<Arc<Display>>,
-    handler: RefCell<Option<Handler>>,
+    /// `term.run` ran, so the loop gives events and draws.
+    running: Cell<bool>,
     /// The time of the earliest asked frame.
     deadline: Cell<Option<Instant>>,
     last: Cell<Option<Instant>>,
@@ -37,9 +38,13 @@ pub(crate) struct Frames {
     changed: Notify,
 }
 
-/// The functions of `term.run`.
+/// The functions of `term.run`. The app data holds the only copy, so the engine drops them before the context; a native
+/// and the loop read it at each use.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Handler(Rc<RefCell<Option<Functions>>>);
+
 #[derive(Debug)]
-struct Handler {
+struct Functions {
     event: Persistent<Function<'static>>,
     draw: Persistent<Function<'static>>,
 }
@@ -48,16 +53,11 @@ impl Frames {
     pub(crate) fn new(display: Option<Arc<Display>>) -> Self {
         Self {
             display,
-            handler: RefCell::new(None),
+            running: Cell::new(false),
             deadline: Cell::new(None),
             last: Cell::new(None),
             changed: Notify::new(),
         }
-    }
-
-    /// Drop the saved functions before the runtime ends. A saved value that outlives the runtime aborts the process.
-    pub(crate) fn clear(&self) {
-        self.handler.take();
     }
 
     fn display(&self, ctx: &Ctx<'_>) -> rquickjs::Result<&Arc<Display>> {
@@ -78,8 +78,8 @@ impl Frames {
 }
 
 /// Add the terminal functions and `TestScreen` to `object`, the export object of the native module.
-pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
-    let frames: Rc<Frames> = super::state(ctx)?;
+pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
+    let frames: Rc<Frames> = kvik::native::state(ctx)?;
     add_drawing(ctx, object, &frames)?;
     add_loop(ctx, object, &frames)?;
     add_text(ctx, object)?;
@@ -181,10 +181,10 @@ fn add_loop<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -> r
             ctx.clone(),
             move |ctx: Ctx<'js>, event: Function<'js>, draw: Function<'js>| -> rquickjs::Result<_> {
                 held.display(&ctx)?;
-                if held.handler.borrow().is_some() {
+                if held.running.replace(true) {
                     return Err(throw(&ctx, ErrorClass::TypeError, "term.run runs once in a runtime"));
                 }
-                *held.handler.borrow_mut() = Some(Handler {
+                *kvik::native::state::<Handler>(&ctx)?.0.borrow_mut() = Some(Functions {
                     event: Persistent::save(&ctx, event),
                     draw: Persistent::save(&ctx, draw),
                 });
@@ -336,13 +336,13 @@ pub(crate) async fn drive(
     let mut started = false;
     loop {
         // An asked frame waits for `term.run`, so a deadline that is due cannot wake the loop again and again.
-        let due = frames.handler.borrow().as_ref().and(frames.due());
+        let due = if frames.running.get() { frames.due() } else { None };
         tokio::select! {
             () = display.arrived.notified() => {}
             () = frames.changed.notified() => {}
             () = sleep_until(due) => {}
         }
-        let Some((event, draw)) = restore(&ctx, &frames) else {
+        let Some((event, draw)) = restore(&ctx) else {
             // The inputs wait for `term.run`.
             continue;
         };
@@ -389,12 +389,13 @@ async fn sleep_until(due: Option<Instant>) {
     }
 }
 
-fn restore<'js>(ctx: &Ctx<'js>, frames: &Frames) -> Option<(Function<'js>, Function<'js>)> {
-    let handler = frames.handler.borrow();
-    let handler = handler.as_ref()?;
+fn restore<'js>(ctx: &Ctx<'js>) -> Option<(Function<'js>, Function<'js>)> {
+    let handler = kvik::native::state::<Handler>(ctx).ok()?;
+    let functions = handler.0.borrow();
+    let functions = functions.as_ref()?;
     Some((
-        handler.event.clone().restore(ctx).ok()?,
-        handler.draw.clone().restore(ctx).ok()?,
+        functions.event.clone().restore(ctx).ok()?,
+        functions.draw.clone().restore(ctx).ok()?,
     ))
 }
 

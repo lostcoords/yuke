@@ -34,7 +34,7 @@ pub enum DisplayRequest {
 }
 
 /// The cell grid of the terminal interface, its output, the queue of [`DisplayInput`], and the sender of [`DisplayRequest`]. Give it
-/// to each runtime of a reload as [`Terminal::Host`](crate::Terminal::Host).
+/// to [`install`](crate::install) in each runtime of a reload.
 ///
 /// A thread of the display writes the output, so a slow terminal does not stop the JavaScript. While a write runs, the
 /// frame loop draws no frame. The end of the write then asks for one frame, which holds each change.

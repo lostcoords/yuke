@@ -13,11 +13,9 @@ use std::time::Instant;
 use rquickjs::{AsyncContext, AsyncRuntime, Ctx, Module, Object, Persistent, Value};
 use tokio::sync::{Notify, oneshot};
 
-use crate::display::Display;
 use crate::error::{Error, Level, Reporter, ScriptError, caught, report_job};
 use crate::loader::{BakedModules, ModuleLoader, Modules, NameResolver};
 use crate::native;
-use crate::native::term::{Frames, drive};
 use crate::native::{AppData, ContextAppData};
 use crate::strip::Cache;
 use crate::timers::{self, Timers};
@@ -48,23 +46,11 @@ pub struct Options {
     /// The client of `fetch`, so a host shares its own. The default is a new client with the user agent
     /// `kvik/<version>`.
     pub http: Option<Arc<kvik_http::Client>>,
-    /// Where the terminal interface draws.
-    pub terminal: Terminal,
     /// The built-in modules of the host, beside those of kvik.
     pub modules: BakedModules,
     /// Let every module import the `<prefix>:internal/` modules. Only a test runner of the host sets it; a
     /// user module can never import them.
     pub internal_imports: bool,
-}
-
-/// Where the terminal interface of a runtime draws.
-#[derive(Debug, Clone, Default)]
-pub enum Terminal {
-    /// No view, as a program that only prints.
-    #[default]
-    None,
-    /// The display of a host, which outlives a reload.
-    Host(Arc<Display>),
 }
 
 /// The cache folder of the default [`Options`].
@@ -91,8 +77,6 @@ pub struct Runtime {
     stopping: Stopping,
     /// The engine stops each stretch of JavaScript after this time. A busy loop holds the thread, so no timer can stop it.
     deadline: Rc<Cell<Option<Instant>>>,
-    /// Starts the frame loop with the snapshot of the start event. [`Runtime::show`] takes it.
-    show: Option<oneshot::Sender<Option<String>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -162,7 +146,6 @@ impl Runtime {
         let reporter = Reporter::new();
         let app_data = Rc::new(AppData::default());
         let (stop, stopped) = oneshot::channel();
-        let (show, shown) = oneshot::channel();
         let stopping = Rc::new(Cell::new(false));
         let deadline = Rc::new(Cell::new(None));
         let engine = Rc::new(
@@ -172,7 +155,6 @@ impl Runtime {
                 Rc::clone(&app_data),
                 Rc::clone(&stopping),
                 Rc::clone(&deadline),
-                shown,
             )
             .await?,
         );
@@ -188,7 +170,6 @@ impl Runtime {
             stop,
             stopping: Stopping(stopping),
             deadline,
-            show: Some(show),
             task,
         })
     }
@@ -246,6 +227,18 @@ impl Runtime {
             .await
     }
 
+    /// Add the built-in modules of `modules`, as [`Options::modules`] does at the start. Call it before the first
+    /// import of one of them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Stopped`] when the engine has ended.
+    pub fn register_modules(&self, modules: &BakedModules) -> Result<(), Error> {
+        let engine = self.access.engine.upgrade().ok_or(Error::Stopped)?;
+        engine.modules.borrow_mut().insert_baked(modules);
+        Ok(())
+    }
+
     /// Import the module `name`: a built-in module such as `kvik:fs`, or the absolute path of a file. Wait for its
     /// evaluation, top-level `await` included.
     ///
@@ -280,16 +273,6 @@ impl Runtime {
         self.access.clone()
     }
 
-    /// Start the frame loop on the display. Its start event has `snapshot` when the argument is `Some`. The inputs and
-    /// the frames follow. Until this call, the runtime draws nothing and takes no input, so a reload can load a new
-    /// runtime while the old one draws. A second call, or a call without a display, does nothing.
-    pub fn show(&mut self, snapshot: Option<String>) {
-        if let Some(show) = self.show.take() {
-            // The frame loop has ended: the runtime has no display, or it stopped.
-            _ = show.send(snapshot);
-        }
-    }
-
     /// Stop the JavaScript and wait for the end of the task.
     ///
     /// # Errors
@@ -304,7 +287,6 @@ impl Runtime {
             stop,
             stopping,
             deadline: _,
-            show: _,
             task,
         } = self;
         drop(stopping);
@@ -421,7 +403,6 @@ pub(crate) struct Engine {
     runtime: AsyncRuntime,
     rejections: Rc<Rejections>,
     timers: Rc<Timers>,
-    frames: Rc<Frames>,
     /// The work of [`Handle::defer`] that has not run yet.
     deferred: RefCell<Vec<Deferred>>,
     deferred_added: Notify,
@@ -449,7 +430,6 @@ impl Engine {
         app_data: Rc<AppData>,
         stopping: Rc<Cell<bool>>,
         deadline: Rc<Cell<Option<Instant>>>,
-        shown: oneshot::Receiver<Option<String>>,
     ) -> Result<Self, Error> {
         let engine_error = |error: rquickjs::Error| Error::Script(ScriptError::from_engine(&error));
         let runtime = AsyncRuntime::new().map_err(engine_error)?;
@@ -484,11 +464,6 @@ impl Engine {
 
         let context = AsyncContext::full(&runtime).await.map_err(engine_error)?;
         let timers = Rc::new(Timers::default());
-        let display = match options.terminal {
-            Terminal::None => None,
-            Terminal::Host(display) => Some(display),
-        };
-        let frames = Rc::new(Frames::new(display));
         let http = options.http.unwrap_or_else(|| {
             let agent = concat!("kvik/", env!("CARGO_PKG_VERSION"));
             Arc::new(kvik_http::Client::new(kvik_http::http::HeaderValue::from_static(agent)))
@@ -498,14 +473,12 @@ impl Engine {
             runtime,
             rejections,
             timers,
-            frames,
             deferred: RefCell::new(Vec::new()),
             deferred_added: Notify::new(),
             app_data: Rc::clone(&app_data),
             modules,
         };
         app_data.set(interrupt);
-        app_data.set(Rc::clone(&engine.frames));
         app_data.set(http);
         app_data.set(reporter.clone());
         engine
@@ -519,7 +492,6 @@ impl Engine {
                 timers::install(&ctx, &engine.timers, reporter.clone())?;
                 crate::error::install_report_error(&ctx, reporter.clone())?;
                 native::install(&ctx, native::GENERAL, &native::GENERAL_GROUPS)?;
-                ctx.spawn(drive(ctx.clone(), Rc::clone(&engine.frames), shown, reporter));
                 Ok(())
             })
             .await
@@ -542,7 +514,6 @@ impl Drop for Engine {
     fn drop(&mut self) {
         self.timers.clear();
         self.app_data.clear();
-        self.frames.clear();
         self.rejections.pending.borrow_mut().clear();
     }
 }

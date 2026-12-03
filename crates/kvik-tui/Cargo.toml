@@ -1,0 +1,27 @@
+[package]
+name = "kvik-tui"
+version.workspace = true
+description = "The terminal interface of kvik: the display, the terminal natives, and the module kvik:tui."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# The copy of OSC 52 carries its text in base64.
+base64 = "0.23.1"
+# image reads the images of the terminal interface. The formats are the four that a terminal image takes.
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+kvik = { path = "../kvik" }
+kvik-term = { path = "../kvik-term" }
+rquickjs = { version = "0.15.0", default-features = false, features = ["std", "classes", "futures", "loader", "macro"] }
+serde_json = "1.0.151"
+tokio = { version = "1.53", features = ["macros", "rt", "sync", "time"] }
+
+[build-dependencies]
+# build.rs strips and compiles the built-in modules with the stripper of the runtime.
+kvik-build = { path = "../kvik-build" }
+
+[lints]
+workspace = true

@@ -5,7 +5,7 @@
     "checkJs": true,
     "paths": {
       "yuke:*": ["../crates/js/modules/*.ts"],
-      "kvik:*": ["../crates/kvik/modules/*.ts"]
+      "kvik:*": ["../crates/kvik/modules/*.ts", "../crates/kvik-tui/modules/*.ts"]
     }
   },
   "include": [
@@ -13,6 +13,7 @@
     "snippets/**/*.ts",
     "tests/**/*.ts",
     "../crates/js/types/**/*.d.ts",
-    "../crates/kvik/types/**/*.d.ts"
+    "../crates/kvik/types/**/*.d.ts",
+    "../crates/kvik-tui/types/**/*.d.ts"
   ]
 }

@@ -287,8 +287,9 @@ pub fn caught<T>(ctx: &Ctx<'_>, result: rquickjs::Result<T>) -> Result<T, Error>
     })
 }
 
-/// Run each pending job, and send the exception of each failed job as a fault.
-pub(crate) fn drain_jobs(ctx: &Ctx<'_>, reporter: &Reporter) {
+/// Run the waiting promise jobs, and give the failure of each one to `reporter` as a fault. A host calls it after it
+/// calls JavaScript from its own task, so the reactions settle before its next step.
+pub fn drain_jobs(ctx: &Ctx<'_>, reporter: &Reporter) {
     while let Err(job) = ctx.drain_jobs() {
         report_job(ctx, &job, reporter);
     }

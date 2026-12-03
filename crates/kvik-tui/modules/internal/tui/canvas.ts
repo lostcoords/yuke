@@ -2,8 +2,9 @@
  * The canvas of a view: local cells over a screen origin, clipped to a clip rect.
  * A view uses a canvas during its draw call.
  */
-import type { TermStyle } from "kvik:internal/native";
+
 import { ImageBitmap } from "kvik:internal/tui/image";
+import type { TermStyle } from "kvik:internal/tui/native";
 import type { Canvas, CanvasStyle, Rect, Segment } from "kvik:tui";
 
 /** What a canvas writes to: the screen in absolute cells. */

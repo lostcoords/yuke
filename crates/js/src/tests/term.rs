@@ -29,10 +29,11 @@ const TRUECOLOR: Capabilities = Capabilities {
     kitty_images: false,
 };
 
-use super::{NAMES, evaluate, folder, next_fault, options, start, started_with, yuke};
+use super::{NAMES, evaluate, folder, next_fault, options, start, yuke};
 use crate::{Processes, Report};
+use kvik::Runtime;
 use kvik::error::caught;
-use kvik::{Display, DisplayInput, DisplayRequest, Options, Runtime, Terminal};
+use kvik_tui::{Display, DisplayInput, DisplayRequest, Tui};
 
 /// An output that keeps what the frames write, and wakes a waiter at each flush. A closed gate holds each write, as a
 /// slow terminal does, and a planned failure fails the next write.
@@ -144,20 +145,13 @@ type Started = (
 
 /// Start a hidden runtime on a 20×3 display, with the global `term`, and run its frame loop. The handler keeps each event
 /// in `seen` and counts the frames in `frames`. Each frame shows `globalThis.cursor`.
-async fn hidden(name: &str) -> Started {
+async fn hidden(name: &str) -> (Started, Tui) {
     let folder = folder(name);
     let output = Output::default();
     let size = Size { columns: 20, rows: 3 };
     let (display, requests) = Display::new(size, Box::new(output.clone()), TRUECOLOR).unwrap();
     let (sender, reports) = mpsc::unbounded_channel();
-    let runtime = started_with(
-        Options {
-            terminal: Terminal::Host(Arc::clone(&display)),
-            ..options(&folder)
-        },
-        yuke(Rc::new(Processes::new(folder.join("processes"))), sender),
-    )
-    .await;
+    let (runtime, tui) = on_display(&folder, Arc::clone(&display), sender).await;
     global_term(&runtime).await;
     evaluate::<()>(
         &runtime,
@@ -170,14 +164,31 @@ async fn hidden(name: &str) -> Started {
     )
     .await
     .unwrap();
-    (runtime, reports, display, output, requests)
+    ((runtime, reports, display, output, requests), tui)
+}
+
+/// A runtime with the parts of yuke, which send their reports to `reports`, and a terminal interface on `display`.
+async fn on_display(
+    folder: &std::path::Path,
+    display: Arc<Display>,
+    reports: mpsc::UnboundedSender<Report>,
+) -> (Runtime, Tui) {
+    let runtime = Runtime::new_with(options(folder)).await.unwrap();
+    crate::install(
+        &runtime,
+        yuke(Rc::new(Processes::new(folder.join("processes"))), reports),
+    )
+    .await
+    .unwrap();
+    let tui = kvik_tui::install(&runtime, Some(display)).await.unwrap();
+    (runtime, tui)
 }
 
 /// [`hidden`], shown with no snapshot. The call returns after the output wrote the start frame, so the next input draws
 /// at once.
 async fn started(name: &str) -> Started {
-    let (mut runtime, reports, display, output, requests) = hidden(name).await;
-    runtime.show(None);
+    let ((runtime, reports, display, output, requests), mut tui) = hidden(name).await;
+    tui.show(None);
     kvik::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return frames === 1;").await.unwrap());
     // The writer is a thread of its own, so a wait for the tasks does not wait for it.
@@ -226,7 +237,7 @@ async fn a_cursor_shape_reaches_the_terminal_and_an_unknown_shape_throws() {
 
 #[tokio::test(flavor = "local")]
 async fn a_runtime_draws_and_takes_input_only_after_the_show() {
-    let (mut runtime, _reports, display, output, _requests) =
+    let ((runtime, _reports, display, output, _requests), mut tui) =
         hidden("a_runtime_draws_and_takes_input_only_after_the_show").await;
     display.send(key('a'));
     kvik::wait_for_settled().await;
@@ -238,7 +249,7 @@ async fn a_runtime_draws_and_takes_input_only_after_the_show() {
     );
     assert_eq!(output.text(&display), "");
 
-    runtime.show(Some(r#"{"main":2}"#.to_owned()));
+    tui.show(Some(r#"{"main":2}"#.to_owned()));
     kvik::wait_for_settled().await;
     assert!(
         evaluate::<bool>(&runtime, "return seen.length === 2 && frames === 1;")
@@ -537,15 +548,8 @@ async fn each_event_of_a_batch_comes_alone_with_the_state_of_its_time() {
     let (display, _requests) =
         Display::new(Size { columns: 20, rows: 3 }, Box::new(Output::default()), TRUECOLOR).unwrap();
     let (sender, _reports) = mpsc::unbounded_channel();
-    let mut runtime = started_with(
-        Options {
-            terminal: Terminal::Host(Arc::clone(&display)),
-            ..options(&folder)
-        },
-        yuke(Rc::new(Processes::new(folder.join("processes"))), sender),
-    )
-    .await;
-    runtime.show(None);
+    let (runtime, mut tui) = on_display(&folder, Arc::clone(&display), sender).await;
+    tui.show(None);
     global_term(&runtime).await;
     // The inputs wait for `term.run`, so they come in one batch after the start event.
     for input in [
@@ -669,15 +673,8 @@ async fn a_frame_asked_before_the_run_waits_for_it() {
     let (display, _requests) =
         Display::new(Size { columns: 20, rows: 3 }, Box::new(Output::default()), TRUECOLOR).unwrap();
     let (sender, _reports) = mpsc::unbounded_channel();
-    let mut runtime = started_with(
-        Options {
-            terminal: Terminal::Host(display),
-            ..options(&folder)
-        },
-        yuke(Rc::new(Processes::new(folder.join("processes"))), sender),
-    )
-    .await;
-    runtime.show(None);
+    let (runtime, mut tui) = on_display(&folder, display, sender).await;
+    tui.show(None);
     global_term(&runtime).await;
     evaluate::<()>(&runtime, "term.requestFrame();").await.unwrap();
     kvik::wait_for_settled().await;
@@ -745,31 +742,24 @@ const PNG: &str = "137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
 
 /// A runtime on a display of 20 × 3 cells with `capabilities`, the native module on the global `native`, and the
 /// output of the display. Its folder is named `name`.
-async fn image_runtime(name: &str, capabilities: Capabilities) -> (Runtime, Arc<Display>, Output) {
+async fn image_runtime(name: &str, capabilities: Capabilities) -> (Runtime, Tui, Arc<Display>, Output) {
     let folder = folder(name);
     let output = Output::default();
     let size = Size { columns: 20, rows: 3 };
     let (display, _requests) = Display::new(size, Box::new(output.clone()), capabilities).unwrap();
     let (sender, _reports) = mpsc::unbounded_channel();
-    let runtime = started_with(
-        Options {
-            terminal: Terminal::Host(Arc::clone(&display)),
-            ..options(&folder)
-        },
-        yuke(Rc::new(Processes::new(folder.join("processes"))), sender),
-    )
-    .await;
+    let (runtime, tui) = on_display(&folder, Arc::clone(&display), sender).await;
     global_term(&runtime).await;
     runtime
         .handle()
         .with(async move |ctx: Ctx<'_>| {
-            let promise = caught(&ctx, Module::import(&ctx, "kvik:internal/native"))?;
+            let promise = caught(&ctx, Module::import(&ctx, "kvik:internal/tui/native"))?;
             let native = caught(&ctx, promise.into_future::<Object<'_>>().await)?;
             caught(&ctx, ctx.globals().set("native", native))
         })
         .await
         .unwrap();
-    (runtime, display, output)
+    (runtime, tui, display, output)
 }
 
 #[tokio::test(flavor = "local")]
@@ -778,7 +768,7 @@ async fn only_a_drawn_image_uploads_and_it_gets_a_placement_for_each_new_size_be
         kitty_images: true,
         ..TRUECOLOR
     };
-    let (mut runtime, display, output) = image_runtime("only_a_drawn_image_uploads", images).await;
+    let (runtime, mut tui, display, output) = image_runtime("only_a_drawn_image_uploads", images).await;
     evaluate::<()>(
         &runtime,
         &format!(
@@ -801,7 +791,7 @@ async fn only_a_drawn_image_uploads_and_it_gets_a_placement_for_each_new_size_be
     )
     .await
     .unwrap();
-    runtime.show(None);
+    tui.show(None);
     // The first draw decodes the image, and the frame after the decode shows it.
     output.until("\u{10eeee}", 1).await;
     evaluate::<()>(&runtime, "width = 6; term.requestFrame();")
@@ -837,7 +827,7 @@ async fn only_a_drawn_image_uploads_and_it_gets_a_placement_for_each_new_size_be
 
 #[tokio::test(flavor = "local")]
 async fn an_image_without_kitty_images_draws_half_blocks_of_two_pixels_for_each_cell() {
-    let (mut runtime, display, output) = image_runtime("an_image_draws_half_blocks", TRUECOLOR).await;
+    let (runtime, mut tui, display, output) = image_runtime("an_image_draws_half_blocks", TRUECOLOR).await;
     // The PNG has a red row over a blue row, so each cell shows red over blue.
     evaluate::<()>(
         &runtime,
@@ -852,7 +842,7 @@ async fn an_image_without_kitty_images_draws_half_blocks_of_two_pixels_for_each_
     )
     .await
     .unwrap();
-    runtime.show(None);
+    tui.show(None);
     output.until("▀", 2).await;
     let written = output.text(&display);
     // The clip ends at the column 3, so 2 of the 4 cells show, and no kitty command goes.
@@ -869,7 +859,7 @@ async fn after_a_suspend_only_a_drawn_kitty_image_uploads_again_before_its_place
         kitty_images: true,
         ..TRUECOLOR
     };
-    let (mut runtime, display, output) = image_runtime("after_a_suspend_only_a_drawn_image", images).await;
+    let (runtime, mut tui, display, output) = image_runtime("after_a_suspend_only_a_drawn_image", images).await;
     let shown = evaluate::<u32>(
         &runtime,
         &format!(
@@ -891,7 +881,7 @@ async fn after_a_suspend_only_a_drawn_kitty_image_uploads_again_before_its_place
     )
     .await
     .unwrap();
-    runtime.show(None);
+    tui.show(None);
     // Each image shows: a cell of each carries its row and its column.
     output.until("\u{10eeee}\u{0305}\u{0305}", 2).await;
     evaluate::<()>(&runtime, "both = false;").await.unwrap();
@@ -924,7 +914,7 @@ async fn a_live_image_uploads_each_frame_again_with_its_id_in_a_synchronized_blo
         kitty_images: true,
         ..TRUECOLOR
     };
-    let (mut runtime, display, output) = image_runtime("a_live_image_uploads_each_frame", images).await;
+    let (runtime, mut tui, display, output) = image_runtime("a_live_image_uploads_each_frame", images).await;
     let id = evaluate::<u32>(
         &runtime,
         "globalThis.id = native.termCreateLiveImage();
@@ -940,7 +930,7 @@ async fn a_live_image_uploads_each_frame_again_with_its_id_in_a_synchronized_blo
     )
     .await
     .unwrap();
-    runtime.show(None);
+    tui.show(None);
     output.until("static", 1).await;
     // Before its first frame the image draws no cell and sends no command.
     let empty = output.text(&display);
@@ -987,8 +977,8 @@ async fn a_live_image_shows_only_the_newest_frame_and_the_replaced_updates_resol
         kitty_images: true,
         ..TRUECOLOR
     };
-    let (mut runtime, display, output) = image_runtime("a_live_image_shows_only_the_newest", images).await;
-    runtime.show(None);
+    let (runtime, mut tui, display, output) = image_runtime("a_live_image_shows_only_the_newest", images).await;
+    tui.show(None);
     // No draw runs before `term.run`, so each later update replaces the frame of the update before.
     let results = evaluate::<String>(
         &runtime,
@@ -1018,8 +1008,8 @@ async fn a_live_frame_whose_pixels_do_not_decode_resolves_without_a_size_and_a_l
         kitty_images: true,
         ..TRUECOLOR
     };
-    let (mut runtime, display, output) = image_runtime("a_live_frame_whose_pixels_do_not_decode", images).await;
-    runtime.show(None);
+    let (runtime, mut tui, display, output) = image_runtime("a_live_frame_whose_pixels_do_not_decode", images).await;
+    tui.show(None);
     // The cut PNG keeps its header, so the update starts, and the decode of its pixels fails.
     let good = png_of(4, 2);
     let bytes: Vec<&str> = good.split(", ").collect();
@@ -1046,7 +1036,7 @@ async fn a_live_frame_that_shows_already_uploads_after_the_cells_of_its_frame() 
         kitty_images: true,
         ..TRUECOLOR
     };
-    let (mut runtime, display, output) = image_runtime("a_live_frame_uploads_after_the_cells", images).await;
+    let (runtime, mut tui, display, output) = image_runtime("a_live_frame_uploads_after_the_cells", images).await;
     let id = evaluate::<u32>(
         &runtime,
         "globalThis.id = native.termCreateLiveImage();
@@ -1064,7 +1054,7 @@ async fn a_live_frame_that_shows_already_uploads_after_the_cells_of_its_frame() 
     )
     .await
     .unwrap();
-    runtime.show(None);
+    tui.show(None);
     output.until("frame 1", 1).await;
     // No frame draws after the one that shows the second frame, so `frames` is the number of that frame.
     let frames = evaluate::<u32>(
@@ -1121,7 +1111,7 @@ async fn an_image_uploads_to_fit_the_cells_of_its_first_draw_but_not_past_the_lo
         kitty_images: true,
         ..TRUECOLOR
     };
-    let (mut runtime, display, output) = image_runtime("an_image_uploads_to_fit_its_cells", images).await;
+    let (runtime, mut tui, display, output) = image_runtime("an_image_uploads_to_fit_its_cells", images).await;
     // A terminal tells its cell size with a resize, which the frame loop takes before its first draw.
     display.send(DisplayInput::Event(Event::Resize(WindowSize {
         cells: Size { columns: 20, rows: 3 },
@@ -1146,7 +1136,7 @@ async fn an_image_uploads_to_fit_the_cells_of_its_first_draw_but_not_past_the_lo
     )
     .await
     .unwrap();
-    runtime.show(None);
+    tui.show(None);
     // Each upload ends with its last chunk.
     output.until("m=0;", 2).await;
     let (small, large) = (ids[0], ids[1]);
@@ -1163,7 +1153,7 @@ async fn a_live_frame_fits_the_last_draw_with_cells_and_an_empty_draw_does_not_s
         kitty_images: true,
         ..TRUECOLOR
     };
-    let (mut runtime, display, output) = image_runtime("a_live_frame_fits_the_last_draw", images).await;
+    let (runtime, mut tui, display, output) = image_runtime("a_live_frame_fits_the_last_draw", images).await;
     // A terminal tells its cell size with a resize, which the frame loop takes before its first draw.
     display.send(DisplayInput::Event(Event::Resize(WindowSize {
         cells: Size { columns: 20, rows: 3 },
@@ -1186,7 +1176,7 @@ async fn a_live_frame_fits_the_last_draw_with_cells_and_an_empty_draw_does_not_s
     )
     .await
     .unwrap();
-    runtime.show(None);
+    tui.show(None);
     output.frames(&runtime, 1).await;
     let update = format!(
         "await native.termUpdateLiveImage(id, Uint8Array.from([{}]));",

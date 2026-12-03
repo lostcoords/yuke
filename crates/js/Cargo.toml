@@ -37,6 +37,7 @@ kvik-build = { path = "../kvik-build" }
 base64 = "0.23.1"
 kvik-http = { path = "../kvik-http", features = ["testing"] }
 kvik-term = { path = "../kvik-term" }
+kvik-tui = { path = "../kvik-tui" }
 yuke-testing = { path = "../testing" }
 
 [lints]

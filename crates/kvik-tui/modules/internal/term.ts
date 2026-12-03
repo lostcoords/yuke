@@ -20,7 +20,7 @@ import {
   termText,
   termTitle,
   termTruecolor,
-} from "kvik:internal/native";
+} from "kvik:internal/tui/native";
 import type { JsonValue, KeyEvent, MouseEvent, PasteEvent } from "kvik:tui";
 
 export type Style = TermStyle;

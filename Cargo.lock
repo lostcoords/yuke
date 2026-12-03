@@ -1067,11 +1067,8 @@ dependencies = [
 name = "kvik"
 version = "0.6.0-dev"
 dependencies = [
- "base64",
- "image",
  "kvik-build",
  "kvik-http",
- "kvik-term",
  "rquickjs",
  "rustix",
  "serde",
@@ -1119,6 +1116,20 @@ dependencies = [
  "signal-hook",
  "unicode-segmentation",
  "unicode-width",
+]
+
+[[package]]
+name = "kvik-tui"
+version = "0.6.0-dev"
+dependencies = [
+ "base64",
+ "image",
+ "kvik",
+ "kvik-build",
+ "kvik-term",
+ "rquickjs",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -3102,6 +3113,7 @@ dependencies = [
  "kvik",
  "kvik-http",
  "kvik-term",
+ "kvik-tui",
  "serde",
  "serde_json",
  "tokio",
@@ -3182,6 +3194,7 @@ dependencies = [
  "kvik-build",
  "kvik-http",
  "kvik-term",
+ "kvik-tui",
  "png",
  "rquickjs",
  "rustix",

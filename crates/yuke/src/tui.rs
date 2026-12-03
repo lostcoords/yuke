@@ -5,8 +5,8 @@ use std::io::{self, Write};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use kvik::{Display, DisplayInput, DisplayRequest};
 use kvik_term::{Input, Terminal};
+use kvik_tui::{Display, DisplayInput, DisplayRequest};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use yuke_agent::Store;

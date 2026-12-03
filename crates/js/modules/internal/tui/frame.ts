@@ -3,11 +3,11 @@
  * `Core.event`, and a frame follows each input. The timers of the core run on a manual clock that `advance` moves.
  */
 
-import { TestScreen, termCreateImage, termCreateLiveImage, termUpdateLiveImage } from "kvik:internal/native";
 import { ManualClock } from "kvik:internal/tui/clock";
 import { Core } from "kvik:internal/tui/core";
 import { parseKeys, splitStroke } from "kvik:internal/tui/keys";
 import { createMount } from "kvik:internal/tui/mount";
+import { TestScreen, termCreateImage, termCreateLiveImage, termUpdateLiveImage } from "kvik:internal/tui/native";
 import type { ClipboardImage, KeyCode, KeyEvent, MouseEvent, Point, Size, Startup, ViewFactory } from "kvik:tui";
 import { announce } from "yuke:internal/facts";
 import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
