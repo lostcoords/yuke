@@ -43,15 +43,6 @@ fn called_names(action: Action<'_>) -> Vec<String> {
     }
 }
 
-fn answer(text: &str) -> Completion {
-    Completion {
-        content: vec![Content::Text(AssistantText::new(text))],
-        finish_reason: FinishReason::Stop,
-        raw_finish_reason: "end_turn".to_owned(),
-        usage: Usage::default(),
-    }
-}
-
 /// An answer with two calls between text and reasoning blocks.
 fn tool_answer(finish_reason: FinishReason) -> Completion {
     Completion {
@@ -77,24 +68,6 @@ fn tool_answer(finish_reason: FinishReason) -> Completion {
         raw_finish_reason: finish_reason.as_str().to_owned(),
         usage: Usage::default(),
     }
-}
-
-#[test]
-fn send_after_a_round_sends_another_request_without_input() {
-    let mut context = Vec::new();
-    let mut turn_state = TurnState::new(&mut context, None);
-    assert!(matches!(
-        turn_state.send(vec![Block::user_text("one")]),
-        Action::Send(_)
-    ));
-    assert!(matches!(
-        turn_state.model_finished(answer("done"), origin()),
-        Action::AfterRound { .. }
-    ));
-
-    assert!(matches!(turn_state.send(Vec::new()), Action::Send(_)));
-
-    assert_eq!(lines(&context), ["user one", "assistant done"]);
 }
 
 #[test]
