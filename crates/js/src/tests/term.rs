@@ -784,7 +784,7 @@ async fn image_runtime(name: &str, capabilities: Capabilities) -> (Runtime, Arc<
     runtime
         .access()
         .run(async move |ctx: Ctx<'_>| {
-            let promise = caught(&ctx, Module::import(&ctx, "yuke:internal/native"))?;
+            let promise = caught(&ctx, Module::import(&ctx, "kvik:internal/native"))?;
             let native = caught(&ctx, promise.into_future::<Object<'_>>().await)?;
             caught(&ctx, ctx.globals().set("native", native))
         })

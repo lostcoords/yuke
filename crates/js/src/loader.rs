@@ -39,7 +39,8 @@ impl Modules {
             .iter()
             .map(|(name, bytes)| (*name, Source::Bytecode(bytes)))
             .collect();
-        table.insert(native::NAME, Source::Native);
+        table.insert(native::GENERAL, Source::Native);
+        table.insert(native::YUKE, Source::Native);
         let prefixes = table
             .keys()
             .filter_map(|name| name.split_once(':'))

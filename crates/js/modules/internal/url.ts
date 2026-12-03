@@ -9,7 +9,7 @@ import {
   type UrlComponent,
   type UrlParts,
   updateUrl,
-} from "yuke:internal/native";
+} from "kvik:internal/native";
 import { pairIterable, pairsOf, usvString, webClass } from "yuke:internal/webidl";
 
 type Pair = [name: string, value: string];

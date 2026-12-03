@@ -401,31 +401,41 @@ fn a_child_gets_the_home_folder_of_the_user_when_home_is_missing_or_empty() {
 }
 
 #[tokio::test(flavor = "local")]
-async fn the_native_module_declares_the_names_that_it_exports() {
-    let folder = folder("the_native_module_declares_the_names_that_it_exports");
+async fn each_native_module_declares_the_names_that_it_exports() {
+    let folder = folder("each_native_module_declares_the_names_that_it_exports");
     let (runtime, _reports) = start(&folder).await;
     let declarations = include_str!("../../types/native.d.ts");
-    let mut declared: Vec<String> = declarations
-        .lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            line.strip_prefix("export function ")
-                .or_else(|| line.strip_prefix("export class "))
-        })
-        .map(|line| line.split(['(', '<', ' ']).next().unwrap_or_default().to_owned())
-        .collect();
-    declared.sort_unstable();
-    // Each overload declares its name again.
-    declared.dedup();
+    // The names that the block of `module` declares. Each overload declares its name again.
+    let declared = |module: &str| -> Vec<String> {
+        let start = declarations.find(&format!("declare module \"{module}\" {{")).unwrap();
+        let block = declarations[start..].split("\n}\n").next().unwrap_or_default();
+        let mut names: Vec<String> = block
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                line.strip_prefix("export function ")
+                    .or_else(|| line.strip_prefix("export class "))
+            })
+            .map(|line| line.split(['(', '<', ' ']).next().unwrap_or_default().to_owned())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    };
 
-    let mut exported = runtime
+    let exported = runtime
         .access()
-        .run(async |ctx: rquickjs::Ctx<'_>| Ok(native::names(&ctx).unwrap()))
+        .run(async |ctx: rquickjs::Ctx<'_>| {
+            let mut general = native::names(&ctx, native::GENERAL).unwrap();
+            let mut yuke = native::names(&ctx, native::YUKE).unwrap();
+            general.sort_unstable();
+            yuke.sort_unstable();
+            Ok([general, yuke])
+        })
         .await
         .unwrap();
-    exported.sort_unstable();
 
-    assert_eq!(declared, exported);
+    assert_eq!(exported, [declared(native::GENERAL), declared(native::YUKE)]);
 }
 
 #[tokio::test(flavor = "local")]

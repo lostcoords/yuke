@@ -2,7 +2,7 @@
  * The web classes `Event`, `CustomEvent`, `EventTarget`, `AbortSignal`, and `AbortController` for targets without a
  * tree. `yuke:internal/web` installs them as globals.
  */
-import type { Operation } from "yuke:internal/native";
+import type { Operation } from "kvik:internal/native";
 import { dictionary, domString, webClass } from "yuke:internal/webidl";
 
 interface EventState {

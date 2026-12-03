@@ -2,8 +2,9 @@
  * `createFrame` of `yuke:test`: the real core on a `TestScreen` instead of the terminal. Each input goes to
  * `Core.event`, and a frame follows each input. The timers of the core run on a manual clock that `advance` moves.
  */
+
+import { TestScreen, termCreateImage, termCreateLiveImage, termUpdateLiveImage } from "kvik:internal/native";
 import { announce } from "yuke:internal/facts";
-import { TestScreen, termCreateImage, termCreateLiveImage, termUpdateLiveImage } from "yuke:internal/native";
 import { ManualClock } from "yuke:internal/tui/clock";
 import { Core } from "yuke:internal/tui/core";
 import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";

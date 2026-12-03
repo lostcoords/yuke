@@ -1,6 +1,5 @@
 /** The connections and the listener of `yuke:net`, which `yuke:test` shares. */
 
-import { addAbortStep } from "yuke:internal/events";
 import {
   type NetConnection,
   type NetListener,
@@ -10,7 +9,8 @@ import {
   netRead,
   netUnlisten,
   netWrite,
-} from "yuke:internal/native";
+} from "kvik:internal/native";
+import { addAbortStep } from "yuke:internal/events";
 import { ReadableStream } from "yuke:internal/streams";
 import type { UnixAddr, UnixConn, UnixListener } from "yuke:net";
 

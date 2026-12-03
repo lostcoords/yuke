@@ -1,6 +1,5 @@
 /** The code of the public module `yuke:process`. Its declaration is `types/process.d.ts`, and `type-tests/modules.ts` compares the two. */
 
-import { addAbortStep } from "yuke:internal/events";
 import {
   type ProcessChild,
   type ProcessRequest,
@@ -11,7 +10,8 @@ import {
   processSpawn,
   processStatus,
   processStop,
-} from "yuke:internal/native";
+} from "kvik:internal/native";
+import { addAbortStep } from "yuke:internal/events";
 import { isDisturbed, ReadableStream, readAll } from "yuke:internal/streams";
 import type { ChildProcess, CommandOptions, CommandOutput, CommandStatus, Signal } from "yuke:process";
 

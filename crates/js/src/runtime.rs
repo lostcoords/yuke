@@ -533,7 +533,8 @@ impl Engine {
                 }
                 timers::install(&ctx, &engine.timers, reporter.clone())?;
                 crate::error::install_report_error(&ctx, reporter.clone())?;
-                native::install(&ctx, &parts.natives)?;
+                native::install(&ctx, native::GENERAL, &native::GENERAL_GROUPS)?;
+                native::install(&ctx, native::YUKE, &parts.natives)?;
                 ctx.spawn(drive(ctx.clone(), Rc::clone(&engine.frames), shown, reporter));
                 Ok(())
             })

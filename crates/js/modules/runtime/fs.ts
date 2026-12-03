@@ -1,15 +1,5 @@
 /** The code of the public module `yuke:fs`. Its declaration is `types/fs.d.ts`, and `type-tests/modules.ts` compares the two. */
 
-import type {
-  DirEntry,
-  FileOptions,
-  MkdirOptions,
-  ReadFileOptions,
-  ReadTextFileOptions,
-  RemoveOptions,
-  WriteFileOptions,
-} from "yuke:fs";
-import { underSignal } from "yuke:internal/events";
 import {
   fsMkdir,
   fsReadDir,
@@ -20,7 +10,17 @@ import {
   fsStat,
   fsWriteFile,
   type Operation,
-} from "yuke:internal/native";
+} from "kvik:internal/native";
+import type {
+  DirEntry,
+  FileOptions,
+  MkdirOptions,
+  ReadFileOptions,
+  ReadTextFileOptions,
+  RemoveOptions,
+  WriteFileOptions,
+} from "yuke:fs";
+import { underSignal } from "yuke:internal/events";
 import { usvString } from "yuke:internal/webidl";
 
 export class FileSystemError extends Error {

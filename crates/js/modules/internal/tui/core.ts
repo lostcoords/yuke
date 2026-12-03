@@ -4,9 +4,9 @@
  * and along the focus path. An Escape that nothing takes closes the top modal.
  */
 
+import type { TermStyle } from "kvik:internal/native";
 import { failureOf } from "yuke:internal/failure";
 import { Listeners } from "yuke:internal/listeners";
-import type { TermStyle } from "yuke:internal/native";
 import { Stack } from "yuke:internal/stack";
 import type { TermEvent } from "yuke:internal/term";
 import type { After } from "yuke:internal/tui/clock";

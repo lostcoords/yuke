@@ -58,6 +58,7 @@ impl Extension for Yuke {
             .state(registry)
             .state(self.test_host)
             .on_drop(move || cleared.clear())
+            .native(native::delivery::add)
             .native(native::sessions::add)
             .native(native::ai::add)
             .native(native::clipboard::add)
