@@ -118,7 +118,7 @@ impl Reporter {
     }
 
     /// Send `text` at `level` to the console function.
-    pub fn console(&self, level: Level, text: String) {
+    pub(crate) fn console(&self, level: Level, text: String) {
         // The copy ends the borrow, so the function can set a new one.
         let console = Rc::clone(&self.functions.borrow().console);
         console(level, text);
@@ -222,7 +222,7 @@ impl ScriptError {
     }
 
     /// An error of the engine that is not a JavaScript throw, for example a failed conversion.
-    pub fn from_engine(error: &rquickjs::Error) -> Self {
+    pub(crate) fn from_engine(error: &rquickjs::Error) -> Self {
         Self {
             name: None,
             message: error.to_string(),

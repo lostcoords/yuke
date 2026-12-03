@@ -19,8 +19,8 @@ image = { version = "0.25.10", default-features = false, features = ["gif", "jpe
 # image decodes a whole PNG at once. The rows of png let a large PNG shrink while it decodes. image depends on it too.
 png = "0.18.1"
 rquickjs = { version = "0.15.0", default-features = false, features = ["std", "classes", "futures", "loader", "macro"] }
-# rustix sends process group signals and shuts down sockets through safe system calls.
-rustix = { version = "1.1", default-features = false, features = ["std", "net", "process"] }
+# rustix sends process group signals through safe system calls.
+rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
 serde = "1.0.229"
 serde_json = "1.0.151"
 tokio = { version = "1.53", features = ["io-util", "macros", "net", "process", "rt", "sync", "test-util", "time"] }
