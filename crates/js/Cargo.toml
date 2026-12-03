@@ -36,7 +36,7 @@ url = "2.5.8"
 yuke-agent = { path = "../agent" }
 yuke-ai = { path = "../ai", default-features = false }
 yuke-engine = { path = "../engine" }
-yuke-http = { path = "../http" }
+kvik-http = { path = "../kvik-http" }
 yuke-protocol = { path = "../protocol" }
 yuke-term = { path = "../term" }
 
@@ -50,7 +50,7 @@ oxc_span = "=0.153.0"
 rquickjs = { version = "0.15.0", default-features = false, features = ["std", "loader"] }
 
 [dev-dependencies]
-yuke-http = { path = "../http", features = ["testing"] }
+kvik-http = { path = "../kvik-http", features = ["testing"] }
 yuke-testing = { path = "../testing" }
 
 [lints]

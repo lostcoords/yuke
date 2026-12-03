@@ -12,8 +12,8 @@ publish = false
 default = ["http"]
 # Derive the TypeScript declarations of the serde types through ts-rs. The binding test of yuke-protocol turns it on.
 ts = ["dep:ts-rs"]
-# Implement `Transport` and `Exchange` for the `yuke-http` client. The client uses HTTP/1.1 with tokio and rustls.
-http = ["dep:yuke-http"]
+# Implement `Transport` and `Exchange` for the `kvik-http` client. The client uses HTTP/1.1 with tokio and rustls.
+http = ["dep:kvik-http"]
 # A transport and an exchange that answer with scripted replies, for tests.
 scripted = []
 
@@ -24,11 +24,11 @@ memchr = "2.8"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 ts-rs = { version = "12.0.1", optional = true }
-yuke-http = { path = "../http", optional = true }
+kvik-http = { path = "../kvik-http", optional = true }
 
 [dev-dependencies]
 tokio = { version = "1.53", features = ["macros", "rt"] }
-yuke-http = { path = "../http", features = ["testing"] }
+kvik-http = { path = "../kvik-http", features = ["testing"] }
 
 [lints]
 workspace = true

@@ -736,7 +736,7 @@ fn ssl_cert_dir_names_the_exact_roots() {
         assert_eq!(client().tls().is_ok(), expected == "roots");
         return;
     }
-    let base = std::env::temp_dir().join(format!("yuke-http-roots-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("kvik-http-roots-{}", std::process::id()));
     let (filled, empty) = (base.join("filled"), base.join("empty"));
     std::fs::create_dir_all(&filled).unwrap();
     std::fs::create_dir_all(&empty).unwrap();
@@ -772,7 +772,7 @@ async fn ssl_cert_file_decides_whether_a_handshake_succeeds() {
     const HANDSHAKE_CHILD: &str = "HTTP_TEST_HANDSHAKE_CHILD";
 
     let Ok(expected) = std::env::var(HANDSHAKE_CHILD) else {
-        let folder = std::env::temp_dir().join(format!("yuke-http-handshake-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("kvik-http-handshake-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         // A bad section loses only itself. A file with only the server certificate lacks the root that signed it.
         let bad_section = format!("-----BEGIN CERTIFICATE-----\n!\n-----END CERTIFICATE-----\n{TEST_ROOT}");

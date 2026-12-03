@@ -22,7 +22,7 @@ const SHORT_LIMIT: Option<Duration> = Some(Duration::from_secs(1));
 
 /// Start a bare runtime in `place` with the TypeScript cache `cache`.
 async fn start(place: &Path, cache: &Path) -> Result<(Runtime, mpsc::UnboundedReceiver<Report>), TestError> {
-    let http = yuke_http::Client::new(yuke_http::http::HeaderValue::from_static("yuke-js-test"));
+    let http = kvik_http::Client::new(kvik_http::http::HeaderValue::from_static("yuke-js-test"));
     let (sender, reports) = mpsc::unbounded_channel();
     let runtime = Runtime::new_with(crate::Options {
         cache: Some(cache.to_owned()),
