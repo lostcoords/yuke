@@ -12,11 +12,11 @@ use yuke_protocol::SessionId;
 
 use crate::ScriptSession;
 use crate::error::{ErrorClass, throw};
+use crate::json::Json;
 use crate::native::Operation;
 use crate::native::delivery::Queue;
 use crate::test_drive::{CallRequest, RunRequest, call_tool, run_point};
 use crate::test_runner::TestError;
-use crate::tools::Json;
 
 /// The text of a native call in a runtime without a test host.
 const NO_HOST: &str = "no test host: run this file with yuke test";

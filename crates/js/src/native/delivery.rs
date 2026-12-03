@@ -10,8 +10,8 @@ use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinError};
 
 use crate::error::{Error, ErrorClass, Report, caught, throw};
+use crate::json::Json;
 use crate::sessions::{Fact, ViewEvent};
-use crate::tools::Json;
 
 /// The dispatcher yields after this many records, so other local tasks can run.
 const BATCH: usize = 256;

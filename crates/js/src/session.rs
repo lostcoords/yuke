@@ -21,15 +21,14 @@ use yuke_protocol::{
 };
 
 use crate::error::{Error, ErrorClass, caught, throw};
+use crate::json::{Json, JsonText};
 use crate::models::{Models, merge_settings};
 use crate::native::ai::{Round, context_tokens, side_request, tokens};
 use crate::native::delivery::Queue;
 use crate::native::{Operation, cancelled, reject};
 use crate::plugins::hooks;
 use crate::runtime::{EngineAccess, Handle};
-use crate::tools::{
-    Json, JsonText, MediaFile, Registry, RequestFailure, ScriptTool, SessionHost, error_text, store_media,
-};
+use crate::tools::{MediaFile, Registry, RequestFailure, ScriptTool, SessionHost, error_text, store_media};
 
 /// An open session of the plugins. Call [`ScriptSession::close`] to await the cleanups. A drop asks the engine to close
 /// the session and does not wait. That close runs only while the engine runs, so close each session before a shutdown.

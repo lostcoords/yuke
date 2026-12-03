@@ -24,6 +24,7 @@ mod bytes;
 mod display;
 mod error;
 mod jobs;
+mod json;
 mod loader;
 mod models;
 mod native;

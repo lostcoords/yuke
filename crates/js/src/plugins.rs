@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use rquickjs::{Ctx, Function, IntoJs, Module, Object, Promise};
 
 use crate::error::{Error, caught};
-use crate::tools::Json;
+use crate::json::Json;
 use crate::{Handle, Runtime};
 
 /// The name of the internal module that loads a plugin.
