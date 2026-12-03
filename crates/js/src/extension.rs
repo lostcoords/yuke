@@ -3,6 +3,9 @@
 
 use std::rc::Rc;
 
+use tokio::sync::mpsc;
+
+use crate::error::Report;
 use crate::models::Models;
 use crate::native;
 use crate::processes::Processes;
@@ -21,6 +24,9 @@ pub struct Yuke {
     pub processes: Rc<Processes>,
     /// The host of `createHost` in `yuke:test`, or `None` outside a test.
     pub test_host: Option<Rc<dyn TestHost>>,
+    /// Gets each report: the faults and the `console` entries of the runtime, and the notices and the events of the
+    /// plugins. A dropped receiver ignores them.
+    pub reports: mpsc::UnboundedSender<Report>,
 }
 
 impl std::fmt::Debug for Yuke {
@@ -36,7 +42,17 @@ impl Extension for Yuke {
     fn build(self, builder: &mut Builder) {
         let registry = Rc::new(Registry::new(self.processes));
         let cleared = Rc::clone(&registry);
+        let (console, fault) = (self.reports.clone(), self.reports.clone());
         builder
+            .set_console_function(move |level, text| {
+                // A dropped receiver ignores the console.
+                _ = console.send(Report::Console { level, text });
+            })
+            .set_fault_function(move |error| {
+                // A dropped receiver ignores the faults.
+                _ = fault.send(Report::Fault(error));
+            })
+            .state(self.reports)
             .state(self.models)
             .state(self.sessions)
             .state(registry)

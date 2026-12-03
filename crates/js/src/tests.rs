@@ -271,22 +271,25 @@ fn builder(folder: &Path) -> Builder {
     Runtime::builder(folder.join("cache"), Arc::new(http))
 }
 
-/// The extension of yuke with no models, no sessions, no test host, and `processes`.
-fn yuke(processes: Rc<Processes>) -> Yuke {
+/// The extension of yuke with no models, no sessions, no test host, `processes`, and the report channel `reports`.
+fn yuke(processes: Rc<Processes>, reports: mpsc::UnboundedSender<Report>) -> Yuke {
     Yuke {
         models: Rc::new(NoModels),
         sessions: Rc::new(NoSessions),
         processes,
         test_host: None,
+        reports,
     }
 }
 
 async fn start(folder: &Path) -> (Runtime, mpsc::UnboundedReceiver<Report>) {
-    builder(folder)
-        .extension(yuke(Rc::new(Processes::new(folder.join("processes")))))
+    let (sender, reports) = mpsc::unbounded_channel();
+    let runtime = builder(folder)
+        .extension(yuke(Rc::new(Processes::new(folder.join("processes"))), sender))
         .build()
         .await
-        .unwrap()
+        .unwrap();
+    (runtime, reports)
 }
 
 /// The plugin `name` with its folders, its entry, and its services.
@@ -545,6 +548,34 @@ async fn a_shutdown_with_waiting_timers_ends_the_engine_task() {
         .await
         .unwrap()
         .unwrap();
+}
+
+// The engine runs without the extension of yuke, and its two sinks get what it reports.
+#[tokio::test(flavor = "local")]
+async fn a_runtime_without_yuke_sends_the_console_and_the_faults_to_its_functions() {
+    let folder = folder("a_runtime_without_yuke_sends_the_console_and_the_faults_to_its_functions");
+    let (sender, mut seen) = mpsc::unbounded_channel();
+    let fault_sender = sender.clone();
+    let runtime = builder(&folder)
+        .set_console_function(move |level, text| sender.send(format!("{level:?}: {text}")).unwrap())
+        .set_fault_function(move |fault| fault_sender.send(format!("fault: {}", fault.message)).unwrap())
+        .build()
+        .await
+        .unwrap();
+
+    evaluate::<()>(
+        &runtime,
+        "console.warn('careful', 1); setTimeout(() => { throw new Error('late'); }, 1);",
+    )
+    .await
+    .unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(5), seen.recv()).await.unwrap();
+    let second = tokio::time::timeout(Duration::from_secs(5), seen.recv()).await.unwrap();
+
+    assert_eq!(
+        [first, second],
+        [Some("Warn: careful 1".to_owned()), Some("fault: late".to_owned())]
+    );
 }
 
 #[tokio::test(flavor = "local")]

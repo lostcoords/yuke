@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use rquickjs::function::{Opt, Rest};
 use rquickjs::{Coerced, Ctx, FromJs, Function, Persistent, Value};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use crate::error::{Error, Report, caught, drain_jobs};
+use crate::error::{Error, Reporter, caught, drain_jobs};
 
 /// The longest delay. A longer delay counts as this one, as the web timers do.
 const LONGEST_DELAY: f64 = i32::MAX as f64;
@@ -153,12 +153,8 @@ fn id_of(value: Option<Value<'_>>) -> Option<u64> {
 }
 
 /// Add the timer globals to `ctx`, and start the future that fires the timers. A throw of a callback goes to
-/// `faults`.
-pub(crate) fn install<'js>(
-    ctx: &Ctx<'js>,
-    timers: &Rc<Timers>,
-    faults: mpsc::UnboundedSender<Report>,
-) -> rquickjs::Result<()> {
+/// `reporter`.
+pub(crate) fn install<'js>(ctx: &Ctx<'js>, timers: &Rc<Timers>, reporter: Reporter) -> rquickjs::Result<()> {
     let globals = ctx.globals();
 
     for (name, repeat) in [("setTimeout", false), ("setInterval", true)] {
@@ -184,12 +180,12 @@ pub(crate) fn install<'js>(
     globals.set("clearTimeout", clear.clone())?;
     globals.set("clearInterval", clear)?;
 
-    ctx.spawn(fire(ctx.clone(), Rc::clone(timers), faults));
+    ctx.spawn(fire(ctx.clone(), Rc::clone(timers), reporter));
     Ok(())
 }
 
 /// Fire each timer at its due time, for as long as the runtime lives.
-async fn fire(ctx: Ctx<'_>, timers: Rc<Timers>, faults: mpsc::UnboundedSender<Report>) {
+async fn fire(ctx: Ctx<'_>, timers: Rc<Timers>, reporter: Reporter) {
     loop {
         let Some(due) = timers.next_due() else {
             timers.changed.notified().await;
@@ -204,11 +200,10 @@ async fn fire(ctx: Ctx<'_>, timers: Rc<Timers>, faults: mpsc::UnboundedSender<Re
             let Some(timer) = timers.start(id) else { continue };
             // An interrupt is no fault, so a callback reports only its throw.
             if let Err(Error::Script(error)) = call(&ctx, &timer) {
-                // The owner dropped the receiver, so it ignores faults.
-                _ = faults.send(Report::Fault(error));
+                reporter.fault(error);
             }
             // The promise reactions of a callback run before the next callback, as on the web.
-            drain_jobs(&ctx, &faults);
+            drain_jobs(&ctx, &reporter);
             timers.finish(id, timer);
         }
 

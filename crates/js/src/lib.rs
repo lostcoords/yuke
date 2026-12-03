@@ -47,7 +47,7 @@ mod tools;
 mod typescript;
 
 pub use display::{Display, DisplayInput, DisplayRequest, Interface, Startup};
-pub use error::{Error, Report, ScriptError};
+pub use error::{ConsoleLevel, Error, Report, ScriptError};
 pub use extension::Yuke;
 pub use jobs::Jobs;
 pub use models::{Attachment, CompleteAnswer, CompleteRequest, Models, SideRequest};

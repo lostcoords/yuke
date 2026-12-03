@@ -12,7 +12,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use rquickjs::function::Opt;
 use rquickjs::{Coerced, Ctx, Function, Object, Persistent, TypedArray, Value};
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, oneshot};
 use tokio::time::Instant;
 use yuke_term::{
     Attributes, BACKGROUND_QUERY, Button, Code, Color, Cursor, CursorShape, Direction, Event, Modifiers, MouseKind,
@@ -20,7 +20,7 @@ use yuke_term::{
 };
 
 use crate::display::{Display, DisplayInput, DisplayRequest, Interface, Scheme, scheme_of};
-use crate::error::{Error, ErrorClass, Report, caught, drain_jobs, throw};
+use crate::error::{Error, ErrorClass, Reporter, caught, drain_jobs, throw};
 
 /// The shortest time between two asked frames: at most 60 frames each second. A frame after input does not wait.
 const FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
@@ -337,7 +337,7 @@ pub(crate) async fn drive(
     ctx: Ctx<'_>,
     frames: Rc<Frames>,
     shown: oneshot::Receiver<Option<String>>,
-    faults: mpsc::UnboundedSender<Report>,
+    reporter: Reporter,
 ) {
     let Some(display) = frames
         .interface
@@ -373,7 +373,7 @@ pub(crate) async fn drive(
                 }
                 Ok(object)
             });
-            dispatch(&ctx, &event, start, &faults);
+            dispatch(&ctx, &event, start, &reporter);
         }
         let inputs = display.take_inputs();
         // Mouse motion comes often. A handler that changes the look asks for its frame.
@@ -383,7 +383,7 @@ pub(crate) async fn drive(
         // Each input changes the display state when its event comes, so a handler reads the state of its own event.
         for input in inputs {
             if let Some(value) = event_object(&ctx, &display, input) {
-                dispatch(&ctx, &event, value, &faults);
+                dispatch(&ctx, &event, value, &reporter);
             }
         }
         let now = Instant::now();
@@ -394,7 +394,7 @@ pub(crate) async fn drive(
                 frames.deadline.set(None);
             }
             frames.last.set(Some(now));
-            paint(&ctx, &display, &draw, &faults);
+            paint(&ctx, &display, &draw, &reporter);
         }
     }
 }
@@ -416,35 +416,29 @@ fn restore<'js>(ctx: &Ctx<'js>, frames: &Frames) -> Option<(Function<'js>, Funct
 }
 
 /// Call `event` with `value`, then run the promise reactions, so they settle before the frame.
-fn dispatch<'js>(
-    ctx: &Ctx<'js>,
-    event: &Function<'js>,
-    value: rquickjs::Result<Object<'js>>,
-    faults: &mpsc::UnboundedSender<Report>,
-) {
+fn dispatch<'js>(ctx: &Ctx<'js>, event: &Function<'js>, value: rquickjs::Result<Object<'js>>, reporter: &Reporter) {
     let called = value.and_then(|value| event.call::<_, ()>((value,)));
-    report(ctx, called, faults);
-    drain_jobs(ctx, faults);
+    report(ctx, called, reporter);
+    drain_jobs(ctx, reporter);
 }
 
 /// Clear the grid, call `draw`, and give the changed cells to the writer. While the output writes, the frame waits for
 /// the redraw at the end of the write.
-fn paint<'js>(ctx: &Ctx<'js>, display: &Display, draw: &Function<'js>, faults: &mpsc::UnboundedSender<Report>) {
+fn paint<'js>(ctx: &Ctx<'js>, display: &Display, draw: &Function<'js>, reporter: &Reporter) {
     if !display.start_frame() {
         return;
     }
     display.frame().screen.clear();
-    report(ctx, draw.call::<_, ()>(()), faults);
-    drain_jobs(ctx, faults);
+    report(ctx, draw.call::<_, ()>(()), reporter);
+    drain_jobs(ctx, reporter);
     display.render(&mut display.frame());
 }
 
 /// Send the throw of a handler as a fault. The loop goes on, so one broken handler does not stop the interface.
-fn report(ctx: &Ctx<'_>, result: rquickjs::Result<()>, faults: &mpsc::UnboundedSender<Report>) {
+fn report(ctx: &Ctx<'_>, result: rquickjs::Result<()>, reporter: &Reporter) {
     // An interrupt is no fault, so a handler reports only its throw.
     if let Err(Error::Script(error)) = caught(ctx, result) {
-        // The owner dropped the receiver, so it ignores faults.
-        _ = faults.send(Report::Fault(error));
+        reporter.fault(error);
     }
 }
 

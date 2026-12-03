@@ -161,9 +161,10 @@ async fn hidden(name: &str) -> Started {
     let output = Output::default();
     let size = Size { columns: 20, rows: 3 };
     let (display, requests) = Display::new(size, Box::new(output.clone()), TRUECOLOR).unwrap();
-    let (runtime, reports) = builder(&folder)
+    let (sender, reports) = mpsc::unbounded_channel();
+    let runtime = builder(&folder)
         .display(Some(interface(Arc::clone(&display))))
-        .extension(yuke(Rc::new(Processes::new(folder.join("processes")))))
+        .extension(yuke(Rc::new(Processes::new(folder.join("processes"))), sender))
         .build()
         .await
         .unwrap();
@@ -563,9 +564,10 @@ async fn each_event_of_a_batch_comes_alone_with_the_state_of_its_time() {
     let folder = folder("each_event_of_a_batch_comes_alone_with_the_state_of_its_time");
     let (display, _requests) =
         Display::new(Size { columns: 20, rows: 3 }, Box::new(Output::default()), TRUECOLOR).unwrap();
-    let (mut runtime, _reports) = builder(&folder)
+    let (sender, _reports) = mpsc::unbounded_channel();
+    let mut runtime = builder(&folder)
         .display(Some(interface(Arc::clone(&display))))
-        .extension(yuke(Rc::new(Processes::new(folder.join("processes")))))
+        .extension(yuke(Rc::new(Processes::new(folder.join("processes"))), sender))
         .build()
         .await
         .unwrap();
@@ -690,9 +692,10 @@ async fn a_frame_asked_before_the_run_waits_for_it() {
     let folder = folder("a_frame_asked_before_the_run_waits_for_it");
     let (display, _requests) =
         Display::new(Size { columns: 20, rows: 3 }, Box::new(Output::default()), TRUECOLOR).unwrap();
-    let (mut runtime, _reports) = builder(&folder)
+    let (sender, _reports) = mpsc::unbounded_channel();
+    let mut runtime = builder(&folder)
         .display(Some(interface(display)))
-        .extension(yuke(Rc::new(Processes::new(folder.join("processes")))))
+        .extension(yuke(Rc::new(Processes::new(folder.join("processes"))), sender))
         .build()
         .await
         .unwrap();
@@ -769,9 +772,10 @@ async fn image_runtime(name: &str, capabilities: Capabilities) -> (Runtime, Arc<
     let output = Output::default();
     let size = Size { columns: 20, rows: 3 };
     let (display, _requests) = Display::new(size, Box::new(output.clone()), capabilities).unwrap();
-    let (runtime, _reports) = builder(&folder)
+    let (sender, _reports) = mpsc::unbounded_channel();
+    let runtime = builder(&folder)
         .display(Some(interface(Arc::clone(&display))))
-        .extension(yuke(Rc::new(Processes::new(folder.join("processes")))))
+        .extension(yuke(Rc::new(Processes::new(folder.join("processes"))), sender))
         .build()
         .await
         .unwrap();
