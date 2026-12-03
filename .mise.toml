@@ -23,6 +23,8 @@ run = [
   "cargo fmt --all -- --check",
   "cargo clippy --all-targets --all-features -- -D warnings",
   "cargo test --all-features",
+  # The optional parts of kvik must also build and pass without their features.
+  "cargo test --package kvik --no-default-features",
   "RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --all-features",
   "tsc -p crates/js/tsconfig.json",
   "tsc -p docs/tsconfig.json",

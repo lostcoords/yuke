@@ -45,6 +45,25 @@ enum Source {
     Native,
 }
 
+/// The modules of kvik whose feature this build leaves out. The build bakes them, and the runtime does not serve them,
+/// so an import fails with the name of the module.
+const LEFT_OUT: &[&str] = &[
+    #[cfg(not(feature = "fetch"))]
+    "kvik:internal/fetch",
+    #[cfg(not(feature = "fetch"))]
+    "kvik:internal/headers",
+    #[cfg(not(feature = "fetch"))]
+    "kvik:internal/web-fetch",
+    #[cfg(not(feature = "fs"))]
+    "kvik:fs",
+    #[cfg(not(feature = "net"))]
+    "kvik:net",
+    #[cfg(not(feature = "net"))]
+    "kvik:internal/net",
+    #[cfg(not(feature = "process"))]
+    "kvik:process",
+];
+
 /// The built-in modules by name, and their prefixes. Only a built-in module imports a module of
 /// `<prefix>:internal/`.
 #[derive(Debug)]
@@ -54,13 +73,17 @@ pub(crate) struct Modules {
 }
 
 impl Modules {
-    /// The modules of `baked` and the general native module.
+    /// The modules of kvik in `baked` for the features of this build, and the general native module.
     pub(crate) fn new(baked: BakedModules) -> Self {
         let mut modules = Self {
             table: HashMap::new(),
             prefixes: HashSet::new(),
         };
-        modules.insert_baked(baked);
+        for (name, bytes) in baked.0 {
+            if !LEFT_OUT.contains(name) {
+                modules.insert(name, Source::Bytecode(bytes));
+            }
+        }
         modules.insert_native(native::GENERAL);
         modules
     }
@@ -272,9 +295,9 @@ mod tests {
     use crate::strip::Cache;
 
     #[test]
-    #[should_panic(expected = "two tables give the built-in module kvik:fs")]
+    #[should_panic(expected = "two tables give the built-in module kvik:internal/web")]
     fn a_second_table_with_a_name_of_kvik_panics() {
-        static TABLE: [(&str, &[u8]); 1] = [("kvik:fs", &[])];
+        static TABLE: [(&str, &[u8]); 1] = [("kvik:internal/web", &[])];
         // SAFETY: the test reads no bytecode: the insert panics first.
         #[expect(unsafe_code, reason = "the test needs a table")]
         let table = unsafe { BakedModules::new(&TABLE) };
