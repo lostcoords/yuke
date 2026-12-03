@@ -84,7 +84,7 @@ pub(crate) struct Machine {
     pub(crate) exchange: Arc<dyn Exchange>,
     /// Sends the requests of `fetch` in the plugins and of the remote MCP servers. Neither sets an idle timeout: the
     /// signal stops a fetch, and a tool call can work for long.
-    pub(crate) http: Arc<yuke_http::Client>,
+    pub(crate) http: Arc<kvik_http::Client>,
     /// The terminal interface, or `None` with no view.
     /// Each runtime of a reload draws on its display.
     pub(crate) interface: Option<yuke_js::Interface>,

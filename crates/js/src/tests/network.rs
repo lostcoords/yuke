@@ -1,10 +1,10 @@
-//! The global `fetch` against loopback servers of `yuke_http::testing`: the request on the wire, the response, the
+//! The global `fetch` against loopback servers of `kvik_http::testing`: the request on the wire, the response, the
 //! redirects, the failures, and the aborts. The last tests check `yuke:net` against Unix sockets of tokio, and the
 //! socket files of its listeners from outside the runtime.
 
 use std::time::Duration;
 
-use yuke_http::testing::{Answer, listen};
+use kvik_http::testing::{Answer, listen};
 
 use super::{collect_garbage, evaluate, folder, run, start};
 use crate::Runtime;
@@ -19,7 +19,7 @@ const FAILURE: &str = "const failure = (promise) => promise.then(() => 'fulfille
 async fn run_while_servers_end(
     name: &str,
     body: &str,
-    servers: Vec<tokio::task::JoinHandle<yuke_http::testing::Seen>>,
+    servers: Vec<tokio::task::JoinHandle<kvik_http::testing::Seen>>,
 ) -> String {
     let folder = folder(name);
     let (runtime, _reports): (Runtime, _) = start(&folder).await;

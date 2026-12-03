@@ -1,4 +1,4 @@
-//! The HTTP functions of the native module for `fetch`, on the [`yuke_http::Client`] of the consumer. `httpSend` sends
+//! The HTTP functions of the native module for `fetch`, on the [`kvik_http::Client`] of the consumer. `httpSend` sends
 //! one request and gives the head with an `HttpBody`. `httpRead` reads one chunk of a body, and `httpClose` closes it.
 //! A failure rejects with a record `{ code, message }`, and a stop with `{ cancelled: true }`. Header names and values
 //! cross as JavaScript strings with one character for each byte, as a Web IDL `ByteString` holds them.
@@ -6,10 +6,10 @@
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
+use kvik_http::http::{HeaderMap, HeaderName, HeaderValue, Method};
 use rquickjs::class::Trace;
 use rquickjs::convert::List;
 use rquickjs::{Class, Ctx, Function, IntoJs, JsLifetime, Object, TypedArray};
-use yuke_http::http::{HeaderMap, HeaderName, HeaderValue, Method};
 
 use super::{Operation, cancelled, reject};
 
@@ -20,7 +20,7 @@ use super::{Operation, cancelled, reject};
 pub(crate) struct HttpBody {
     /// `None` while a read holds the body, and after the end or a close.
     #[qjs(skip_trace)]
-    body: RefCell<Option<yuke_http::Body>>,
+    body: RefCell<Option<kvik_http::Body>>,
     /// A close came, so a read that ends drops the body.
     #[qjs(skip_trace)]
     closed: Cell<bool>,
@@ -28,7 +28,7 @@ pub(crate) struct HttpBody {
 
 /// Add `httpSend`, `httpRead`, and `httpClose` to `object`, the export object of the native module.
 pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
-    let client: Arc<yuke_http::Client> = super::state(ctx)?;
+    let client: Arc<kvik_http::Client> = super::state(ctx)?;
     object.set(
         "httpSend",
         Function::new(
@@ -125,9 +125,9 @@ fn request(
     url: String,
     headers: &[List<(String, String)>],
     body: &TypedArray<'_, u8>,
-) -> Result<yuke_http::Request, Failure> {
-    let invalid = || Failure::Http(yuke_http::Error::InvalidRequest);
-    let mut request = yuke_http::Request::new(Method::from_bytes(method.as_bytes()).map_err(|_| invalid())?, url);
+) -> Result<kvik_http::Request, Failure> {
+    let invalid = || Failure::Http(kvik_http::Error::InvalidRequest);
+    let mut request = kvik_http::Request::new(Method::from_bytes(method.as_bytes()).map_err(|_| invalid())?, url);
     let mut map = HeaderMap::new();
     for List((name, value)) in headers {
         let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid())?;
@@ -151,7 +151,7 @@ fn latin1(bytes: &[u8]) -> String {
 
 /// Why a request or a read failed.
 enum Failure {
-    Http(yuke_http::Error),
+    Http(kvik_http::Error),
     Cancelled,
 }
 
@@ -179,19 +179,19 @@ struct HttpError {
 }
 
 /// The stable code of `error`, for the `cause` of the `TypeError` of `fetch`.
-fn code(error: yuke_http::Error) -> &'static str {
+fn code(error: kvik_http::Error) -> &'static str {
     match error {
-        yuke_http::Error::InvalidRequest => "invalidRequest",
-        yuke_http::Error::BadUrl => "badUrl",
-        yuke_http::Error::DnsFailed => "dnsFailed",
-        yuke_http::Error::ConnectFailed => "connectFailed",
-        yuke_http::Error::ConnectTimeout => "connectTimeout",
-        yuke_http::Error::CertificateRejected => "certificateRejected",
-        yuke_http::Error::TlsSetupFailed => "tlsSetupFailed",
-        yuke_http::Error::IdleTimeout => "idleTimeout",
-        yuke_http::Error::RequestTimeout => "requestTimeout",
-        yuke_http::Error::ConnectionLost => "connectionLost",
-        yuke_http::Error::MalformedResponse => "malformedResponse",
+        kvik_http::Error::InvalidRequest => "invalidRequest",
+        kvik_http::Error::BadUrl => "badUrl",
+        kvik_http::Error::DnsFailed => "dnsFailed",
+        kvik_http::Error::ConnectFailed => "connectFailed",
+        kvik_http::Error::ConnectTimeout => "connectTimeout",
+        kvik_http::Error::CertificateRejected => "certificateRejected",
+        kvik_http::Error::TlsSetupFailed => "tlsSetupFailed",
+        kvik_http::Error::IdleTimeout => "idleTimeout",
+        kvik_http::Error::RequestTimeout => "requestTimeout",
+        kvik_http::Error::ConnectionLost => "connectionLost",
+        kvik_http::Error::MalformedResponse => "malformedResponse",
     }
 }
 

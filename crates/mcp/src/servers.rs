@@ -11,6 +11,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_PAD_INDIFFERENT;
+use kvik_http::http::header::AUTHORIZATION;
 use process_wrap::tokio::{CommandWrap, ProcessSession};
 use rmcp::model::{
     CallToolRequest, CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ClientRequest,
@@ -27,7 +28,6 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use yuke_ai::{Blob, Media, ToolDefinition};
 use yuke_engine::{MediaStore, Tool, ToolContent, ToolContext, ToolHints, parse_arguments};
-use yuke_http::http::header::AUTHORIZATION;
 use yuke_protocol::{McpServer, McpServerSource, McpServerState};
 
 use crate::config::{Launch, Remote, ServerConfig};
@@ -64,7 +64,7 @@ struct Slot {
 /// What the servers and their tasks share.
 struct Shared {
     slots: RefCell<Vec<Slot>>,
-    http: Arc<yuke_http::Client>,
+    http: Arc<kvik_http::Client>,
     on_change: OnChange,
     /// The number of servers that still start or wait for the trust.
     starting: watch::Sender<usize>,
@@ -119,7 +119,7 @@ pub struct Services {
     /// Stores the attachments of the results.
     pub media: Rc<dyn MediaStore>,
     /// Sends the requests of the remote servers.
-    pub http: Arc<yuke_http::Client>,
+    pub http: Arc<kvik_http::Client>,
     /// The folder of the stored logins of the remote servers.
     pub data: PathBuf,
 }

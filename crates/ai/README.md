@@ -23,7 +23,7 @@ Catalog generation script:
 
 | Feature | Default | Provides |
 | --- | --- | --- |
-| `http` | Enabled | `Transport` and `Exchange` for the [`yuke-http`](../http) client. HTTP/1.1 with Tokio, hyper, and rustls. |
+| `http` | Enabled | `Transport` and `Exchange` for the [`kvik-http`](../http) client. HTTP/1.1 with Tokio, hyper, and rustls. |
 | `ts` | Disabled | TypeScript declarations of the serde types through ts-rs. |
 | `scripted` | Disabled | `ScriptedTransport` and `ScriptedExchange`, which answer with scripted replies, for tests. |
 

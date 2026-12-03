@@ -1,5 +1,5 @@
 [package]
-name = "yuke-http"
+name = "kvik-http"
 version.workspace = true
 description = "An HTTP/1.1 client that uses hyper and rustls. It sends one request and follows no redirect."
 edition.workspace = true

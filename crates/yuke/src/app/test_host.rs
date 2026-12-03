@@ -426,7 +426,7 @@ impl TestPlace {
         std::fs::write(config.join("providers.json"), include_str!("test_host/providers.json"))?;
         let (reports, report_receiver) = mpsc::unbounded_channel();
         let host = Rc::new(AppTestHost::new(reports.clone()));
-        let http = Arc::new(yuke_http::Client::new(yuke_http::http::HeaderValue::from_static(
+        let http = Arc::new(kvik_http::Client::new(kvik_http::http::HeaderValue::from_static(
             "yuke-test",
         )));
         let machine = Machine {

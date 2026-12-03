@@ -267,7 +267,7 @@ impl crate::Sessions for NoSessions {
 /// The options of a test runtime in `folder` with `processes`.
 /// The options of a runtime with the TypeScript cache in `folder`.
 fn options(folder: &Path) -> Options {
-    let http = yuke_http::Client::new(yuke_http::http::HeaderValue::from_static("yuke-js-test"));
+    let http = kvik_http::Client::new(kvik_http::http::HeaderValue::from_static("yuke-js-test"));
     Options {
         cache: Some(folder.join("cache")),
         http: Some(Arc::new(http)),

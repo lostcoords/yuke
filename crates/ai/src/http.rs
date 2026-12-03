@@ -1,4 +1,4 @@
-//! The provider rules over [`yuke_http::Client`]. [`Transport`] streams one SSE response. [`Exchange`] reads one whole
+//! The provider rules over [`kvik_http::Client`]. [`Transport`] streams one SSE response. [`Exchange`] reads one whole
 //! small answer. The client follows no redirect, so a key never reaches another origin.
 
 use std::pin::Pin;
@@ -6,9 +6,9 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
-use yuke_http::http::header::{ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderName};
-use yuke_http::http::{HeaderMap, HeaderValue, Method};
-use yuke_http::{Client, Error};
+use kvik_http::http::header::{ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderName};
+use kvik_http::http::{HeaderMap, HeaderValue, Method};
+use kvik_http::{Client, Error};
 
 use crate::Header;
 use crate::transport::{
@@ -79,12 +79,12 @@ async fn round_trip(
     plan: Plan<'_>,
     deadline: Option<std::time::Instant>,
 ) -> Result<(Head, BoxBody), Fault> {
-    let request = yuke_http::Request {
+    let request = kvik_http::Request {
         headers: headers(&plan)?,
         body: plan.body,
         idle_timeout: Some(IDLE_TIMEOUT),
         deadline,
-        ..yuke_http::Request::new(Method::POST, plan.url)
+        ..kvik_http::Request::new(Method::POST, plan.url)
     };
     let response = client.send(request).await.map_err(fault_of)?;
     let status = response.status.as_u16();
@@ -143,7 +143,7 @@ fn fault_of(error: Error) -> Fault {
 }
 
 /// The body of a provider response.
-struct ProviderBody(yuke_http::Body);
+struct ProviderBody(kvik_http::Body);
 
 impl Body for ProviderBody {
     fn poll_chunk(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, Fault>>> {

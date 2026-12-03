@@ -46,7 +46,7 @@ pub struct Options {
     pub cache: Option<PathBuf>,
     /// The client of `fetch`, so a host shares its own. The default is a new client with the user agent
     /// `kvik/<version>`.
-    pub http: Option<Arc<yuke_http::Client>>,
+    pub http: Option<Arc<kvik_http::Client>>,
     /// Where the terminal interface draws.
     pub terminal: Terminal,
     /// Let every module import the `<prefix>:internal/` modules. Only the runner of the tests of yuke sets it; a
@@ -485,7 +485,7 @@ impl Engine {
         let frames = Rc::new(Frames::new(display));
         let http = options.http.unwrap_or_else(|| {
             let agent = concat!("kvik/", env!("CARGO_PKG_VERSION"));
-            Arc::new(yuke_http::Client::new(yuke_http::http::HeaderValue::from_static(agent)))
+            Arc::new(kvik_http::Client::new(kvik_http::http::HeaderValue::from_static(agent)))
         });
         let engine = Self {
             context,

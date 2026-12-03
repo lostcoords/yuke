@@ -5,9 +5,9 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use kvik_http::http::{Method, StatusCode, header};
+use kvik_http::{Client, Request, Response};
 use serde::Deserialize;
-use yuke_http::http::{Method, StatusCode, header};
-use yuke_http::{Client, Request, Response};
 
 use crate::app::{progress, say, warn};
 
