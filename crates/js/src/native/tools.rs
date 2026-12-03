@@ -10,7 +10,8 @@ use tokio::sync::mpsc;
 use yuke_protocol::{ExtensionEventParams, NoticeParams, SessionId};
 
 use crate::error::{ErrorClass, Report, throw};
-use crate::tools::{Json, Registration, Registry, ToolChange, ToolOwner};
+use crate::json::Json;
+use crate::tools::{Registration, Registry, ToolChange, ToolOwner};
 
 /// Add the native tool functions to the export object.
 pub(super) fn add<'js>(

@@ -13,8 +13,9 @@ use yuke_protocol::{ModelReference, SessionId};
 
 use super::{Operation, cancelled};
 use crate::error::{ErrorClass, throw};
+use crate::json::Json;
 use crate::models::{CompleteAnswer, CompleteRequest, Models, SideRequest, merge_settings};
-use crate::tools::{Json, MediaFile, read_media};
+use crate::tools::{MediaFile, read_media};
 
 /// The request of `aiComplete`, as `yuke:ai` builds it after its checks.
 #[derive(FromJs)]

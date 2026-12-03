@@ -26,7 +26,7 @@ use crate::error::{ErrorClass, throw};
 use crate::native::fs::Bytes;
 use crate::sessions::{FactSink, Sessions, SessionsError, ViewEvent};
 
-use crate::tools::Json;
+use crate::json::Json;
 
 /// The JSON of an event for JavaScript: `{ kind: "snapshot", snapshot }`, `{ kind: "update", update }`, or `"closed"`.
 impl Serialize for ViewEvent {
