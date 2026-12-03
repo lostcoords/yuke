@@ -202,7 +202,7 @@ async fn fire(ctx: Ctx<'_>, timers: Rc<Timers>, faults: mpsc::UnboundedSender<Re
 
         for id in timers.due_ids(Instant::now()) {
             let Some(timer) = timers.start(id) else { continue };
-            // The main loop reports each interrupt once, so a callback reports only its throw.
+            // An interrupt is no fault, so a callback reports only its throw.
             if let Err(Error::Script(error)) = call(&ctx, &timer) {
                 // The owner dropped the receiver, so it ignores faults.
                 _ = faults.send(Report::Fault(error));

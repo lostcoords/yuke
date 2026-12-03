@@ -441,7 +441,7 @@ fn paint<'js>(ctx: &Ctx<'js>, display: &Display, draw: &Function<'js>, faults: &
 
 /// Send the throw of a handler as a fault. The loop goes on, so one broken handler does not stop the interface.
 fn report(ctx: &Ctx<'_>, result: rquickjs::Result<()>, faults: &mpsc::UnboundedSender<Report>) {
-    // The main loop reports each interrupt once, so a handler reports only its throw.
+    // An interrupt is no fault, so a handler reports only its throw.
     if let Err(Error::Script(error)) = caught(ctx, result) {
         // The owner dropped the receiver, so it ignores faults.
         _ = faults.send(Report::Fault(error));
