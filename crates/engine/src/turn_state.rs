@@ -2,6 +2,7 @@
 //! that feeds it a fact returns the next [`Action`], with the [`Commit`] that the caller saves before it acts.
 
 use std::borrow::Cow;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use yuke_ai::{Block, Completion, FinishReason, Origin, Partial, Role, ToolCall, ToolResult, Usage};
@@ -449,7 +450,7 @@ impl<'c> TurnState<'c> {
                 self.results.push(ResultDisplay {
                     block_index: self.context.len() - self.saved,
                     blocks: display,
-                    duration_ms: duration.map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)),
+                    duration_ms: duration.map(duration_ms),
                 });
             }
             self.context.push(Block::ToolResult(result));
@@ -519,6 +520,11 @@ pub fn chain_text(error: &dyn std::error::Error) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(": ")
+}
+
+/// The milliseconds of `duration`. A duration above `u64::MAX` milliseconds gives `u64::MAX`.
+pub fn duration_ms(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// The text of the last answer in `context`: the text blocks of the assistant blocks before the tool results at the end,

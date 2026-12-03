@@ -10,7 +10,7 @@ use yuke_protocol::{
 };
 
 use async_trait::async_trait;
-use yuke_engine::Commit;
+use yuke_engine::{Commit, duration_ms};
 
 use crate::{PromptSection, lock};
 
@@ -71,9 +71,7 @@ struct Saved {
 /// The time now, in milliseconds since the Unix epoch.
 fn now_ms() -> u64 {
     // A clock before 1970 gives 0, as the times of a store need no more.
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, duration_ms)
 }
 
 impl Saved {
