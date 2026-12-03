@@ -3100,6 +3100,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "clap",
+ "kvik",
  "kvik-http",
  "kvik-term",
  "serde",

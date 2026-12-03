@@ -900,7 +900,7 @@ async fn recover(session: &mut Session, output: &Output) -> Result<(), AppError>
 
 /// The toolset of a turn from the tools of the plugins and of the MCP servers. The tools run in `folder`.
 fn toolset_of(
-    tools: Result<Vec<(ToolDefinition, ScriptTool)>, yuke_js::Error>,
+    tools: Result<Vec<(ToolDefinition, ScriptTool)>, kvik::Error>,
     mcp: Vec<(ToolDefinition, McpTool)>,
     folder: &Path,
 ) -> Result<Toolset, String> {

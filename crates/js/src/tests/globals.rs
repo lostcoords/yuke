@@ -1,6 +1,6 @@
 //! The `console` global of `kvik:internal/web`: each test reads its entries from the reports of the runtime.
 
-use crate::Level;
+use kvik::Level;
 use tokio::sync::mpsc;
 
 use super::{evaluate, folder, next_report, start};

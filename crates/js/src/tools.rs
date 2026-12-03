@@ -259,7 +259,7 @@ impl Registry {
     /// JavaScript, which can define a tool.
     fn start<'js>(&self, ctx: &Ctx<'js>, open: u64, id: u64) -> Result<Function<'js>, Error> {
         let failure = |message: &str| {
-            Error::Script(crate::ScriptError {
+            Error::Script(kvik::ScriptError {
                 name: None,
                 message: message.to_owned(),
                 stack: None,
@@ -501,7 +501,7 @@ pub(crate) async fn read_media(files: Vec<MediaFile>, folder: &Path) -> Result<V
 }
 
 /// The text of a failed call for the model: the message of a thrown error.
-pub(crate) fn error_text(error: &crate::ScriptError) -> String {
+pub(crate) fn error_text(error: &kvik::ScriptError) -> String {
     if error.message.is_empty() {
         error.name.clone().unwrap_or_else(|| "the tool failed".to_owned())
     } else {

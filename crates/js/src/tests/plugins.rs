@@ -6,7 +6,8 @@ use std::rc::Rc;
 use super::tools::{TestHost, Tools};
 use super::{descriptor, evaluate, folder, start, write};
 use crate::Handle;
-use crate::{Plugin, PluginCode, PluginFailure, Runtime};
+use crate::{Plugin, PluginCode, PluginFailure};
+use kvik::Runtime;
 
 /// A plugin `name` in `folder` whose entry is `source`, or a plugin without code when `source` is `None`.
 pub(super) fn plugin(folder: &Path, name: &str, source: Option<&str>, uses: &[&str], provides: &[&str]) -> Plugin {

@@ -19,6 +19,7 @@ yuke-agent = { path = "../agent" }
 yuke-ai = { path = "../ai", features = ["scripted"] }
 yuke-credentials = { path = "../credentials" }
 yuke-engine = { path = "../engine" }
+kvik = { path = "../kvik" }
 kvik-http = { path = "../kvik-http" }
 yuke-js = { path = "../js" }
 kvik-term = { path = "../kvik-term" }

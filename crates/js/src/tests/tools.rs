@@ -16,7 +16,8 @@ use yuke_protocol::{InteractionRequest, InteractionResponse, SessionId};
 use super::{evaluate, folder, load_entry, module, next_fault, script_error, start, write};
 use crate::Handle;
 use crate::tools::forward;
-use crate::{RequestFailure, Runtime, ScriptSession, ScriptTool, SessionHost, baked};
+use crate::{RequestFailure, ScriptSession, ScriptTool, SessionHost, baked};
+use kvik::Runtime;
 
 /// A host error with an I/O cause.
 #[derive(Debug)]

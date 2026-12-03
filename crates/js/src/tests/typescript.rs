@@ -9,8 +9,10 @@ use std::time::Duration;
 use super::{folder, yuke};
 use tokio::sync::mpsc;
 
+use kvik::Runtime;
+
 use crate::{
-    Processes, Report, Runtime, TestError, TestFileError, TestOutcome, TestStatus, find_test_files, run_test_file,
+    Processes, Report, TestError, TestFileError, TestOutcome, TestStatus, find_test_files, run_test_file,
     run_test_files,
 };
 
@@ -24,12 +26,12 @@ const SHORT_LIMIT: Option<Duration> = Some(Duration::from_secs(1));
 async fn start(place: &Path, cache: &Path) -> Result<(Runtime, mpsc::UnboundedReceiver<Report>), TestError> {
     let http = kvik_http::Client::new(kvik_http::http::HeaderValue::from_static("yuke-js-test"));
     let (sender, reports) = mpsc::unbounded_channel();
-    let runtime = Runtime::new_with(crate::Options {
+    let runtime = Runtime::new_with(kvik::Options {
         cache: Some(cache.to_owned()),
         http: Some(Arc::new(http)),
         modules: crate::modules(),
         internal_imports: true,
-        ..crate::Options::default()
+        ..kvik::Options::default()
     })
     .await?;
     crate::install(&runtime, yuke(Rc::new(Processes::new(place.join("processes"))), sender)).await?;

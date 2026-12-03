@@ -69,7 +69,7 @@ pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result
         Function::new(
             ctx.clone(),
             Async(|| async {
-                crate::wait_for_settled().await;
+                kvik::wait_for_settled().await;
                 rquickjs::Result::Ok(())
             }),
         )?,
@@ -147,8 +147,8 @@ fn joined<T>(ctx: &Ctx<'_>, joined: Result<Result<T, TestError>, tokio::task::Jo
     match joined {
         Ok(Ok(value)) => Ok(value),
         // A throw of a plugin keeps its name, its message, and its stack, as in the plugin.
-        Ok(Err(error)) => Err(match error.downcast_ref::<crate::Error>() {
-            Some(crate::Error::Script(script)) => script.rethrow(ctx),
+        Ok(Err(error)) => Err(match error.downcast_ref::<kvik::Error>() {
+            Some(kvik::Error::Script(script)) => script.rethrow(ctx),
             _ => throw(ctx, ErrorClass::Error, &yuke_engine::chain_text(error.as_ref())),
         }),
         Err(error) => Err(throw(ctx, ErrorClass::Error, &error.to_string())),
