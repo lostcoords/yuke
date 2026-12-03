@@ -299,8 +299,8 @@ async fn every_built_in_module_loads_from_its_bytecode() {
         .access()
         .run(async |ctx: Ctx<'_>| {
             let mut loaded = Vec::new();
-            for name in baked::names() {
-                let module = crate::error::caught(&ctx, baked::load(&ctx, name).unwrap())?;
+            for (_, bytes) in baked::modules() {
+                let module = crate::error::caught(&ctx, baked::load(&ctx, bytes))?;
                 let module_name: String = crate::error::caught(&ctx, module.name())?;
                 loaded.push(module_name);
             }

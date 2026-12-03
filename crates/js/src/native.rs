@@ -19,8 +19,8 @@ pub(crate) mod term;
 pub(crate) mod tools;
 mod url;
 
-use rquickjs::module::{Declarations, Declared, Exports, ModuleDef};
-use rquickjs::{Ctx, Function, IntoJs, Module, Object};
+use rquickjs::module::{Declarations, Exports, ModuleDef};
+use rquickjs::{Ctx, Function, IntoJs, Object};
 
 use yuke_engine::CancellationToken;
 
@@ -70,11 +70,11 @@ impl<'js> Operation<'js> {
 }
 
 /// The name of the native module.
-const NAME: &str = "yuke:internal/native";
+pub(crate) const NAME: &str = "yuke:internal/native";
 
 /// The module definition of the native module. Its exports are the functions of the object that the engine built, so
 /// one place names each function.
-struct Native;
+pub(crate) struct Native;
 
 impl ModuleDef for Native {
     fn declare(declarations: &Declarations<'_>) -> rquickjs::Result<()> {
@@ -109,11 +109,6 @@ fn exports_object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
 /// The names of the functions of the native module.
 pub(crate) fn names(ctx: &Ctx<'_>) -> rquickjs::Result<Vec<String>> {
     exports_object(ctx)?.keys::<String>().collect()
-}
-
-/// Declare the native module when `name` names it, or `None` otherwise.
-pub(crate) fn declare<'js>(ctx: &Ctx<'js>, name: &str) -> Option<rquickjs::Result<Module<'js, Declared>>> {
-    (name == NAME).then(|| Module::declare_def::<Native, _>(ctx.clone(), name))
 }
 
 /// A value of the host in the userdata of the context. The context keeps one value of each type.

@@ -1,7 +1,10 @@
-//! The module names and the module loader. A built-in module has a `yuke:` name. A user module has the absolute path
-//! of its file, so a stack trace names the file.
+//! The module names and the module loader. A built-in module has a name with a prefix, such as `yuke:tools`, and the
+//! table of [`Modules`] holds each one. A user module has the absolute path of its file, so a stack trace names the
+//! file.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
@@ -12,15 +15,54 @@ use crate::error::{ErrorClass, throw};
 use crate::strip::{Cache, StripError};
 use crate::{baked, native};
 
-/// The prefix of the built-in modules that only a built-in module imports.
-const INTERNAL: &str = "yuke:internal/";
+/// Where the code of a built-in module comes from.
+#[derive(Debug, Clone, Copy)]
+enum Source {
+    /// The bytecode that `build.rs` wrote.
+    Bytecode(&'static [u8]),
+    /// The native module of the natives.
+    Native,
+}
+
+/// The built-in modules by name, and their prefixes. Only a built-in module imports a module of
+/// `<prefix>:internal/`.
+#[derive(Debug)]
+pub(crate) struct Modules {
+    table: HashMap<&'static str, Source>,
+    prefixes: HashSet<&'static str>,
+}
+
+impl Modules {
+    /// The baked modules and the native module.
+    pub(crate) fn new() -> Self {
+        let mut table: HashMap<&'static str, Source> = baked::modules()
+            .iter()
+            .map(|(name, bytes)| (*name, Source::Bytecode(bytes)))
+            .collect();
+        table.insert(native::NAME, Source::Native);
+        let prefixes = table
+            .keys()
+            .filter_map(|name| name.split_once(':'))
+            .map(|(prefix, _)| prefix)
+            .collect();
+        Self { table, prefixes }
+    }
+
+    /// The prefix of `name` when it is the prefix of the built-in modules.
+    fn prefix<'n>(&self, name: &'n str) -> Option<&'n str> {
+        name.split_once(':')
+            .map(|(prefix, _)| prefix)
+            .filter(|prefix| self.prefixes.contains(prefix))
+    }
+}
 
 /// The resolver of every module name. A built-in name and an absolute path stay as they are. A `./` or `../` name
 /// starts in the folder of the importer. One resolver holds every rule, because the engine tries a second resolver
 /// only after a failure that is not a throw.
 #[derive(Debug)]
 pub(crate) struct NameResolver {
-    /// Every module can import the `yuke:internal/` modules, as in the tests of yuke.
+    pub(crate) modules: Rc<Modules>,
+    /// Every module can import the `<prefix>:internal/` modules, as in the tests of yuke.
     pub(crate) internal_imports: bool,
 }
 
@@ -32,16 +74,19 @@ impl Resolver for NameResolver {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<String> {
-        if name.starts_with("yuke:") {
+        if let Some(prefix) = self.modules.prefix(name) {
             // An empty base is an import of the host itself, such as the plugin loader.
-            if name.starts_with(INTERNAL) && !base.starts_with("yuke:") && !base.is_empty() && !self.internal_imports {
+            let internal = name[prefix.len() + 1..].starts_with("internal/");
+            if internal && self.modules.prefix(base).is_none() && !base.is_empty() && !self.internal_imports {
                 return Err(throw(
                     ctx,
                     ErrorClass::TypeError,
-                    &format!("'{base}' cannot import '{name}': only a built-in module imports a yuke:internal module"),
+                    &format!(
+                        "'{base}' cannot import '{name}': only a built-in module imports a {prefix}:internal module"
+                    ),
                 ));
             }
-            // The loader refuses a `yuke:` name that no built-in module has.
+            // The loader refuses a built-in name that no built-in module has.
             return Ok(name.to_owned());
         }
 
@@ -62,7 +107,9 @@ impl Resolver for NameResolver {
             return Err(throw(
                 ctx,
                 ErrorClass::TypeError,
-                &format!("cannot resolve '{name}': a module name starts with 'yuke:', './', '../', or '/'"),
+                &format!(
+                    "cannot resolve '{name}': a module name is a built-in name or starts with './', '../', or '/'"
+                ),
             ));
         };
 
@@ -91,12 +138,13 @@ fn normal(path: &Path) -> PathBuf {
 /// `filename`, and its `dirname`.
 #[derive(Debug)]
 pub(crate) struct ModuleLoader {
+    modules: Rc<Modules>,
     cache: Cache,
 }
 
 impl ModuleLoader {
-    pub(crate) fn new(cache: Cache) -> Self {
-        Self { cache }
+    pub(crate) fn new(modules: Rc<Modules>, cache: Cache) -> Self {
+        Self { modules, cache }
     }
 }
 
@@ -107,15 +155,16 @@ impl Loader for ModuleLoader {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js, Declared>> {
-        if let Some(declared) = native::declare(ctx, name) {
-            return declared;
+        match self.modules.table.get(name) {
+            Some(Source::Native) => return Module::declare_def::<native::Native, _>(ctx.clone(), name),
+            Some(Source::Bytecode(bytes)) => {
+                let module = baked::load(ctx, bytes)?;
+                module.meta()?.set("url", name)?;
+                return Ok(module);
+            }
+            None => {}
         }
-        if let Some(declared) = baked::load(ctx, name) {
-            let module = declared?;
-            module.meta()?.set("url", name)?;
-            return Ok(module);
-        }
-        if name.starts_with("yuke:") {
+        if self.modules.prefix(name).is_some() {
             return Err(throw(
                 ctx,
                 ErrorClass::TypeError,
@@ -171,7 +220,7 @@ mod tests {
         let context = Context::full(&runtime).unwrap();
 
         let (url, dirname) = context.with(|ctx| {
-            let module = ModuleLoader::new(Cache::new(folder))
+            let module = ModuleLoader::new(std::rc::Rc::new(super::Modules::new()), Cache::new(folder))
                 .load(&ctx, "yuke:plugins", None)
                 .unwrap();
             let meta = module.meta().unwrap();

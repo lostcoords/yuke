@@ -15,7 +15,7 @@ use tokio::sync::{Notify, oneshot, watch};
 
 use crate::display::Interface;
 use crate::error::{ConsoleFunction, Error, FaultFunction, Level, Reporter, ScriptError, caught, report_job};
-use crate::loader::{ModuleLoader, NameResolver};
+use crate::loader::{ModuleLoader, Modules, NameResolver};
 use crate::native;
 use crate::native::term::{Frames, drive};
 use crate::strip::Cache;
@@ -481,13 +481,15 @@ impl Engine {
         let reporter = parts.reporter;
         let engine_error = |error: rquickjs::Error| Error::Script(ScriptError::from_engine(&error));
         let runtime = AsyncRuntime::new().map_err(engine_error)?;
+        let modules = Rc::new(Modules::new());
         runtime.set_max_stack_size(STACK).await;
         runtime
             .set_loader(
                 NameResolver {
+                    modules: Rc::clone(&modules),
                     internal_imports: parts.internal_imports,
                 },
-                ModuleLoader::new(Cache::new(parts.cache)),
+                ModuleLoader::new(modules, Cache::new(parts.cache)),
             )
             .await;
         let interrupt = Interrupt { stopping, deadline };
