@@ -7,28 +7,27 @@
  */
 import {
   type TermStyle,
+  termAskHost,
   termBackground,
   termCopy,
   termCursor,
   termFill,
   termQuit,
-  termReload,
   termRequestFrame,
   termRun,
   termSize,
-  termStartup,
   termSuspend,
   termText,
   termTitle,
   termTruecolor,
 } from "kvik:internal/native";
-import type { KeyEvent, MouseEvent, Notice, PasteEvent, Startup } from "kvik:tui";
+import type { JsonValue, KeyEvent, MouseEvent, PasteEvent } from "kvik:tui";
 
 export type Style = TermStyle;
 
 /** An event of the frame loop. The key and the mouse events are the public ones of `kvik:tui`. */
 export type TermEvent =
-  /** The first event of a runtime. After a reload, `snapshot` is the text that the old runtime gave `term.reload`. */
+  /** The first event of a runtime. `snapshot` is the text that the host gave the runtime when it showed it. */
   | { readonly type: "start"; readonly snapshot?: string }
   | KeyEvent
   | MouseEvent
@@ -36,8 +35,8 @@ export type TermEvent =
   | { readonly type: "resize"; readonly w: number; readonly h: number }
   | { readonly type: "focus"; readonly focused: boolean }
   | { readonly type: "background"; readonly background: "dark" | "light" }
-  /** A notice of the host or of a plugin, with the fields that the host adds. */
-  | ({ readonly type: "notice" } & Omit<Notice, "count">);
+  /** A value of the host for its own code, such as a notice. */
+  | { readonly type: "host"; readonly value: JsonValue };
 
 /** What `term.run` takes. */
 interface Handler {
@@ -45,7 +44,7 @@ interface Handler {
   draw: () => void;
 }
 
-// `fill`, `cursor`, `suspend`, and `reload` are the natives, which document their calls in `native.d.ts`.
+// `fill`, `cursor`, `suspend`, and `askHost` are the natives, which document their calls in `native.d.ts`.
 export const term = {
   /** Start the frame loop. A second call in a runtime throws. The events that came earlier wait for it. */
   run(handler: Handler): void {
@@ -84,7 +83,7 @@ export const term = {
     termQuit(text);
   },
   suspend: termSuspend,
-  reload: termReload,
+  askHost: termAskHost,
   get width(): number {
     return termSize()[0];
   },
@@ -98,9 +97,5 @@ export const term = {
   /** True when the terminal draws 24-bit color. */
   get truecolor(): boolean {
     return termTruecolor();
-  },
-  /** How the terminal interface started. Each read parses it again. */
-  get startup(): Startup {
-    return JSON.parse(termStartup()) as Startup;
   },
 };

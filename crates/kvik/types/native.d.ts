@@ -372,8 +372,8 @@ declare module "kvik:internal/native" {
   /** Ask the host to give the terminal to the shell until the shell resumes the process. */
   export function termSuspend(): void;
 
-  /** Ask the host to load the plugins again in a new runtime, whose start event gets `snapshot`. */
-  export function termReload(snapshot: string): void;
+  /** Send `value`, a JSON value, to the host. The host and its own code agree on its meaning, such as a reload. */
+  export function termAskHost(value: unknown): void;
 
   /** The columns and the rows of the grid. */
   export function termSize(): [columns: number, rows: number];
@@ -383,9 +383,6 @@ declare module "kvik:internal/native" {
 
   /** True when the terminal draws 24-bit color. */
   export function termTruecolor(): boolean;
-
-  /** How the terminal interface started, as the JSON text of a `Startup` of `kvik:tui`. */
-  export function termStartup(): string;
 
   /** The cells of `text`, a well-formed string. */
   export function termMeasure(text: string): number;

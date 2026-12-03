@@ -152,9 +152,8 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>
 impl Frames {
     /// The display when its terminal draws images.
     fn image_display(&self) -> Option<Arc<Display>> {
-        self.interface
-            .as_ref()
-            .map(|interface| Arc::clone(&interface.display))
+        self.display
+            .clone()
             .filter(|display| display.image_mode != ImageMode::None)
     }
 }

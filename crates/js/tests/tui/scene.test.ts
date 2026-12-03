@@ -620,8 +620,8 @@ test("the cursor of the focused view reaches the screen inside its clip with its
 test("the core commands reach the driver", () => {
   const terminal = fakeTerminal();
   const core = new Core(terminal.driver);
-  for (const name of ["quit", "suspend", "reload"]) core.commands.run(`core:${name}`);
-  assertEquals(terminal.calls, ["quit", "suspend", ["reload", {}]]);
+  for (const name of ["quit", "suspend"]) core.commands.run(`core:${name}`);
+  assertEquals(terminal.calls, ["quit", "suspend"]);
 });
 
 test("a view that leaves the tree gets its focus loss and its capture cancel", () => {

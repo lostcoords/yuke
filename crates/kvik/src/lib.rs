@@ -25,7 +25,7 @@ mod strip;
 mod testing;
 mod timers;
 
-pub use display::{Display, DisplayInput, DisplayRequest, Interface, Notice};
+pub use display::{Display, DisplayInput, DisplayRequest};
 pub use error::{Error, Level, ScriptError};
 pub use loader::BakedModules;
 pub use runtime::{Handle, NativeGroup, Options, Runtime, THREAD_STACK, Terminal};

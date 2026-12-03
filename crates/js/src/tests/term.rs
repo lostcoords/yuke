@@ -12,7 +12,6 @@ use kvik_term::{
 };
 use rquickjs::{Ctx, Module, Object, Value};
 use tokio::sync::mpsc;
-use yuke_protocol::SessionId;
 
 /// The size of a terminal of `columns` × `rows` cells that reports no pixels.
 fn window(columns: u16, rows: u16) -> WindowSize {
@@ -33,7 +32,7 @@ const TRUECOLOR: Capabilities = Capabilities {
 use super::{NAMES, evaluate, folder, next_fault, options, start, started_with, yuke};
 use crate::{Processes, Report};
 use kvik::error::caught;
-use kvik::{Display, DisplayInput, DisplayRequest, Interface, Level, Notice, Options, Runtime, Terminal};
+use kvik::{Display, DisplayInput, DisplayRequest, Options, Runtime, Terminal};
 
 /// An output that keeps what the frames write, and wakes a waiter at each flush. A closed gate holds each write, as a
 /// slow terminal does, and a planned failure fails the next write.
@@ -127,17 +126,6 @@ async fn global_term(runtime: &Runtime) {
         .unwrap();
 }
 
-/// The interface of `display`. It starts in `/` with no session.
-fn interface(display: Arc<Display>) -> Interface {
-    Interface {
-        display,
-        startup: serde_json::json!({ "folder": "/", "version": "0.0.0" })
-            .as_object()
-            .cloned()
-            .unwrap_or_default(),
-    }
-}
-
 /// Run `body` in a new runtime with no display and the global `term`, as the body of an async function.
 async fn run_without_display(name: &str, body: &str) -> String {
     let (runtime, _reports) = start(&folder(name)).await;
@@ -164,7 +152,7 @@ async fn hidden(name: &str) -> Started {
     let (sender, reports) = mpsc::unbounded_channel();
     let runtime = started_with(
         Options {
-            terminal: Terminal::Host(interface(Arc::clone(&display))),
+            terminal: Terminal::Host(Arc::clone(&display)),
             ..options(&folder)
         },
         yuke(Rc::new(Processes::new(folder.join("processes"))), sender),
@@ -197,13 +185,8 @@ async fn started(name: &str) -> Started {
     (runtime, reports, display, output, requests)
 }
 
-fn notice(level: Level, source: &str, text: &str) -> DisplayInput {
-    DisplayInput::Notice(Notice {
-        level,
-        source: source.to_owned(),
-        text: text.to_owned(),
-        fields: serde_json::Map::new(),
-    })
+fn host_value(text: &str) -> DisplayInput {
+    DisplayInput::Host(serde_json::json!({ "text": text }))
 }
 
 fn key(character: char) -> DisplayInput {
@@ -273,52 +256,37 @@ async fn a_runtime_draws_and_takes_input_only_after_the_show() {
 }
 
 #[tokio::test(flavor = "local")]
-async fn a_notice_comes_as_an_event_with_its_level_source_and_text() {
+async fn a_host_value_comes_as_an_event_with_its_value() {
     let (runtime, _reports, display, _output, _requests) =
-        started("a_notice_comes_as_an_event_with_its_level_source_and_text").await;
-    display.send(notice(Level::Warn, "notes", "the index is stale"));
+        started("a_host_value_comes_as_an_event_with_its_value").await;
+    display.send(host_value("the index is stale"));
     kvik::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return seen.length === 2;").await.unwrap());
     assert_eq!(
         evaluate::<String>(&runtime, "return JSON.stringify(seen[1]);")
             .await
             .unwrap(),
-        r#"{"type":"notice","level":"warn","source":"notes","text":"the index is stale"}"#
+        r#"{"type":"host","value":{"text":"the index is stale"}}"#
     );
 }
 
 #[tokio::test(flavor = "local")]
-async fn a_notice_keeps_the_fields_of_the_host() {
-    let (runtime, _reports, display, _output, _requests) = started("a_notice_keeps_the_fields_of_the_host").await;
-    let session = SessionId::generate();
-    let mut fields = serde_json::Map::new();
-    fields.insert("sessionId".to_owned(), session.to_string().into());
-    display.send(DisplayInput::Notice(Notice {
-        level: Level::Error,
-        source: "host:session".to_owned(),
-        text: "the turn failed".to_owned(),
-        fields,
-    }));
-    kvik::wait_for_settled().await;
-    assert!(evaluate::<bool>(&runtime, "return seen.length === 2;").await.unwrap());
-    assert_eq!(
-        evaluate::<String>(&runtime, "return seen[1].sessionId;").await.unwrap(),
-        session.to_string()
-    );
-}
-
-#[tokio::test(flavor = "local")]
-async fn take_notices_gives_the_waiting_notices_and_drops_the_other_inputs() {
+async fn take_host_values_gives_the_waiting_host_values_and_drops_the_other_inputs() {
     let (display, _requests) =
         Display::new(Size { columns: 20, rows: 3 }, Box::new(Output::default()), TRUECOLOR).unwrap();
     display.send(key('a'));
-    display.send(notice(Level::Error, "host:yuke", "first"));
+    display.send(host_value("first"));
     display.send(DisplayInput::Event(Event::Resize(window(30, 4))));
-    display.send(notice(Level::Debug, "console", "second"));
+    display.send(host_value("second"));
 
-    let messages: Vec<String> = display.take_notices().into_iter().map(|notice| notice.text).collect();
-    assert_eq!(messages, ["first", "second"]);
-    assert_eq!(display.take_notices(), []);
+    assert_eq!(
+        display.take_host_values(),
+        [
+            serde_json::json!({ "text": "first" }),
+            serde_json::json!({ "text": "second" })
+        ]
+    );
+    assert_eq!(display.take_host_values(), Vec::<serde_json::Value>::new());
 }
 
 #[tokio::test(flavor = "local")]
@@ -571,7 +539,7 @@ async fn each_event_of_a_batch_comes_alone_with_the_state_of_its_time() {
     let (sender, _reports) = mpsc::unbounded_channel();
     let mut runtime = started_with(
         Options {
-            terminal: Terminal::Host(interface(Arc::clone(&display))),
+            terminal: Terminal::Host(Arc::clone(&display)),
             ..options(&folder)
         },
         yuke(Rc::new(Processes::new(folder.join("processes"))), sender),
@@ -629,11 +597,11 @@ async fn a_resize_sets_the_size_before_its_event_and_writes_every_cell() {
 }
 
 #[tokio::test(flavor = "local")]
-async fn quit_suspend_and_reload_reach_the_host_and_a_scheme_change_asks_for_the_background() {
+async fn quit_suspend_and_a_host_request_reach_the_host_and_a_scheme_change_asks_for_the_background() {
     let (runtime, _reports, display, output, mut requests) = started("quit_and_suspend_reach_the_host").await;
     evaluate::<()>(
         &runtime,
-        "term.quit(); term.quit('bye'); term.suspend(); term.reload('{\"main\":2}');",
+        "term.quit(); term.quit('bye'); term.suspend(); term.askHost({ kind: 'reload', snapshot: '{}' });",
     )
     .await
     .unwrap();
@@ -645,7 +613,9 @@ async fn quit_suspend_and_reload_reach_the_host_and_a_scheme_change_asks_for_the
     assert_eq!(requests.recv().await, Some(DisplayRequest::Suspend));
     assert_eq!(
         requests.recv().await,
-        Some(DisplayRequest::Reload(r#"{"main":2}"#.to_owned()))
+        Some(DisplayRequest::Host(
+            serde_json::json!({ "kind": "reload", "snapshot": "{}" })
+        ))
     );
     output.clear(&display);
     display.send(DisplayInput::Event(Event::SchemeChanged));
@@ -701,7 +671,7 @@ async fn a_frame_asked_before_the_run_waits_for_it() {
     let (sender, _reports) = mpsc::unbounded_channel();
     let mut runtime = started_with(
         Options {
-            terminal: Terminal::Host(interface(display)),
+            terminal: Terminal::Host(display),
             ..options(&folder)
         },
         yuke(Rc::new(Processes::new(folder.join("processes"))), sender),
@@ -783,7 +753,7 @@ async fn image_runtime(name: &str, capabilities: Capabilities) -> (Runtime, Arc<
     let (sender, _reports) = mpsc::unbounded_channel();
     let runtime = started_with(
         Options {
-            terminal: Terminal::Host(interface(Arc::clone(&display))),
+            terminal: Terminal::Host(Arc::clone(&display)),
             ..options(&folder)
         },
         yuke(Rc::new(Processes::new(folder.join("processes"))), sender),

@@ -7,42 +7,17 @@ use std::io::{self, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 
-use crate::error::Level;
 use image::RgbaImage;
 use kvik_term::{Capabilities, Event, Pixels, Rgb, Screen, Size};
 use tokio::sync::{Notify, mpsc, oneshot};
-
-/// The terminal interface of a runtime: the display, and how the host started. Give each runtime of a reload the same
-/// display.
-#[derive(Debug, Clone)]
-pub struct Interface {
-    /// The display that the frames draw on.
-    pub display: Arc<Display>,
-    /// The value of `tui.startup`: the fields of the host, such as its folder and its version. The runtime does not
-    /// read them.
-    pub startup: serde_json::Map<String, serde_json::Value>,
-}
-
-/// A notice for the user: its level, its source, its text, and the fields that the host adds, such as a session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Notice {
-    /// How much the notice matters.
-    pub level: Level,
-    /// The plugin name, `console`, or a source of the host.
-    pub source: String,
-    /// What the user reads.
-    pub text: String,
-    /// The fields of the host. JavaScript gets each one on the notice.
-    pub fields: serde_json::Map<String, serde_json::Value>,
-}
 
 /// What the host gives the display.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DisplayInput {
     /// An event of the terminal. After an [`Event::Resize`] the next frame writes every cell.
     Event(Event),
-    /// A notice of the host or of a plugin, for the user.
-    Notice(Notice),
+    /// A value of the host for its JavaScript. The frame loop gives it as the event `{ type: "host", value }`.
+    Host(serde_json::Value),
     /// Draw a frame at once, with no wait for the frame limit.
     Redraw,
 }
@@ -54,12 +29,12 @@ pub enum DisplayRequest {
     Quit(Option<String>),
     /// `term.suspend()` ran: give the terminal to the shell until the shell resumes the process.
     Suspend,
-    /// `term.reload(snapshot)` ran: load the plugins again, and give `snapshot` to the start event of the new runtime.
-    Reload(String),
+    /// `term.askHost(value)` ran: a request that the host and its JavaScript agree on.
+    Host(serde_json::Value),
 }
 
 /// The cell grid of the terminal interface, its output, the queue of [`DisplayInput`], and the sender of [`DisplayRequest`]. Give it
-/// to the runtimes as [`Terminal::Host`](crate::Terminal::Host).
+/// to each runtime of a reload as [`Terminal::Host`](crate::Terminal::Host).
 ///
 /// A thread of the display writes the output, so a slow terminal does not stop the JavaScript. While a write runs, the
 /// frame loop draws no frame. The end of the write then asks for one frame, which holds each change.
@@ -266,12 +241,12 @@ impl Display {
         f()
     }
 
-    /// Take the notices that no frame loop took, such as those of the shutdown, and drop the other inputs.
-    pub fn take_notices(&self) -> Vec<Notice> {
+    /// Take the host values that no frame loop took, such as those of the shutdown, and drop the other inputs.
+    pub fn take_host_values(&self) -> Vec<serde_json::Value> {
         self.take_inputs()
             .into_iter()
             .filter_map(|input| match input {
-                DisplayInput::Notice(notice) => Some(notice),
+                DisplayInput::Host(value) => Some(value),
                 DisplayInput::Event(_) | DisplayInput::Redraw => None,
             })
             .collect()

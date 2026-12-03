@@ -66,7 +66,6 @@ export function createFrame(
       quits.push(text);
     },
     suspend: () => {},
-    reload: () => {},
     startup: () => shown,
   });
   core.addThemeListener((change) => announce("theme.changed", change));
@@ -172,7 +171,7 @@ export function createFrame(
     },
     snapshot: () => core.snapshot(),
     notice(notice: NoticeParams): void {
-      core.event({ type: "notice", ...notice });
+      core.notices.add(notice);
       draw();
     },
     advance(ms: number): void {

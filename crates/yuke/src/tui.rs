@@ -5,8 +5,9 @@ use std::io::{self, Write};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use kvik::{Display, DisplayInput, DisplayRequest, Interface, Level, Notice};
+use kvik::{Display, DisplayInput, DisplayRequest};
 use kvik_term::{Input, Terminal};
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use yuke_agent::Store;
 use yuke_engine::{CancellationToken, chain_text};
@@ -27,23 +28,35 @@ pub(crate) fn startup(folder: String, session: Option<SessionId>) -> serde_json:
     startup
 }
 
-/// The notice of the display for `notice`. Its session, when it has one, is the field `sessionId`.
-pub(crate) fn display_notice(notice: NoticeParams) -> Notice {
-    let mut fields = serde_json::Map::new();
-    if let Some(session) = notice.session_id {
-        fields.insert("sessionId".to_owned(), session.to_string().into());
-    }
-    Notice {
-        level: match notice.level {
-            NoticeLevel::Debug => Level::Debug,
-            NoticeLevel::Info => Level::Info,
-            NoticeLevel::Warn => Level::Warn,
-            NoticeLevel::Error => Level::Error,
-        },
-        source: notice.source,
-        text: notice.text,
-        fields,
-    }
+/// The terminal interface of the plugin runtimes: the display, and how yuke started. Each runtime of a reload gets the
+/// same display.
+#[derive(Debug, Clone)]
+pub(crate) struct Interface {
+    /// The display that the frames draw on.
+    pub(crate) display: Arc<Display>,
+    /// The value of `tui.startup`, from [`startup`].
+    pub(crate) startup: serde_json::Map<String, serde_json::Value>,
+}
+
+/// A value of yuke for the boot of its terminal interface, as [`DisplayInput::Host`].
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum HostValue {
+    /// A notice for the user.
+    Notice { notice: NoticeParams },
+}
+
+/// A request of the boot of the terminal interface, as [`DisplayRequest::Host`].
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum HostRequest {
+    /// Load the plugins again, and give `snapshot` to the start event of the new runtime.
+    Reload { snapshot: String },
+}
+
+/// The display input of `notice`.
+pub(crate) fn display_notice(notice: NoticeParams) -> DisplayInput {
+    DisplayInput::Host(serde_json::json!(HostValue::Notice { notice }))
 }
 
 /// Gives each notice to the display. The chat reads session updates through the session service, and plugins share data
@@ -53,7 +66,7 @@ struct Notices(Arc<Display>);
 impl Observer for Notices {
     fn notify(&self, notification: ServerNotification) {
         match notification {
-            ServerNotification::Notice(notice) => self.0.send(DisplayInput::Notice(display_notice(notice))),
+            ServerNotification::Notice(notice) => self.0.send(display_notice(notice)),
             ServerNotification::SessionUpdate(_)
             | ServerNotification::ExtensionEvent(_)
             | ServerNotification::ExtensionCancel(_)
@@ -114,8 +127,10 @@ pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: Cance
     let ended = serve(&mut host, machine, store, startup, &shutdown).await;
     // The last frames reach the terminal before the drop leaves the alternate screen.
     display.hold(|| drop(host));
-    for notice in display.take_notices() {
-        warn(&format!("{}: {}", notice.source, notice.text));
+    for value in display.take_host_values() {
+        if let Ok(HostValue::Notice { notice }) = serde_json::from_value(value) {
+            warn(&format!("{}: {}", notice.source, notice.text));
+        }
     }
     if let Some(text) = ended? {
         writeln!(io::stdout(), "{text}").map_err(failed("yuke could not write the output"))?;
@@ -186,14 +201,18 @@ impl Host {
                         self.display.forget_kitty_images();
                         io::Result::Ok(())
                     }),
-                    Some(DisplayRequest::Reload(snapshot)) => {
-                        // A quit drops the reload, as it drops the first load, and the app shuts down after it.
-                        tokio::select! {
-                            () = reload(app.as_deref_mut(), &self.display, snapshot) => Ok(()),
-                            () = shutdown.cancelled() => return Ok(None),
-                            text = quit(&mut self.requests) => return Ok(text),
+                    // Only the boot of yuke sends requests, so a value of another shape does not come.
+                    Some(DisplayRequest::Host(value)) => match serde_json::from_value(value) {
+                        Ok(HostRequest::Reload { snapshot }) => {
+                            // A quit drops the reload, as it drops the first load, and the app shuts down after it.
+                            tokio::select! {
+                                () = reload(app.as_deref_mut(), &self.display, snapshot) => Ok(()),
+                                () = shutdown.cancelled() => return Ok(None),
+                                text = quit(&mut self.requests) => return Ok(text),
+                            }
                         }
-                    }
+                        Err(_) => Ok(()),
+                    },
                 },
                 Some(error) = self.input_end.recv() => return Err(match error.kind() {
                     io::ErrorKind::UnexpectedEof => "the terminal input ended".to_owned(),
@@ -211,7 +230,7 @@ async fn quit(requests: &mut mpsc::UnboundedReceiver<DisplayRequest>) -> Option<
     while let Some(request) = requests.recv().await {
         match request {
             DisplayRequest::Quit(text) => return text,
-            DisplayRequest::Suspend | DisplayRequest::Reload(_) => {}
+            DisplayRequest::Suspend | DisplayRequest::Host(_) => {}
         }
     }
     None
@@ -230,11 +249,11 @@ async fn reload(app: Option<&mut App>, display: &Display, snapshot: String) {
         },
         None => "yuke is still loading the plugins".to_owned(),
     };
-    display.send(DisplayInput::Notice(display_notice(notice(
+    display.send(display_notice(notice(
         None,
         NoticeLevel::Error,
         format!("The reload failed: {failure}"),
-    ))));
+    )));
 }
 
 #[cfg(test)]

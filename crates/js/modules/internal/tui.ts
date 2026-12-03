@@ -12,10 +12,11 @@ import {
 import { type TermEvent, term } from "kvik:internal/term";
 import { CORE, Core } from "kvik:internal/tui/core";
 import { announce } from "yuke:internal/facts";
-import { clipboardReadImage } from "yuke:internal/native";
+import { clipboardReadImage, tuiStartup } from "yuke:internal/native";
 import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
 import { setSurfaces } from "yuke:internal/tui/host";
 import { createSurface } from "yuke:internal/tui/surface";
+import type { NoticeParams } from "yuke:protocol";
 
 const core = new Core({
   width: () => term.width,
@@ -48,17 +49,28 @@ const core = new Core({
   },
   quit: (text) => term.quit(text),
   suspend: () => term.suspend(),
-  reload: (snapshot) => term.reload(snapshot),
-  startup: () => term.startup,
+  startup: tuiStartup,
 });
 
 core.addThemeListener((change) => announce("theme.changed", change));
 core.keymap.add("ctrl+c ctrl+c", `${CORE}:quit`);
 core.keymap.add("ctrl+z", `${CORE}:suspend`);
+core.commands.add({
+  name: `${CORE}:reload`,
+  description: "Reload the plugins",
+  slash: "reload",
+  run: () => term.askHost({ kind: "reload", snapshot: core.snapshot() }),
+});
 setSurfaces((owner, signal) => createSurface(core, owner, signal));
 
 term.run({
   event(event: TermEvent): void {
+    if (event.type === "host") {
+      // yuke sends `HostValue` of `crates/yuke/src/tui.rs`.
+      const value = event.value as { readonly kind: "notice"; readonly notice: NoticeParams };
+      if (value.kind === "notice") core.notices.add(value.notice);
+      return;
+    }
     core.event(event);
   },
   draw(): void {

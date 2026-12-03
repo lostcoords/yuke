@@ -75,9 +75,6 @@ export function fakeTerminal(): Terminal {
     suspend: () => {
       calls.push("suspend");
     },
-    reload: (snapshot) => {
-      calls.push(["reload", JSON.parse(snapshot)]);
-    },
     copy: (text) => {
       calls.push(["copy", text]);
     },

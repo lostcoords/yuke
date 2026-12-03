@@ -13,7 +13,7 @@ use std::time::Instant;
 use rquickjs::{AsyncContext, AsyncRuntime, Ctx, Module, Object, Persistent, Value};
 use tokio::sync::{Notify, oneshot};
 
-use crate::display::Interface;
+use crate::display::Display;
 use crate::error::{Error, Level, Reporter, ScriptError, caught, report_job};
 use crate::loader::{BakedModules, ModuleLoader, Modules, NameResolver};
 use crate::native;
@@ -64,7 +64,7 @@ pub enum Terminal {
     #[default]
     None,
     /// The display of a host, which outlives a reload.
-    Host(Interface),
+    Host(Arc<Display>),
 }
 
 /// The cache folder of the default [`Options`].
@@ -486,7 +486,7 @@ impl Engine {
         let timers = Rc::new(Timers::default());
         let display = match options.terminal {
             Terminal::None => None,
-            Terminal::Host(interface) => Some(interface),
+            Terminal::Host(display) => Some(display),
         };
         let frames = Rc::new(Frames::new(display));
         let http = options.http.unwrap_or_else(|| {
