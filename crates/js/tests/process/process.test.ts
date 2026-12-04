@@ -1,8 +1,8 @@
-// The public module `yuke:process`: arguments without a shell, the streams, the environment, the misuse, the stops, and
+// The public module `kvik:process`: arguments without a shell, the streams, the environment, the misuse, the stops, and
 // the spawned programs.
 
-import * as fs from "yuke:fs";
-import { Command, env, type Signal } from "yuke:process";
+import * as fs from "kvik:fs";
+import { Command, env, type Signal } from "kvik:process";
 import { assert, assertEquals, assertRejects, assertThrows, folder, test } from "yuke:test";
 
 /** `bytes` as UTF-8 text. */
@@ -63,11 +63,13 @@ test("env adds variables clear env leaves only env and a null stream throws from
   );
 });
 
-test("a relative cwd throws a type error before any start", () => {
-  assertEquals(
-    assertThrows(() => new Command("ls", { cwd: "relative" })),
-    new TypeError("the option cwd is not an absolute path"),
-  );
+test("a command without cwd runs in the working folder of the process, and a relative cwd starts there", async () => {
+  const decoder = new TextDecoder();
+  const here = decoder.decode((await new Command("pwd").output()).stdout).trim();
+  const parent = decoder.decode((await new Command("pwd", { cwd: ".." }).output()).stdout).trim();
+
+  assert(here.startsWith("/") && here !== "/", here);
+  assertEquals(parent, here.slice(0, here.lastIndexOf("/")) || "/");
 });
 
 test("an abort before the start rejects and an abort during the run stops the group", async () => {

@@ -10,7 +10,7 @@ The MCP client of yuke, on [rmcp](https://crates.io/crates/rmcp). Each open sess
 - The format is the `mcpServers` object of other agents: `{ "mcpServers": { "git": { "command": "uvx", "args":
   ["mcp-server-git"] } } }`. An entry can have `env`, `cwd` (from the session folder), and `"enabled": false`.
 - An entry with `url` in place of `command` is a remote server over Streamable HTTP. Its `headers` go on each request.
-  The requests use the `yuke-http` client of the app, so the servers share its connections. The client opens no GET
+  The requests use the `kvik-http` client of the app, so the servers share its connections. The client opens no GET
   stream.
 - A remote server can need OAuth (the MCP authorization spec of 2025-11-25). A `401` answer that leads to protected
   resource metadata ends the start in `McpServerState::NeedsLogin`. An entry can have

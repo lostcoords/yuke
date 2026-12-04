@@ -96,8 +96,8 @@ async fn both_servers(env: &[(&str, &str)]) -> ([(&'static str, ServerConfig); 2
 }
 
 /// A client for the requests of the remote servers.
-fn http() -> Arc<yuke_http::Client> {
-    Arc::new(yuke_http::Client::new(yuke_http::http::HeaderValue::from_static(
+fn http() -> Arc<kvik_http::Client> {
+    Arc::new(kvik_http::Client::new(kvik_http::http::HeaderValue::from_static(
         "yuke-test",
     )))
 }
@@ -843,7 +843,7 @@ impl Remote {
     /// Send the control request `path` to the fake authorization server.
     async fn control(&self, path: &str) {
         let origin = self.entries[0].1.url.as_ref().unwrap().trim_end_matches("/mcp");
-        fetch(yuke_http::http::Method::POST, &format!("{origin}/test/{path}")).await;
+        fetch(kvik_http::http::Method::POST, &format!("{origin}/test/{path}")).await;
     }
 
     /// The stored logins of all servers.
@@ -872,10 +872,10 @@ impl Remote {
 
 /// Send a request to `url`, and give the status, the headers, and the body.
 async fn fetch(
-    method: yuke_http::http::Method,
+    method: kvik_http::http::Method,
     url: &str,
-) -> (yuke_http::http::StatusCode, yuke_http::http::HeaderMap, String) {
-    let mut response = http().send(yuke_http::Request::new(method, url)).await.unwrap();
+) -> (kvik_http::http::StatusCode, kvik_http::http::HeaderMap, String) {
+    let mut response = http().send(kvik_http::Request::new(method, url)).await.unwrap();
     let mut body = Vec::new();
     while let Some(chunk) = response.body.chunk().await {
         body.extend_from_slice(&chunk.unwrap());
@@ -886,14 +886,14 @@ async fn fetch(
 /// What the user does on the page `url` of the login: the authorization server redirects the browser to the client.
 /// Gives the address of the redirect.
 async fn approve(url: &str) -> String {
-    let (status, headers, body) = fetch(yuke_http::http::Method::GET, url).await;
+    let (status, headers, body) = fetch(kvik_http::http::Method::GET, url).await;
     assert_eq!(status, 302, "{body}");
-    headers[yuke_http::http::header::LOCATION].to_str().unwrap().to_owned()
+    headers[kvik_http::http::header::LOCATION].to_str().unwrap().to_owned()
 }
 
 /// The browser opens `location`, and the listener of the client answers with a status.
 async fn visit(location: &str) -> u16 {
-    fetch(yuke_http::http::Method::GET, location).await.0.as_u16()
+    fetch(kvik_http::http::Method::GET, location).await.0.as_u16()
 }
 
 /// The address `location` with the value of `name` replaced by `value`.

@@ -4,14 +4,7 @@
  * without options is a one-line field, and it masks a secret.
  */
 
-import type { ChatQuestion, ChatQuestionsOptions } from "yuke:chat";
-import { STYLE } from "yuke:internal/chat/rows";
-import type { ChatSession } from "yuke:internal/chat/session";
-import { Listeners } from "yuke:internal/listeners";
-import { sourceName } from "yuke:internal/source-name";
-import type { Frozen } from "yuke:plugins";
-import type { InteractionId, InteractionResponse, Question, QuestionAnswer } from "yuke:protocol";
-import type { Interaction } from "yuke:transcript";
+import { Listeners } from "kvik:internal/listeners";
 import {
   type Canvas,
   type Cursor,
@@ -23,7 +16,14 @@ import {
   TextEditor,
   truncate,
   type View,
-} from "yuke:tui";
+} from "kvik:tui";
+import type { ChatQuestion, ChatQuestionsOptions } from "yuke:chat";
+import { STYLE } from "yuke:internal/chat/rows";
+import type { ChatSession } from "yuke:internal/chat/session";
+import { sourceName } from "yuke:internal/source-name";
+import type { Frozen } from "yuke:plugins";
+import type { InteractionId, InteractionResponse, Question, QuestionAnswer } from "yuke:protocol";
+import type { Interaction } from "yuke:transcript";
 
 /** The most option rows that show at once. A longer list scrolls. */
 const LIST_ROWS = 8;

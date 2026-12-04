@@ -10,8 +10,8 @@ use image::metadata::Orientation;
 use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, ImageResult};
 use rquickjs::{Ctx, Function, IntoJs, Object, Promise, TypedArray};
 
-use crate::error::{ErrorClass, throw};
-use crate::native::fs::Bytes;
+use kvik::bytes::Bytes;
+use kvik::error::{ErrorClass, throw};
 
 /// The longest side of a stored image. The Anthropic API rejects a side above 2000 pixels when a request carries more
 /// than 20 images.
@@ -27,13 +27,13 @@ const JPEG_QUALITIES: [u8; 4] = [80, 60, 40, 20];
 const LAST_WIDTH: u32 = 1000;
 
 /// Add `fitImage(bytes, mimeType)`: a promise of the image as a session stores it, `{ bytes, mimeType }`.
-pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
+pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
     object.set(
         "fitImage",
         Function::new(
             ctx.clone(),
             |ctx: Ctx<'js>, bytes: TypedArray<'js, u8>, mime_type: String| -> rquickjs::Result<Promise<'js>> {
-                let bytes = crate::bytes::copy(&bytes)?;
+                let bytes = kvik::bytes::copy(&bytes)?;
                 let error_ctx = ctx.clone();
                 Promise::wrap_future(&ctx, async move {
                     // A decode and an encode take long, so they run on a blocking thread of tokio.

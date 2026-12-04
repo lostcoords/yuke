@@ -1,12 +1,12 @@
+import { hostSignal } from "kvik:internal/events";
+import { failureOf } from "kvik:internal/failure";
+import { frozen } from "kvik:internal/values";
 import { checkArguments } from "yuke:internal/arguments";
-import { hostSignal } from "yuke:internal/events";
 import { addListener } from "yuke:internal/facts";
-import { failureOf } from "yuke:internal/failure";
 import { addSessionExport } from "yuke:internal/hooks";
 import { emit, notify } from "yuke:internal/native";
 import { catalog, sessionsOf } from "yuke:internal/sessions";
 import { surfaceOf } from "yuke:internal/tui/host";
-import { frozen } from "yuke:internal/values";
 import type {
   Cleanup,
   HostEvents,

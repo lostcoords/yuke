@@ -1,9 +1,9 @@
 // The themes of a plugin: the bundled plugin `themes`, the picker and the saved choice.
 
-import { readTextFile, writeTextFile } from "yuke:fs";
+import { readTextFile, writeTextFile } from "kvik:fs";
+import type { Tui } from "kvik:tui";
 import { apply } from "yuke:internal/bundled/themes";
 import { assertEquals, createFrame, type FrameTest, folder, test, waitForSettled } from "yuke:test";
-import type { Tui } from "yuke:tui";
 import { fakeContext } from "./context.ts";
 
 /** Load the plugin in `frame` on the folder `dataDir`, and give the theme author surface and the notices. */

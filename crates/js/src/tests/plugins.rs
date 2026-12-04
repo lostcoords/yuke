@@ -5,7 +5,9 @@ use std::rc::Rc;
 
 use super::tools::{TestHost, Tools};
 use super::{descriptor, evaluate, folder, start, write};
-use crate::{Plugin, PluginCode, PluginFailure, Runtime};
+use crate::Handle;
+use crate::{Plugin, PluginCode, PluginFailure};
+use kvik::Runtime;
 
 /// A plugin `name` in `folder` whose entry is `source`, or a plugin without code when `source` is `None`.
 pub(super) fn plugin(folder: &Path, name: &str, source: Option<&str>, uses: &[&str], provides: &[&str]) -> Plugin {
@@ -74,7 +76,7 @@ async fn a_failed_apply_aborts_its_signal_and_its_session_never_runs() {
         &[],
     );
 
-    let failures = runtime.load_plugins(&[bad, good]).await;
+    let failures = Handle::of(&runtime).load_plugins(&[bad, good]).await;
 
     assert_eq!(
         texts(&failures),
@@ -117,7 +119,7 @@ async fn a_bundled_plugin_runs_from_its_module_and_its_context_has_no_root() {
         provides: Vec::new(),
     };
 
-    let failures = runtime.load_plugins(&[bundled]).await;
+    let failures = Handle::of(&runtime).load_plugins(&[bundled]).await;
     let tools = tool_names(&runtime, &folder).await;
 
     assert!(failures.is_empty(), "{failures:?}");

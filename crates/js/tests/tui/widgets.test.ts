@@ -1,9 +1,9 @@
 // The core contracts of the text widgets on a fake 20×6 driver: mounts, extensions, and the early key phase.
 
-import { Core } from "yuke:internal/tui/core";
-import { createSurface } from "yuke:internal/tui/surface";
+import { Core } from "kvik:internal/tui/core";
+import { createSurface } from "kvik:internal/tui/surface";
+import { type PlacedWidget, TextEditor, type View } from "kvik:tui";
 import { assertEquals, test } from "yuke:test";
-import { type PlacedWidget, TextEditor, type View } from "yuke:tui";
 import { atoms, fakeTerminal, key, named } from "./terminal.ts";
 
 /** A main view that shows `widget` on its first row. */

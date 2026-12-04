@@ -66,7 +66,54 @@ test("saved all-empty reasoning runs are omitted, while a live run remains visib
     { kind: "draftStarted", draftId: "empty" },
     model("empty", { kind: "blockStarted", blockId: 4, content: { kind: "reasoning" } }),
   ]);
-  assertEquals(reasoning(transcript)[0], { kind: "reasoning", id: "draft:empty:4", text: "", draft: true });
+  assertEquals(reasoning(transcript)[0], {
+    kind: "reasoning",
+    id: "draft:empty:4",
+    text: "",
+    durationMs: undefined,
+    draft: true,
+  });
+});
+
+test("a saved thought has the sum of the durations of its blocks", () => {
+  const transcript = opened([
+    commit(1, {
+      blocks: [
+        { kind: "reasoning", text: "first" },
+        { kind: "reasoning", text: "second" },
+        { kind: "assistantText", text: "answer" },
+        { kind: "reasoning", text: "old" },
+      ],
+      display: {
+        reasoning: [
+          { blockIndex: 0, durationMs: 1200 },
+          { blockIndex: 1, durationMs: 800 },
+        ],
+        calls: [],
+        results: [],
+      },
+    }),
+  ]);
+
+  assertEquals(
+    reasoning(transcript).map((entry) => [entry.id, entry.durationMs]),
+    [
+      ["1:0", 2000],
+      ["1:3", undefined],
+    ],
+  );
+});
+
+// An encrypted thought has no text, so only its duration tells the user that the model thought.
+test("a saved thought without text has an entry when it has a duration", () => {
+  const transcript = opened([
+    commit(1, {
+      blocks: [{ kind: "reasoning", text: "" }],
+      display: { reasoning: [{ blockIndex: 0, durationMs: 5000 }], calls: [], results: [] },
+    }),
+  ]);
+
+  assertEquals(reasoning(transcript), [{ kind: "reasoning", id: "1:0", text: "", durationMs: 5000, draft: false }]);
 });
 
 test("a live group keeps its first key and only changes when its retained text changes", () => {
@@ -281,6 +328,7 @@ test("inserting older and gap events preserves a live group and tool state", () 
     kind: "reasoning",
     id: "draft:live:0",
     text: "draft one late\n\ndraft two",
+    durationMs: undefined,
     draft: true,
   });
   const savedToolAfter = transcript.entries.find((entry) => entry.id === "3:2");

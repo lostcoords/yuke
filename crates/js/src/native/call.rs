@@ -11,10 +11,10 @@ use yuke_engine::CancellationToken;
 
 use super::delivery::Queue;
 use super::exec::exec;
-use crate::error::{ErrorClass, throw};
 use crate::processes::Processes;
 use crate::processes::Request;
 use crate::tools::SessionHost;
+use kvik::error::{ErrorClass, throw};
 
 /// The host of one call. `host` gives the data of the session, and `folder` is the session folder at the
 /// start of the call. `stop` is the cancellation token of the call. It cancels when the call ends or drops, and it

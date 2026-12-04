@@ -1,6 +1,6 @@
 // The assertions of the public module `yuke:test`.
 
-import { readDir, writeTextFile } from "yuke:fs";
+import { readDir, writeTextFile } from "kvik:fs";
 import { assert, assertEquals, assertRejects, assertThrows, createHost, folder, test } from "yuke:test";
 
 /** The message of the failure of `check`. */

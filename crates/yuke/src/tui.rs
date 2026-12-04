@@ -5,15 +5,59 @@ use std::io::{self, Write};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use kvik_term::{Input, Terminal};
+use kvik_tui::{Display, DisplayInput, DisplayRequest};
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use yuke_agent::Store;
 use yuke_engine::{CancellationToken, chain_text};
-use yuke_js::{Display, DisplayInput, DisplayRequest, Interface, Startup};
-use yuke_protocol::{NoticeLevel, NoticeParams, ServerNotification};
-use yuke_term::{Input, Terminal};
+use yuke_protocol::{NoticeLevel, NoticeParams, ServerNotification, SessionId};
 
-use crate::app::{App, Machine, Observer, RunMode, SOURCE, TokioTimer, open_store, warn};
+use crate::app::{App, Machine, Observer, RunMode, TokioTimer, notice, open_store, warn};
 use crate::print::{SessionChoice, newest_session};
+
+/// The value of `tui.startup`: the folder that yuke started in, the session of `--continue` or `--resume`, and the
+/// version of yuke.
+pub(crate) fn startup(folder: String, session: Option<SessionId>) -> serde_json::Map<String, serde_json::Value> {
+    let mut startup = serde_json::Map::new();
+    startup.insert("folder".to_owned(), folder.into());
+    if let Some(session) = session {
+        startup.insert("sessionId".to_owned(), session.to_string().into());
+    }
+    startup.insert("version".to_owned(), env!("YUKE_VERSION").into());
+    startup
+}
+
+/// The terminal interface of the plugin runtimes: the display, and how yuke started. Each runtime of a reload gets the
+/// same display.
+#[derive(Debug, Clone)]
+pub(crate) struct Interface {
+    /// The display that the frames draw on.
+    pub(crate) display: Arc<Display>,
+    /// The value of `tui.startup`, from [`startup`].
+    pub(crate) startup: serde_json::Map<String, serde_json::Value>,
+}
+
+/// A value of yuke for the boot of its terminal interface, as [`DisplayInput::Host`].
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum HostValue {
+    /// A notice for the user.
+    Notice { notice: NoticeParams },
+}
+
+/// A request of the boot of the terminal interface, as [`DisplayRequest::Host`].
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum HostRequest {
+    /// Load the plugins again, and give `snapshot` to the start event of the new runtime.
+    Reload { snapshot: String },
+}
+
+/// The display input of `notice`.
+pub(crate) fn display_notice(notice: NoticeParams) -> DisplayInput {
+    DisplayInput::Host(serde_json::json!(HostValue::Notice { notice }))
+}
 
 /// Gives each notice to the display. The chat reads session updates through the session service, and plugins share data
 /// through services, so this observer drops the other notifications.
@@ -22,7 +66,7 @@ struct Notices(Arc<Display>);
 impl Observer for Notices {
     fn notify(&self, notification: ServerNotification) {
         match notification {
-            ServerNotification::Notice(notice) => self.0.send(DisplayInput::Notice(notice)),
+            ServerNotification::Notice(notice) => self.0.send(display_notice(notice)),
             ServerNotification::SessionUpdate(_)
             | ServerNotification::ExtensionEvent(_)
             | ServerNotification::ExtensionCancel(_)
@@ -79,16 +123,14 @@ pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: Cance
         requests,
         input_end,
     };
-    let startup = Startup {
-        folder: cwd,
-        session_id: session,
-        version: env!("YUKE_VERSION").to_owned(),
-    };
+    let startup = startup(cwd, session);
     let ended = serve(&mut host, machine, store, startup, &shutdown).await;
     // The last frames reach the terminal before the drop leaves the alternate screen.
     display.hold(|| drop(host));
-    for notice in display.take_notices() {
-        warn(&format!("{}: {}", notice.source, notice.text));
+    for value in display.take_host_values() {
+        if let Ok(HostValue::Notice { notice }) = serde_json::from_value(value) {
+            warn(&format!("{}: {}", notice.source, notice.text));
+        }
     }
     if let Some(text) = ended? {
         writeln!(io::stdout(), "{text}").map_err(failed("yuke could not write the output"))?;
@@ -102,7 +144,7 @@ async fn serve(
     host: &mut Host,
     machine: Machine,
     store: Arc<dyn Store>,
-    startup: Startup,
+    startup: serde_json::Map<String, serde_json::Value>,
     shutdown: &CancellationToken,
 ) -> Result<Option<String>, String> {
     let machine = Machine {
@@ -159,14 +201,18 @@ impl Host {
                         self.display.forget_kitty_images();
                         io::Result::Ok(())
                     }),
-                    Some(DisplayRequest::Reload(snapshot)) => {
-                        // A quit drops the reload, as it drops the first load, and the app shuts down after it.
-                        tokio::select! {
-                            () = reload(app.as_deref_mut(), &self.display, snapshot) => Ok(()),
-                            () = shutdown.cancelled() => return Ok(None),
-                            text = quit(&mut self.requests) => return Ok(text),
+                    // Only the boot of yuke sends requests, so a value of another shape does not come.
+                    Some(DisplayRequest::Host(value)) => match serde_json::from_value(value) {
+                        Ok(HostRequest::Reload { snapshot }) => {
+                            // A quit drops the reload, as it drops the first load, and the app shuts down after it.
+                            tokio::select! {
+                                () = reload(app.as_deref_mut(), &self.display, snapshot) => Ok(()),
+                                () = shutdown.cancelled() => return Ok(None),
+                                text = quit(&mut self.requests) => return Ok(text),
+                            }
                         }
-                    }
+                        Err(_) => Ok(()),
+                    },
                 },
                 Some(error) = self.input_end.recv() => return Err(match error.kind() {
                     io::ErrorKind::UnexpectedEof => "the terminal input ended".to_owned(),
@@ -184,7 +230,7 @@ async fn quit(requests: &mut mpsc::UnboundedReceiver<DisplayRequest>) -> Option<
     while let Some(request) = requests.recv().await {
         match request {
             DisplayRequest::Quit(text) => return text,
-            DisplayRequest::Suspend | DisplayRequest::Reload(_) => {}
+            DisplayRequest::Suspend | DisplayRequest::Host(_) => {}
         }
     }
     None
@@ -203,12 +249,11 @@ async fn reload(app: Option<&mut App>, display: &Display, snapshot: String) {
         },
         None => "yuke is still loading the plugins".to_owned(),
     };
-    display.send(DisplayInput::Notice(NoticeParams {
-        session_id: None,
-        level: NoticeLevel::Error,
-        source: SOURCE.to_owned(),
-        text: format!("The reload failed: {failure}"),
-    }));
+    display.send(display_notice(notice(
+        None,
+        NoticeLevel::Error,
+        format!("The reload failed: {failure}"),
+    )));
 }
 
 #[cfg(test)]

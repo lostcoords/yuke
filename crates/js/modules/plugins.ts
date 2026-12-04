@@ -11,6 +11,7 @@
  * - A tool that throws, or a result with `isError: true`, gives the model an error result.
  * - A notice only informs the user. It fails no tool and no turn.
  */
+
 import type { TextAnswer } from "yuke:ai";
 import type { ChatService } from "yuke:chat";
 import type {
@@ -45,7 +46,6 @@ import type {
   StoredEvent,
 } from "yuke:protocol";
 import type { ObjectSchema, Tool, ToolMedia } from "yuke:tools";
-
 import type { Tui } from "yuke:tui";
 
 /**

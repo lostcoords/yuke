@@ -129,8 +129,7 @@ impl fmt::Debug for Pushed {
 
 /// The milliseconds of `time` since the Unix epoch. A time before the epoch is zero.
 pub(crate) fn millis(time: SystemTime) -> u64 {
-    time.duration_since(UNIX_EPOCH)
-        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+    time.duration_since(UNIX_EPOCH).map_or(0, yuke_engine::duration_ms)
 }
 
 /// The credentials file of the data folder `folder`.

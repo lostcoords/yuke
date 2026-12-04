@@ -11,6 +11,7 @@
 mod drive;
 mod hooks;
 mod model;
+mod reasoning_clock;
 mod search;
 mod tool;
 mod turn_state;
@@ -24,6 +25,6 @@ pub use tool::{
     ToolContext, ToolHints, ToolNameError, ToolOutcome, Toolset, check_tool_name, parse_arguments, tool_name_character,
 };
 pub use turn_state::{
-    Answer, CallDisplay, Commit, CommitDisplay, Ended, Outcome, Replaced, ResultDisplay, TurnEnd, answer_text,
-    chain_text,
+    Answer, CallDisplay, Commit, CommitDisplay, Ended, Outcome, ReasoningDisplay, Replaced, ResultDisplay, TurnEnd,
+    answer_text, chain_text, duration_ms,
 };

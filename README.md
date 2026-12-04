@@ -83,6 +83,14 @@ through it:
 mise exec -- cargo run --package yuke
 ```
 
+yuke runs its plugins on [kvik](https://github.com/lostcoords/kvik). Clone kvik next to this repository, as `../kvik`,
+and write the TypeScript paths to it once:
+
+```sh
+git clone https://github.com/lostcoords/kvik ../kvik
+mise run kvik:paths
+```
+
 Run `mise run check` before you commit. To run the format checks at each commit, set the hooks folder:
 
 ```sh

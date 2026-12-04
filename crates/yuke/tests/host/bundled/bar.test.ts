@@ -1,7 +1,7 @@
 // The status items of the core, and the bundled bar that draws them in the last row.
 
+import type { StatusEntry, View } from "kvik:tui";
 import { assertEquals, assertThrows, createFrame, createHost, test } from "yuke:test";
-import type { StatusEntry, View } from "yuke:tui";
 
 /** A main view that draws `text` in its first row. */
 function main(text: string): () => View {

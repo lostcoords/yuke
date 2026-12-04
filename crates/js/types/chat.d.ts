@@ -10,9 +10,6 @@
  * ```
  */
 declare module "yuke:chat" {
-  import type { Frozen, SessionHandle, Sessions } from "yuke:plugins";
-  import type { Input, InputId, Media, SessionId, SessionSettings } from "yuke:protocol";
-  import type { Transcript } from "yuke:transcript";
   import type {
     Canvas,
     CanvasStyle,
@@ -25,7 +22,10 @@ declare module "yuke:chat" {
     TextDocument,
     TextEditor,
     View,
-  } from "yuke:tui";
+  } from "kvik:tui";
+  import type { Frozen, SessionHandle, Sessions } from "yuke:plugins";
+  import type { Input, InputId, Media, SessionId, SessionSettings } from "yuke:protocol";
+  import type { Transcript } from "yuke:transcript";
 
   export interface ChatSessionOptions {
     /** Its abort ends the handle. */
@@ -293,7 +293,7 @@ declare module "yuke:chat" {
    * The default label is `Working…`, including during tool calls, without tool names or arguments.
    * The time counts from the first active state that this instance observes with a live handle, not from tool start.
    * Another session or the end of the handle stops the count. This block asks for no frame: while `active`, the owner draws
-   * again each `SPINNER_INTERVAL` of `yuke:tui`.
+   * again each `SPINNER_INTERVAL` of `kvik:tui`.
    *
    * ```ts
    * const working = new ChatWorking(chat, { signal: mount.signal, now: () => tui.now() });

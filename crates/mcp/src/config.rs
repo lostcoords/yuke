@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use kvik_http::http::{HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
-use yuke_http::http::{HeaderName, HeaderValue};
 
 use crate::oauth::canonical;
 

@@ -1,4 +1,4 @@
-//! The public module `yuke:process`: the end of the runtime. crates/js/tests/process holds the other tests.
+//! The public module `kvik:process`: the end of the runtime. crates/js/tests/process holds the other tests.
 
 use std::time::{Duration, Instant};
 
@@ -22,7 +22,7 @@ async fn assert_ends_with_the_runtime(name: &str, call: &str) {
     let folder = folder(name);
     let (runtime, _reports) = start(&folder).await;
     let body = format!(
-        "const {{ Command }} = await import('yuke:process');\n\
+        "const {{ Command }} = await import('kvik:process');\n\
          globalThis.running = new Command('sh', {{ args: ['-c', 'echo $$ > pid; exec sleep 30'], cwd: {} }}).{call};\n\
          return 'started';",
         serde_json::to_string(folder.to_str().unwrap()).unwrap()

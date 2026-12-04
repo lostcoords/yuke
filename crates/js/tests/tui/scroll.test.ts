@@ -1,9 +1,9 @@
-// The scroll list of `yuke:tui`: the anchor across a prepend and a resize, the tail and the hint below, the older
+// The scroll list of `kvik:tui`: the anchor across a prepend and a resize, the tail and the hint below, the older
 // pages, the cache of rows, and the frames.
 
-import { Core } from "yuke:internal/tui/core";
+import { Core } from "kvik:internal/tui/core";
+import { ScrollList, type TextRow } from "kvik:tui";
 import { assertEquals, createFrame, test, waitForSettled } from "yuke:test";
-import { ScrollList, type TextRow } from "yuke:tui";
 import { fakeTerminal } from "./terminal.ts";
 
 /** An item of text that wraps at the width of the list, one row for each `width` characters. */
