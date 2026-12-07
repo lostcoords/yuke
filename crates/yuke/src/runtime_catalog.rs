@@ -15,7 +15,7 @@ use yuke_http::http::{HeaderMap, HeaderName, HeaderValue, header};
 
 use self::cache::{Cached, Scope};
 use self::sources::{Discovery, PublicCatalog};
-use crate::providers::{LocalProviders, Providers};
+use crate::providers::{LocalProviders, Providers, uses_codex_discovery};
 
 const PUBLIC_URL: &str = "https://catalog.yuke.sh/v1/catalog?executable=true";
 /// The `client_version` and endpoint documented in OpenAI's "Roll out a gateway" guide.
@@ -59,14 +59,30 @@ struct State {
     local: Rc<LocalProviders>,
     effective: Rc<Providers>,
     public: Option<Rc<Cached<PublicCatalog>>>,
-    discovered: Option<Rc<Cached<Discovery>>>,
+    discovered: Option<Discovered>,
+}
+
+struct Discovered {
+    cache: Rc<Cached<Discovery>>,
+    /// A reply without a reusable account scope belongs to this exact credential.
+    credential: Option<OAuth>,
+}
+
+fn account_header(credential: &OAuth) -> Option<&yuke_ai::Header> {
+    let name = yuke_ai::oauth::Flow::Codex.account_header()?;
+    credential
+        .headers
+        .iter()
+        .find(|header| header.name.eq_ignore_ascii_case(name))
 }
 
 impl State {
     fn rebuild(&mut self) -> bool {
         let effective = self.local.effective(
             self.public.iter().flat_map(|cached| cached.reply.models()),
-            self.discovered.as_ref().map(|cached| (CODEX_ID, cached.reply.models())),
+            self.discovered
+                .as_ref()
+                .map(|model_list| (CODEX_ID, model_list.cache.reply.models())),
         );
         if self.effective.as_ref() == &effective {
             return false;
@@ -118,53 +134,66 @@ impl Catalog {
     }
 
     pub(crate) fn can_discover(&self) -> bool {
-        self.endpoints.codex.is_some()
-            && self.providers().get(CODEX_ID).is_ok_and(|provider| {
-                yuke_ai::catalog::PROVIDERS
-                    .iter()
-                    .any(|integration| integration.id == CODEX_ID && integration.base_url == provider.base_url)
-            })
+        self.endpoints.codex.is_some() && self.providers().get(CODEX_ID).is_ok_and(uses_codex_discovery)
     }
 
     pub(crate) fn generation(&self) -> u64 {
         self.generation.get()
     }
 
-    pub(crate) fn login_changed(&self, account: Option<&str>) {
+    pub(crate) fn login_changed(&self) {
         self.generation.update(|generation| generation + 1);
-        self.discard_other_account(account);
     }
 
-    /// A catalog without a stable account key is valid only until the login changes.
-    fn discard_other_account(&self, account: Option<&str>) {
+    pub(crate) fn has_discovery(&self) -> bool {
+        self.state.borrow().discovered.is_some()
+    }
+
+    /// Drop the previous login's snapshot before it can supply models for the current login.
+    pub(crate) fn reconcile(&self, credential: Option<&OAuth>) -> bool {
         let mut state = self.state.borrow_mut();
-        if state
-            .discovered
-            .as_ref()
-            .is_some_and(|cached| account.is_none() || cached.account() != account)
-        {
+        if state.discovered.as_ref().is_some_and(|discovered| {
+            !credential.is_some_and(|credential| match &discovered.credential {
+                Some(previous) => previous == credential,
+                None => discovered.cache.account() == account_header(credential).map(|header| header.value.as_ref()),
+            })
+        }) {
             state.discovered = None;
-            state.rebuild();
+            return state.rebuild();
         }
+        false
     }
 
-    pub(crate) fn load_discovery(&self, account: Option<String>) -> bool {
-        let Some(account) = account else { return false };
+    pub(crate) fn load_discovery(&self, credential: &OAuth) -> bool {
+        if self.has_discovery() {
+            return false;
+        }
+        let Some(account) = account_header(credential) else {
+            return false;
+        };
         let Some(endpoint) = &self.endpoints.codex else {
             return false;
         };
         let scope = Scope {
             endpoint: endpoint.clone(),
-            account: Some(account),
+            account: Some(account.value.to_string()),
         };
         let cached = Cached::read(&self.discovery_file, &scope).filter(Cached::can_use_discovery_cache);
-        if self.state.borrow().discovered.is_some() {
-            return false;
-        }
         let Some(cached) = cached else { return false };
         let mut state = self.state.borrow_mut();
-        state.discovered = Some(Rc::new(cached));
+        state.discovered = Some(Discovered {
+            cache: Rc::new(cached),
+            credential: None,
+        });
         state.rebuild()
+    }
+
+    pub(crate) fn discovery_is_fresh(&self) -> bool {
+        self.state
+            .borrow()
+            .discovered
+            .as_ref()
+            .is_some_and(|discovered| discovered.cache.is_fresh())
     }
 
     pub(crate) async fn refresh_public(&self, client: &Client, force: bool) -> Result<(), String> {
@@ -201,31 +230,18 @@ impl Catalog {
         if generation != self.generation.get() || !self.can_discover() {
             return Ok(());
         }
-        let account_header = yuke_ai::oauth::Flow::Codex.account_header().and_then(|name| {
-            credential
-                .headers
-                .iter()
-                .find(|header| header.name.eq_ignore_ascii_case(name))
-        });
-        let account = account_header.map(|header| header.value.to_string());
-        // An external login can change auth.json without going through this app.
-        let had_account = self
+        self.reconcile(Some(&credential));
+        let account_header = account_header(&credential);
+        let scope = Scope {
+            endpoint: endpoint.clone(),
+            account: account_header.map(|header| header.value.to_string()),
+        };
+        let previous = self
             .state
             .borrow()
             .discovered
             .as_ref()
-            .is_some_and(|cached| cached.account().is_some());
-        if account.is_some() || had_account {
-            self.discard_other_account(account.as_deref());
-        }
-        let scope = Scope {
-            endpoint: endpoint.clone(),
-            account,
-        };
-        let previous = self.state.borrow().discovered.clone();
-        if !force && previous.as_ref().is_some_and(|cached| cached.is_fresh()) {
-            return Ok(());
-        }
+            .map(|discovered| Rc::clone(&discovered.cache));
         let previous_disk = if previous.is_none() && scope.account.is_some() {
             Cached::read(&self.discovery_file, &scope)
         } else {
@@ -256,7 +272,11 @@ impl Catalog {
             return Ok(());
         }
         let mut state = self.state.borrow_mut();
-        state.discovered = Some(cached);
+        let credential = (!save || cached.no_store()).then_some(credential);
+        state.discovered = Some(Discovered {
+            cache: cached,
+            credential,
+        });
         state.rebuild();
         saved
     }

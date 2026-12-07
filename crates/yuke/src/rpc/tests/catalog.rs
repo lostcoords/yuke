@@ -347,6 +347,145 @@ async fn account_discovery_uses_pushed_credentials_and_keeps_hidden_models_resol
     client.end().await;
 }
 
+#[tokio::test(flavor = "local")]
+async fn discovery_that_varies_by_token_does_not_survive_a_token_change() {
+    let place = Place::new("rpc", "token_catalog");
+    let mut token_specific = response(&json!({"models": [codex_model(ACCOUNT_MODEL, "list", 0)]}));
+    token_specific.headers.push(("Vary", "Authorization"));
+    let (port, server) = serve(vec![
+        token_specific,
+        Answer {
+            status: 503,
+            ..Answer::default()
+        },
+    ])
+    .await;
+    let mut machine = place.machine(Box::new(|_| None), Box::new(ScriptedTransport::default()));
+    machine.catalog_endpoints.codex = Some(format!("http://127.0.0.1:{port}/models"));
+    let mut client = Client::start_machine(machine);
+    client.initialize().await;
+    push(&mut client, "token-a", "account-a").await;
+    wait_for_model(&mut client, "openai-codex", ACCOUNT_MODEL).await;
+    push(&mut client, "token-b", "account-a").await;
+    let requests = tokio::time::timeout(Duration::from_secs(4), server)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(requests[1].values("authorization"), ["Bearer token-b"]);
+    assert_eq!(requests[1].values("if-none-match"), [] as [&str; 0]);
+    assert!(
+        !models(&mut client, "openai-codex")
+            .await
+            .iter()
+            .any(|row| row["id"] == ACCOUNT_MODEL)
+    );
+    client.end().await;
+}
+
+fn store_account(place: &Place, account: &str, seconds_left: u64) {
+    let expires_at = crate::auth::millis(std::time::SystemTime::now()) + seconds_left * 1000;
+    std::fs::create_dir_all(&place.paths.data).unwrap();
+    std::fs::write(
+        place.paths.data.join("auth.json"),
+        json!({"openai-codex": {"access_token": "stored-token", "refresh_token": "stored-refresh", "expires_at": expires_at, "account_id": account}}).to_string(),
+    )
+    .unwrap();
+}
+
+#[tokio::test(flavor = "local")]
+async fn an_external_login_change_replaces_discovery_even_when_the_network_fails() {
+    let place = Place::new("rpc", "external_catalog_login");
+    let account_models = |model| response(&json!({"models": [codex_model(model, "list", 0)]}));
+    let (port, server) = serve(vec![
+        account_models(SECOND_MODEL),
+        account_models(ACCOUNT_MODEL),
+        Answer {
+            status: 503,
+            ..Answer::default()
+        },
+    ])
+    .await;
+    let machine = || {
+        let mut machine = place.machine(Box::new(|_| None), Box::new(ScriptedTransport::default()));
+        machine.catalog_endpoints.codex = Some(format!("http://127.0.0.1:{port}/models"));
+        machine
+    };
+    // Save B's cache before the running server starts on A.
+    store_account(&place, "account-b", 3600);
+    let mut seed = Client::start_machine(machine());
+    seed.initialize().await;
+    wait_for_model(&mut seed, "openai-codex", SECOND_MODEL).await;
+    seed.end().await;
+
+    store_account(&place, "account-a", 3600);
+    let mut client = Client::start_machine(machine());
+    client.initialize().await;
+    wait_for_model(&mut client, "openai-codex", ACCOUNT_MODEL).await;
+    store_account(&place, "account-b", 3600);
+    let stale = client
+        .call("session/new", model_settings(&place, "openai-codex", ACCOUNT_MODEL))
+        .await;
+    let before = models(&mut client, "openai-codex").await;
+    let refresh = client.call("catalog/refresh", json!({})).await.unwrap();
+    let after = models(&mut client, "openai-codex").await;
+    assert!(stale.is_err(), "the previous account model still resolves");
+    assert!(!before.iter().any(|row| row["id"] == ACCOUNT_MODEL));
+    assert!(refresh["errors"][0].as_str().unwrap().contains("HTTP 503"));
+    assert!(after.iter().any(|row| row["id"] == SECOND_MODEL));
+    assert!(!after.iter().any(|row| row["id"] == ACCOUNT_MODEL));
+    client.end().await;
+    let requests = server.await.unwrap();
+    assert_eq!(requests[2].values("chatgpt-account-id"), ["account-b"]);
+}
+
+#[tokio::test(flavor = "local")]
+async fn discovery_keeps_bundled_metadata_that_the_account_does_not_supply() {
+    let place = Place::new("rpc", "discovery_metadata");
+    std::fs::create_dir_all(&place.paths.config).unwrap();
+    std::fs::write(
+        place.paths.config.join("providers.json"),
+        r#"{"providers":[{"id":"openai-codex","baseUrl":"https://chatgpt.com/backend-api/codex/"}]}"#,
+    )
+    .unwrap();
+    let model = "gpt-5.5";
+    let mut discovered = codex_model(model, "list", 0);
+    discovered.as_object_mut().unwrap().remove("input_modalities");
+    let (port, server) = serve(vec![response(&json!({"models": [discovered]}))]).await;
+    let mut machine = place.machine(Box::new(|_| None), Box::new(ScriptedTransport::default()));
+    machine.catalog_endpoints.codex = Some(format!("http://127.0.0.1:{port}/models"));
+    let mut client = Client::start_machine(machine);
+    client.initialize().await;
+    push(&mut client, "token-a", "account-a").await;
+    tokio::time::timeout(Duration::from_secs(4), server)
+        .await
+        .unwrap()
+        .unwrap();
+    let rows = tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let rows = models(&mut client, "openai-codex").await;
+            if let Some(row) = rows.into_iter().find(|row| row["name"] == "Name of gpt-5.5") {
+                break row;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(rows["contextWindow"], 64000);
+    assert_eq!(rows["maxOutputTokens"], 128_000);
+    assert_eq!(rows["tools"], true);
+    assert!(rows["cost"][0]["input"].as_f64().unwrap() > 0.0);
+    assert_eq!(rows["input"], json!(["text", "image"]));
+    assert!(
+        rows["reasoning"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|choice| choice["level"] == "ultra")
+    );
+    client.end().await;
+}
+
 fn configure_account_override(place: &Place) {
     std::fs::create_dir_all(&place.paths.config).unwrap();
     std::fs::write(

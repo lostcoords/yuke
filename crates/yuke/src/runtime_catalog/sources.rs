@@ -268,7 +268,10 @@ impl Discovery {
                         reasoning_levels: reasoning_levels.into(),
                         dialect: Dialect::default(),
                         modalities: Modalities {
-                            input: modalities(&model.input_modalities).into(),
+                            input: model.input_modalities.as_deref().map_or_else(
+                                || Cow::Borrowed(&[Modality::Text, Modality::Image][..]),
+                                |values| modalities(values).into(),
+                            ),
                             output: Cow::Borrowed(&[]),
                         },
                     },
@@ -287,8 +290,7 @@ struct AccountModel {
     priority: i32,
     context_window: Option<u64>,
     supported_reasoning_levels: Vec<ReasoningPreset>,
-    #[serde(default)]
-    input_modalities: Vec<WireName<Modality>>,
+    input_modalities: Option<Vec<WireName<Modality>>>,
     supports_search_tool: Option<bool>,
 }
 

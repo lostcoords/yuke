@@ -4,13 +4,13 @@ use std::rc::Rc;
 use yuke_ai::catalog::{Model, Provider, ReasoningLevel};
 
 use yuke_ai::oauth::Flow;
-use yuke_ai::{Credential, Modality, ReasoningSettings};
+use yuke_ai::{Credential, Modality, OAuth, ReasoningSettings};
 use yuke_engine::{CredentialSource, chain_text};
 use yuke_protocol::{
     ModelInfo, ProviderInfo, ProviderState, ReasoningChoice, ReasoningSelection, RefreshCatalogResult,
 };
 
-use super::{AppError, Shared, StoredKind, login_source};
+use super::{AppError, Shared, login_source};
 use crate::providers::Providers;
 use crate::runtime_catalog::CODEX_ID;
 
@@ -87,19 +87,41 @@ pub(super) enum Refresh {
 }
 
 impl Shared {
-    pub(super) async fn load_discovery_cache(&self) {
-        if self.models.can_discover() {
-            let generation = self.models.generation();
-            let account = login_source(self, CODEX_ID, Flow::Codex).account().await;
-            if generation == self.models.generation() && self.models.load_discovery(account) {
-                self.facts.catalog_changed();
-            }
+    fn discovery_credential(&self) -> Result<Option<OAuth>, AppError> {
+        if !self.models.can_discover() {
+            return Ok(None);
+        }
+        let credential = login_source(self, CODEX_ID, Flow::Codex)
+            .saved_credential()
+            .map_err(|error| AppError::Internal(error.to_string()))?;
+        let oauth = match credential {
+            Some(Credential::OAuth(oauth)) => Some(oauth),
+            _ => None,
+        };
+        if self.models.reconcile(oauth.as_ref()) {
+            self.facts.catalog_changed();
+        }
+        Ok(oauth)
+    }
+
+    pub(super) fn reconcile_discovery(&self) -> Result<(), AppError> {
+        if self.models.has_discovery() {
+            self.discovery_credential()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn load_discovery_cache(&self) {
+        if let Ok(Some(credential)) = self.discovery_credential()
+            && self.models.load_discovery(&credential)
+        {
+            self.facts.catalog_changed();
         }
     }
 
-    pub(super) fn login_changed(self: &Rc<Self>, provider: &str, account: Option<&str>) {
+    pub(super) fn login_changed(self: &Rc<Self>, provider: &str) {
         if provider == CODEX_ID {
-            self.models.login_changed(account);
+            self.models.login_changed();
             self.start_catalog_refresh(Refresh::Account(self.models.generation()));
         }
         self.facts.catalog_changed();
@@ -156,18 +178,14 @@ impl Shared {
 
     async fn refresh_discovery(&self, refresh: Refresh) -> Result<(), String> {
         let generation = self.models.generation();
+        let Some(saved) = self.discovery_credential().map_err(|error| chain_text(&error))? else {
+            return Ok(());
+        };
+        self.models.load_discovery(&saved);
+        if refresh == Refresh::Stale && self.models.discovery_is_fresh() {
+            return Ok(());
+        }
         let source = login_source(self, CODEX_ID, Flow::Codex);
-        if !source.has_pushed() {
-            let stored = crate::auth::stored_kinds(self.machine.paths.data.clone())
-                .await
-                .map_err(|error| chain_text(&*error))?;
-            if stored.get(CODEX_ID) != Some(&StoredKind::Login) && !source.has_pushed() {
-                return Ok(());
-            }
-        }
-        if matches!(refresh, Refresh::Account(_)) {
-            self.load_discovery_cache().await;
-        }
         let credential = source.credential().await.map_err(|error| chain_text(&*error))?;
         if let Credential::OAuth(credential) = credential {
             self.models

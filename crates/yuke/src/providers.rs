@@ -80,22 +80,37 @@ impl LocalProviders {
         }
         if let Some((id, models)) = discovery
             && let Some(provider) = providers.0.iter_mut().find(|provider| provider.id == id)
-            && catalog::PROVIDERS
-                .iter()
-                .any(|integration| integration.id == id && integration.base_url == provider.base_url)
+            && uses_codex_discovery(provider)
         {
             let overrides = self.overrides.get(id);
             let mut visible = HashSet::new();
             // Discovery order is picker order. The previous rows can still open a saved session.
             let mut rows = Vec::new();
-            for (model, list) in models {
-                if overrides.is_some_and(|ids| ids.contains(model.id.as_ref()))
-                    || (Entry {
-                        provider,
-                        model: &model,
-                    })
-                    .bind()
-                    .is_err()
+            for (mut model, list) in models {
+                if overrides.is_some_and(|ids| ids.contains(model.id.as_ref())) {
+                    continue;
+                }
+                // Discovery has account visibility and reasoning controls but no prices or output limits.
+                if let Some(known) = provider
+                    .models
+                    .iter()
+                    .find(|known| known.id == model.id && known.protocol == model.protocol)
+                {
+                    model.limits.context_window = model.limits.context_window.or(known.limits.context_window);
+                    model.limits.max_output_tokens = known.limits.max_output_tokens;
+                    model.cost.clone_from(&known.cost);
+                    model.caps.tools = known.caps.tools;
+                    model.caps.tool_search = model.caps.tool_search.or(known.caps.tool_search);
+                    model.caps.cache_breakpoint = known.caps.cache_breakpoint;
+                    model.dialect = known.dialect;
+                    model.modalities.output.clone_from(&known.modalities.output);
+                }
+                if (Entry {
+                    provider,
+                    model: &model,
+                })
+                .bind()
+                .is_err()
                 {
                     continue;
                 }
@@ -125,6 +140,15 @@ impl LocalProviders {
         }
         providers
     }
+}
+
+/// Discovery applies only to the built-in Codex integration, not a gateway with the same ID.
+pub(crate) fn uses_codex_discovery(provider: &Provider) -> bool {
+    matches!(provider.auth, Auth::OAuth(Flow::Codex))
+        && catalog::PROVIDERS.iter().any(|integration| {
+            integration.id == provider.id
+                && integration.base_url.trim_end_matches('/') == provider.base_url.trim_end_matches('/')
+        })
 }
 
 fn put_model(models: &mut Vec<Model>, model: Model) {

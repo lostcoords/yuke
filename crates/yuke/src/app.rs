@@ -274,6 +274,7 @@ impl Shared {
         let stored = crate::auth::stored_kinds(self.machine.paths.data.clone())
             .await
             .map_err(|error| AppError::Internal(error.to_string()))?;
+        self.reconcile_discovery()?;
         let providers = self.providers();
         let logins = self.logins.borrow();
         let providers = providers
@@ -369,7 +370,7 @@ impl Shared {
                 Some(Ok(grant)) => {
                     match crate::auth::save_login(&provider, grant, shared.machine.paths.data.clone()).await {
                         Ok(()) => {
-                            shared.login_changed(&provider, None);
+                            shared.login_changed(&provider);
                             LoginOutcome::Succeeded
                         }
                         Err(error) => LoginOutcome::Failed {
@@ -545,7 +546,7 @@ impl Shared {
         crate::auth::logout(provider, self.machine.paths.data.clone())
             .await
             .map_err(|error| AppError::Internal(error.to_string()))?;
-        self.login_changed(provider, None);
+        self.login_changed(provider);
         Ok(())
     }
 
@@ -725,7 +726,7 @@ impl App {
             mcp_logins: RefCell::default(),
             last_login: Cell::new(0),
         });
-        shared.load_discovery_cache().await;
+        shared.load_discovery_cache();
         let sessions = SessionService::new(Rc::clone(&shared));
         let (runtime, reporter) = match start_runtime(&shared, &sessions).await {
             Ok(started) => started,
@@ -866,9 +867,8 @@ impl App {
         };
         let source = login_source(&self.shared, &provider.id, flow);
         let pushed = Pushed::new(params).map_err(AppError::Invalid)?;
-        let account = pushed.account_id().map(str::to_owned);
         source.push(pushed);
-        self.shared.login_changed(&provider.id, account.as_deref());
+        self.shared.login_changed(&provider.id);
         Ok(())
     }
 
@@ -1036,6 +1036,9 @@ async fn stop_runtime(shared: &Shared, runtime: Runtime, reporter: JoinHandle<()
 
 /// The model of `reference`, with the credential source of its provider: an API key, or the login of `shared`.
 fn model_of(reference: &ModelReference, shared: &Shared) -> Result<ModelAccess, AppError> {
+    if reference.provider == crate::runtime_catalog::CODEX_ID {
+        shared.reconcile_discovery()?;
+    }
     let selector = format!("{}/{}", reference.provider, reference.model);
     let providers = shared.providers();
     let entry = providers

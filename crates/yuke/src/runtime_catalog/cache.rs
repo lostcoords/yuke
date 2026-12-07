@@ -69,6 +69,10 @@ impl<T: CatalogReply> Cached<T> {
         self.record.scope.account.as_deref()
     }
 
+    pub(super) fn no_store(&self) -> bool {
+        self.record.policy.no_store
+    }
+
     pub(super) fn is_fresh(&self) -> bool {
         !self.record.policy.no_cache && now() < self.record.policy.fresh_until
     }

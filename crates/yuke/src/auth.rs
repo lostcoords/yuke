@@ -115,11 +115,6 @@ impl Pushed {
             account_id: params.account_id,
         })
     }
-
-    /// The stable account ID, when the client supplied one.
-    pub(crate) fn account_id(&self) -> Option<&str> {
-        self.account_id.as_deref()
-    }
 }
 
 impl fmt::Debug for Pushed {
@@ -292,15 +287,18 @@ impl LoginSource {
         lock(&self.0.pushed).is_some()
     }
 
-    /// The account in the active login, without refreshing its token. A pushed login replaces the stored one.
-    pub(crate) async fn account(&self) -> Option<String> {
+    /// The active login as stored, without checking its expiry or renewing its token.
+    pub(crate) fn saved_credential(&self) -> Result<Option<Credential>, Box<dyn Error + Send + Sync>> {
         if let Some(pushed) = lock(&self.0.pushed).as_ref() {
-            return pushed.account_id.clone();
+            return Ok(Some(
+                self.0
+                    .flow
+                    .credential(pushed.access_token.clone(), pushed.account_id.clone()),
+            ));
         }
-        let stored = self.0.stored().await.ok();
-        match lock(&self.0.pushed).as_ref() {
-            Some(pushed) => pushed.account_id.clone(),
-            None => stored.and_then(|login| login.account_id),
+        match read(&self.0.file)?.remove(&self.0.provider) {
+            Some(Stored::Login(login)) => Ok(Some(self.0.flow.credential(login.access_token, login.account_id))),
+            Some(Stored::ApiKey { .. }) | None => Ok(None),
         }
     }
 }
