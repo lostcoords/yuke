@@ -351,15 +351,16 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
    */
   const settingsOf = async (from: "saved" | "savedOrPicker" | "picker"): Promise<SessionSettings | undefined> => {
     const providers = (await ctx.get("catalog").list()).providers;
-    const models = providers.flatMap((provider) => provider.models.map((model) => ({ provider: provider.id, model })));
-    const visible = models.filter((entry) => !entry.model.hidden);
-    if (models.length === 0) {
+    const visible = providers.flatMap((provider) =>
+      provider.models.filter((model) => !model.hidden).map((model) => ({ provider: provider.id, model })),
+    );
+    if (providers.length === 0) {
       // The header of an empty chat tells how to start, so a start without a provider gives no notice.
       if (from !== "saved") ctx.notify("info", "No provider is ready: run /login");
       return undefined;
     }
     const saved = from === "picker" ? undefined : chat.choice.current;
-    let chosen = models.find(
+    let chosen = visible.find(
       (entry) => entry.provider === saved?.model.provider && entry.model.id === saved?.model.model,
     );
     let reasoning = chosen?.model.reasoning.find((choice) => choice.level === saved?.reasoning);
