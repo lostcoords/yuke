@@ -31,6 +31,7 @@ declare module "yuke:internal/native" {
     McpServer,
     NoticeLevel,
     NoticeParams,
+    RefreshCatalogResult,
     RemovePluginParams,
     SessionId,
     SessionRow,
@@ -602,6 +603,7 @@ declare module "yuke:internal/native" {
   export function sessionJobs(id: SessionId): Job[];
   export function sessionMcpServers(id: SessionId): McpServer[];
   export function catalogList(all: boolean): Promise<ListCatalogResult>;
+  export function catalogRefresh(request: null): Operation<RefreshCatalogResult>;
   export function authLogin(provider: string): Promise<LoginResult>;
   export function authWaitForLogin(id: LoginId): Promise<LoginOutcome>;
   export function authCancelLogin(id: LoginId): void;

@@ -66,14 +66,18 @@ impl Client {
 
     /// The only client of a server whose logins and refreshes get `exchange`.
     fn start_with(place: &Place, transport: Box<dyn Transport>, exchange: ScriptedExchange) -> Client {
-        let (input, server_input) = tokio::io::duplex(1 << 16);
-        let (server_output, output) = tokio::io::duplex(1 << 16);
         let machine = Machine {
             exchange: Arc::new(exchange),
             // A plugin of a test reaches the credentials through `yuke:internal/sessions`, as the bundled `login` does.
             internal_imports: true,
             ..place.machine(Box::new(with_key), transport)
         };
+        Client::start_machine(machine)
+    }
+
+    fn start_machine(machine: Machine) -> Client {
+        let (input, server_input) = tokio::io::duplex(1 << 16);
+        let (server_output, output) = tokio::io::duplex(1 << 16);
         let server = tokio::task::spawn_local(serve(
             machine,
             Duration::from_secs(10),
@@ -312,6 +316,7 @@ async fn turn(client: &mut Client, session: &Value, text: &str) {
 }
 
 mod auth;
+mod catalog;
 mod jobs;
 mod mcp;
 mod mcp_login;

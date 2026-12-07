@@ -267,6 +267,13 @@ pub trait Sessions {
     /// Returns why the request failed.
     async fn catalog(&self, all: bool) -> Result<ListCatalogResult, SessionsError>;
 
+    /// Refresh the public catalog and discover models for active accounts.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the operation could not run.
+    async fn refresh_catalog(&self) -> Result<yuke_protocol::RefreshCatalogResult, SessionsError>;
+
     /// Start a device login of `provider`, and give its code, as `auth/login` does.
     ///
     /// # Errors

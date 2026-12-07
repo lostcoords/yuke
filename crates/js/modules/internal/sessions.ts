@@ -9,6 +9,7 @@ import {
   authSetApiKey,
   authWaitForLogin,
   catalogList,
+  catalogRefresh,
   mcpCancelLogin,
   mcpCompleteLogin,
   mcpLogin,
@@ -216,6 +217,7 @@ export function sessionsOf(plugin: string, signal: AbortSignal): Sessions {
 /** The catalog of the providers and their models. */
 export const catalog: Catalog = {
   list: async (options) => await catalogList(options?.all === true),
+  refresh: (options) => underStop(options?.signal, () => catalogRefresh(null)),
 } satisfies Catalog;
 
 /** A device login that has started. The user opens the URL and enters the code. */

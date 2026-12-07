@@ -20,7 +20,7 @@ pub use auth::{
 };
 pub use catalog::{
     ListCatalogParams, ListCatalogResult, ModelInfo, ProviderCredential, ProviderInfo, ProviderState, ReasoningChoice,
-    ReasoningSelection,
+    ReasoningSelection, RefreshCatalogResult,
 };
 pub use event::{CommitEvent, SessionEvent, StoredEvent};
 pub use id::{DraftId, EventNumber, InputId, InstanceId, InteractionId, JobId, LoginId, SessionId};

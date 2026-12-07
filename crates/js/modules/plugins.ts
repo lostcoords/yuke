@@ -35,6 +35,7 @@ import type {
   NoticeParams,
   Question,
   QuestionAnswer,
+  RefreshCatalogResult,
   RequestSettings,
   SessionId,
   SessionRow,
@@ -199,6 +200,8 @@ export interface SessionHandle extends Disposable {
 export interface Catalog {
   /** Every provider with `options.all`, else only the providers that are ready. Only a ready provider has models. */
   readonly list: (options?: { readonly all?: boolean }) => Promise<ListCatalogResult>;
+  /** Refresh the public catalog and active account discovery. A failed source keeps its last valid data. */
+  readonly refresh: (options?: { readonly signal?: AbortSignal }) => Promise<RefreshCatalogResult>;
 }
 
 /** The value of `ctx.get(name)`. A service in `uses` is present, because its provider loads first. `tui` can be `undefined`. */

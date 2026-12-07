@@ -106,10 +106,27 @@ async fn run_turn(
     watcher: &Watcher,
     cancellation_token: &CancellationToken,
 ) -> Result<Finished, String> {
+    if let Some(selector) = task.model.as_deref()
+        && matches!(
+            app.providers().lookup(selector),
+            Err(yuke_ai::catalog::Error::UnknownModel)
+        )
+    {
+        // Print mode does not start a background refresh. Wait once before deciding that the model is unknown.
+        let refresh = tokio::select! {
+            () = cancellation_token.cancelled() => return Err("model catalog refresh cancelled".to_owned()),
+            result = app.shared().refresh_catalog() => result.map_err(|error| chain_text(&error))?,
+        };
+        if !refresh.errors.is_empty()
+            && let Err(error) = app.providers().lookup(selector)
+        {
+            return Err(format!("{selector}: {error}\n{}", refresh.errors.join("\n")));
+        }
+    }
     let id = match task.session {
         SessionChoice::New => {
             let selector = task.model.as_deref().ok_or("no model: pass --model <PROVIDER/MODEL>")?;
-            let choice = task.reasoning.ok_or(NO_REASONING)?;
+            let choice = task.reasoning.clone().ok_or(NO_REASONING)?;
             let settings = new_settings(&app.providers(), selector, choice, cwd)?;
             app.sessions()
                 .create(settings, None)
@@ -195,7 +212,7 @@ fn new_settings(
 /// Open session `id` in `app`. A model or a level of `task` replaces the one of the session with a settings event.
 async fn existing_session(task: &Task, id: SessionId, app: &App) -> Result<SessionId, String> {
     let changed = |saved: &SessionSettings, providers: &Providers| {
-        let Some(choice) = task.reasoning else {
+        let Some(choice) = task.reasoning.clone() else {
             return Ok(None);
         };
         let selector = match &task.model {

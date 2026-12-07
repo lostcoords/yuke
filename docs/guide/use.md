@@ -56,6 +56,7 @@ Some commands take text after the word, such as `/login anthropic`. A draft that
 | `/logout [PROVIDER]` | Remove the API key or the login that yuke stored for a provider. A key in an environment variable stays: unset the variable. |
 | `/mcp [SERVER \| logout SERVER]` | List the MCP servers of the session with their states. Choose a server that needs a login to open its dialog. `/mcp SERVER` picks a server by name, and `/mcp logout SERVER` removes its stored login. See [MCP servers](mcp.md#oauth-login). |
 | `/model` | Choose the model and the reasoning level of the session. It fails while a turn runs or a message waits. |
+| `/model refresh` | Refresh the public catalog and available account model lists. |
 | `/new` | Start a new session. The old session closes, and `/sessions` finds it. See [Switch sessions](#switch-sessions). |
 | `/rename` | Rename the session in a dialog. |
 | `/sessions` | Show the recent sessions of this folder, and switch to one of them. `tab` switches between this folder and every folder. Type to filter. |

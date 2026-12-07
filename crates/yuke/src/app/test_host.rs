@@ -442,6 +442,7 @@ impl TestPlace {
             exchange: Arc::clone(&http) as _,
             http,
             interface: None,
+            catalog_endpoints: crate::runtime_catalog::Endpoints::DISABLED,
             internal_imports,
             test: Some(TestSetup {
                 cache: cache.to_owned(),

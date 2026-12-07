@@ -98,7 +98,7 @@ export type ChatCommandName =
 
 /** What one command of the chat does. A disabled command does not run, and `false` lets its key go on. */
 export interface ChatCommand {
-  readonly run: () => false | void | Promise<void>;
+  readonly run: (args?: string) => false | void | Promise<void>;
   readonly enabled?: () => boolean;
 }
 
@@ -352,6 +352,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
   const settingsOf = async (from: "saved" | "savedOrPicker" | "picker"): Promise<SessionSettings | undefined> => {
     const providers = (await ctx.get("catalog").list()).providers;
     const models = providers.flatMap((provider) => provider.models.map((model) => ({ provider: provider.id, model })));
+    const visible = models.filter((entry) => !entry.model.hidden);
     if (models.length === 0) {
       // The header of an empty chat tells how to start, so a start without a provider gives no notice.
       if (from !== "saved") ctx.notify("info", "No provider is ready: run /login");
@@ -364,8 +365,12 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     let reasoning = chosen?.model.reasoning.find((choice) => choice.level === saved?.reasoning);
     if (chosen === undefined || reasoning === undefined) {
       if (from === "saved") return undefined;
+      if (visible.length === 0) {
+        ctx.notify("info", "No models are available for selection");
+        return undefined;
+      }
       chosen = await tui.select({
-        items: models,
+        items: visible,
         label: (entry) => `${entry.provider}/${entry.model.id}`,
         signal: mount.signal,
       });
@@ -398,8 +403,18 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
    * one with the choice. A chat with a root also saves them in the root. The root keeps its folder and the rest of its
    * settings.
    */
-  const chooseModel = (): Promise<void> =>
+  const chooseModel = (args?: string): Promise<void> =>
     exclusive("yuke could not change the model", async () => {
+      if (args === "refresh") {
+        const result = await ctx.get("catalog").refresh({ signal: mount.signal });
+        if (result.errors.length === 0) ctx.notify("info", "Model catalog refreshed");
+        else for (const error of result.errors) ctx.notify("warn", error);
+        return;
+      }
+      if (args !== undefined) {
+        ctx.notify("info", "Use /model to choose a model or /model refresh to update the catalog");
+        return;
+      }
       const settings = await settingsOf("picker");
       if (settings === undefined) return;
       // A root that this pick creates has the pick, so it needs no settings change.

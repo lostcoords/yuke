@@ -69,6 +69,17 @@ its first message:
 7. `4:/mcp,0.5:enter,1.5:ctrl+c,0.2:ctrl+c`: the notice says `The session has no MCP servers`, the header shows
    `small default`, and `sessions` is empty.
 
+### Model catalog refresh
+
+With empty profile folders, run the binary through the same driver:
+
+```sh
+mise exec -- python3 -I .agents/skills/verify-yuke/scripts/tui.py --cwd /tmp --screens --size 120x30 --keys "4:/model refresh,0.3:enter,1.5:ctrl+c,0.2:ctrl+c"
+```
+
+Expect `Model catalog refreshed` before the quit. This journey uses the public catalog endpoint and sends no model request.
+The RPC catalog tests use loopback replies to cover account discovery, cache fallback, and the failure cases.
+
 ## Limits
 
 - The screen model knows cursor moves and text. It skips styles, so a check of a color needs a frame test.

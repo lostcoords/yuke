@@ -2,6 +2,7 @@
 //! `//` and `/* */` comments, and an unknown field is an error.
 
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Deserializer};
@@ -21,7 +22,117 @@ const FILE: &str = "providers.json";
 
 /// The built-in providers with the changes and the additions of `providers.json`.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Providers(Vec<Provider>);
+pub(crate) struct Providers(Vec<Provider>, HashMap<String, HashSet<String>>);
+
+/// The local integrations with the explicitly configured model IDs.
+pub(crate) struct LocalProviders {
+    providers: Providers,
+    overrides: HashMap<String, HashSet<String>>,
+}
+
+impl LocalProviders {
+    pub(crate) fn load(folder: &Path) -> Result<Self, String> {
+        let path = folder.join(FILE);
+        let file = read_json::<File>(&path)?.unwrap_or_default();
+        let mut overrides = HashMap::<String, HashSet<String>>::new();
+        for provider in &file.providers {
+            if let Some(models) = &provider.models {
+                overrides
+                    .entry(provider.id.clone())
+                    .or_default()
+                    .extend(models.iter().map(|model| model.id.clone()));
+            }
+        }
+        let providers = Providers::from_file(file).map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(Self { providers, overrides })
+    }
+
+    pub(crate) fn effective(
+        &self,
+        remote: impl Iterator<Item = (String, Vec<Model>)>,
+        discovery: Option<(&str, Vec<(Model, bool)>)>,
+    ) -> Providers {
+        let mut providers = self.providers.clone();
+        for (id, models) in remote {
+            let Some(integration) = catalog::PROVIDERS.iter().find(|provider| provider.id == id) else {
+                continue;
+            };
+            let Some(provider) = providers.0.iter_mut().find(|provider| provider.id == id) else {
+                continue;
+            };
+            let overrides = self.overrides.get(&id);
+            for model in models {
+                if !overrides.is_some_and(|ids| ids.contains(model.id.as_ref()))
+                    && integration
+                        .endpoints
+                        .iter()
+                        .any(|endpoint| endpoint.protocol == model.protocol)
+                    && (Entry {
+                        provider,
+                        model: &model,
+                    })
+                    .bind()
+                    .is_ok()
+                {
+                    put_model(provider.models.to_mut(), model);
+                }
+            }
+        }
+        if let Some((id, models)) = discovery
+            && let Some(provider) = providers.0.iter_mut().find(|provider| provider.id == id)
+            && catalog::PROVIDERS
+                .iter()
+                .any(|integration| integration.id == id && integration.base_url == provider.base_url)
+        {
+            let overrides = self.overrides.get(id);
+            let mut visible = HashSet::new();
+            // Discovery order is picker order. The previous rows can still open a saved session.
+            let mut rows = Vec::new();
+            for (model, list) in models {
+                if overrides.is_some_and(|ids| ids.contains(model.id.as_ref()))
+                    || (Entry {
+                        provider,
+                        model: &model,
+                    })
+                    .bind()
+                    .is_err()
+                {
+                    continue;
+                }
+                if list {
+                    visible.insert(model.id.to_string());
+                }
+                rows.push(model);
+            }
+            let discovered: HashSet<_> = rows.iter().map(|model| model.id.clone()).collect();
+            rows.extend(
+                provider
+                    .models
+                    .iter()
+                    .filter(|model| !discovered.contains(&model.id))
+                    .cloned(),
+            );
+            let hidden = rows
+                .iter()
+                .filter(|model| {
+                    !visible.contains(model.id.as_ref())
+                        && !overrides.is_some_and(|ids| ids.contains(model.id.as_ref()))
+                })
+                .map(|model| model.id.to_string())
+                .collect();
+            providers.1.insert(id.to_owned(), hidden);
+            provider.models = rows.into();
+        }
+        providers
+    }
+}
+
+fn put_model(models: &mut Vec<Model>, model: Model) {
+    match models.iter_mut().find(|existing| existing.id == model.id) {
+        Some(existing) => *existing = model,
+        None => models.push(model),
+    }
+}
 
 impl Providers {
     /// The providers with the file in the config folder `folder`. A missing file gives the built-in providers.
@@ -30,11 +141,7 @@ impl Providers {
     ///
     /// Returns a text that names the file, the entry, and the field of the first bad value.
     pub(crate) fn load(folder: &Path) -> Result<Providers, String> {
-        let path = folder.join(FILE);
-        match read_json::<File>(&path)? {
-            Some(file) => Providers::from_file(file).map_err(|error| format!("{}: {error}", path.display())),
-            None => Ok(Providers(catalog::PROVIDERS.to_vec())),
-        }
+        LocalProviders::load(folder).map(|local| local.providers)
     }
 
     /// Apply the entries of `file` to the built-in providers, and give the result.
@@ -47,12 +154,17 @@ impl Providers {
                 .apply(&mut providers)
                 .map_err(|error| format!("provider {id}: {error}"))?;
         }
-        Ok(Providers(providers))
+        Ok(Providers(providers, HashMap::new()))
     }
 
     /// The providers in catalog order: the built-in ones, then the additions of the file.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Provider> {
         self.0.iter()
+    }
+
+    /// Whether discovery hides an otherwise resolvable model.
+    pub(crate) fn hidden(&self, provider: &str, model: &str) -> bool {
+        self.1.get(provider).is_some_and(|models| models.contains(model))
     }
 
     /// Find the model that a `provider/model` selector names.
@@ -108,7 +220,7 @@ impl Providers {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
     #[serde(default)]
@@ -283,11 +395,7 @@ impl ProviderPatch {
                 let model = entry
                     .model(&provider.endpoints)
                     .map_err(|error| format!("model {id}: {error}"))?;
-                let models = provider.models.to_mut();
-                match models.iter_mut().find(|built_in| built_in.id == model.id) {
-                    Some(built_in) => *built_in = model,
-                    None => models.push(model),
-                }
+                put_model(provider.models.to_mut(), model);
             }
         }
         check(provider)

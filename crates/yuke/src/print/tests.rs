@@ -904,3 +904,56 @@ fn the_json_report_names_the_session_the_end_and_the_text() {
         r#"{"sessionId":"01010101-0101-0101-0101-010101010101","end":{"kind":"completed","finishReason":"stop"},"text":"done"}"#
     );
 }
+
+#[tokio::test(flavor = "local")]
+async fn a_cold_model_selector_waits_for_discovery_and_uses_the_cache_on_the_next_run() {
+    use yuke_ai::scripted::ScriptedAnswer;
+    use yuke_http::testing::{Answer, listen};
+
+    let place = Place::new("print", "runtime_catalog_cold_model");
+    let model = "new-openai-model";
+    assert!(yuke_ai::catalog::resolve(&format!("openai/{model}")).is_err());
+    let (port, server) = listen(Answer {
+        status: 200,
+        body: serde_json::json!({
+            "catalog_rev": "new",
+            "providers": [{"id": "openai", "models": [{
+                "id": model, "name": "New model", "upstream_id": "new-wire-id",
+                "protocol": "openai_responses", "reasoning_levels": ["ultra"]
+            }]}]
+        })
+        .to_string()
+        .into_bytes(),
+        ..Answer::default()
+    })
+    .await;
+    let transport = ScriptedTransport::default();
+    let chosen = Task {
+        model: Some(format!("openai/{model}")),
+        reasoning: Some("ultra".parse().unwrap()),
+        ..task("Try the catalog.", SessionChoice::New)
+    };
+
+    for reply in ["Cold", "Offline"] {
+        transport.push_answer(ScriptedAnswer::Text {
+            text: reply.to_owned(),
+            input_tokens: 12,
+        });
+        let mut machine = place.machine(
+            Box::new(|name| (name == "OPENAI_API_KEY").then(|| "test-key".into())),
+            Box::new(transport.clone()),
+        );
+        machine.catalog_endpoints.public = Some(format!("http://127.0.0.1:{port}/catalog?executable=true"));
+        let finished = run(&chosen, machine, &place.work, CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(finished.text, reply);
+    }
+    assert_eq!(server.await.unwrap().target, "/catalog?executable=true");
+    let outgoing = transport.requests();
+    for body in outgoing {
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["model"], "new-wire-id");
+        assert_eq!(body["reasoning"]["effort"], "ultra");
+    }
+}

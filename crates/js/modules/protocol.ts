@@ -344,9 +344,9 @@ export type DraftStarted = {
 draftId: DraftId, };
 
 /**
- * A named reasoning effort from the portable set.
+ * A named reasoning effort. A model can advertise a name that this version of yuke has never seen.
  */
-export type Effort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type Effort = string;
 
 /**
  * How a turn ended, and how long the whole turn took.
@@ -844,6 +844,10 @@ id: string,
  */
 name: string, 
 /**
+ * Omit this model from new selections. It can still serve a saved session.
+ */
+hidden: boolean, 
+/**
  * The context window in tokens. It is absent when the catalog does not know it.
  */
 contextWindow?: number, 
@@ -1264,6 +1268,15 @@ thinking?: Thinking,
  * How hard the model thinks. Without it, the endpoint default applies.
  */
 effort?: Effort, };
+
+/**
+ * The result of `catalog/refresh`. Each source that fails leaves its last valid data in use.
+ */
+export type RefreshCatalogResult = { 
+/**
+ * The failures of this refresh, each with its source.
+ */
+errors: Array<string>, };
 
 /**
  * Refusal text arrives.

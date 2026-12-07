@@ -14,7 +14,8 @@ use yuke_ai::Blob;
 use crate::{
     AddPluginsResult, CheckPluginsResult, EventNumber, FindPluginsResult, InputId, InstanceId,
     InteractionRespondParams, ListCatalogResult, ListMcpServersResult, ListPluginsResult, LoginResult, McpLoginResult,
-    SessionId, SessionRow, SessionSettings, SessionTitle, SessionUpdateParams, StoredEvent, SyncPluginsResult,
+    RefreshCatalogResult, SessionId, SessionRow, SessionSettings, SessionTitle, SessionUpdateParams, StoredEvent,
+    SyncPluginsResult,
 };
 
 /// The protocol version that this crate speaks.
@@ -146,6 +147,8 @@ client_requests!(
     "auth/setApiKey" => SetApiKey(crate::SetApiKeyParams) -> EmptyResult,
     /// List the providers and their models.
     "catalog/list" => ListCatalog(crate::ListCatalogParams) -> ListCatalogResult,
+    /// Refresh the public catalog and available account discovery.
+    "catalog/refresh" => RefreshCatalog(EmptyParams) -> RefreshCatalogResult,
     /// List the running background jobs of an open session.
     "job/list" => ListJobs(SessionParams) -> ListJobsResult,
     /// Stop a running background job, and wait for its end. The `job` update with the end comes before the answer. A

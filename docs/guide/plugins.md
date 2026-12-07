@@ -190,7 +190,7 @@ The bundled `chat` plugin provides the `chat` service. A consumer of `chat` need
 | `session.update` | `sessionId` and `update` |
 | `session.closed` | `sessionId` |
 | `notice` | `level`, `source`, `text`, and `sessionId` |
-| `catalog.changed` | No data. A login, a logout, or a credential changed the ready providers. |
+| `catalog.changed` | No data. The effective catalog changed after a refresh, profile reload, or credential change. |
 | `theme.changed` | Theme `name` and terminal `background`. Only the TUI sends it. |
 
 A `session.opened` listener first receives the sessions that are already open. A `session.update` has a `kind`, such as `state`.
@@ -211,6 +211,12 @@ The installer puts the public API of your release in `~/.local/lib/yuke`:
 | `tsconfig.json` | The configuration that maps each `yuke:*` import to these files. |
 
 The doc comments in these files describe each member. Do not import `yuke:internal/*`.
+
+## Read or refresh the model catalog
+
+Use `ctx.get("catalog").list()` to read the ready providers and their models. Pass `{ all: true }` to include providers that need credentials. Omit models with `hidden: true` from a picker. A saved session can still use a hidden model.
+
+Call `ctx.get("catalog").refresh({ signal })` to refresh the public catalog and the active Codex account's model list. The result lists source failures in `errors`. Listen for `catalog.changed` to update a view after a refresh or credential change.
 
 ## Test and debug
 

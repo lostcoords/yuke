@@ -138,15 +138,29 @@ def type_parameter_count(rest: str) -> int:
 
 def extract_base(revision: str, destination: Path) -> Path:
     """Write the `crates/js` declarations and modules of `revision` below `destination`. Give the folder of `crates/js`."""
-    tar = destination / "base.tar"
-    subprocess.run(
-        ["git", "archive", "--format=tar", f"--output={tar}", revision,
-         "crates/js/types", "crates/js/modules", "crates/js/tsconfig.json"],
-        cwd=ROOT, check=True, capture_output=True,
-    )
-    (destination / "base").mkdir()
-    subprocess.run(["tar", "-xf", str(tar), "-C", str(destination / "base")], check=True)
-    return destination / "base" / "crates" / "js"
+    paths = ["crates/js/types", "crates/js/modules", "crates/js/tsconfig.json"]
+    base = destination / "base"
+    base.mkdir()
+    if (ROOT / ".jj").is_dir():
+        command = ["mise", "exec", "--", "jj", "--ignore-working-copy", "--color", "never", "--no-pager"]
+        files = subprocess.run(
+            [*command, "file", "list", "-r", revision, *paths],
+            cwd=ROOT, check=True, capture_output=True, text=True,
+        ).stdout.splitlines()
+        for name in files:
+            output = base / name
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with output.open("wb") as stream:
+                subprocess.run([*command, "file", "show", "-r", revision, name], cwd=ROOT,
+                               check=True, stdout=stream, stderr=subprocess.PIPE)
+    else:
+        tar = destination / "base.tar"
+        subprocess.run(
+            ["mise", "exec", "--", "git", "archive", "--format=tar", f"--output={tar}", revision, *paths],
+            cwd=ROOT, check=True, capture_output=True,
+        )
+        subprocess.run(["mise", "exec", "--", "tar", "-xf", str(tar), "-C", str(base)], check=True)
+    return base / "crates" / "js"
 
 
 def emit_declarations(crate: Path, output: Path) -> dict[str, str]:

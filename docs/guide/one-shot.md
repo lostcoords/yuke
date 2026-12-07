@@ -6,6 +6,8 @@ description: Run one task without the TUI, in a script or a CI job, and read its
 
 `yuke -p` runs one task without the TUI. yuke prints the final answer and exits. See [Command line](cli.md) for all flags.
 
+If `--model` names a model that the local catalog lacks for a known provider, yuke waits for one catalog refresh before it resolves the selector again. yuke resolves a model already in the local catalog without waiting for a refresh. Use `yuke model refresh` to update the catalog before the run.
+
 ## Run a task
 
 A new session needs both a model and a reasoning level. For example, with `ANTHROPIC_API_KEY` set:

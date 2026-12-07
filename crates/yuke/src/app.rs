@@ -52,7 +52,8 @@ use crate::config::{Config, read_json};
 use crate::paths::Paths;
 use crate::plugins::{self, Outcome};
 use crate::prompt::{self, Environment, Prompt};
-use crate::providers::Providers;
+use crate::providers::{LocalProviders, Providers};
+use crate::runtime_catalog::{Catalog, Endpoints};
 
 /// The source of the notices of yuke. A plugin name has no `:`, so no plugin notice has this source.
 pub(crate) const SOURCE: &str = "host:yuke";
@@ -75,6 +76,7 @@ pub(crate) struct Machine {
     /// Sends the requests of `fetch` in the plugins and of the remote MCP servers. Neither sets an idle timeout: the
     /// signal stops a fetch, and a tool call can work for long.
     pub(crate) http: Arc<yuke_http::Client>,
+    pub(crate) catalog_endpoints: Endpoints,
     /// The terminal interface, or `None` with no view.
     /// Each runtime of a reload draws on its display.
     pub(crate) interface: Option<yuke_js::Interface>,
@@ -118,6 +120,8 @@ pub(crate) struct Shared {
     machine: Machine,
     /// The parts of the profile that a reload replaces.
     profile: RefCell<Profile>,
+    models: Catalog,
+    catalog_stop: CancellationToken,
     store: Arc<dyn Store>,
     /// Waits before each retry of a model request.
     timer: Rc<dyn Timer>,
@@ -156,8 +160,6 @@ struct InProgress {
 
 /// The profile data that a reload replaces. A reader clones it before an await.
 struct Profile {
-    /// The providers of `providers.json` and of the catalog.
-    providers: Rc<Providers>,
     /// The folder of each plugin of the profile, in load order, also of a plugin that failed to load.
     plugin_folders: Rc<[PathBuf]>,
     /// The outcome of each plugin of `config.json` at the last load, with the failures of the runtime.
@@ -170,12 +172,10 @@ impl Profile {
     /// The profile of the config folder of `paths`, and its plugins in load order. It makes the data folder of each
     /// plugin.
     fn load(paths: &Paths) -> Result<(Self, Vec<yuke_js::Plugin>), String> {
-        let providers = Providers::load(&paths.config)?;
         let config: Config = read_json(&paths.config.join("config.json"))?.unwrap_or_default();
         let list = plugins::plugins(&paths.config, &config, &paths.data)?;
         plugins::create_data_folders(&list.load)?;
         let profile = Self {
-            providers: Rc::new(providers),
             plugin_folders: Self::plugin_folders(&list.load),
             outcomes: list.outcomes,
             session_idle: Duration::from_secs(
@@ -256,7 +256,7 @@ impl Shared {
 
     /// The providers now.
     fn providers(&self) -> Rc<Providers> {
-        Rc::clone(&self.profile.borrow().providers)
+        self.models.providers()
     }
 
     /// The wait of a session with running jobs and no holder before it closes.
@@ -310,7 +310,8 @@ impl Shared {
                         }
                     }
                 };
-                (all || matches!(state, ProviderState::Ready { .. })).then(|| catalog::provider_info(provider, state))
+                (all || matches!(state, ProviderState::Ready { .. }))
+                    .then(|| catalog::provider_info(&providers, provider, state))
             })
             .collect();
         Ok(ListCatalogResult { providers })
@@ -368,7 +369,7 @@ impl Shared {
                 Some(Ok(grant)) => {
                     match crate::auth::save_login(&provider, grant, shared.machine.paths.data.clone()).await {
                         Ok(()) => {
-                            shared.facts.catalog_changed();
+                            shared.login_changed(&provider, None);
                             LoginOutcome::Succeeded
                         }
                         Err(error) => LoginOutcome::Failed {
@@ -527,7 +528,7 @@ impl Shared {
     ///
     /// Returns [`AppError::Invalid`] for an unknown provider, and [`AppError::Internal`] when yuke cannot update
     /// `auth.json`.
-    pub(crate) async fn logout(&self, provider: &str) -> Result<(), AppError> {
+    pub(crate) async fn logout(self: &Rc<Self>, provider: &str) -> Result<(), AppError> {
         self.providers().get(provider).map_err(AppError::Invalid)?;
         let earlier = self.pending_logins.borrow_mut().remove(provider);
         if let Some(earlier) = earlier {
@@ -544,7 +545,7 @@ impl Shared {
         crate::auth::logout(provider, self.machine.paths.data.clone())
             .await
             .map_err(|error| AppError::Internal(error.to_string()))?;
-        self.facts.catalog_changed();
+        self.login_changed(provider, None);
         Ok(())
     }
 
@@ -690,6 +691,8 @@ impl App {
             facts: Rc::clone(&facts),
         });
         let (profile, plugins) = Profile::load(&machine.paths)?;
+        let local = LocalProviders::load(&machine.paths.config)?;
+        let models = Catalog::load(&machine.paths.cache, machine.catalog_endpoints.clone(), local);
         // The full outputs of the commands and the logs of the jobs go to a folder of this process, which the shutdown
         // removes. A test keeps the folder in its own place.
         let processes_folder = match &machine.test {
@@ -707,6 +710,8 @@ impl App {
         let shared = Rc::new(Shared {
             machine,
             profile: RefCell::new(profile),
+            models,
+            catalog_stop: CancellationToken::new(),
             store,
             timer,
             processes,
@@ -720,6 +725,7 @@ impl App {
             mcp_logins: RefCell::default(),
             last_login: Cell::new(0),
         });
+        shared.load_discovery_cache().await;
         let sessions = SessionService::new(Rc::clone(&shared));
         let (runtime, reporter) = match start_runtime(&shared, &sessions).await {
             Ok(started) => started,
@@ -738,6 +744,9 @@ impl App {
             processes_folder,
             sessions,
         };
+        if mode == RunMode::Server {
+            app.shared.start_catalog_refresh(catalog::Refresh::Stale);
+        }
         Ok((app, plugins))
     }
 
@@ -775,11 +784,14 @@ impl App {
         }
         // The new plugins use the new providers, for example in a model request of their `apply`.
         let (profile, plugins) = Profile::load(&self.shared.machine.paths).map_err(AppError::Invalid)?;
+        let local = LocalProviders::load(&self.shared.machine.paths.config).map_err(AppError::Invalid)?;
+        let old_local = self.shared.models.set_local(Rc::new(local));
         let old_profile = std::mem::replace(&mut *self.shared.profile.borrow_mut(), profile);
         // The new plugins load before the old plugins close. A runtime cannot load plugins after it closes its plugins.
         let (runtime, reporter) = match start_runtime(&self.shared, &self.sessions).await {
             Ok(started) => started,
             Err(error) => {
+                self.shared.models.set_local(old_local);
                 *self.shared.profile.borrow_mut() = old_profile;
                 return Err(AppError::Internal(chain_text(&error)));
             }
@@ -796,6 +808,7 @@ impl App {
                         live::close_plugins(&self.shared, &script).await;
                     }
                     stop_runtime(&self.shared, runtime, reporter).await;
+                    self.shared.models.set_local(old_local);
                     *self.shared.profile.borrow_mut() = old_profile;
                     return Err(error);
                 }
@@ -811,6 +824,8 @@ impl App {
         drop(held);
         drop(reload);
         self.shared.report_failures(failures);
+        self.shared.facts.catalog_changed();
+        self.shared.start_catalog_refresh(catalog::Refresh::Stale);
         Ok(())
     }
 
@@ -850,8 +865,10 @@ impl App {
             )));
         };
         let source = login_source(&self.shared, &provider.id, flow);
-        source.push(Pushed::new(params).map_err(AppError::Invalid)?);
-        self.shared.facts.catalog_changed();
+        let pushed = Pushed::new(params).map_err(AppError::Invalid)?;
+        let account = pushed.account_id().map(str::to_owned);
+        source.push(pushed);
+        self.shared.login_changed(&provider.id, account.as_deref());
         Ok(())
     }
 
@@ -864,6 +881,7 @@ impl App {
             processes_folder,
             sessions,
         } = self;
+        shared.catalog_stop.cancel();
         sessions.close_all().await;
         stop_runtime(&shared, runtime, reporter).await;
         if let Err(error) = shared.processes.shutdown().await {

@@ -44,6 +44,7 @@ For the models and the credentials, see [Providers](providers.md). For the exit 
 | Command | What it does |
 |---|---|
 | `yuke login PROVIDER` | Log in with a device code, and save the login in `auth.json`. Only a provider with an account login has this flow: `openai-codex` and `xai-grok`. For an API key, run `/login` in the TUI, or set the variable of the provider. |
+| `yuke model refresh` | Refresh the public catalog and available account model lists. Exit with status 1 if a source fails. |
 | `yuke logout PROVIDER` | Remove the login or the API key that `/login` stored for `PROVIDER`. A key in an environment variable stays. |
 
 See [Providers](providers.md#credentials).

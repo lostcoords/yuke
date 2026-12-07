@@ -32,7 +32,7 @@ pub(crate) fn write_head(out: &mut Vec<u8>, target: &Target, wire: ResponsesWire
     }
 
     // Responses reasons by default, so only a named effort is worth a control.
-    write_reasoning(&mut jw, request.settings.reasoning);
+    write_reasoning(&mut jw, &request.settings.reasoning);
     // Responses names the format under `text`, not `response_format`.
     if let Some(output) = &request.settings.output_schema {
         jw.key("text");
@@ -226,7 +226,7 @@ pub(crate) fn cacheable(block: &Block) -> bool {
 }
 
 /// Write the effort. Responses has no thinking shape of its own, so only `off` and the effort reach the wire.
-fn write_reasoning(jw: &mut JsonWriter<'_>, reasoning: ReasoningSettings) {
+fn write_reasoning(jw: &mut JsonWriter<'_>, reasoning: &ReasoningSettings) {
     // A model that lists `off` takes `none`. It writes no trace, so it needs no include.
     if reasoning.off() {
         jw.key("reasoning");
@@ -235,7 +235,7 @@ fn write_reasoning(jw: &mut JsonWriter<'_>, reasoning: ReasoningSettings) {
         jw.end_object();
         return;
     }
-    let Some(effort) = reasoning.effort else { return };
+    let Some(effort) = &reasoning.effort else { return };
     // Encrypted traces have no visible text without a plaintext summary.
     jw.key("reasoning");
     jw.begin_object();

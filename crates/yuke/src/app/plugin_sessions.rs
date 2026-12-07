@@ -160,6 +160,10 @@ impl Sessions for PluginSessions {
         Ok(self.shared.catalog(all).await?)
     }
 
+    async fn refresh_catalog(&self) -> Result<yuke_protocol::RefreshCatalogResult, SessionsError> {
+        Ok(self.shared.refresh_catalog().await?)
+    }
+
     async fn login(&self, provider: String) -> Result<LoginResult, SessionsError> {
         let (result, end) = self.shared.login(provider).await?;
         self.login_ends.borrow_mut().insert(result.login_id, end);

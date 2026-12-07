@@ -1,6 +1,7 @@
 //! What one call asks for: the request, its settings, and its tools. A request borrows its parts only for one
 //! encode.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
@@ -67,11 +68,10 @@ impl OutputSchema {
     }
 }
 
-/// A named reasoning effort from the portable set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-#[expect(missing_docs, reason = "each variant is the wire name of one effort")]
+/// A named reasoning effort. A model can advertise a name that this version of yuke has never seen.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(type = "string"))]
+#[expect(missing_docs, reason = "each built-in variant names one wire value")]
 pub enum Effort {
     Minimal,
     Low,
@@ -79,11 +79,39 @@ pub enum Effort {
     High,
     Xhigh,
     Max,
+    /// A provider-defined wire name.
+    Named(EffortName),
 }
 
+/// A validated provider-defined effort name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EffortName(Cow<'static, str>);
+
 impl Effort {
+    /// An effort with a static wire name, such as one in the bundled catalog.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the name is blank or reserved for a reasoning selection.
+    pub const fn from_static(name: &'static str) -> Self {
+        assert!(Self::valid(name), "invalid reasoning effort");
+        match name.as_bytes() {
+            b"minimal" => Self::Minimal,
+            b"low" => Self::Low,
+            b"medium" => Self::Medium,
+            b"high" => Self::High,
+            b"xhigh" => Self::Xhigh,
+            b"max" => Self::Max,
+            _ => Self::Named(EffortName(Cow::Borrowed(name))),
+        }
+    }
+
+    const fn valid(name: &str) -> bool {
+        !name.trim_ascii().is_empty() && !matches!(name.as_bytes(), b"default" | b"off")
+    }
+
     /// The wire name of the effort.
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Minimal => "minimal",
             Self::Low => "low",
@@ -91,6 +119,7 @@ impl Effort {
             Self::High => "high",
             Self::Xhigh => "xhigh",
             Self::Max => "max",
+            Self::Named(name) => &name.0,
         }
     }
 }
@@ -101,12 +130,36 @@ impl fmt::Display for Effort {
     }
 }
 
-/// Parse the wire name that [`Effort::as_str`] gives.
 impl FromStr for Effort {
     type Err = ParseError;
 
     fn from_str(text: &str) -> Result<Self, ParseError> {
-        crate::parse_name(text, "a reasoning effort")
+        if !Self::valid(text) {
+            return Err(ParseError::new("a reasoning effort", text));
+        }
+        Ok(match text {
+            "minimal" => Self::Minimal,
+            "low" => Self::Low,
+            "medium" => Self::Medium,
+            "high" => Self::High,
+            "xhigh" => Self::Xhigh,
+            "max" => Self::Max,
+            _ => Self::Named(EffortName(Cow::Owned(text.to_owned()))),
+        })
+    }
+}
+
+impl Serialize for Effort {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for Effort {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
     }
 }
 
@@ -155,7 +208,7 @@ impl ThinkingDisplay {
 
 /// The reasoning one request asks for, as the caller chose it for the model. Each serializer writes the settings its
 /// protocol has.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct ReasoningSettings {
@@ -423,8 +476,8 @@ mod tests {
             assert_eq!(name.parse(), Ok(effort));
         }
         assert_eq!(
-            "extreme".parse::<Effort>().map_err(|error| error.to_string()),
-            Err("`extreme` is not a reasoning effort".to_owned())
+            "".parse::<Effort>().map_err(|error| error.to_string()),
+            Err("`` is not a reasoning effort".to_owned())
         );
     }
 

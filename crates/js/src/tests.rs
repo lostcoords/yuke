@@ -231,6 +231,10 @@ impl crate::Sessions for NoSessions {
     async fn catalog(&self, _: bool) -> Result<yuke_protocol::ListCatalogResult, crate::SessionsError> {
         no_sessions()
     }
+    async fn refresh_catalog(&self) -> Result<yuke_protocol::RefreshCatalogResult, crate::SessionsError> {
+        unreachable!("these tests do not refresh the catalog")
+    }
+
     async fn login(&self, _: String) -> Result<yuke_protocol::LoginResult, crate::SessionsError> {
         no_sessions()
     }

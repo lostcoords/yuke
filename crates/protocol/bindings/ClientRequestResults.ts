@@ -15,6 +15,7 @@ import type { ListPluginsResult } from "./ListPluginsResult.ts";
 import type { ListSessionsResult } from "./ListSessionsResult.ts";
 import type { LoginResult } from "./LoginResult.ts";
 import type { McpLoginResult } from "./McpLoginResult.ts";
+import type { RefreshCatalogResult } from "./RefreshCatalogResult.ts";
 import type { RemoveInputResult } from "./RemoveInputResult.ts";
 import type { SessionResult } from "./SessionResult.ts";
 import type { SessionRow } from "./SessionRow.ts";
@@ -111,6 +112,10 @@ initialize: InitializeResult,
  * List the providers and their models.
  */
 "catalog/list": ListCatalogResult, 
+/**
+ * Refresh the public catalog and available account discovery.
+ */
+"catalog/refresh": RefreshCatalogResult, 
 /**
  * List the running background jobs of an open session.
  */

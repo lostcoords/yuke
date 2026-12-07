@@ -300,6 +300,13 @@ impl Sessions for Scripted {
         self.record(format!("catalog {all}"));
         Ok(ListCatalogResult { providers: Vec::new() })
     }
+    async fn refresh_catalog(&self) -> Result<yuke_protocol::RefreshCatalogResult, SessionsError> {
+        self.record("catalog refresh".to_owned());
+        Ok(yuke_protocol::RefreshCatalogResult {
+            errors: vec!["test catalog is offline".to_owned()],
+        })
+    }
+
     async fn login(&self, provider: String) -> Result<LoginResult, SessionsError> {
         self.record(format!("login {provider}"));
         Ok(LoginResult {
@@ -701,10 +708,11 @@ async fn the_requests_reach_the_consumer_with_the_arguments_of_the_plugin() {
              await sessions.events(id, {{ limit: 3 }});
              await sessions.list();
              await catalog.list();
+             const refresh = await catalog.refresh();
              await auth.setApiKey('opencode', 'the-key');
              await auth.logout('opencode');
              await sessions.closeForAll(id);
-             return JSON.stringify([input, removed]);",
+             return JSON.stringify([input, removed, refresh.errors]);",
             session()
         ),
     )
@@ -712,7 +720,7 @@ async fn the_requests_reach_the_consumer_with_the_arguments_of_the_plugin() {
     .unwrap();
 
     let id = session();
-    assert_eq!(answers, "[3,false]");
+    assert_eq!(answers, r#"[3,false,["test catalog is offline"]]"#);
     assert_eq!(
         scripted.calls()[1..],
         [
@@ -736,6 +744,7 @@ async fn the_requests_reach_the_consumer_with_the_arguments_of_the_plugin() {
             format!("events {id} None 3"),
             "list None".to_owned(),
             "catalog false".to_owned(),
+            "catalog refresh".to_owned(),
             "set api key opencode the-key".to_owned(),
             "logout opencode".to_owned(),
             format!("close {id}"),
