@@ -57,12 +57,11 @@ def endpoint($auth):
   + ", chat_dialect: ChatDialect::" + (if .protocol == "openai_chat" then .chat_dialect | variant else "Standard" end)
   + " }";
 
-# A null level means no effort. Provider-defined names keep their wire spelling.
+# A level outside the request efforts stays out. A null level means no effort.
 def reasoning_level:
   if . == null then "None"
   elif IN("minimal", "low", "medium", "high", "xhigh", "max") then "Some(Effort::" + variant + ")"
-  elif . == "default" or . == "off" or test("^\\s*$") then error("invalid reasoning effort")
-  else "Some(Effort::from_static(" + rust_string + "))" end;
+  else empty end;
 
 def band:
   "PriceBand { min_prompt_tokens: " + (.min_prompt_tokens // 0 | int)

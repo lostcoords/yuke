@@ -151,7 +151,7 @@ enum Command {
 /// A command of `yuke model`.
 #[derive(Debug, Subcommand)]
 enum ModelCommand {
-    /// Refresh the public catalog and discover models for active accounts.
+    /// Refresh the public model catalog.
     Refresh,
 }
 
@@ -628,7 +628,7 @@ fn machine() -> Result<Machine, String> {
         transport: Arc::clone(&http) as Arc<dyn yuke_ai::transport::Transport>,
         exchange: Arc::clone(&http) as Arc<dyn yuke_ai::transport::Exchange>,
         http,
-        catalog_endpoints: runtime_catalog::Endpoints::default(),
+        catalog_url: Some(runtime_catalog::PUBLIC_URL.to_owned()),
         interface: None,
         internal_imports: false,
         test: None,
@@ -795,12 +795,12 @@ mod tests {
     #[test]
     fn print_takes_its_flags_into_the_task() {
         assert_eq!(
-            mode(&["-p", "Hi.", "--json", "-c", "--model", "a/b", "--reasoning", "ultra"]),
+            mode(&["-p", "Hi.", "--json", "-c", "--model", "a/b", "--reasoning", "xhigh"]),
             Ok(Mode::Print {
                 task: Task {
                     prompt: "Hi.".to_owned(),
                     model: Some("a/b".to_owned()),
-                    reasoning: Some(ReasoningSelection::Effort(yuke_ai::Effort::from_static("ultra"))),
+                    reasoning: Some(ReasoningSelection::Effort(yuke_ai::Effort::Xhigh)),
                     session: SessionChoice::Newest,
                 },
                 json: true,
@@ -810,7 +810,10 @@ mod tests {
             panic!("no print mode");
         };
         assert_eq!(task.reasoning, Some(ReasoningSelection::Default));
-        assert_eq!(mode(&["-p", "Hi.", "--reasoning", ""]), Err(ErrorKind::ValueValidation));
+        assert_eq!(
+            mode(&["-p", "Hi.", "--reasoning", "extreme"]),
+            Err(ErrorKind::ValueValidation)
+        );
     }
 
     #[test]

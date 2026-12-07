@@ -16,10 +16,6 @@ id: string,
  */
 name: string, 
 /**
- * Omit this model from new selections. It can still serve a saved session.
- */
-hidden: boolean, 
-/**
  * The context window in tokens. It is absent when the catalog does not know it.
  */
 contextWindow?: number, 

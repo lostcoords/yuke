@@ -28,6 +28,7 @@ import { STYLE } from "yuke:internal/chat/rows";
 import { ChatSession } from "yuke:internal/chat/session";
 import { ChatWorking } from "yuke:internal/chat/working";
 import { failureOf } from "yuke:internal/failure";
+import { refreshCatalog } from "yuke:internal/sessions";
 import { createMount, startView } from "yuke:internal/tui/mount";
 import type { Frozen, PluginContext, SessionHandle } from "yuke:plugins";
 import type { Input, InputId, SessionId, SessionSettings, Usage } from "yuke:protocol";
@@ -351,27 +352,21 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
    */
   const settingsOf = async (from: "saved" | "savedOrPicker" | "picker"): Promise<SessionSettings | undefined> => {
     const providers = (await ctx.get("catalog").list()).providers;
-    const visible = providers.flatMap((provider) =>
-      provider.models.filter((model) => !model.hidden).map((model) => ({ provider: provider.id, model })),
-    );
-    if (providers.length === 0) {
+    const models = providers.flatMap((provider) => provider.models.map((model) => ({ provider: provider.id, model })));
+    if (models.length === 0) {
       // The header of an empty chat tells how to start, so a start without a provider gives no notice.
       if (from !== "saved") ctx.notify("info", "No provider is ready: run /login");
       return undefined;
     }
     const saved = from === "picker" ? undefined : chat.choice.current;
-    let chosen = visible.find(
+    let chosen = models.find(
       (entry) => entry.provider === saved?.model.provider && entry.model.id === saved?.model.model,
     );
     let reasoning = chosen?.model.reasoning.find((choice) => choice.level === saved?.reasoning);
     if (chosen === undefined || reasoning === undefined) {
       if (from === "saved") return undefined;
-      if (visible.length === 0) {
-        ctx.notify("info", "No models are available for selection");
-        return undefined;
-      }
       chosen = await tui.select({
-        items: visible,
+        items: models,
         label: (entry) => `${entry.provider}/${entry.model.id}`,
         signal: mount.signal,
       });
@@ -407,7 +402,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
   const chooseModel = (args?: string): Promise<void> =>
     exclusive("yuke could not change the model", async () => {
       if (args === "refresh") {
-        const result = await ctx.get("catalog").refresh({ signal: mount.signal });
+        const result = await refreshCatalog(mount.signal);
         if (result.errors.length === 0) ctx.notify("info", "Model catalog refreshed");
         else for (const error of result.errors) ctx.notify("warn", error);
         return;

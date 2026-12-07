@@ -22,7 +22,7 @@ const FILE: &str = "providers.json";
 
 /// The built-in providers with the changes and the additions of `providers.json`.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Providers(Vec<Provider>, HashMap<String, HashSet<String>>);
+pub(crate) struct Providers(Vec<Provider>);
 
 /// The local integrations with the explicitly configured model IDs.
 pub(crate) struct LocalProviders {
@@ -47,11 +47,7 @@ impl LocalProviders {
         Ok(Self { providers, overrides })
     }
 
-    pub(crate) fn effective(
-        &self,
-        remote: impl Iterator<Item = (String, Vec<Model>)>,
-        discovery: Option<(&str, Vec<(Model, bool)>)>,
-    ) -> Providers {
+    pub(crate) fn effective(&self, remote: impl Iterator<Item = (String, Vec<Model>)>) -> Providers {
         let mut providers = self.providers.clone();
         for (id, models) in remote {
             let Some(integration) = catalog::PROVIDERS.iter().find(|provider| provider.id == id) else {
@@ -78,77 +74,8 @@ impl LocalProviders {
                 }
             }
         }
-        if let Some((id, models)) = discovery
-            && let Some(provider) = providers.0.iter_mut().find(|provider| provider.id == id)
-            && uses_codex_discovery(provider)
-        {
-            let overrides = self.overrides.get(id);
-            let mut visible = HashSet::new();
-            // Discovery order is picker order. The previous rows can still open a saved session.
-            let mut rows = Vec::new();
-            for (mut model, list) in models {
-                if overrides.is_some_and(|ids| ids.contains(model.id.as_ref())) {
-                    continue;
-                }
-                // Discovery has account visibility and reasoning controls but no prices or output limits.
-                if let Some(known) = provider
-                    .models
-                    .iter()
-                    .find(|known| known.id == model.id && known.protocol == model.protocol)
-                {
-                    model.limits.context_window = model.limits.context_window.or(known.limits.context_window);
-                    model.limits.max_output_tokens = known.limits.max_output_tokens;
-                    model.cost.clone_from(&known.cost);
-                    model.caps.tools = known.caps.tools;
-                    model.caps.tool_search = model.caps.tool_search.or(known.caps.tool_search);
-                    model.caps.cache_breakpoint = known.caps.cache_breakpoint;
-                    model.dialect = known.dialect;
-                    model.modalities.output.clone_from(&known.modalities.output);
-                }
-                if (Entry {
-                    provider,
-                    model: &model,
-                })
-                .bind()
-                .is_err()
-                {
-                    continue;
-                }
-                if list {
-                    visible.insert(model.id.to_string());
-                }
-                rows.push(model);
-            }
-            let discovered: HashSet<_> = rows.iter().map(|model| model.id.clone()).collect();
-            rows.extend(
-                provider
-                    .models
-                    .iter()
-                    .filter(|model| !discovered.contains(&model.id))
-                    .cloned(),
-            );
-            let hidden = rows
-                .iter()
-                .filter(|model| {
-                    !visible.contains(model.id.as_ref())
-                        && !overrides.is_some_and(|ids| ids.contains(model.id.as_ref()))
-                })
-                .map(|model| model.id.to_string())
-                .collect();
-            providers.1.insert(id.to_owned(), hidden);
-            provider.models = rows.into();
-        }
         providers
     }
-}
-
-/// Discovery applies only to the built-in Codex integration, not a gateway with the same ID.
-pub(crate) fn uses_codex_discovery(provider: &Provider) -> bool {
-    matches!(provider.auth, Auth::OAuth(Flow::Codex))
-        && catalog::PROVIDERS.iter().any(|integration| {
-            integration.id == provider.id
-                && integration.base_url.trim_end_matches('/') == provider.base_url.trim_end_matches('/')
-        })
 }
 
 fn put_model(models: &mut Vec<Model>, model: Model) {
@@ -178,17 +105,12 @@ impl Providers {
                 .apply(&mut providers)
                 .map_err(|error| format!("provider {id}: {error}"))?;
         }
-        Ok(Providers(providers, HashMap::new()))
+        Ok(Providers(providers))
     }
 
     /// The providers in catalog order: the built-in ones, then the additions of the file.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Provider> {
         self.0.iter()
-    }
-
-    /// Whether discovery hides an otherwise resolvable model.
-    pub(crate) fn hidden(&self, provider: &str, model: &str) -> bool {
-        self.1.get(provider).is_some_and(|models| models.contains(model))
     }
 
     /// Find the model that a `provider/model` selector names.

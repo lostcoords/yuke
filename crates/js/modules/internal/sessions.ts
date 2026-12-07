@@ -217,8 +217,12 @@ export function sessionsOf(plugin: string, signal: AbortSignal): Sessions {
 /** The catalog of the providers and their models. */
 export const catalog: Catalog = {
   list: async (options) => await catalogList(options?.all === true),
-  refresh: (options) => underStop(options?.signal, () => catalogRefresh(null)),
 } satisfies Catalog;
+
+/** Refresh the public catalog for the bundled model command. */
+export function refreshCatalog(signal: AbortSignal) {
+  return underStop(signal, () => catalogRefresh(null));
+}
 
 /** A device login that has started. The user opens the URL and enters the code. */
 export interface LoginInProgress {

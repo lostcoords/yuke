@@ -78,7 +78,7 @@ mise exec -- python3 -I .agents/skills/verify-yuke/scripts/tui.py --cwd /tmp --s
 ```
 
 Expect `Model catalog refreshed` before the quit. This journey uses the public catalog endpoint and sends no model request.
-The RPC catalog tests use loopback replies to cover account discovery, cache fallback, and the failure cases.
+The RPC catalog tests use loopback replies to cover new models, cache fallback, and refresh failure.
 
 ## Limits
 

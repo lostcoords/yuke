@@ -126,7 +126,7 @@ async fn run_turn(
     let id = match task.session {
         SessionChoice::New => {
             let selector = task.model.as_deref().ok_or("no model: pass --model <PROVIDER/MODEL>")?;
-            let choice = task.reasoning.clone().ok_or(NO_REASONING)?;
+            let choice = task.reasoning.ok_or(NO_REASONING)?;
             let settings = new_settings(&app.providers(), selector, choice, cwd)?;
             app.sessions()
                 .create(settings, None)
@@ -212,7 +212,7 @@ fn new_settings(
 /// Open session `id` in `app`. A model or a level of `task` replaces the one of the session with a settings event.
 async fn existing_session(task: &Task, id: SessionId, app: &App) -> Result<SessionId, String> {
     let changed = |saved: &SessionSettings, providers: &Providers| {
-        let Some(choice) = task.reasoning.clone() else {
+        let Some(choice) = task.reasoning else {
             return Ok(None);
         };
         let selector = match &task.model {

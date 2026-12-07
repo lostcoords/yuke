@@ -6,9 +6,8 @@ Each release has one section. The release job publishes the section of each tag 
 
 ### Features
 
-- Refresh model data for built-in providers at runtime, with account discovery for Codex and offline fallback.
+- Refresh model data for built-in providers at runtime, with offline fallback.
 - Refresh the catalog on demand with `/model refresh`, `yuke model refresh`, or RPC `catalog/refresh`.
-- Use provider-defined reasoning efforts in the picker, one-shot mode, and saved sessions.
 
 ## 0.5.1
 

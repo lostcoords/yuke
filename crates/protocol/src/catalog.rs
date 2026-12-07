@@ -23,11 +23,11 @@ pub struct ListCatalogResult {
     pub providers: Vec<ProviderInfo>,
 }
 
-/// The result of `catalog/refresh`. Each source that fails leaves its last valid data in use.
+/// The result of `catalog/refresh`. A failed refresh leaves the last valid catalog in use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct RefreshCatalogResult {
-    /// The failures of this refresh, each with its source.
+    /// An empty list on success, or the refresh diagnostic.
     pub errors: Vec<String>,
 }
 
@@ -94,9 +94,6 @@ pub struct ModelInfo {
     pub id: String,
     /// The display name.
     pub name: String,
-    /// Omit this model from new selections. It can still serve a saved session.
-    #[serde(default)]
-    pub hidden: bool,
     /// The context window in tokens. It is absent when the catalog does not know it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
@@ -131,7 +128,7 @@ pub struct ReasoningChoice {
 /// What a user selects for the reasoning of a model: the default of the endpoint, no reasoning, or an effort. JSON
 /// holds each selection as its name: `default`, `off`, or the name of the effort.
 // The catalog type `yuke_ai::catalog::ReasoningLevel` has no `Default`, because a model always has a level to ask for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum ReasoningSelection {

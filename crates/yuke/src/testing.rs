@@ -75,7 +75,7 @@ impl Place {
                 "yuke-test",
             ))),
             interface: None,
-            catalog_endpoints: crate::runtime_catalog::Endpoints::DISABLED,
+            catalog_url: None,
             internal_imports: false,
             test: None,
         }

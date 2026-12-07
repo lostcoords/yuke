@@ -10,9 +10,7 @@ Edit `~/.config/yuke/providers.json` to add a provider or change a built-in one.
 
 yuke starts with its bundled models and its last valid public catalog. The TUI and RPC server refresh stale catalog data in the background. New models can appear for an existing integration without a yuke upgrade. The public catalog supplies model data. The built-in integration and your configuration set the endpoints, protocols, and credentials.
 
-After you log in to `openai-codex`, yuke reads the model list for your active ChatGPT account. The list controls what `/model` shows for that account. Hidden models can still open in saved sessions. A model that your `providers.json` specifies still appears in the picker. The account list can leave prices, output limits, and other facts unknown.
-
-Run `/model refresh` in the TUI or `yuke model refresh` in a shell to refresh now. If a source fails, yuke keeps the last valid data available for that source. Account cache entries apply to the same endpoint and account ID and follow the source's cache controls. Without an account ID, yuke keeps discovered models in the current process.
+Run `/model refresh` in the TUI or `yuke model refresh` in a shell to check for new models now. If the refresh fails, yuke keeps the last valid catalog. The catalog lists models for each integration. The provider checks whether your account can use a model when yuke sends a request.
 
 Your `providers.json` model entries take priority over both catalogs on every refresh.
 

@@ -286,21 +286,6 @@ impl LoginSource {
     pub(crate) fn has_pushed(&self) -> bool {
         lock(&self.0.pushed).is_some()
     }
-
-    /// The active login as stored, without checking its expiry or renewing its token.
-    pub(crate) fn saved_credential(&self) -> Result<Option<Credential>, Box<dyn Error + Send + Sync>> {
-        if let Some(pushed) = lock(&self.0.pushed).as_ref() {
-            return Ok(Some(
-                self.0
-                    .flow
-                    .credential(pushed.access_token.clone(), pushed.account_id.clone()),
-            ));
-        }
-        match read(&self.0.file)?.remove(&self.0.provider) {
-            Some(Stored::Login(login)) => Ok(Some(self.0.flow.credential(login.access_token, login.account_id))),
-            Some(Stored::ApiKey { .. }) | None => Ok(None),
-        }
-    }
 }
 
 impl Login {

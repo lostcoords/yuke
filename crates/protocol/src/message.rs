@@ -147,7 +147,7 @@ client_requests!(
     "auth/setApiKey" => SetApiKey(crate::SetApiKeyParams) -> EmptyResult,
     /// List the providers and their models.
     "catalog/list" => ListCatalog(crate::ListCatalogParams) -> ListCatalogResult,
-    /// Refresh the public catalog and available account discovery.
+    /// Refresh the public model catalog.
     "catalog/refresh" => RefreshCatalog(EmptyParams) -> RefreshCatalogResult,
     /// List the running background jobs of an open session.
     "job/list" => ListJobs(SessionParams) -> ListJobsResult,

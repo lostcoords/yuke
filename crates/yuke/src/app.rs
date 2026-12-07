@@ -53,7 +53,7 @@ use crate::paths::Paths;
 use crate::plugins::{self, Outcome};
 use crate::prompt::{self, Environment, Prompt};
 use crate::providers::{LocalProviders, Providers};
-use crate::runtime_catalog::{Catalog, Endpoints};
+use crate::runtime_catalog::Catalog;
 
 /// The source of the notices of yuke. A plugin name has no `:`, so no plugin notice has this source.
 pub(crate) const SOURCE: &str = "host:yuke";
@@ -76,7 +76,7 @@ pub(crate) struct Machine {
     /// Sends the requests of `fetch` in the plugins and of the remote MCP servers. Neither sets an idle timeout: the
     /// signal stops a fetch, and a tool call can work for long.
     pub(crate) http: Arc<yuke_http::Client>,
-    pub(crate) catalog_endpoints: Endpoints,
+    pub(crate) catalog_url: Option<String>,
     /// The terminal interface, or `None` with no view.
     /// Each runtime of a reload draws on its display.
     pub(crate) interface: Option<yuke_js::Interface>,
@@ -274,7 +274,6 @@ impl Shared {
         let stored = crate::auth::stored_kinds(self.machine.paths.data.clone())
             .await
             .map_err(|error| AppError::Internal(error.to_string()))?;
-        self.reconcile_discovery()?;
         let providers = self.providers();
         let logins = self.logins.borrow();
         let providers = providers
@@ -311,8 +310,7 @@ impl Shared {
                         }
                     }
                 };
-                (all || matches!(state, ProviderState::Ready { .. }))
-                    .then(|| catalog::provider_info(&providers, provider, state))
+                (all || matches!(state, ProviderState::Ready { .. })).then(|| catalog::provider_info(provider, state))
             })
             .collect();
         Ok(ListCatalogResult { providers })
@@ -370,7 +368,7 @@ impl Shared {
                 Some(Ok(grant)) => {
                     match crate::auth::save_login(&provider, grant, shared.machine.paths.data.clone()).await {
                         Ok(()) => {
-                            shared.login_changed(&provider);
+                            shared.facts.catalog_changed();
                             LoginOutcome::Succeeded
                         }
                         Err(error) => LoginOutcome::Failed {
@@ -529,7 +527,7 @@ impl Shared {
     ///
     /// Returns [`AppError::Invalid`] for an unknown provider, and [`AppError::Internal`] when yuke cannot update
     /// `auth.json`.
-    pub(crate) async fn logout(self: &Rc<Self>, provider: &str) -> Result<(), AppError> {
+    pub(crate) async fn logout(&self, provider: &str) -> Result<(), AppError> {
         self.providers().get(provider).map_err(AppError::Invalid)?;
         let earlier = self.pending_logins.borrow_mut().remove(provider);
         if let Some(earlier) = earlier {
@@ -546,7 +544,7 @@ impl Shared {
         crate::auth::logout(provider, self.machine.paths.data.clone())
             .await
             .map_err(|error| AppError::Internal(error.to_string()))?;
-        self.login_changed(provider);
+        self.facts.catalog_changed();
         Ok(())
     }
 
@@ -693,7 +691,7 @@ impl App {
         });
         let (profile, plugins) = Profile::load(&machine.paths)?;
         let local = LocalProviders::load(&machine.paths.config)?;
-        let models = Catalog::load(&machine.paths.cache, machine.catalog_endpoints.clone(), local);
+        let models = Catalog::load(&machine.paths.cache, machine.catalog_url.clone(), local);
         // The full outputs of the commands and the logs of the jobs go to a folder of this process, which the shutdown
         // removes. A test keeps the folder in its own place.
         let processes_folder = match &machine.test {
@@ -726,7 +724,6 @@ impl App {
             mcp_logins: RefCell::default(),
             last_login: Cell::new(0),
         });
-        shared.load_discovery_cache();
         let sessions = SessionService::new(Rc::clone(&shared));
         let (runtime, reporter) = match start_runtime(&shared, &sessions).await {
             Ok(started) => started,
@@ -746,7 +743,7 @@ impl App {
             sessions,
         };
         if mode == RunMode::Server {
-            app.shared.start_catalog_refresh(catalog::Refresh::Stale);
+            app.shared.start_catalog_refresh();
         }
         Ok((app, plugins))
     }
@@ -826,7 +823,7 @@ impl App {
         drop(reload);
         self.shared.report_failures(failures);
         self.shared.facts.catalog_changed();
-        self.shared.start_catalog_refresh(catalog::Refresh::Stale);
+        self.shared.start_catalog_refresh();
         Ok(())
     }
 
@@ -866,9 +863,8 @@ impl App {
             )));
         };
         let source = login_source(&self.shared, &provider.id, flow);
-        let pushed = Pushed::new(params).map_err(AppError::Invalid)?;
-        source.push(pushed);
-        self.shared.login_changed(&provider.id);
+        source.push(Pushed::new(params).map_err(AppError::Invalid)?);
+        self.shared.facts.catalog_changed();
         Ok(())
     }
 
@@ -1036,9 +1032,6 @@ async fn stop_runtime(shared: &Shared, runtime: Runtime, reporter: JoinHandle<()
 
 /// The model of `reference`, with the credential source of its provider: an API key, or the login of `shared`.
 fn model_of(reference: &ModelReference, shared: &Shared) -> Result<ModelAccess, AppError> {
-    if reference.provider == crate::runtime_catalog::CODEX_ID {
-        shared.reconcile_discovery()?;
-    }
     let selector = format!("{}/{}", reference.provider, reference.model);
     let providers = shared.providers();
     let entry = providers

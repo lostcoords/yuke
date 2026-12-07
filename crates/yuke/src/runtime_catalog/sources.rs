@@ -1,6 +1,5 @@
-//! The public catalog and the Codex model list. These responses can supply model data only.
+//! Read model data from the public catalog. Local integrations own routes and credentials.
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde::Deserialize;
@@ -9,18 +8,14 @@ use yuke_ai::catalog::{
 };
 use yuke_ai::{Effort, MaxTokensField, Modality, Protocol, ReasoningReplayMode, ThinkingFormat};
 
-pub(super) trait CatalogReply: serde::de::DeserializeOwned {
-    fn validate(&self) -> Result<(), String>;
-}
-
 #[derive(Deserialize)]
 pub(super) struct PublicCatalog {
     catalog_rev: String,
     providers: Vec<PublicProvider>,
 }
 
-impl CatalogReply for PublicCatalog {
-    fn validate(&self) -> Result<(), String> {
+impl PublicCatalog {
+    pub(super) fn validate(&self) -> Result<(), String> {
         if self.catalog_rev.trim().is_empty() || self.providers.is_empty() {
             return Err("the public catalog has no revision or providers".to_owned());
         }
@@ -38,9 +33,7 @@ impl CatalogReply for PublicCatalog {
         }
         Ok(())
     }
-}
 
-impl PublicCatalog {
     pub(super) fn models(&self) -> impl Iterator<Item = (String, Vec<Model>)> + '_ {
         self.providers.iter().map(|provider| {
             (
@@ -72,7 +65,7 @@ struct PublicModel {
     #[serde(default)]
     modalities: PublicModalities,
     #[serde(default)]
-    reasoning_levels: Vec<Option<Effort>>,
+    reasoning_levels: Vec<Option<WireName<Effort>>>,
 }
 
 impl PublicModel {
@@ -121,7 +114,15 @@ impl PublicModel {
                 disable_reasoning: flags.can_disable_reasoning,
                 cache_breakpoint: flags.supports_cache_breakpoint,
             },
-            reasoning_levels: self.reasoning_levels.clone().into(),
+            reasoning_levels: self
+                .reasoning_levels
+                .iter()
+                .filter_map(|level| match level {
+                    None => Some(None),
+                    Some(level) => level.known().map(Some),
+                })
+                .collect::<Vec<_>>()
+                .into(),
             dialect,
             modalities: Modalities {
                 input: modalities(&self.modalities.input).into(),
@@ -220,91 +221,6 @@ fn modalities(values: &[WireName<Modality>]) -> Vec<Modality> {
         .filter_map(WireName::known)
         .filter(|kind| *kind != Modality::Other)
         .collect()
-}
-
-#[derive(Deserialize)]
-pub(super) struct Discovery {
-    models: Vec<AccountModel>,
-}
-
-impl CatalogReply for Discovery {
-    fn validate(&self) -> Result<(), String> {
-        unique_ids(self.models.iter().map(|model| model.slug.as_str()))?;
-        if self.models.iter().any(|model| model.display_name.trim().is_empty()) {
-            return Err("an account model has no display name".to_owned());
-        }
-        Ok(())
-    }
-}
-
-impl Discovery {
-    pub(super) fn models(&self) -> Vec<(Model, bool)> {
-        let mut models = self.models.iter().collect::<Vec<_>>();
-        models.sort_by_key(|model| model.priority);
-        models
-            .into_iter()
-            .map(|model| {
-                let reasoning_levels = model
-                    .supported_reasoning_levels
-                    .iter()
-                    .map(|level| (level.effort.as_str() != "none").then(|| level.effort.clone()))
-                    .collect::<Vec<_>>();
-                (
-                    Model {
-                        id: model.slug.clone().into(),
-                        upstream_id: model.slug.clone().into(),
-                        name: model.display_name.clone().into(),
-                        protocol: Protocol::OpenaiResponses,
-                        limits: Limits {
-                            context_window: model.context_window,
-                            max_output_tokens: None,
-                        },
-                        cost: UNKNOWN_COST.into(),
-                        caps: Caps {
-                            tool_search: model.supports_search_tool,
-                            disable_reasoning: (!reasoning_levels.is_empty()).then(|| reasoning_levels.contains(&None)),
-                            ..Caps::default()
-                        },
-                        reasoning_levels: reasoning_levels.into(),
-                        dialect: Dialect::default(),
-                        modalities: Modalities {
-                            input: model.input_modalities.as_deref().map_or_else(
-                                || Cow::Borrowed(&[Modality::Text, Modality::Image][..]),
-                                |values| modalities(values).into(),
-                            ),
-                            output: Cow::Borrowed(&[]),
-                        },
-                    },
-                    model.visibility == Visibility::List,
-                )
-            })
-            .collect()
-    }
-}
-
-#[derive(Deserialize)]
-struct AccountModel {
-    slug: String,
-    display_name: String,
-    visibility: Visibility,
-    priority: i32,
-    context_window: Option<u64>,
-    supported_reasoning_levels: Vec<ReasoningPreset>,
-    input_modalities: Option<Vec<WireName<Modality>>>,
-    supports_search_tool: Option<bool>,
-}
-
-#[derive(Deserialize)]
-struct ReasoningPreset {
-    effort: Effort,
-}
-
-#[derive(Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum Visibility {
-    List,
-    #[serde(other)]
-    Hidden,
 }
 
 fn unique_ids<'a>(ids: impl Iterator<Item = &'a str>) -> Result<(), String> {

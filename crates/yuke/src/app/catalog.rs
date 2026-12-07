@@ -1,27 +1,18 @@
-//! The answer of `catalog/list`: the providers of the profile with their state, and their models.
+//! The effective model catalog and its public refresh.
 
 use std::rc::Rc;
 use yuke_ai::catalog::{Model, Provider, ReasoningLevel};
-
-use yuke_ai::oauth::Flow;
-use yuke_ai::{Credential, Modality, OAuth, ReasoningSettings};
-use yuke_engine::{CredentialSource, chain_text};
+use yuke_ai::{Modality, ReasoningSettings};
 use yuke_protocol::{
     ModelInfo, ProviderInfo, ProviderState, ReasoningChoice, ReasoningSelection, RefreshCatalogResult,
 };
 
-use super::{AppError, Shared, login_source};
-use crate::providers::Providers;
-use crate::runtime_catalog::CODEX_ID;
+use super::{AppError, Shared};
 
 /// The info of `provider` in `state`. A provider that is not ready has no models.
-pub(super) fn provider_info(providers: &Providers, provider: &Provider, state: ProviderState) -> ProviderInfo {
+pub(super) fn provider_info(provider: &Provider, state: ProviderState) -> ProviderInfo {
     let models = match state {
-        ProviderState::Ready { .. } => provider
-            .models
-            .iter()
-            .map(|model| model_info(model, providers.hidden(&provider.id, &model.id)))
-            .collect(),
+        ProviderState::Ready { .. } => provider.models.iter().map(model_info).collect(),
         ProviderState::NeedsApiKey { .. } | ProviderState::NeedsLogin => Vec::new(),
     };
     ProviderInfo {
@@ -33,11 +24,10 @@ pub(super) fn provider_info(providers: &Providers, provider: &Provider, state: P
 }
 
 /// The info of `model`.
-fn model_info(model: &Model, hidden: bool) -> ModelInfo {
+fn model_info(model: &Model) -> ModelInfo {
     ModelInfo {
         id: model.id.to_string(),
         name: model.name.to_string(),
-        hidden,
         context_window: model.limits.context_window,
         max_output_tokens: model.limits.max_output_tokens,
         reasoning: reasoning_choices(model),
@@ -62,10 +52,10 @@ pub(super) fn reasoning_choices(model: &Model) -> Vec<ReasoningChoice> {
         level: ReasoningSelection::Default,
         settings: ReasoningSettings::default(),
     }];
-    let efforts = model.reasoning_levels.iter().filter_map(Clone::clone);
+    let efforts = model.reasoning_levels.iter().filter_map(|level| *level);
     let levels = std::iter::once(ReasoningLevel::Off).chain(efforts.map(ReasoningLevel::Effort));
     for level in levels {
-        if let Ok(settings) = model.reasoning(level.clone()) {
+        if let Ok(settings) = model.reasoning(level) {
             let level = match level {
                 ReasoningLevel::Off => ReasoningSelection::Off,
                 ReasoningLevel::Effort(effort) => ReasoningSelection::Effort(effort),
@@ -79,119 +69,31 @@ pub(super) fn reasoning_choices(model: &Model) -> Vec<ReasoningChoice> {
     choices
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Refresh {
-    Stale,
-    Account(u64),
-    Now,
-}
-
 impl Shared {
-    fn discovery_credential(&self) -> Result<Option<OAuth>, AppError> {
-        if !self.models.can_discover() {
-            return Ok(None);
-        }
-        let credential = login_source(self, CODEX_ID, Flow::Codex)
-            .saved_credential()
-            .map_err(|error| AppError::Internal(error.to_string()))?;
-        let oauth = match credential {
-            Some(Credential::OAuth(oauth)) => Some(oauth),
-            _ => None,
-        };
-        if self.models.reconcile(oauth.as_ref()) {
-            self.facts.catalog_changed();
-        }
-        Ok(oauth)
-    }
-
-    pub(super) fn reconcile_discovery(&self) -> Result<(), AppError> {
-        if self.models.has_discovery() {
-            self.discovery_credential()?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn load_discovery_cache(&self) {
-        if let Ok(Some(credential)) = self.discovery_credential()
-            && self.models.load_discovery(&credential)
-        {
-            self.facts.catalog_changed();
-        }
-    }
-
-    pub(super) fn login_changed(self: &Rc<Self>, provider: &str) {
-        if provider == CODEX_ID {
-            self.models.login_changed();
-            self.start_catalog_refresh(Refresh::Account(self.models.generation()));
-        }
-        self.facts.catalog_changed();
-    }
-
-    pub(super) fn start_catalog_refresh(self: &Rc<Self>, refresh: Refresh) {
+    pub(super) fn start_catalog_refresh(self: &Rc<Self>) {
         let shared = Rc::clone(self);
         tokio::task::spawn_local(async move {
-            _ = shared.refresh_models(refresh).await;
+            _ = shared.refresh_models(false).await;
         });
     }
 
-    /// Request both sources now and keep the last valid snapshot for each source on failure.
+    /// Refresh the public catalog now. A failed refresh keeps the previous data.
     pub(crate) async fn refresh_catalog(&self) -> Result<RefreshCatalogResult, AppError> {
-        self.refresh_models(Refresh::Now).await
+        self.refresh_models(true).await
     }
 
-    async fn refresh_models(&self, refresh: Refresh) -> Result<RefreshCatalogResult, AppError> {
+    async fn refresh_models(&self, force: bool) -> Result<RefreshCatalogResult, AppError> {
         tokio::select! {
             biased;
             () = self.catalog_stop.cancelled() => Err(AppError::Stopped),
-            result = self.refresh_sources(refresh) => Ok(result),
-        }
-    }
-
-    async fn refresh_sources(&self, refresh: Refresh) -> RefreshCatalogResult {
-        let _refresh = self.models.refreshing.lock().await;
-        let mut errors = Vec::new();
-        if matches!(refresh, Refresh::Account(generation) if generation != self.models.generation()) {
-            return RefreshCatalogResult { errors };
-        }
-        let earlier = self.providers();
-        if let Err(error) = self
-            .models
-            .refresh_public(&self.machine.http, refresh == Refresh::Now)
-            .await
-        {
-            errors.push(format!("Yuke catalog: {error}"));
-        }
-        if !Rc::ptr_eq(&earlier, &self.providers()) {
-            self.facts.catalog_changed();
-        }
-        if self.models.can_discover() {
-            let earlier = self.providers();
-            if let Err(error) = self.refresh_discovery(refresh).await {
-                errors.push(format!("Codex model discovery: {error}"));
-            }
-            if !Rc::ptr_eq(&earlier, &self.providers()) {
-                self.facts.catalog_changed();
+            result = self.models.refresh(&self.machine.http, force) => {
+                let (changed, result) = result;
+                if changed {
+                    self.facts.catalog_changed();
+                }
+                let errors = result.err().map(|error| format!("Yuke catalog: {error}")).into_iter().collect();
+                Ok(RefreshCatalogResult { errors })
             }
         }
-        RefreshCatalogResult { errors }
-    }
-
-    async fn refresh_discovery(&self, refresh: Refresh) -> Result<(), String> {
-        let generation = self.models.generation();
-        let Some(saved) = self.discovery_credential().map_err(|error| chain_text(&error))? else {
-            return Ok(());
-        };
-        self.models.load_discovery(&saved);
-        if refresh == Refresh::Stale && self.models.discovery_is_fresh() {
-            return Ok(());
-        }
-        let source = login_source(self, CODEX_ID, Flow::Codex);
-        let credential = source.credential().await.map_err(|error| chain_text(&*error))?;
-        if let Credential::OAuth(credential) = credential {
-            self.models
-                .discover(&self.machine.http, credential, generation, refresh != Refresh::Stale)
-                .await?;
-        }
-        Ok(())
     }
 }

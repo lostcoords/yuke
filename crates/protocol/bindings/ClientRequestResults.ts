@@ -113,7 +113,7 @@ initialize: InitializeResult,
  */
 "catalog/list": ListCatalogResult, 
 /**
- * Refresh the public catalog and available account discovery.
+ * Refresh the public model catalog.
  */
 "catalog/refresh": RefreshCatalogResult, 
 /**

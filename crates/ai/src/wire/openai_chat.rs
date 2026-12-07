@@ -33,7 +33,7 @@ pub(crate) fn write_head(out: &mut Vec<u8>, target: &Target, wire: ChatWire, req
     jw.field_float_opt("temperature", request.settings.temperature);
     jw.field_float_opt("top_p", request.settings.top_p);
     // This endpoint writes no cache marker: OpenAI documents explicit breakpoints for Responses alone.
-    write_reasoning(&mut jw, wire.thinking_format, &request.settings.reasoning);
+    write_reasoning(&mut jw, wire.thinking_format, request.settings.reasoning);
     // The endpoint nests the schema one level deeper than Responses.
     if let Some(output) = &request.settings.output_schema {
         jw.key("response_format");
@@ -354,11 +354,11 @@ fn audio_format(mime: &str) -> Result<&'static str, EncodeError> {
 }
 
 /// Write `off` or the effort in the dialect of the host. The Anthropic thinking shapes have no chat form.
-fn write_reasoning(jw: &mut JsonWriter<'_>, format: ThinkingFormat, reasoning: &ReasoningSettings) {
+fn write_reasoning(jw: &mut JsonWriter<'_>, format: ThinkingFormat, reasoning: ReasoningSettings) {
     let on = !reasoning.off();
     let level = if !on {
         "none"
-    } else if let Some(effort) = &reasoning.effort {
+    } else if let Some(effort) = reasoning.effort {
         effort.as_str()
     } else {
         return;

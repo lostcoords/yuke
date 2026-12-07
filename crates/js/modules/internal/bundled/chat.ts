@@ -384,10 +384,9 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
       return { model, folder: shownFolder(settings.folder) };
     }
     const pick = chat.choice.current;
-    const pickedModel = models?.get(`${pick?.model.provider}/${pick?.model.model}`);
-    const level = pickedModel?.hidden
-      ? undefined
-      : pickedModel?.reasoning.find((choice) => choice.level === pick?.reasoning)?.level;
+    const level = models
+      ?.get(`${pick?.model.provider}/${pick?.model.model}`)
+      ?.reasoning.find((choice) => choice.level === pick?.reasoning)?.level;
     const model = pick === undefined || level === undefined ? undefined : `${pick.model.model} ${level}`;
     return { model, folder: shownFolder(status.nextFolder) };
   };

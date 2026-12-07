@@ -65,32 +65,6 @@ test("a saved choice skips the picker on the first send and sends the draft", as
   assertEquals(chat.transcript().document.id, "session:s-new");
 });
 
-test("a hidden saved model does not start a new session, and the first send offers only visible models", async () => {
-  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
-    folder: folder(),
-  });
-  const catalog = {
-    providers: CATALOG.providers.map((provider) => ({
-      ...provider,
-      models: provider.models.map((model) => ({ ...model, hidden: model.id === "m" })),
-    })),
-  };
-  using frame = createFrame({ width: 60, height: 14 }, undefined, { folder: "/launch" });
-  const sessions = fakeSessions();
-  const chat = await loadChat(frame, sessions, { list: async () => catalog });
-  frame.start();
-  await waitForSettled();
-  frame.paste("hello");
-  frame.key("enter");
-  await waitForSettled();
-  frame.draw();
-  assertEquals([sessions.created, sessions.inputs, composerOf(chat).state.text], [[], [], "hello"]);
-  assertEquals(
-    frame.rows().filter((row) => row === "p/m" || row === "p/n"),
-    ["p/n"],
-  );
-});
-
 test("without a saved choice the first send asks for the model and level, and a cancel keeps the draft", async () => {
   const sessions = fakeSessions();
   using ready = await openChat({ width: 30, height: 14 }, sessions, { folder: "/launch" });

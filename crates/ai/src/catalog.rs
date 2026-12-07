@@ -223,7 +223,7 @@ pub struct Model {
 }
 
 /// A reasoning level that a user picks for a model: no reasoning, or an effort.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReasoningLevel {
     /// No reasoning.
     Off,
@@ -260,20 +260,15 @@ impl Model {
             }
             ReasoningLevel::Effort(effort) => effort,
         };
-        if !self.reasoning_levels.is_empty()
-            && !self
-                .reasoning_levels
-                .iter()
-                .any(|level| level.as_ref() == Some(&effort))
-        {
+        if !self.reasoning_levels.is_empty() && !self.reasoning_levels.contains(&Some(effort)) {
             return Err(Error::UnsupportedReasoning);
         }
-        let effort_only = |effort| ReasoningSettings {
+        let effort_only = ReasoningSettings {
             thinking: None,
             effort: Some(effort),
         };
         Ok(match self.dialect.anthropic_thinking {
-            AnthropicThinking::None => effort_only(effort),
+            AnthropicThinking::None => effort_only,
             AnthropicThinking::Toggle => ReasoningSettings {
                 thinking: Some(Thinking::Adaptive { display: None }),
                 effort: None,
@@ -295,7 +290,7 @@ impl Model {
                         effort: None,
                     }
                 } else {
-                    effort_only(effort)
+                    effort_only
                 }
             }
         })

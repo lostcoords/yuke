@@ -23,7 +23,7 @@ pub(crate) fn write_head(out: &mut Vec<u8>, target: &Target, wire: AnthropicWire
     if request.settings.reasoning.effort.is_some() || request.settings.output_schema.is_some() {
         jw.key("output_config");
         jw.begin_object();
-        if let Some(effort) = &request.settings.reasoning.effort {
+        if let Some(effort) = request.settings.reasoning.effort {
             jw.field_str("effort", effort.as_str());
         }
         // Anthropic constrains the response from the schema alone, with no name and no strict flag.

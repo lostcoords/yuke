@@ -46,10 +46,8 @@ def doctor():
     packages = [package for package in metadata["packages"] if package["id"] in members]
     names = {package["name"] for package in packages}
     require({"yuke-js", "yuke-store"} <= names, "This checkout lacks the mapped library surfaces.")
-    command = (["jj", "--ignore-working-copy", "log", "--no-graph", "-r", "@", "-T", "commit_id"]
-               if (ROOT / ".jj").is_dir() else ["git", "rev-parse", "HEAD"])
     revision = subprocess.run(
-        ["mise", "exec", "--", *command],
+        ["mise", "exec", "--", "git", "rev-parse", "HEAD"],
         cwd=ROOT, check=True, capture_output=True, text=True,
     ).stdout.strip()
     return {"workspace": str(ROOT), "revision": revision, "packages": sorted(names)}

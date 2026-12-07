@@ -419,11 +419,12 @@ async fn started(name: &str, scripted: &Rc<Scripted>) -> Runtime {
         &folder,
         &[(
             "index.ts",
-            "import { auth, mcp, plugins } from 'yuke:internal/sessions';
+            "import { auth, mcp, plugins, refreshCatalog } from 'yuke:internal/sessions';
              export function apply(ctx) {
                globalThis.context = ctx;
                globalThis.sessions = ctx.get('sessions');
                globalThis.catalog = ctx.get('catalog');
+               globalThis.refreshCatalog = refreshCatalog;
                globalThis.auth = auth;
                globalThis.mcp = mcp;
                globalThis.plugins = plugins;
@@ -708,7 +709,7 @@ async fn the_requests_reach_the_consumer_with_the_arguments_of_the_plugin() {
              await sessions.events(id, {{ limit: 3 }});
              await sessions.list();
              await catalog.list();
-             const refresh = await catalog.refresh();
+             const refresh = await refreshCatalog(new AbortController().signal);
              await auth.setApiKey('opencode', 'the-key');
              await auth.logout('opencode');
              await sessions.closeForAll(id);

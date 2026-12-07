@@ -301,17 +301,15 @@ fn each_reasoning_selection_reads_and_writes_its_name() {
         (json!("max"), ReasoningSelection::Effort(yuke_ai::Effort::Max)),
     ];
     for (json, selection) in selections {
-        assert_eq!(json.as_str().unwrap().parse(), Ok(selection.clone()));
+        assert_eq!(json.as_str().unwrap().parse(), Ok(selection));
         assert_json(&json, &selection);
     }
+    assert!(serde_json::from_value::<ReasoningSelection>(json!("extreme")).is_err());
     assert_eq!(
-        serde_json::from_value::<ReasoningSelection>(json!("ultra")).unwrap(),
-        "ultra".parse().unwrap()
-    );
-    assert!(serde_json::from_value::<ReasoningSelection>(json!("")).is_err());
-    assert_eq!(
-        "".parse::<ReasoningSelection>().map_err(|error| error.to_string()),
-        Err("`` is not a reasoning level".to_owned())
+        "extreme"
+            .parse::<ReasoningSelection>()
+            .map_err(|error| error.to_string()),
+        Err("`extreme` is not a reasoning level".to_owned())
     );
 }
 

@@ -34,10 +34,7 @@ fn folder(name: &str) -> PathBuf {
 fn a_missing_file_gives_the_built_in_providers_and_a_bad_file_names_its_path() {
     let folder = folder("load");
 
-    assert_eq!(
-        Providers::load(&folder),
-        Ok(Providers(catalog::PROVIDERS.to_vec(), HashMap::new()))
-    );
+    assert_eq!(Providers::load(&folder), Ok(Providers(catalog::PROVIDERS.to_vec())));
     std::fs::write(folder.join("providers.json"), "{ \"providers\": 5 }").unwrap();
     let error = Providers::load(&folder).unwrap_err();
     assert!(

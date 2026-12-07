@@ -212,12 +212,6 @@ The installer puts the public API of your release in `~/.local/lib/yuke`:
 
 The doc comments in these files describe each member. Do not import `yuke:internal/*`.
 
-## Read or refresh the model catalog
-
-Use `ctx.get("catalog").list()` to read the ready providers and their models. Pass `{ all: true }` to include providers that need credentials. Omit models with `hidden: true` from a picker. A saved session can still use a hidden model.
-
-Call `ctx.get("catalog").refresh({ signal })` to refresh the public catalog and the active Codex account's model list. The result lists source failures in `errors`. Listen for `catalog.changed` to update a view after a refresh or credential change.
-
 ## Test and debug
 
 Check the types with `tsc -p ~/.config/yuke/tsconfig.json`. Use your actual profile path if it differs. See [Your first plugin](first-plugin.md) for the TypeScript version.

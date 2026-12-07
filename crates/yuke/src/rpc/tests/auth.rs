@@ -240,7 +240,7 @@ async fn each_reasoning_choice_of_the_catalog_gives_the_settings_of_its_level() 
                     }
                     effort => yuke_ai::catalog::ReasoningLevel::Effort(serde_json::from_value(json!(effort)).unwrap()),
                 };
-                let expected = serde_json::to_value(entry.model.reasoning(level.clone()).unwrap()).unwrap();
+                let expected = serde_json::to_value(entry.model.reasoning(level).unwrap()).unwrap();
                 assert_eq!(choice["settings"], expected, "{selector} {level:?}");
                 checked += 1;
             }
