@@ -185,15 +185,17 @@ test("a job that ends and a turn that ends no longer count", async () => {
   assertEquals(frame.quits, [RESUME]);
 });
 
-test("/new with no work closes the root at once and empties the chat", async () => {
-  const { frame, sessions, chat } = await opened();
-  using _frame = frame;
+for (const command of ["new", "clear"]) {
+  test(`/${command} with no work closes the root at once and empties the chat`, async () => {
+    const { frame, sessions, chat } = await opened();
+    using _frame = frame;
 
-  frame.key("/ n e w enter");
-  await waitForSettled();
+    frame.key(`/ ${[...command].join(" ")} enter`);
+    await waitForSettled();
 
-  assertEquals([sessions.closes, chat.chat.sessionId()], [["s1"], undefined]);
-});
+    assertEquals([sessions.closes, chat.chat.sessionId()], [["s1"], undefined]);
+  });
+}
 
 test("/new asks while the tree runs, a stay keeps the root and its draft, and a stop closes the root", async () => {
   const { frame, sessions, chat } = await opened([JOB]);

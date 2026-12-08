@@ -473,14 +473,16 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
     chatView(chat, mount, saved === null ? { session: tui.startup.sessionId } : (saved as SavedChat)),
   );
   for (const command of COMMANDS) {
-    tui.commands.add({
+    const registration = {
       name: command.name,
       slash: command.slash,
       description: command.description,
       // A command of the chat is enabled only while the chat shows, and a disabled command does not run.
       run: () => current?.commands[command.name].run(),
       enabled: () => current !== undefined && (current.commands[command.name].enabled?.() ?? true),
-    });
+    };
+    tui.commands.add(registration);
+    if (command.name === "new") tui.commands.add({ ...registration, name: "new-clear", slash: "clear" });
     for (const key of command.keys) tui.keys.add(key, command.name, { in: command.in });
   }
   return undefined;
