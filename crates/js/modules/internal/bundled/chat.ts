@@ -34,6 +34,7 @@ const GAUGE = 6;
 /** The commands of the chat: the name, the description, the keys, and their context. The chat view gives the action. */
 const COMMANDS: readonly {
   readonly slash?: string;
+  readonly aliases?: readonly string[];
   readonly name: ChatCommandName;
   readonly description: string;
   readonly keys: readonly string[];
@@ -85,6 +86,7 @@ const COMMANDS: readonly {
   {
     name: "new",
     slash: "new",
+    aliases: ["clear"],
     description: "Start a new session",
     keys: ["ctrl+k n"],
     in: "chat",
@@ -482,7 +484,9 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
       enabled: () => current !== undefined && (current.commands[command.name].enabled?.() ?? true),
     };
     tui.commands.add(registration);
-    if (command.name === "new") tui.commands.add({ ...registration, name: "new-clear", slash: "clear" });
+    for (const alias of command.aliases ?? []) {
+      tui.commands.add({ ...registration, name: `${command.name}-${alias}`, slash: alias });
+    }
     for (const key of command.keys) tui.keys.add(key, command.name, { in: command.in });
   }
   return undefined;
