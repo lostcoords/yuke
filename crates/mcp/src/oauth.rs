@@ -7,14 +7,14 @@ mod store;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use kvik_http::http::header::{ACCEPT, CONTENT_TYPE, WWW_AUTHENTICATE};
+use kvik_http::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use kvik_http::{Client, Error, Request};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::{Mutex, watch};
 use yuke_ai::oauth::form;
-use yuke_http::http::header::{ACCEPT, CONTENT_TYPE, WWW_AUTHENTICATE};
-use yuke_http::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
-use yuke_http::{Client, Error, Request};
 
 pub use login::{LoginError, PendingLogin};
 use store::{Store, StoredLogin, now};

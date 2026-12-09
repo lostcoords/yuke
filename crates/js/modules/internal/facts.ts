@@ -1,9 +1,9 @@
 // The facts of `ctx.addListener`: one watch of the host for each listener of a fact of the host. The host sends nothing
 // while no such listener exists.
 
-import { failureOf } from "yuke:internal/failure";
+import { failureOf } from "kvik:internal/failure";
+import { frozen } from "kvik:internal/values";
 import { type Fact, factsListen, factsRelease, factsWatch, notify } from "yuke:internal/native";
-import { frozen } from "yuke:internal/values";
 import type { HostEvents } from "yuke:plugins";
 
 type Event = keyof HostEvents;

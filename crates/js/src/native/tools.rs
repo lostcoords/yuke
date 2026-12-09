@@ -7,43 +7,40 @@ use rquickjs::{Ctx, Function, Object, Persistent};
 use yuke_engine::{Concurrency, ToolHints};
 
 use tokio::sync::mpsc;
-use yuke_protocol::{ExtensionEventParams, NoticeParams, SessionId};
+use yuke_protocol::{ExtensionEventParams, NoticeLevel, NoticeParams, SessionId};
 
-use crate::error::{ErrorClass, Report, throw};
-use crate::tools::{Json, Registration, Registry, ToolChange, ToolOwner};
+use crate::install::Report;
+use crate::tools::{Registration, Registry, ToolChange, ToolOwner};
+use kvik::error::{ErrorClass, throw};
+use kvik::json::Json;
 
 /// Add the native tool functions to the export object.
-pub(super) fn add<'js>(
-    ctx: &Ctx<'js>,
-    object: &Object<'js>,
-    registry: &Rc<Registry>,
-    reports: mpsc::UnboundedSender<Report>,
-) -> rquickjs::Result<()> {
-    let removing = Rc::clone(registry);
+pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
     object.set(
         "unregister",
-        Function::new(ctx.clone(), move |ids: Vec<u64>| removing.remove(&ids))?,
+        Function::new(ctx.clone(), |ctx: Ctx<'js>, ids: Vec<u64>| -> rquickjs::Result<()> {
+            kvik::native::state::<Rc<Registry>>(&ctx)?.remove(&ids);
+            Ok(())
+        })?,
     )?;
-    let removing = Rc::clone(registry);
     object.set(
         "removeTool",
         Function::new(
             ctx.clone(),
-            move |ctx: Ctx<'js>, owner: ToolOwner, name: String| -> rquickjs::Result<u64> {
-                removing
+            |ctx: Ctx<'js>, owner: ToolOwner, name: String| -> rquickjs::Result<u64> {
+                kvik::native::state::<Rc<Registry>>(&ctx)?
                     .add(Some(owner), ToolChange::Remove { name })
                     .map(|registration| registration.id)
                     .map_err(|message| throw(&ctx, ErrorClass::TypeError, &message))
             },
         )?,
     )?;
-    add_reports(ctx, object, reports)?;
-    let registry = Rc::clone(registry);
+    add_reports(ctx, object)?;
     object.set(
         "register",
         Function::new(
             ctx.clone(),
-            move |ctx: Ctx<'js>, tool: Object<'js>, start: Function<'js>| -> rquickjs::Result<Registration> {
+            |ctx: Ctx<'js>, tool: Object<'js>, start: Function<'js>| -> rquickjs::Result<Registration> {
                 let Coerced(concurrency) = tool.get::<_, Coerced<String>>("concurrency")?;
                 let concurrency = match concurrency.as_str() {
                     "serial" => Concurrency::Serial,
@@ -65,7 +62,7 @@ pub(super) fn add<'js>(
                 let hints = tool
                     .get::<_, Option<Json<ToolHints>>>("hints")?
                     .map_or_else(ToolHints::default, |Json(hints)| hints);
-                registry
+                kvik::native::state::<Rc<Registry>>(&ctx)?
                     .add(
                         tool.get("owner")?,
                         ToolChange::Define {
@@ -82,22 +79,18 @@ pub(super) fn add<'js>(
     Ok(())
 }
 
-/// Add `notify` and `emit` to `object`. Each sends its report to `reports`.
-fn add_reports<'js>(
-    ctx: &Ctx<'js>,
-    object: &Object<'js>,
-    reports: mpsc::UnboundedSender<Report>,
-) -> rquickjs::Result<()> {
-    let events = reports.clone();
+/// Add `notify` and `emit` to `object`. Each sends its report to the reports of the host.
+fn add_reports<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
     object.set(
         "emit",
         Function::new(
             ctx.clone(),
-            move |extension: String,
-                  event: String,
-                  Json(data): Json<serde_json::Value>,
-                  session_id: Option<Json<SessionId>>|
-                  -> rquickjs::Result<()> {
+            |ctx: Ctx<'js>,
+             extension: String,
+             event: String,
+             Json(data): Json<serde_json::Value>,
+             session_id: Option<Json<SessionId>>|
+             -> rquickjs::Result<()> {
                 let event = ExtensionEventParams {
                     session_id: session_id.map(|Json(id)| id),
                     extension,
@@ -105,7 +98,7 @@ fn add_reports<'js>(
                     data,
                 };
                 // The owner dropped the receiver, so it ignores events.
-                _ = events.send(Report::Event(event));
+                _ = kvik::native::state::<mpsc::UnboundedSender<Report>>(&ctx)?.send(Report::Event(event));
                 Ok(())
             },
         )?,
@@ -114,13 +107,13 @@ fn add_reports<'js>(
         "notify",
         Function::new(
             ctx.clone(),
-            move |ctx: Ctx<'js>,
-                  source: String,
-                  level: String,
-                  text: String,
-                  session_id: Option<Json<SessionId>>|
-                  -> rquickjs::Result<()> {
-                let Some(level) = super::notice_level(&level) else {
+            |ctx: Ctx<'js>,
+             source: String,
+             level: String,
+             text: String,
+             session_id: Option<Json<SessionId>>|
+             -> rquickjs::Result<()> {
+                let Ok(level) = serde_json::from_value::<NoticeLevel>(serde_json::Value::String(level.clone())) else {
                     return Err(throw(
                         &ctx,
                         ErrorClass::TypeError,
@@ -134,7 +127,7 @@ fn add_reports<'js>(
                     text,
                 };
                 // The owner dropped the receiver, so it ignores notices.
-                _ = reports.send(Report::Notice(notice));
+                _ = kvik::native::state::<mpsc::UnboundedSender<Report>>(&ctx)?.send(Report::Notice(notice));
                 Ok(())
             },
         )?,

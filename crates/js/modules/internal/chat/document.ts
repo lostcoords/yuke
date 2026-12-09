@@ -4,13 +4,13 @@
  * stays the same object while its entry, its fold, and its shown duration stay, so the view keeps its rows.
  */
 
+import { Markdown, type TextDocument, type TextItem, type TextSection } from "kvik:tui";
 import type { ChatImageSource, ChatPresentation } from "yuke:chat";
 import { filledRows, imageTextRows, indented, item, label, plain, STYLE } from "yuke:internal/chat/rows";
 import { shownDuration, toolItem } from "yuke:internal/chat/tools";
 import { elapsed } from "yuke:internal/chat/working";
 import { sourceName } from "yuke:internal/source-name";
 import type { Entry, InputEntry, ReasoningEntry, Transcript, TurnFailure } from "yuke:transcript";
-import { Markdown, type TextDocument, type TextItem, type TextSection } from "yuke:tui";
 
 /** The id of the item of a failure of the running turn. It comes after the entries. */
 const FAILURE = "failure";
@@ -160,8 +160,10 @@ function itemOf(
     }
     case "reasoning": {
       // An encrypted thought streams no text. The working row still shows the reasoning phase.
-      if (!hasText(entry)) return { id: entry.id, sections: [] };
-      const title = label(entry.draft ? "Thinking" : "Thought", STYLE.title);
+      if (!hasText(entry) && entry.durationMs === undefined) return { id: entry.id, sections: [] };
+      const done = entry.durationMs === undefined ? "Thought" : `Thought for ${elapsed(entry.durationMs)}`;
+      const title = label(entry.draft ? "Thinking" : done, STYLE.title);
+      if (!hasText(entry)) return item(entry.id, title);
       const body = plain("text", entry.text, STYLE.thought);
       return item(entry.id, title, open ? body : { ...body, render: () => [] });
     }
@@ -197,7 +199,7 @@ function imageSections(content: InputEntry["content"], images: ChatImageSource |
   return sections;
 }
 
-/** Whether the thought `entry` has text other than white space. Without that text, the thought draws no rows. */
+/** Whether the thought `entry` has text other than white space. Without that text, the thought draws no body. */
 function hasText(entry: ReasoningEntry): boolean {
   return entry.text.trim() !== "";
 }

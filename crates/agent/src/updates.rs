@@ -7,7 +7,7 @@ use yuke_protocol::{
     ToolFinished, ToolOutput, ToolStarted,
 };
 
-use yuke_engine::{Commit, Observer, TurnEvent, chain_text};
+use yuke_engine::{Commit, Observer, TurnEvent, chain_text, duration_ms};
 
 /// Receives typed session updates without a wait. RPC and in-process clients use the same facts.
 /// A callback must not block. The caller owns delivery queues and serialization.
@@ -175,10 +175,10 @@ impl Observer for Updates<'_> {
                 position: self.position(*block_index),
                 result: (*result).clone(),
                 display: display.to_vec(),
-                duration_ms: duration.map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)),
+                duration_ms: duration.map(duration_ms),
             })),
             TurnEvent::RetryScheduled { after, error } => self.live(LiveUpdate::RetryScheduled(RetryScheduled {
-                after_ms: u64::try_from(after.as_millis()).unwrap_or(u64::MAX),
+                after_ms: duration_ms(*after),
                 error: error.to_string(),
             })),
             // The saved end of a failed turn keeps each cause, so the live text keeps them too.

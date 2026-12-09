@@ -1,24 +1,24 @@
 // The host of `createHost` in `yuke:test`: the plugins under test in the runtime of the test, their sessions, and the
 // fake model. The app of the test does the work through the natives of the test host.
 
-import { underSignal } from "yuke:internal/events";
+import { underSignal } from "kvik:internal/events";
+import type { Operation } from "kvik:internal/native";
+import { testWaitForSettled } from "kvik:internal/native";
+import { jsonCopy } from "kvik:internal/values";
 import { addListener } from "yuke:internal/facts";
 import { setResponder } from "yuke:internal/hooks";
 import {
-  type Operation,
   sessionRespond,
   testHostCall,
   testHostClose,
   testHostCreate,
   testHostRecord,
   testHostRun,
-  testWaitForSettled,
 } from "yuke:internal/native";
 import { give } from "yuke:internal/plugins";
 import { sessionsOf } from "yuke:internal/sessions";
 import { folder } from "yuke:internal/test";
 import { setSurfaces } from "yuke:internal/tui/host";
-import { jsonCopy } from "yuke:internal/values";
 import { ClientRequestError, type Frozen, type SessionHandleEvent } from "yuke:plugins";
 import type { ExtensionRequestParams, SessionId, SessionSettings, SessionUpdate } from "yuke:protocol";
 import type {

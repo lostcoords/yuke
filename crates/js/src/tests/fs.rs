@@ -1,4 +1,4 @@
-//! The public module `yuke:fs`: the modes of files and folders, and the write tool. crates/js/tests/fs holds the other
+//! The public module `kvik:fs`: the modes of files and folders, and the write tool. crates/js/tests/fs holds the other
 //! tests.
 
 use std::os::unix::fs::PermissionsExt;
@@ -7,19 +7,19 @@ use std::time::Duration;
 
 use super::{NAMES, evaluate, folder, start};
 
-/// Run `body` in a new runtime with `fs` (the module `yuke:fs`) and `base` (the folder of the test), after `setup` of
+/// Run `body` in a new runtime with `fs` (the module `kvik:fs`) and `base` (the folder of the test), after `setup` of
 /// the folder, and give the value of its promise and the folder.
 async fn run_fs(name: &str, setup: impl FnOnce(&Path), body: &str) -> (String, std::path::PathBuf) {
     let folder = folder(name);
     setup(&folder);
     let (runtime, mut reports) = start(&folder).await;
     let base = serde_json::to_string(folder.to_str().unwrap()).unwrap();
-    let body = format!("{NAMES}\nconst fs = await import('yuke:fs');\nconst base = {base};\n{body}");
+    let body = format!("{NAMES}\nconst fs = await import('kvik:fs');\nconst base = {base};\n{body}");
     let text = tokio::time::timeout(Duration::from_secs(10), evaluate::<String>(&runtime, &body))
         .await
         .unwrap()
         .unwrap();
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     if let Ok(report) = reports.try_recv() {
         panic!("unexpected report: {report:?}");
     }

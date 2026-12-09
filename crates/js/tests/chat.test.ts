@@ -1,11 +1,11 @@
 // The tests use the chat blocks without a chat. They cover the sessions, the pages, the composer, the
 // questions, and the working row.
 
+import { TextEditor } from "kvik:tui";
 import { ChatComposer, ChatQuestions, ChatSession, ChatWorking } from "yuke:chat";
 import type { Sessions } from "yuke:plugins";
 import type { StoredEvent } from "yuke:protocol";
 import { assertEquals, test, waitForSettled } from "yuke:test";
-import { TextEditor } from "yuke:tui";
 import { commit, fakeSessions, replies, SETTINGS } from "./tui/chat.ts";
 
 /** The texts of the replies in the transcript of `chat`. */

@@ -4,9 +4,6 @@
  * remove, and reload. A check shows the new commits before it writes them, and each change loads at the next reload.
  */
 
-import { plugins as manager, type PluginManager } from "yuke:internal/sessions";
-import type { PluginContext } from "yuke:plugins";
-import type { CheckPluginsResult, FoundPlugin, ManagedPlugin, PluginChange, PluginTarget } from "yuke:protocol";
 import {
   type Canvas,
   type KeyEvent,
@@ -19,10 +16,13 @@ import {
   type TextDocument,
   type TextRow,
   TextView,
-  type Tui,
   type View,
   wrap,
-} from "yuke:tui";
+} from "kvik:tui";
+import { plugins as manager, type PluginManager } from "yuke:internal/sessions";
+import type { PluginContext } from "yuke:plugins";
+import type { CheckPluginsResult, FoundPlugin, ManagedPlugin, PluginChange, PluginTarget } from "yuke:protocol";
+import type { Tui } from "yuke:tui";
 
 const TITLE = "plugins.title";
 const DETAIL = "picker.detail";

@@ -1,10 +1,10 @@
 // The composer of the bundled chat: the first send, the model picker, a refused input, long pastes, the messages of
 // the user, the strip and the recall of waiting messages, and the keys of a chat.
 
-import { mkdir, readTextFile, writeTextFile } from "yuke:fs";
+import { mkdir, readTextFile, writeTextFile } from "kvik:fs";
+import type { EditorState } from "kvik:tui";
 import type { Block, ListCatalogResult, SessionUpdate, StoredEvent } from "yuke:protocol";
 import { assert, assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
-import type { EditorState } from "yuke:tui";
 import {
   CATALOG,
   commit,

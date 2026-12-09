@@ -4,6 +4,26 @@ Each release has one section. The release job publishes the section of each tag 
 
 ## Unreleased
 
+### Breaking changes
+
+- `CommitDisplay` in `yuke:protocol` has `reasoning`: the duration of each reasoning block of an answer. A reasoning
+  transcript entry has `durationMs`. Old sessions have no durations.
+- The general modules move to the runtime kvik: `yuke:fs`, `yuke:net` and `yuke:process` are now `kvik:fs`,
+  `kvik:net` and `kvik:process`. Change the imports of each plugin.
+- The terminal interface moves to kvik as `kvik:tui`: its views, widgets, helpers, and the `Tui` of an owner. The
+  plugin surface stays in `yuke:tui`: `ctx.get("tui")` gives its `Tui`, which extends the `Tui` of `kvik:tui` with
+  `startup`. Import `Tui` and `Startup` from `yuke:tui`, and each other type and helper from `kvik:tui`. A bare name
+  gets the prefix of its owner, which is the plugin name in yuke. yuke adds its fields to the `kvik:tui` types
+  `Notice` and `EditorMedia`.
+
+### Features
+
+- Saved thoughts show their duration: `Thought for 12s`. A thought without text, such as an encrypted thought, also
+  shows its duration.
+- `kvik:fs`, `kvik:process` and `kvik:net` take a relative path, as Deno does: without the `folder` option of
+  `kvik:fs` or the `cwd` of `Command`, it starts in the working folder of the process. `new Command(command)` needs no
+  options.
+
 ## 0.5.1
 
 ### Breaking changes

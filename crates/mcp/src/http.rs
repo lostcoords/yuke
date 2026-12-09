@@ -1,18 +1,18 @@
-//! The Streamable HTTP client of rmcp over the `yuke-http` client of the app.
+//! The Streamable HTTP client of rmcp over the `kvik-http` client of the app.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use futures_util::StreamExt as _;
 use futures_util::stream::{BoxStream, unfold};
+use kvik_http::http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
+use kvik_http::http::{HeaderName, HeaderValue, Method, StatusCode};
+use kvik_http::{Body, Client, Error, Request, Response};
 use rmcp::model::{ClientJsonRpcMessage, ServerJsonRpcMessage};
 use rmcp::transport::streamable_http_client::{
     SseError, StreamableHttpClient, StreamableHttpError, StreamableHttpPostResponse, StreamableHttpResponseLimits,
 };
 use sse_stream::{Sse, SseStream};
-use yuke_http::http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
-use yuke_http::http::{HeaderName, HeaderValue, Method, StatusCode};
-use yuke_http::{Body, Client, Error, Request, Response};
 
 use crate::oauth::Auth;
 

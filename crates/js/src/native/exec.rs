@@ -7,9 +7,9 @@ use tokio::sync::mpsc;
 
 use super::delivery::Queue;
 
-use crate::error::{ErrorClass, throw};
 use crate::processes::{EndCause, Processes, Request};
 use crate::tools::forward;
+use kvik::error::{ErrorClass, throw};
 
 /// Run the command of `request`. Each chunk of output goes to `on_output`. The stop of the call stops the command. It
 /// answers `{ output, cause }`. The cause is `exit` with `code`, `signal` with `signal`, `moved` with `id` and `log`, `timeout`, or `cancelled`.

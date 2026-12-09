@@ -1,10 +1,10 @@
 // The core of the terminal interface on a fake 20×6 driver: placement, clipping, input routing, focus, overlays, the
 // main view, the plugin surface, and the snapshot of a reload.
 
-import { Core } from "yuke:internal/tui/core";
-import { createSurface } from "yuke:internal/tui/surface";
+import { Core } from "kvik:internal/tui/core";
+import { createSurface } from "kvik:internal/tui/surface";
+import { type Cursor, type JsonValue, type Mount, type MouseEvent, stack, type View } from "kvik:tui";
 import { assert, assertEquals, assertThrows, test } from "yuke:test";
-import { type Cursor, type JsonValue, type Mount, type MouseEvent, stack, type View } from "yuke:tui";
 import { atoms, click, fakeTerminal, key, named } from "./terminal.ts";
 
 test("a placed child draws in its rect and is cut to it", () => {
@@ -620,8 +620,8 @@ test("the cursor of the focused view reaches the screen inside its clip with its
 test("the core commands reach the driver", () => {
   const terminal = fakeTerminal();
   const core = new Core(terminal.driver);
-  for (const name of ["quit", "suspend", "reload"]) core.commands.run(`core:${name}`);
-  assertEquals(terminal.calls, ["quit", "suspend", ["reload", {}]]);
+  for (const name of ["quit", "suspend"]) core.commands.run(`core:${name}`);
+  assertEquals(terminal.calls, ["quit", "suspend"]);
 });
 
 test("a view that leaves the tree gets its focus loss and its capture cancel", () => {
@@ -734,7 +734,7 @@ test("the stop of a plugin removes its registrations and mounts and later calls 
   }));
   assertEquals(terminal.screen(core)[0], "root");
   stop.abort();
-  core.notices.add("info", "core", "after");
+  core.notices.add({ level: "info", source: "core", text: "after" });
   assert(assertThrows(() => tui.commands.add({ name: "late", run() {} })) instanceof TypeError);
   once();
   root.close();

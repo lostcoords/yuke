@@ -1,10 +1,10 @@
 // The look of the transcript from a plugin: `chat.setPresentation`, with one row that groups all tools.
 
+import type { TextDocument } from "kvik:tui";
 import { ChatDocument, type ChatPresentation, type ChatPresentationOptions } from "yuke:chat";
 import type { Block, StoredEvent, ToolCall } from "yuke:protocol";
 import { assert, assertEquals, createFrame, test, waitForSettled } from "yuke:test";
 import type { Transcript } from "yuke:transcript";
-import type { TextDocument } from "yuke:tui";
 import { commit, fakeSessions, fixedClock, loadChat, openChat, row, SETTINGS, transcriptRows } from "./chat.ts";
 
 const GROUP = "group";
@@ -54,10 +54,10 @@ function reads(...paths: string[]): StoredEvent[] {
   for (const [at, path] of paths.entries()) {
     const callId = `c${at}`;
     const call: Block = { kind: "toolCall", callId, name: "read", arguments: JSON.stringify({ path }) };
-    const display = { calls: [{ blockIndex: 0, hints, folder: "/w" }], results: [] };
+    const display = { reasoning: [], calls: [{ blockIndex: 0, hints, folder: "/w" }], results: [] };
     saved.push(commit(saved.length + 1, [call], { display }));
     const result: Block = { kind: "toolResult", callId, content: "text", isError: false };
-    saved.push(commit(saved.length + 1, [result], { display: { calls: [], results: [] } }));
+    saved.push(commit(saved.length + 1, [result], { display: { reasoning: [], calls: [], results: [] } }));
   }
   return saved;
 }

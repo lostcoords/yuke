@@ -1,13 +1,14 @@
 // The registries of the core of the terminal interface: the keys, the keymap, the commands, the styles, and the
 // notices.
 
-import { ManualClock } from "yuke:internal/tui/clock";
-import { Commands } from "yuke:internal/tui/commands";
-import { Keymap } from "yuke:internal/tui/keymap";
-import { Notices } from "yuke:internal/tui/notices";
-import { Styles } from "yuke:internal/tui/styles";
+import { ManualClock } from "kvik:internal/tui/clock";
+import { Commands } from "kvik:internal/tui/commands";
+import { Keymap } from "kvik:internal/tui/keymap";
+import { Notices } from "kvik:internal/tui/notices";
+import { Styles } from "kvik:internal/tui/styles";
+import { type Command, parseKeys, strokeOf } from "kvik:tui";
+import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
 import { assert, assertEquals, assertThrows, test, waitForSettled } from "yuke:test";
-import { type Command, parseKeys, strokeOf } from "yuke:tui";
 import { key, named } from "./terminal.ts";
 
 /** The wait of a sequence for its next stroke. */
@@ -360,6 +361,7 @@ function themed() {
   const styles = new Styles(
     () => state.truecolor,
     () => state.background,
+    DEFAULT_THEME,
     () => {
       state.frames += 1;
     },
@@ -422,12 +424,12 @@ test("notices keep the last hundred and count a repeat", () => {
   const notices = new Notices();
   const seen: [string, number][] = [];
   const dispose = notices.addListener((notice) => seen.push([notice.text, notice.count]));
-  notices.add("error", "notes", "broken");
-  notices.add("error", "notes", "broken");
-  notices.add("warn", "notes", "broken");
+  notices.add({ level: "error", source: "notes", text: "broken" });
+  notices.add({ level: "error", source: "notes", text: "broken" });
+  notices.add({ level: "warn", source: "notes", text: "broken" });
   dispose();
   dispose();
-  for (let index = 0; index < 120; index += 1) notices.add("info", "host:yuke", `n${index}`);
+  for (let index = 0; index < 120; index += 1) notices.add({ level: "info", source: "host:yuke", text: `n${index}` });
   const list = notices.list();
   assertEquals(seen, [
     ["broken", 1],
@@ -439,12 +441,12 @@ test("notices keep the last hundred and count a repeat", () => {
   assert(Object.isFrozen(list[0]), "a notice is frozen");
 });
 
-test("a notice of another session is no repeat", () => {
+test("a notice with another field of the host is no repeat", () => {
   const notices = new Notices();
-  notices.add("warn", "lint", "3 errors", "a");
-  notices.add("warn", "lint", "3 errors", "b");
-  notices.add("warn", "lint", "3 errors", "b");
-  notices.add("warn", "lint", "3 errors");
+  notices.add({ level: "warn", source: "lint", text: "3 errors", sessionId: "a" });
+  notices.add({ level: "warn", source: "lint", text: "3 errors", sessionId: "b" });
+  notices.add({ level: "warn", source: "lint", text: "3 errors", sessionId: "b" });
+  notices.add({ level: "warn", source: "lint", text: "3 errors" });
   assertEquals(
     notices.list().map((notice) => [notice.sessionId, notice.count]),
     [

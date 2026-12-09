@@ -1,8 +1,8 @@
 // The images of the terminal interface on a test grid, which shows the placeholder cells of kitty images: the decode,
 // the cells of a drawn image, its rows for a width, and a close.
 
+import type { ImageBitmap, LiveImage, View } from "kvik:tui";
 import { assert, assertEquals, assertRejects, createFrame, test } from "yuke:test";
-import type { ImageBitmap, LiveImage, View } from "yuke:tui";
 import { grayPng } from "./png.ts";
 
 /** A gray PNG of 4 × 2 pixels. */

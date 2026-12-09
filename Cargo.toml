@@ -9,6 +9,15 @@ rust-version = "1.100"
 license = "MIT"
 repository = "https://github.com/lostcoords/yuke"
 
+# The runtime of the plugins, from the kvik checkout next to this repository. After the first push of kvik, these
+# become git dependencies of https://github.com/lostcoords/kvik.
+[workspace.dependencies]
+kvik = { path = "../kvik/crates/kvik" }
+kvik-build = { path = "../kvik/crates/kvik-build" }
+kvik-http = { path = "../kvik/crates/kvik-http" }
+kvik-term = { path = "../kvik/crates/kvik-term" }
+kvik-tui = { path = "../kvik/crates/kvik-tui" }
+
 # Smaller binary; symbol names stay for backtraces.
 [profile.release]
 lto = "fat"

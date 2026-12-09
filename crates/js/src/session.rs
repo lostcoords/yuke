@@ -20,16 +20,16 @@ use yuke_protocol::{
     Input, InputKind, InputSource, InteractionRequest, InteractionResponse, ModelReference, PendingInput,
 };
 
-use crate::error::{Error, ErrorClass, caught, throw};
-use crate::models::{Models, merge_settings};
+use crate::handle::Handle;
+use crate::models::merge_settings;
 use crate::native::ai::{Round, context_tokens, side_request, tokens};
 use crate::native::delivery::Queue;
-use crate::native::{Operation, cancelled, reject};
 use crate::plugins::hooks;
-use crate::runtime::{EngineAccess, Handle};
-use crate::tools::{
-    Json, JsonText, MediaFile, Registry, RequestFailure, ScriptTool, SessionHost, error_text, store_media,
-};
+use crate::tools::{MediaFile, Registry, RequestFailure, ScriptTool, SessionHost, error_text, store_media};
+use kvik::Handle as EngineAccess;
+use kvik::error::{Error, ErrorClass, caught, throw};
+use kvik::json::{Json, JsonText};
+use kvik::native::{Operation, cancelled, reject};
 
 /// An open session of the plugins. Call [`ScriptSession::close`] to await the cleanups. A drop asks the engine to close
 /// the session and does not wait. That close runs only while the engine runs, so close each session before a shutdown.
@@ -41,7 +41,6 @@ pub struct ScriptSession {
     /// The open number of the registry. A new open of the same session gets a new number, so a late close of this
     /// handle never reaches it.
     open: u64,
-    models: Rc<dyn Models>,
 }
 
 impl std::fmt::Debug for ScriptSession {
@@ -53,17 +52,32 @@ impl std::fmt::Debug for ScriptSession {
     }
 }
 
+/// The workspace folder of a session is not UTF-8, so the JavaScript cannot name it.
+#[derive(Debug)]
+pub struct FolderError(pub std::path::PathBuf);
+
+impl Display for FolderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the workspace folder {} is not UTF-8", self.0.display())
+    }
+}
+
+impl StdError for FolderError {}
+
 impl Handle {
     /// Open the session of `host`: start `session(s)` of each loaded plugin. The open does not wait for them;
     /// [`ScriptSession::tools`] does. Keep `host` for the whole session: its jobs report to it.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Folder`] when the folder of `host` is not UTF-8, and [`Error::Stopped`] when the engine task
+    /// Returns a [`FolderError`] when the folder of `host` is not UTF-8, and [`Error::Stopped`] when the engine task
     /// has ended.
-    pub async fn open_session(&self, host: Rc<dyn SessionHost>) -> Result<ScriptSession, Error> {
+    pub async fn open_session(
+        &self,
+        host: Rc<dyn SessionHost>,
+    ) -> Result<ScriptSession, Box<dyn StdError + Send + Sync>> {
         let folder = host.folder();
-        let folder = folder.to_str().ok_or_else(|| Error::Folder(folder.clone()))?.to_owned();
+        let folder = folder.to_str().ok_or_else(|| FolderError(folder.clone()))?.to_owned();
         let session_id = host.session_id().to_string();
         let parent = host.parent().map(|parent| parent.to_string());
         let job_host = Rc::clone(&host);
@@ -72,7 +86,8 @@ impl Handle {
         let settings_host = Rc::clone(&host);
         let open = self
             .access
-            .run(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
+            .with(async move |ctx: Ctx<'_>| {
+                let registry = Registry::of(&ctx)?;
                 let open_session: Function<'_> = caught(&ctx, hooks(&ctx).await?.get("openSession"))?;
                 let open = registry.open();
                 let request = OpenRequest {
@@ -97,7 +112,6 @@ impl Handle {
             loading: self.loading.subscribe(),
             host,
             open,
-            models: Rc::clone(&self.models),
         })
     }
 }
@@ -121,7 +135,8 @@ impl ScriptSession {
         let open = self.open;
         let entries = self
             .access
-            .run(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
+            .with(async move |ctx: Ctx<'_>| {
+                let registry = Registry::of(&ctx)?;
                 let wait: Function<'_> = caught(&ctx, hooks(&ctx).await?.get("waitForPlugins"))?;
                 let promise: Promise<'_> = caught(&ctx, wait.call((open,)))?;
                 caught(&ctx, promise.into_future::<()>().await)?;
@@ -176,7 +191,6 @@ impl ScriptSession {
             token,
             continues: Cell::new(0),
             retries: Cell::new(0),
-            models: Rc::clone(&self.models),
         }
     }
 
@@ -189,8 +203,8 @@ impl ScriptSession {
     pub async fn close(&self) -> Result<(), Error> {
         let open = self.open;
         self.access
-            .run(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
-                let promise = start_close(&ctx, &registry, open)?;
+            .with(async move |ctx: Ctx<'_>| {
+                let promise = start_close(&ctx, open)?;
                 caught(&ctx, promise.into_future::<()>().await)
             })
             .await
@@ -199,7 +213,11 @@ impl ScriptSession {
 
 impl Drop for ScriptSession {
     fn drop(&mut self) {
-        self.access.close_session(self.open);
+        let open = self.open;
+        self.access.defer(move |ctx| {
+            // Only the end of the engine fails the close, and that end drops the plugins too.
+            _ = close_dropped(ctx, open);
+        });
     }
 }
 
@@ -214,7 +232,6 @@ pub struct ScriptHooks {
     pub(crate) continues: Cell<u64>,
     /// The `round.retry` answers that sent the current round again.
     pub(crate) retries: Cell<u64>,
-    models: Rc<dyn Models>,
 }
 
 impl std::fmt::Debug for ScriptHooks {
@@ -236,10 +253,7 @@ impl ScriptHooks {
             session_id: self.host.session_id(),
             context: round.context.to_vec(),
         };
-        RoundNatives {
-            round: Rc::new(round),
-            models: Rc::clone(&self.models),
-        }
+        RoundNatives { round: Rc::new(round) }
     }
 }
 
@@ -772,13 +786,12 @@ struct RoundBeforeRequest {
 /// a call converts nothing.
 struct RoundNatives {
     round: Rc<Round>,
-    models: Rc<dyn Models>,
 }
 
 impl<'js> IntoJs<'js> for RoundNatives {
     fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
         let object = Object::new(ctx.clone())?;
-        object.set("sideRequest", side_request(ctx, Rc::clone(&self.round), self.models)?)?;
+        object.set("sideRequest", side_request(ctx, Rc::clone(&self.round))?)?;
         object.set("tokens", tokens(ctx, Rc::clone(&self.round))?)?;
         let round = self.round;
         object.set(
@@ -986,7 +999,7 @@ where
     // A driver drops a hook future at a cancel. A posted run goes on after that drop, so the cancel still reaches it.
     let (reply, answer) = oneshot::channel();
     access
-        .post(async move |ctx: Ctx<'_>, _: Rc<Registry>| {
+        .post(async move |ctx: Ctx<'_>| {
             let answer = async {
                 let function: Function<'_> = caught(&ctx, hooks(&ctx).await?.get(start))?;
                 let Operation { promise, cancel } = caught(&ctx, function.call((request,)))?;
@@ -1006,7 +1019,8 @@ where
 }
 
 /// Start the close of the open session `open` and return its cleanup promise.
-fn start_close<'js>(ctx: &Ctx<'js>, registry: &Registry, open: u64) -> Result<Promise<'js>, Error> {
+fn start_close<'js>(ctx: &Ctx<'js>, open: u64) -> Result<Promise<'js>, Error> {
+    let registry = Registry::of(ctx)?;
     // An open session has loaded this module. Finish its import before later work enters the queue.
     let imported = caught(ctx, Module::import(ctx, crate::plugins::HOOKS))?;
     let module: Object<'_> = caught(ctx, imported.finish())?;
@@ -1017,8 +1031,8 @@ fn start_close<'js>(ctx: &Ctx<'js>, registry: &Registry, open: u64) -> Result<Pr
 }
 
 /// Start the close of a dropped session before the next call starts.
-pub(crate) fn close_dropped(ctx: &Ctx<'_>, registry: &Registry, open: u64) -> Result<(), Error> {
-    let promise = start_close(ctx, registry, open)?;
+fn close_dropped(ctx: &Ctx<'_>, open: u64) -> Result<(), Error> {
+    let promise = start_close(ctx, open)?;
     let ctx = ctx.clone();
     ctx.clone().spawn(async move {
         // Only the end of the engine fails the close, and that end drops the plugins too.

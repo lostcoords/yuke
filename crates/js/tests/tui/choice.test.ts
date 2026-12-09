@@ -1,6 +1,6 @@
 // The saved model pick is ready after load and stays in step with its file after save.
 
-import { readTextFile, writeTextFile } from "yuke:fs";
+import { readTextFile, writeTextFile } from "kvik:fs";
 import { loadChoice } from "yuke:internal/bundled/chat/choice";
 import { assertEquals, folder, test } from "yuke:test";
 

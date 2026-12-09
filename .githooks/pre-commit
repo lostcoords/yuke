@@ -4,4 +4,5 @@ set -e
 cd "$(git rev-parse --show-toplevel)"
 mise exec -- cargo fmt --all -- --check
 mise exec -- biome ci --error-on-warnings
+mise exec -- python3 tools/kvik.py
 mise exec -- tsc -p crates/js/tsconfig.json

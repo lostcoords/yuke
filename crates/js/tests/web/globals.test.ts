@@ -1,4 +1,4 @@
-// The globals of `yuke:internal/web` besides the events and the URL classes: `TextEncoder`, `TextDecoder`, and
+// The globals of `kvik:internal/web` besides the events and the URL classes: `TextEncoder`, `TextDecoder`, and
 // `performance`, with the base64 functions and the microtasks of the engine.
 
 import { assert, assertEquals, test } from "yuke:test";

@@ -10,8 +10,11 @@ use std::time::{Duration, Instant};
 use rquickjs::{Ctx, Function, Module, Object, Promise};
 use tokio::sync::mpsc;
 
-use crate::error::caught;
-use crate::{Error, Report, Runtime, ScriptError};
+use kvik::{Error, Runtime, ScriptError};
+
+use crate::Report;
+use crate::session::FolderError;
+use kvik::error::caught;
 
 /// The internal module that holds the tests of the file.
 const REGISTRY: &str = "yuke:internal/test";
@@ -273,7 +276,7 @@ pub fn run_test_files<T: TestRuntime>(
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..parallel.min(files.len()))
             .filter_map(|_| {
-                let builder = std::thread::Builder::new().stack_size(crate::THREAD_STACK);
+                let builder = std::thread::Builder::new().stack_size(kvik::THREAD_STACK);
                 builder.spawn_scoped(scope, worker).ok()
             })
             .collect();
@@ -350,11 +353,11 @@ async fn run_test(
 ) -> Result<Ran, TestFileError> {
     let scratch = scratch
         .to_str()
-        .ok_or_else(|| Error::Folder(scratch.to_owned()))?
+        .ok_or_else(|| TestFileError::Runtime(Box::new(FolderError(scratch.to_owned()))))?
         .to_owned();
     runtime
-        .access()
-        .run(async move |ctx: Ctx<'_>, _registry| {
+        .handle()
+        .with(async move |ctx: Ctx<'_>| {
             let set: Function<'_> = caught(&ctx, registry(&ctx).await?.get("setFolder"))?;
             caught(&ctx, set.call::<_, ()>((scratch,)))
         })
@@ -362,7 +365,7 @@ async fn run_test(
     limited(runtime, limit, runtime.import(path))
         .await
         .map_err(TestFileError::ImportTimedOut)??;
-    limited(runtime, limit, crate::wait_for_settled())
+    limited(runtime, limit, kvik::wait_for_settled())
         .await
         .map_err(TestFileError::ImportTimedOut)?;
     if let Some(fault) = drain(reports).into_iter().find_map(|report| match report {
@@ -373,8 +376,8 @@ async fn run_test(
     }
     let names = if expected.is_none() {
         let names: Vec<String> = runtime
-            .access()
-            .run(async |ctx: Ctx<'_>, _registry| {
+            .handle()
+            .with(async |ctx: Ctx<'_>| {
                 let names: Function<'_> = caught(&ctx, registry(&ctx).await?.get("names"))?;
                 caught(&ctx, names.call(()))
             })
@@ -392,8 +395,8 @@ async fn run_test(
         .or_else(|| names.as_ref().and_then(|names| names.get(index)).map(String::as_str))
         .unwrap_or_default()
         .to_owned();
-    let access = runtime.access();
-    let call = access.run(async move |ctx: Ctx<'_>, _registry| {
+    let access = runtime.handle();
+    let call = access.with(async move |ctx: Ctx<'_>| {
         let run: Function<'_> = caught(&ctx, registry(&ctx).await?.get("run"))?;
         let promise: Promise<'_> = caught(&ctx, run.call((index, name)))?;
         let failure: Option<Object<'_>> = caught(&ctx, promise.into_future().await)?;
@@ -409,7 +412,7 @@ async fn run_test(
         Ok(Err(error)) => return Err(error.into()),
     };
     // A timer of the test can still keep the runtime busy, so the settled wait has the time limit too.
-    if !matches!(status, TestStatus::TimedOut) && limited(runtime, limit, crate::wait_for_settled()).await.is_err() {
+    if !matches!(status, TestStatus::TimedOut) && limited(runtime, limit, kvik::wait_for_settled()).await.is_err() {
         status = TestStatus::TimedOut;
     }
     Ok(Ran {

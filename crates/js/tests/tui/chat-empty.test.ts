@@ -1,9 +1,9 @@
 // The header of an empty chat: the icon, the version, the model and the folder of the first message, and the way
 // to start.
 
-import { writeTextFile } from "yuke:fs";
+import { writeTextFile } from "kvik:fs";
+import { env } from "kvik:process";
 import { emptyHeader } from "yuke:internal/bundled/chat/empty";
-import { env } from "yuke:process";
 import type { Block, SessionUpdate } from "yuke:protocol";
 import { assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
 import { CATALOG, fakeSessions, loadChat, openChat, replies } from "./chat.ts";

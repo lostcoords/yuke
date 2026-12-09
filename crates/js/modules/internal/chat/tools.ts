@@ -8,12 +8,12 @@
  * state and its band.
  */
 
+import { Markdown, measure, type Segment, type TextItem, type TextRow, type TextSection, truncate } from "kvik:tui";
 import type { ChatImageSource } from "yuke:chat";
 import { diffRows, diffSource } from "yuke:internal/chat/diff";
 import { bandedRows, imageTextRows, indented, item, STYLE, shifted, styledRows } from "yuke:internal/chat/rows";
 import { elapsed } from "yuke:internal/chat/working";
 import type { Entry } from "yuke:transcript";
-import { Markdown, measure, type Segment, type TextItem, type TextRow, type TextSection, truncate } from "yuke:tui";
 
 type ToolEntry = Extract<Entry, { kind: "tool" }>;
 

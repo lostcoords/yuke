@@ -6,8 +6,8 @@ use yuke_ai::{
 use yuke_testing::origin;
 
 use super::{
-    Action, Answer, CallDisplay, Commit, CommitDisplay, Ended, Outcome, Replaced, ResultDisplay, TurnEnd, TurnState,
-    answer_text,
+    Action, Answer, CallDisplay, Commit, CommitDisplay, Ended, Outcome, ReasoningDisplay, Replaced, ResultDisplay,
+    TurnEnd, TurnState, answer_text,
 };
 use crate::model::RoundError;
 use crate::tool::{DisplayBlock, Finished, Preview, Subject, SubjectKind, ToolHints};
@@ -79,7 +79,7 @@ fn tool_call_answer_asks_for_its_calls_and_the_results_and_new_input_join_the_ne
         Action::Send(_)
     ));
 
-    let action = turn_state.model_finished(tool_answer(FinishReason::ToolCalls), origin());
+    let action = turn_state.model_finished(tool_answer(FinishReason::ToolCalls), origin(), Vec::new());
     assert_eq!(called_names(action), ["read", "write"]);
 
     let results = vec![
@@ -123,7 +123,7 @@ fn stop_finish_with_tool_calls_runs_them() {
         Action::Send(_)
     ));
 
-    let action = turn_state.model_finished(tool_answer(FinishReason::Stop), origin());
+    let action = turn_state.model_finished(tool_answer(FinishReason::Stop), origin(), Vec::new());
 
     assert_eq!(called_names(action), ["read", "write"]);
 }
@@ -137,7 +137,7 @@ fn length_finish_runs_no_tool_and_asks_the_model_again() {
         Action::Send(_)
     ));
 
-    let action = turn_state.model_finished(tool_answer(FinishReason::Length), origin());
+    let action = turn_state.model_finished(tool_answer(FinishReason::Length), origin(), Vec::new());
     assert!(matches!(
         action,
         Action::AfterRound {
@@ -172,7 +172,7 @@ fn content_filter_finish_runs_no_tool_and_ends_the_turn() {
         Action::Send(_)
     ));
     assert!(matches!(
-        turn_state.model_finished(tool_answer(FinishReason::ContentFilter), origin()),
+        turn_state.model_finished(tool_answer(FinishReason::ContentFilter), origin(), Vec::new()),
         Action::AfterRound { .. }
     ));
 
@@ -326,6 +326,10 @@ fn a_commit_reads_back_from_its_json() {
         (
             Commit {
                 display: CommitDisplay {
+                    reasoning: vec![ReasoningDisplay {
+                        block_index: 2,
+                        duration_ms: 1200,
+                    }],
                     calls: vec![CallDisplay {
                         block_index: 0,
                         hints: ToolHints {
@@ -352,7 +356,7 @@ fn a_commit_reads_back_from_its_json() {
                 },
                 ..Commit::blocks(&[][..])
             },
-            r#"{"blocks":[],"display":{"calls":[{"blockIndex":0,"hints":{"title":"Read","subject":{"argument":"path","kind":"file"},"preview":"none"},"folder":"/repo"}],"results":[{"blockIndex":1,"blocks":[{"kind":"markdown","text":"*a*"},{"kind":"diff","path":"a.rs","patch":"@@ -1 +1 @@\n-a\n+b\n"}],"durationMs":40}]}}"#,
+            r#"{"blocks":[],"display":{"reasoning":[{"blockIndex":2,"durationMs":1200}],"calls":[{"blockIndex":0,"hints":{"title":"Read","subject":{"argument":"path","kind":"file"},"preview":"none"},"folder":"/repo"}],"results":[{"blockIndex":1,"blocks":[{"kind":"markdown","text":"*a*"},{"kind":"diff","path":"a.rs","patch":"@@ -1 +1 @@\n-a\n+b\n"}],"durationMs":40}]}}"#,
         ),
     ];
     for (commit, json) in cases {
@@ -367,6 +371,90 @@ fn a_saved_end_without_a_duration_reads_as_zero() {
         serde_json::from_str(r#"{"blocks":[],"end":{"kind":"completed","finishReason":"stop"}}"#).unwrap();
 
     assert_eq!(commit.end.map(|ended| ended.duration_ms), Some(0));
+}
+
+#[test]
+fn a_saved_display_without_reasoning_reads_as_empty() {
+    let commit: Commit<'static> = serde_json::from_str(r#"{"blocks":[],"display":{"calls":[],"results":[]}}"#).unwrap();
+
+    assert_eq!(commit.display.reasoning, []);
+}
+
+#[test]
+fn the_answer_commit_saves_the_reasoning_durations_at_their_block_index() {
+    let mut context = Vec::new();
+    let mut turn_state = TurnState::new(&mut context, None);
+    assert!(matches!(
+        turn_state.send(vec![Block::user_text("one")]),
+        Action::Send(_)
+    ));
+
+    let action = turn_state.model_finished(
+        tool_answer(FinishReason::ToolCalls),
+        origin(),
+        vec![ReasoningDisplay {
+            block_index: 1,
+            duration_ms: 2500,
+        }],
+    );
+
+    let Action::CallTools(commit) = action else {
+        panic!("expected tool calls, got {action:?}");
+    };
+    assert_eq!(lines(&commit.blocks)[1], "reasoning Two files.");
+    assert_eq!(
+        commit.display.reasoning,
+        [ReasoningDisplay {
+            block_index: 1,
+            duration_ms: 2500,
+        }]
+    );
+}
+
+#[test]
+fn a_final_answer_saves_its_reasoning_durations_once() {
+    let mut context = Vec::new();
+    let mut turn_state = TurnState::new(&mut context, None);
+    assert!(matches!(
+        turn_state.send(vec![Block::user_text("one")]),
+        Action::Send(_)
+    ));
+    let answer = Completion {
+        content: vec![
+            Content::Reasoning(Reasoning {
+                text: "Easy.".to_owned(),
+                replay: None,
+            }),
+            Content::Text(AssistantText::new("Done.")),
+        ],
+        finish_reason: FinishReason::Stop,
+        raw_finish_reason: "stop".to_owned(),
+        usage: Usage::default(),
+    };
+
+    let action = turn_state.model_finished(
+        answer,
+        origin(),
+        vec![ReasoningDisplay {
+            block_index: 0,
+            duration_ms: 900,
+        }],
+    );
+    let Action::AfterRound { commit, .. } = action else {
+        panic!("expected the end of the round, got {action:?}");
+    };
+    assert_eq!(
+        commit.display.reasoning,
+        [ReasoningDisplay {
+            block_index: 0,
+            duration_ms: 900,
+        }]
+    );
+
+    let Action::Done { commit, .. } = turn_state.stop() else {
+        panic!("expected the end of the turn");
+    };
+    assert_eq!(commit.display.reasoning, []);
 }
 
 #[test]

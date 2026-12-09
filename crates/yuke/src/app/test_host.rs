@@ -9,6 +9,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use kvik::{Runtime, ScriptError};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
@@ -16,7 +17,7 @@ use yuke_agent::MemoryStore;
 use yuke_ai::scripted::{Call, ScriptedAnswer, ScriptedTransport, Sent};
 use yuke_ai::{Blob, Protocol};
 use yuke_engine::NoWait;
-use yuke_js::{Plugin, PluginCode, Report, Runtime, ScriptError, ScriptSession, TestError, TestHost, TestRuntime};
+use yuke_js::{Plugin, PluginCode, Report, ScriptSession, TestError, TestHost, TestRuntime};
 use yuke_protocol::{ExtensionEventParams, NoticeParams, ServerNotification, SessionId};
 
 use super::sessions::SessionService;
@@ -426,7 +427,7 @@ impl TestPlace {
         std::fs::write(config.join("providers.json"), include_str!("test_host/providers.json"))?;
         let (reports, report_receiver) = mpsc::unbounded_channel();
         let host = Rc::new(AppTestHost::new(reports.clone()));
-        let http = Arc::new(yuke_http::Client::new(yuke_http::http::HeaderValue::from_static(
+        let http = Arc::new(kvik_http::Client::new(kvik_http::http::HeaderValue::from_static(
             "yuke-test",
         )));
         let machine = Machine {

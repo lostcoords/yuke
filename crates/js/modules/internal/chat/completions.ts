@@ -1,5 +1,7 @@
 /** This module holds `ChatCompletions`: the list of the completions of the draft of a composer. */
 
+import { Listeners } from "kvik:internal/listeners";
+import { type Canvas, measure, strokeOf, type TextEditor, truncate, type View } from "kvik:tui";
 import type {
   ChatCompletionsOptions,
   CompletionContext,
@@ -9,8 +11,6 @@ import type {
 } from "yuke:chat";
 import { EMPTY } from "yuke:internal/chat/composer";
 import { STYLE } from "yuke:internal/chat/rows";
-import { Listeners } from "yuke:internal/listeners";
-import { type Canvas, measure, strokeOf, type TextEditor, truncate, type View } from "yuke:tui";
 
 /** The most rows of the list. */
 const ROWS = 6;

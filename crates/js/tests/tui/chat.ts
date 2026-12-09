@@ -1,5 +1,6 @@
 // The fixtures of the tests of the bundled chat: a fake session store, a chat in a frame, and the rows of a frame.
 
+import { TextEditor, TextView } from "kvik:tui";
 import type { ChatService } from "yuke:chat";
 import { apply } from "yuke:internal/bundled/chat";
 import type { EventsPage, SessionHandle, SessionHandleEvent } from "yuke:plugins";
@@ -18,7 +19,6 @@ import type {
   StoredEvent,
 } from "yuke:protocol";
 import { createFrame, type FrameTest } from "yuke:test";
-import { TextEditor, TextView } from "yuke:tui";
 import { fakeContext } from "./context.ts";
 
 /** The cell style that the default theme gives to the style group `group`, read from a draw of one cell. */

@@ -1,6 +1,6 @@
 //! Loopback tests of the provider rules over [`Client`]: one real server and one real client per test.
 
-use yuke_http::testing::{Answer, Seen, listen};
+use kvik_http::testing::{Answer, Seen, listen};
 
 use super::*;
 

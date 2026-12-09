@@ -15,6 +15,8 @@ import tempfile
 import unittest
 import uuid
 
+import kvik
+
 
 ROOT = Path(__file__).resolve().parent.parent
 INSTALLER = ROOT / "tools/install.sh"
@@ -137,10 +139,12 @@ shutil.copyfile(os.path.join(os.environ["SERVED_FOLDER"], url[len(prefix):]), sy
 
     def test_package_files_match_the_checkout(self):
         self.assertEqual(self.identity["commit"], self.expected_commit)
-        for source, installed, pattern in [(ROOT / "crates/js/modules", "modules", "*.ts"),
-                                           (ROOT / "crates/js/types", "types", "*.d.ts"),
-                                           (ROOT / "crates/protocol/bindings", "protocol/bindings", "**/*.ts")]:
+        for sources, installed, pattern in [([ROOT / "crates/js/modules"], "modules", "*.ts"),
+                                            ([kvik.crates()["kvik"] / "types", kvik.crates()["kvik-tui"] / "types",
+                                              ROOT / "crates/js/types"], "types", "*.d.ts"),
+                                            ([ROOT / "crates/protocol/bindings"], "protocol/bindings", "**/*.ts")]:
             expected = {path.relative_to(source).as_posix(): path.read_bytes()
+                        for source in sources
                         for path in source.glob(pattern) if path.is_file() and path.name != "native.d.ts"}
             folder = self.extracted / "lib/yuke" / installed
             actual = {path.relative_to(folder).as_posix(): path.read_bytes()
@@ -149,7 +153,7 @@ shutil.copyfile(os.path.join(os.environ["SERVED_FOLDER"], url[len(prefix):]), sy
         for source, installed in [(ROOT / "docs", "docs"), (ROOT / "skills/yuke", "skills/yuke")]:
             expected = {path.relative_to(source).as_posix(): path.read_bytes()
                         for path in source.rglob("*") if path.is_file()
-                        and not {"tests", "tsconfig.json"} & set(path.relative_to(source).parts)}
+                        and not {"tests", "tsconfig.json", "kvik.tsconfig.json"} & set(path.relative_to(source).parts)}
             folder = self.extracted / "lib/yuke" / installed
             actual = {path.relative_to(folder).as_posix(): path.read_bytes()
                       for path in folder.rglob("*") if path.is_file()}
@@ -193,7 +197,7 @@ shutil.copyfile(os.path.join(os.environ["SERVED_FOLDER"], url[len(prefix):]), sy
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("TS2307", result.stdout + result.stderr)
         (plugin / "index.ts").write_text('import type { PluginApply, PluginSession } from "yuke:plugins";\n'
-                                         'import { readTextFile } from "yuke:fs";\n'
+                                         'import { readTextFile } from "kvik:fs";\n'
                                          'export const apply: PluginApply = async (ctx) => {\n'
                                          '  await readTextFile("state.json", { folder: ctx.dataDir, signal: ctx.signal });\n'
                                          '};\n'

@@ -1,9 +1,9 @@
 // The rename command: its dialog, save failure, draft preservation, and disabled chat without a session.
 
+import { TextEditor } from "kvik:tui";
 import { apply as applySessions } from "yuke:internal/bundled/sessions";
 import type { SessionRow } from "yuke:protocol";
 import { assertEquals, createFrame, test, waitForSettled } from "yuke:test";
-import { TextEditor } from "yuke:tui";
 import { fakeSessions, loadChat, openChat } from "./chat.ts";
 import { fakeContext } from "./context.ts";
 
