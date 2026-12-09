@@ -2,6 +2,7 @@
 //! `//` and `/* */` comments, and an unknown field is an error.
 
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Deserializer};
@@ -23,6 +24,67 @@ const FILE: &str = "providers.json";
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Providers(Vec<Provider>);
 
+/// The local integrations with the explicitly configured model IDs.
+pub(crate) struct LocalProviders {
+    providers: Providers,
+    overrides: HashMap<String, HashSet<String>>,
+}
+
+impl LocalProviders {
+    pub(crate) fn load(folder: &Path) -> Result<Self, String> {
+        let path = folder.join(FILE);
+        let file = read_json::<File>(&path)?.unwrap_or_default();
+        let mut overrides = HashMap::<String, HashSet<String>>::new();
+        for provider in &file.providers {
+            if let Some(models) = &provider.models {
+                overrides
+                    .entry(provider.id.clone())
+                    .or_default()
+                    .extend(models.iter().map(|model| model.id.clone()));
+            }
+        }
+        let providers = Providers::from_file(file).map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(Self { providers, overrides })
+    }
+
+    pub(crate) fn effective(&self, remote: impl Iterator<Item = (String, Vec<Model>)>) -> Providers {
+        let mut providers = self.providers.clone();
+        for (id, models) in remote {
+            let Some(integration) = catalog::PROVIDERS.iter().find(|provider| provider.id == id) else {
+                continue;
+            };
+            let Some(provider) = providers.0.iter_mut().find(|provider| provider.id == id) else {
+                continue;
+            };
+            let overrides = self.overrides.get(&id);
+            for model in models {
+                if !overrides.is_some_and(|ids| ids.contains(model.id.as_ref()))
+                    && integration
+                        .endpoints
+                        .iter()
+                        .any(|endpoint| endpoint.protocol == model.protocol)
+                    && (Entry {
+                        provider,
+                        model: &model,
+                    })
+                    .bind()
+                    .is_ok()
+                {
+                    put_model(provider.models.to_mut(), model);
+                }
+            }
+        }
+        providers
+    }
+}
+
+fn put_model(models: &mut Vec<Model>, model: Model) {
+    match models.iter_mut().find(|existing| existing.id == model.id) {
+        Some(existing) => *existing = model,
+        None => models.push(model),
+    }
+}
+
 impl Providers {
     /// The providers with the file in the config folder `folder`. A missing file gives the built-in providers.
     ///
@@ -30,11 +92,7 @@ impl Providers {
     ///
     /// Returns a text that names the file, the entry, and the field of the first bad value.
     pub(crate) fn load(folder: &Path) -> Result<Providers, String> {
-        let path = folder.join(FILE);
-        match read_json::<File>(&path)? {
-            Some(file) => Providers::from_file(file).map_err(|error| format!("{}: {error}", path.display())),
-            None => Ok(Providers(catalog::PROVIDERS.to_vec())),
-        }
+        LocalProviders::load(folder).map(|local| local.providers)
     }
 
     /// Apply the entries of `file` to the built-in providers, and give the result.
@@ -108,7 +166,7 @@ impl Providers {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
     #[serde(default)]
@@ -283,11 +341,7 @@ impl ProviderPatch {
                 let model = entry
                     .model(&provider.endpoints)
                     .map_err(|error| format!("model {id}: {error}"))?;
-                let models = provider.models.to_mut();
-                match models.iter_mut().find(|built_in| built_in.id == model.id) {
-                    Some(built_in) => *built_in = model,
-                    None => models.push(model),
-                }
+                put_model(provider.models.to_mut(), model);
             }
         }
         check(provider)

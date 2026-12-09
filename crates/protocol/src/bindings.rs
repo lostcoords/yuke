@@ -36,6 +36,7 @@ const PLUGIN_TYPES: &[&str] = &[
     "InteractionResponse",
     "Job",
     "ListCatalogResult",
+    "RefreshCatalogResult",
     "ListPluginsResult",
     "ListSessionsParams",
     "ListSessionsResult",

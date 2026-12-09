@@ -1,8 +1,13 @@
-//! The answer of `catalog/list`: the providers of the profile with their state, and their models.
+//! The effective model catalog and its public refresh.
 
+use std::rc::Rc;
 use yuke_ai::catalog::{Model, Provider, ReasoningLevel};
 use yuke_ai::{Modality, ReasoningSettings};
-use yuke_protocol::{ModelInfo, ProviderInfo, ProviderState, ReasoningChoice, ReasoningSelection};
+use yuke_protocol::{
+    ModelInfo, ProviderInfo, ProviderState, ReasoningChoice, ReasoningSelection, RefreshCatalogResult,
+};
+
+use super::{AppError, Shared};
 
 /// The info of `provider` in `state`. A provider that is not ready has no models.
 pub(super) fn provider_info(provider: &Provider, state: ProviderState) -> ProviderInfo {
@@ -62,4 +67,33 @@ pub(super) fn reasoning_choices(model: &Model) -> Vec<ReasoningChoice> {
         }
     }
     choices
+}
+
+impl Shared {
+    pub(super) fn start_catalog_refresh(self: &Rc<Self>) {
+        let shared = Rc::clone(self);
+        tokio::task::spawn_local(async move {
+            _ = shared.refresh_models(false).await;
+        });
+    }
+
+    /// Refresh the public catalog now. A failed refresh keeps the previous data.
+    pub(crate) async fn refresh_catalog(&self) -> Result<RefreshCatalogResult, AppError> {
+        self.refresh_models(true).await
+    }
+
+    async fn refresh_models(&self, force: bool) -> Result<RefreshCatalogResult, AppError> {
+        tokio::select! {
+            biased;
+            () = self.catalog_stop.cancelled() => Err(AppError::Stopped),
+            result = self.models.refresh(&self.machine.http, force) => {
+                let (changed, result) = result;
+                if changed {
+                    self.facts.catalog_changed();
+                }
+                let errors = result.err().map(|error| format!("Yuke catalog: {error}")).into_iter().collect();
+                Ok(RefreshCatalogResult { errors })
+            }
+        }
+    }
 }

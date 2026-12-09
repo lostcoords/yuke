@@ -34,6 +34,7 @@ const GAUGE = 6;
 /** The commands of the chat: the name, the description, the keys, and their context. The chat view gives the action. */
 const COMMANDS: readonly {
   readonly slash?: string;
+  readonly argumentHint?: string;
   readonly name: ChatCommandName;
   readonly description: string;
   readonly keys: readonly string[];
@@ -78,6 +79,7 @@ const COMMANDS: readonly {
   {
     name: "model",
     slash: "model",
+    argumentHint: "[refresh]",
     description: "Choose the model and the reasoning",
     keys: ["ctrl+k m"],
     in: "chat",
@@ -476,9 +478,10 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
     tui.commands.add({
       name: command.name,
       slash: command.slash,
+      argumentHint: command.argumentHint,
       description: command.description,
       // A command of the chat is enabled only while the chat shows, and a disabled command does not run.
-      run: () => current?.commands[command.name].run(),
+      run: (args) => current?.commands[command.name].run(typeof args === "string" ? args : undefined),
       enabled: () => current !== undefined && (current.commands[command.name].enabled?.() ?? true),
     });
     for (const key of command.keys) tui.keys.add(key, command.name, { in: command.in });

@@ -14,6 +14,7 @@ mod print;
 mod prompt;
 mod providers;
 mod rpc;
+mod runtime_catalog;
 mod skills;
 mod test_files;
 #[cfg(test)]
@@ -118,6 +119,11 @@ enum Command {
         /// The provider id, the first part of --model, such as xai-grok.
         provider: String,
     },
+    /// Refresh the model catalog.
+    Model {
+        #[command(subcommand)]
+        command: ModelCommand,
+    },
     /// Run the tests of yuke:test in the *.test.ts files at PATHS, or below the current folder. Each test runs in its
     /// own app with a fake model.
     Test {
@@ -140,6 +146,13 @@ enum Command {
         #[arg(long, value_enum)]
         channel: Option<update::Channel>,
     },
+}
+
+/// A command of `yuke model`.
+#[derive(Debug, Subcommand)]
+enum ModelCommand {
+    /// Refresh the public model catalog.
+    Refresh,
 }
 
 /// A command of `yuke plugin`.
@@ -271,6 +284,9 @@ fn run() -> ExitCode {
             Some(Command::Login { provider }) => login(&provider).await,
             Some(Command::Logout { provider }) => logout(&provider).await,
             Some(Command::Test { paths }) => test(paths),
+            Some(Command::Model {
+                command: ModelCommand::Refresh,
+            }) => refresh_models().await,
             Some(Command::Plugin { command }) => plugin(command).await,
             Some(Command::Update { version, channel }) => {
                 update::update(version, channel, home_folder().as_deref()).await
@@ -292,6 +308,33 @@ fn run() -> ExitCode {
     // A read of stdin blocks a thread that nothing can stop, and a normal shutdown waits for that thread.
     runtime.shutdown_background();
     code
+}
+
+async fn refresh_models() -> Result<ExitCode, String> {
+    struct Silent;
+    impl app::Observer for Silent {
+        fn notify(&self, _: yuke_protocol::ServerNotification) {}
+    }
+
+    let machine = machine()?;
+    let store = app::open_store(&machine.paths.data).await?;
+    let (app, _) = app::App::prepare(
+        machine,
+        app::RunMode::Print,
+        std::rc::Rc::new(Silent),
+        store,
+        std::rc::Rc::new(app::TokioTimer),
+    )
+    .await?;
+    let result = app.shared().refresh_catalog().await;
+    app.shutdown().await;
+    let result = result.map_err(|error| error.to_string())?;
+    if result.errors.is_empty() {
+        say("Model catalog refreshed")?;
+        Ok(ExitCode::SUCCESS)
+    } else {
+        Err(result.errors.join("\n"))
+    }
 }
 
 /// Run `task`, write its answer or its `--json` report, and answer the exit status.
@@ -585,6 +628,7 @@ fn machine() -> Result<Machine, String> {
         transport: Arc::clone(&http) as Arc<dyn yuke_ai::transport::Transport>,
         exchange: Arc::clone(&http) as Arc<dyn yuke_ai::transport::Exchange>,
         http,
+        catalog_url: Some(runtime_catalog::PUBLIC_URL.to_owned()),
         interface: None,
         internal_imports: false,
         test: None,

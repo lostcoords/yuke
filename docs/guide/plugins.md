@@ -190,7 +190,7 @@ The bundled `chat` plugin provides the `chat` service. A consumer of `chat` need
 | `session.update` | `sessionId` and `update` |
 | `session.closed` | `sessionId` |
 | `notice` | `level`, `source`, `text`, and `sessionId` |
-| `catalog.changed` | No data. A login, a logout, or a credential changed the ready providers. |
+| `catalog.changed` | No data. The effective catalog changed after a refresh, profile reload, or credential change. |
 | `theme.changed` | Theme `name` and terminal `background`. Only the TUI sends it. |
 
 A `session.opened` listener first receives the sessions that are already open. A `session.update` has a `kind`, such as `state`.

@@ -106,6 +106,23 @@ async fn run_turn(
     watcher: &Watcher,
     cancellation_token: &CancellationToken,
 ) -> Result<Finished, String> {
+    if let Some(selector) = task.model.as_deref()
+        && matches!(
+            app.providers().lookup(selector),
+            Err(yuke_ai::catalog::Error::UnknownModel)
+        )
+    {
+        // Print mode does not start a background refresh. Wait once before deciding that the model is unknown.
+        let refresh = tokio::select! {
+            () = cancellation_token.cancelled() => return Err("model catalog refresh cancelled".to_owned()),
+            result = app.shared().refresh_catalog() => result.map_err(|error| chain_text(&error))?,
+        };
+        if !refresh.errors.is_empty()
+            && let Err(error) = app.providers().lookup(selector)
+        {
+            return Err(format!("{selector}: {error}\n{}", refresh.errors.join("\n")));
+        }
+    }
     let id = match task.session {
         SessionChoice::New => {
             let selector = task.model.as_deref().ok_or("no model: pass --model <PROVIDER/MODEL>")?;

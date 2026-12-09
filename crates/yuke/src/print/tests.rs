@@ -904,3 +904,62 @@ fn the_json_report_names_the_session_the_end_and_the_text() {
         r#"{"sessionId":"01010101-0101-0101-0101-010101010101","end":{"kind":"completed","finishReason":"stop"},"text":"done"}"#
     );
 }
+
+#[tokio::test(flavor = "local")]
+async fn a_cold_codex_model_selector_waits_for_the_public_catalog_and_uses_the_cache_offline() {
+    use yuke_ai::scripted::ScriptedAnswer;
+    use yuke_http::testing::{Answer, listen};
+
+    let place = Place::new("print", "runtime_catalog_cold_model");
+    let model = "test-new-codex-model";
+    let provider = "openai-codex";
+    assert!(yuke_ai::catalog::resolve(&format!("{provider}/{model}")).is_err());
+    std::fs::create_dir_all(&place.paths.data).unwrap();
+    std::fs::write(place.paths.data.join("auth.json"), serde_json::json!({
+        (provider): {"access_token": "test-token", "refresh_token": "test-refresh", "expires_at": u64::MAX / 2, "account_id": "test-account"}
+    }).to_string()).unwrap();
+    let (port, server) = listen(Answer {
+        status: 200,
+        body: serde_json::json!({
+            "catalog_rev": "new",
+            "providers": [{"id": provider, "models": [{
+                "id": model, "name": "New model", "upstream_id": model,
+                "protocol": "openai_responses", "reasoning_levels": ["high", "future-level"]
+            }]}]
+        })
+        .to_string()
+        .into_bytes(),
+        ..Answer::default()
+    })
+    .await;
+    let transport = ScriptedTransport::default();
+    let chosen = Task {
+        model: Some(format!("{provider}/{model}")),
+        reasoning: Some(ReasoningSelection::Effort(yuke_ai::Effort::High)),
+        ..task("Try the catalog.", SessionChoice::New)
+    };
+
+    for reply in ["Cold", "Offline"] {
+        transport.push_answer(ScriptedAnswer::Text {
+            text: reply.to_owned(),
+            input_tokens: 12,
+        });
+        let mut machine = place.machine(Box::new(|_| None), Box::new(transport.clone()));
+        machine.catalog_url = Some(format!("http://127.0.0.1:{port}/catalog?executable=true"));
+        let finished = run(&chosen, machine, &place.work, CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(finished.text, reply);
+    }
+    let public = server.await.unwrap();
+    assert_eq!(public.target, "/catalog?executable=true");
+    assert_eq!(public.values("authorization"), [] as [&str; 0]);
+    assert_eq!(public.values("chatgpt-account-id"), [] as [&str; 0]);
+    assert_eq!(transport.urls(), ["https://chatgpt.com/backend-api/codex/responses"; 2]);
+    let outgoing = transport.requests();
+    for body in outgoing {
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["model"], model);
+        assert_eq!(body["reasoning"]["effort"], "high");
+    }
+}

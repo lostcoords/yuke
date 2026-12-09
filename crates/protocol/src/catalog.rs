@@ -23,6 +23,14 @@ pub struct ListCatalogResult {
     pub providers: Vec<ProviderInfo>,
 }
 
+/// The result of `catalog/refresh`. A failed refresh leaves the last valid catalog in use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RefreshCatalogResult {
+    /// An empty list on success, or the refresh diagnostic.
+    pub errors: Vec<String>,
+}
+
 /// A provider and its models. The `id` of the provider and the `id` of a model make the
 /// [`ModelReference`](crate::ModelReference) of a session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

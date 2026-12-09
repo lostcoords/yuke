@@ -9,6 +9,7 @@ import {
   authSetApiKey,
   authWaitForLogin,
   catalogList,
+  catalogRefresh,
   mcpCancelLogin,
   mcpCompleteLogin,
   mcpLogin,
@@ -217,6 +218,11 @@ export function sessionsOf(plugin: string, signal: AbortSignal): Sessions {
 export const catalog: Catalog = {
   list: async (options) => await catalogList(options?.all === true),
 } satisfies Catalog;
+
+/** Refresh the public catalog for the bundled model command. */
+export function refreshCatalog(signal: AbortSignal) {
+  return underStop(signal, () => catalogRefresh(null));
+}
 
 /** A device login that has started. The user opens the URL and enters the code. */
 export interface LoginInProgress {

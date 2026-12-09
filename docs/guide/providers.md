@@ -4,7 +4,15 @@ description: Connect a provider with an API key, an account login, or a local mo
 
 # Providers
 
-Edit `~/.config/yuke/providers.json` to add a provider or change a built-in one. Without this file, yuke uses the built-in providers. To use another folder, see [Configuration](config.md).
+Edit `~/.config/yuke/providers.json` to add a provider or change a built-in one. To use another folder, see [Configuration](config.md).
+
+## Model updates
+
+yuke starts with its bundled models and its last valid public catalog. The TUI and RPC server refresh stale catalog data in the background. New models can appear for an existing integration without a yuke upgrade. The public catalog supplies model data. The built-in integration and your configuration set the endpoints, protocols, and credentials.
+
+Run `/model refresh` in the TUI or `yuke model refresh` in a shell to check for new models now. If the refresh fails, yuke keeps the last valid catalog. The catalog lists models for each integration. The provider checks whether your account can use a model when yuke sends a request.
+
+Your `providers.json` model entries take priority over both catalogs on every refresh.
 
 ## Credentials
 

@@ -209,6 +209,9 @@ fn add_requests(object: &Object<'_>, sessions: &Rc<dyn Sessions>) -> rquickjs::R
     request.add(object, "catalogList", |sessions, all: bool| async move {
         sessions.catalog(all).await
     })?;
+    request.add_operation(object, "catalogRefresh", |sessions, (): ()| async move {
+        sessions.refresh_catalog().await
+    })?;
     add_credential_requests(&request, object)?;
     add_plugin_requests(&request, object)
 }

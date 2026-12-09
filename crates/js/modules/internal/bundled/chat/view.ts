@@ -28,6 +28,7 @@ import { STYLE } from "yuke:internal/chat/rows";
 import { ChatSession } from "yuke:internal/chat/session";
 import { ChatWorking } from "yuke:internal/chat/working";
 import { failureOf } from "yuke:internal/failure";
+import { refreshCatalog } from "yuke:internal/sessions";
 import { createMount, startView } from "yuke:internal/tui/mount";
 import type { Frozen, PluginContext, SessionHandle } from "yuke:plugins";
 import type { Input, InputId, SessionId, SessionSettings, Usage } from "yuke:protocol";
@@ -98,7 +99,7 @@ export type ChatCommandName =
 
 /** What one command of the chat does. A disabled command does not run, and `false` lets its key go on. */
 export interface ChatCommand {
-  readonly run: () => false | void | Promise<void>;
+  readonly run: (args?: string) => false | void | Promise<void>;
   readonly enabled?: () => boolean;
 }
 
@@ -398,8 +399,18 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
    * one with the choice. A chat with a root also saves them in the root. The root keeps its folder and the rest of its
    * settings.
    */
-  const chooseModel = (): Promise<void> =>
+  const chooseModel = (args?: string): Promise<void> =>
     exclusive("yuke could not change the model", async () => {
+      if (args === "refresh") {
+        const result = await refreshCatalog(mount.signal);
+        if (result.errors.length === 0) ctx.notify("info", "Model catalog refreshed");
+        else for (const error of result.errors) ctx.notify("warn", error);
+        return;
+      }
+      if (args !== undefined) {
+        ctx.notify("info", "Use /model to choose a model or /model refresh to update the catalog");
+        return;
+      }
       const settings = await settingsOf("picker");
       if (settings === undefined) return;
       // A root that this pick creates has the pick, so it needs no settings change.

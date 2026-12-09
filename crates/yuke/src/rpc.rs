@@ -344,6 +344,18 @@ impl Server {
         };
         let result = if !connection.initialized && !matches!(request.call, ClientRequest::Initialize(_)) {
             Err(error_with(ResponseError::NOT_INITIALIZED, "send initialize first"))
+        } else if let ClientRequest::RefreshCatalog(_) = request.call {
+            let shared = Rc::clone(self.app.shared());
+            let writer = connection.writer.clone();
+            tokio::task::spawn_local(async move {
+                let result = shared
+                    .refresh_catalog()
+                    .await
+                    .map(ServerResult::RefreshCatalog)
+                    .map_err(|error| response_error(&error));
+                writer.respond(Some(request.id), result);
+            });
+            return;
         } else if let ClientRequest::StopJob(params) = request.call {
             // A plugin sets no limit on the end of its job, so this wait must leave the connection free to read.
             let (sessions, writer) = (Rc::clone(self.app.sessions()), connection.writer.clone());
@@ -433,6 +445,7 @@ impl Server {
                 app.shared().set_api_key(&params.provider, params.api_key).await?;
                 Ok(ServerResult::SetApiKey(EmptyResult {}))
             }
+            ClientRequest::RefreshCatalog(_) => unreachable!("catalog refresh runs on its own task"),
             ClientRequest::ListCatalog(params) => {
                 Ok(ServerResult::ListCatalog(app.shared().catalog(params.all).await?))
             }

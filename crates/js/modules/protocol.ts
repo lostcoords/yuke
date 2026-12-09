@@ -1266,6 +1266,15 @@ thinking?: Thinking,
 effort?: Effort, };
 
 /**
+ * The result of `catalog/refresh`. A failed refresh leaves the last valid catalog in use.
+ */
+export type RefreshCatalogResult = { 
+/**
+ * An empty list on success, or the refresh diagnostic.
+ */
+errors: Array<string>, };
+
+/**
  * Refusal text arrives.
  */
 export type RefusalDelta = { 
