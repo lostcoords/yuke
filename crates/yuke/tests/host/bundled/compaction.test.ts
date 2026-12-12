@@ -26,15 +26,15 @@ const FAILED = "the provider returned a server error: overloaded_error: Overload
 
 const OLD_SUMMARY: Block = { kind: "userText", text: "<context_summary>\nold\n</context_summary>" };
 
-/** A host with the plugin `compaction` whose side requests go to a fake model with `replies`. */
-async function compacting(replies: readonly Reply[]) {
-  const host = await createHost({ plugins: [{ bundled: "compaction" }], replies });
+/** A host with the plugin `compaction` and its `options`, whose side requests go to a fake model with `replies`. */
+async function compacting(replies: readonly Reply[], options?: Record<string, unknown>) {
+  const host = await createHost({ plugins: [{ bundled: "compaction", options }], replies });
   return { host, session: await host.openSession() };
 }
 
-/** The plan of the `round.before` hooks for `round`, with the replies `replies`. */
-async function before(round: TestRound, replies: readonly Reply[]) {
-  const { host, session } = await compacting(replies);
+/** The plan of the `round.before` hooks for `round`, with the replies `replies` and the plugin options `options`. */
+async function before(round: TestRound, replies: readonly Reply[], options?: Record<string, unknown>) {
+  const { host, session } = await compacting(replies, options);
   await using _host = host;
   const plan = await session.runHook("round.before", round);
   return { plan, requests: host.requests, notices: host.notices.map((notice) => [notice.level, notice.text]) };
@@ -81,6 +81,26 @@ for (const [name, inputTokens, window] of [
     assertEquals([plan.replace, requests.length], [undefined, 0]);
   });
 }
+
+test("a context above maxContextTokens compacts far below the window", async () => {
+  const { plan, notices } = await before(
+    { blocks: twoInputs(), inputTokens: 40_000, contextWindow: WINDOW },
+    [reply.text("summary")],
+    { maxContextTokens: 30_000 },
+  );
+
+  assertEquals(replaced(plan)[1], 1);
+  assertEquals(notices, [["info", "The context passes 30000 tokens. A summary replaces its old part."]]);
+});
+
+test("a context below maxContextTokens stays", async () => {
+  // The count is 30,000 and about 12,000 for the answer and the input: below the limit.
+  const { plan, requests } = await before({ blocks: twoInputs(), inputTokens: 30_000, contextWindow: WINDOW }, [], {
+    maxContextTokens: 50_000,
+  });
+
+  assertEquals([plan.replace, requests.length], [undefined, 0]);
+});
 
 test("the cut never starts at a tool result, and the newest input stays exact", async () => {
   const context: Block[] = [

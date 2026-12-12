@@ -1,10 +1,27 @@
 /**
  * The bundled plugin `compaction` replaces the old part of the context with a summary. It does so when the context
- * nears the window of the model, and after the provider refuses a context that does not fit.
+ * nears the window of the model or passes the `maxContextTokens` option, and after the provider refuses a context that
+ * does not fit.
  */
 
 import type { RoundBeforeAnswer, RoundBeforeEvent, SessionContext } from "yuke:plugins";
 import type { Block } from "yuke:protocol";
+import type { Infer } from "yuke:tools";
+
+export const optionsSchema = {
+  type: "object",
+  properties: {
+    maxContextTokens: {
+      type: "integer",
+      minimum: 1,
+      description:
+        "Compact when the context passes this many tokens, also when the window of the model is larger. Each call " +
+        "of a model reads the whole context again, so a smaller context costs less. The default is no limit.",
+    },
+  },
+} as const;
+
+type Options = Infer<typeof optionsSchema>;
 
 /** The most tokens that stay exact after a summary. */
 const KEPT_TOKENS = 20_000;
@@ -150,16 +167,23 @@ async function compact(
   return { replace: { head, keep: context.length - cut } };
 }
 
-export function session(s: SessionContext): undefined {
+export function session(s: SessionContext<Options>): undefined {
+  const limit = s.options.maxContextTokens;
   s.addHook("round.before", async (event) => {
     const { contextWindow: window, contextTokens } = event;
     if (window === undefined) return undefined;
     const reserve = Math.max(window / 10, Math.min(16_384, window / 4));
-    if (contextTokens <= window - reserve) return undefined;
+    const nearWindow = contextTokens > window - reserve;
+    if (!nearWindow && (limit === undefined || contextTokens <= limit)) return undefined;
     const context = event.blocks();
     const cut = cutOf(context, event.blockTokens(), Math.min(KEPT_TOKENS, window / 10));
     if (cut === undefined) return undefined;
-    s.notify("info", "The context nears the window of the model. A summary replaces its old part.");
+    s.notify(
+      "info",
+      nearWindow
+        ? "The context nears the window of the model. A summary replaces its old part."
+        : `The context passes ${limit} tokens. A summary replaces its old part.`,
+    );
     try {
       // The whole context is the next request with one more block, so the summary request reads the prompt cache.
       return await compact(event, context, cut, undefined);

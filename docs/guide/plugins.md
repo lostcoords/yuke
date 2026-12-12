@@ -61,7 +61,7 @@ yuke loads these plugins before yours. A bundled plugin adds the slash commands 
 
 | Plugin | What it does | Options | Slash commands |
 |---|---|---|---|
-| `compaction` | Summarizes old context, in every mode. | — | — |
+| `compaction` | Summarizes old context, in every mode. | `maxContextTokens`: integer, default no limit. Compacts when the context passes this count, also when the window of the model is larger. | — |
 | `themes` | Loads and selects themes. | — | `/themes` |
 | `chat` | Draws the chat and provides the `chat` service. | `emptyView`: boolean, default `true`. Set `false` to hide the header of an empty chat. | `/model`, `/new`, `/clear`, `/rename` |
 | `sessions` | Browses saved sessions. | — | `/sessions` |
