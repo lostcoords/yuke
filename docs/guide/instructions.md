@@ -34,10 +34,11 @@ The steps of the skill.
 |---|---|
 | `name` | Any text that is not empty. It defaults to the folder name. It does not need to match the folder name. |
 | `description` | Required. It has at most 1024 characters. |
+| `disable-model-invocation` | Optional. `true` leaves the skill out of the prompt. Load it by name, such as with `$name` of the `skills` plugin. Each session then pays only for the skills that the model can pick. |
 
 The front matter holds `key: value` lines. A value can be plain, quoted, or a block (`|` or `>`). yuke ignores other keys.
 
-The name, description, and location of each skill appear in the prompt. The model reads a matching skill through the `read` tool.
+The name, description, and location of each listed skill appear in the prompt. The model reads a matching skill through the `read` tool.
 
 yuke scans these folders, in this order:
 

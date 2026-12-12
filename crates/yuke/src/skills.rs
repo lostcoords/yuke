@@ -13,6 +13,9 @@ pub(crate) struct Skill {
     pub(crate) description: String,
     /// The path of its `SKILL.md` below its skill folder.
     pub(crate) location: PathBuf,
+    /// Whether the prompt lists the skill. `disable-model-invocation: true` leaves it out: the user loads it by name, as
+    /// in Claude Code, and the prompt of each session stays smaller.
+    pub(crate) listed: bool,
 }
 
 /// The skills of the skill folders, sorted by name, and the warnings of the scan for the user.
@@ -85,6 +88,7 @@ fn skill(folder_name: &str, location: &Path) -> Result<Skill, String> {
         name,
         description,
         location: location.to_owned(),
+        listed: fields.disable_model_invocation.as_deref() != Some("true"),
     })
 }
 
@@ -104,9 +108,10 @@ fn check_description(description: &str) -> Result<(), String> {
 struct Fields {
     name: Option<String>,
     description: Option<String>,
+    disable_model_invocation: Option<String>,
 }
 
-/// The `name` and `description` of the frontmatter at the start of `text`, or `None` without a frontmatter. The parser
+/// The `name`, `description`, and `disable-model-invocation` of the frontmatter at the start of `text`, or `None` without a frontmatter. The parser
 /// reads a subset of YAML: top-level `key: value` lines with plain, quoted, or block values. It skips other lines.
 fn frontmatter(text: &str) -> Option<Fields> {
     let lines: Vec<&str> = text.strip_prefix('\u{feff}').unwrap_or(text).lines().collect();
@@ -144,6 +149,7 @@ fn frontmatter(text: &str) -> Option<Fields> {
         match key.trim() {
             "name" => fields.name = Some(value),
             "description" => fields.description = Some(value),
+            "disable-model-invocation" => fields.disable_model_invocation = Some(value),
             _ => {}
         }
     }

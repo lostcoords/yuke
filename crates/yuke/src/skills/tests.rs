@@ -74,6 +74,7 @@ fn the_frontmatter_takes_plain_quoted_and_block_values() {
         Fields {
             name: Some("pdf".to_owned()),
             description: Some("Fill forms: all of them.".to_owned()),
+            disable_model_invocation: None,
         }
     );
     assert_eq!(
@@ -171,6 +172,7 @@ fn a_comment_after_a_quoted_value_and_a_comment_alone_do_not_count() {
         Some(Fields {
             name: Some("pdf".to_owned()),
             description: Some("It's here".to_owned()),
+            disable_model_invocation: None,
         })
     );
     assert_eq!(

@@ -69,7 +69,7 @@ pub(crate) struct Prompt {
 
 /// The system prompt for a session in `environment`: the sections `base`, `instructions`, `skills`, and `environment`.
 /// The `instructions` section exists only when at least one `AGENTS.md` file exists, and the `skills` section only
-/// with at least one skill.
+/// with at least one listed skill.
 pub(crate) fn system_prompt(environment: &Environment<'_>) -> Result<Prompt, String> {
     let mut sections = vec![PromptSection::new(PromptSection::BASE, BASE)];
     let instructions = instructions(environment.workspace, environment.home)?;
@@ -95,18 +95,19 @@ pub(crate) fn system_prompt(environment: &Environment<'_>) -> Result<Prompt, Str
     roots.extend(environment.home.map(|home| home.join(".agents/skills")));
     roots.extend(environment.plugins.iter().map(|plugin| plugin.join("skills")));
     let Catalog { skills, warnings } = skills::catalog(&roots);
-    if !skills.is_empty() {
-        let entries: Vec<String> = skills
-            .iter()
-            .map(|skill| {
-                format!(
-                    "<skill>\n  <name>{}</name>\n  <description>{}</description>\n  <location>{}</location>\n</skill>",
-                    escape(&skill.name),
-                    escape(&skill.description),
-                    escape(&skill.location.to_string_lossy())
-                )
-            })
-            .collect();
+    let entries: Vec<String> = skills
+        .iter()
+        .filter(|skill| skill.listed)
+        .map(|skill| {
+            format!(
+                "<skill>\n  <name>{}</name>\n  <description>{}</description>\n  <location>{}</location>\n</skill>",
+                escape(&skill.name),
+                escape(&skill.description),
+                escape(&skill.location.to_string_lossy())
+            )
+        })
+        .collect();
+    if !entries.is_empty() {
         sections.push(PromptSection::new(
             "skills",
             format!("{SKILLS_LEAD}\n\n{}", entries.join("\n")),
@@ -270,6 +271,65 @@ mod tests {
             )
         );
         assert_eq!(prompt.warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_skill_that_disables_model_invocation_stays_out_of_the_prompt_and_still_hides_a_later_skill() {
+        let root = folder("unlisted");
+        let (workspace, home) = (root.join("work"), root.join("home"));
+        for (skills, name, extra) in [
+            (
+                workspace.join(".agents/skills"),
+                "review",
+                "disable-model-invocation: true\n",
+            ),
+            (home.join(".agents/skills"), "review", ""),
+            (home.join(".agents/skills"), "pdf", "disable-model-invocation: false\n"),
+        ] {
+            std::fs::create_dir_all(skills.join(name)).unwrap();
+            std::fs::write(
+                skills.join(name).join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: The {name} skill.\n{extra}---\n"),
+            )
+            .unwrap();
+        }
+
+        let prompt = system_prompt(&Environment {
+            workspace: &workspace,
+            home: Some(&home),
+            plugins: &[],
+            shell: Path::new("/bin/sh"),
+            now: UNIX_EPOCH,
+        })
+        .unwrap();
+
+        let text = yuke_agent::prompt_text(&prompt.sections);
+        assert!(text.contains("<name>pdf</name>"));
+        assert!(!text.contains("review"));
+    }
+
+    #[test]
+    fn a_prompt_with_only_unlisted_skills_has_no_skills_section() {
+        let workspace = folder("only-unlisted");
+        let skill = workspace.join(".agents/skills/review");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: review\ndescription: Review.\ndisable-model-invocation: true\n---\n",
+        )
+        .unwrap();
+
+        let prompt = system_prompt(&Environment {
+            workspace: &workspace,
+            home: None,
+            plugins: &[],
+            shell: Path::new("/bin/sh"),
+            now: UNIX_EPOCH,
+        })
+        .unwrap();
+
+        let keys: Vec<&str> = prompt.sections.iter().map(|section| section.key.as_str()).collect();
+        assert_eq!(keys, ["base", "environment"]);
     }
 
     #[test]

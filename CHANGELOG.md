@@ -9,6 +9,8 @@ Each release has one section. The release job publishes the section of each tag 
 - The option `maxContextTokens` of the bundled plugin `compaction` compacts a session when its context passes that
   count, also when the window of the model is larger. Each call reads the whole context again, so a 1M window
   otherwise lets each call of a long session cost up to 900,000 input tokens.
+- The prompt leaves out a skill with `disable-model-invocation: true`, as Claude Code does. Load such a skill by name,
+  such as with `$name`.
 
 ## 0.5.1
 
