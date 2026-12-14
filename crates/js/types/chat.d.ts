@@ -224,7 +224,8 @@ declare module "yuke:chat" {
 
   /**
    * The completions of the enabled commands with a `slash` word that match a draft of one word, such as `/mod`, the
-   * best first. A draft with more text, such as `/mode fast`, matches only the word `mode` of a command with an
+   * best first. A command matches by its slash word or by an alias, and its label shows the aliases, as `/new (clear)`.
+   * A draft with more text, such as `/mode fast`, matches only the word `mode` of a command with an
    * `argumentHint`, and Enter gives it `"fast"`. Tab writes the selected word, with a space when the command takes
    * text. Enter runs the command. The bundled chat adds this provider for `tui.commands`.
    */

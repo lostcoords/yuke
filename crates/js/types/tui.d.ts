@@ -233,6 +233,12 @@ declare module "yuke:tui" {
      */
     readonly slash?: string | undefined;
     /**
+     * More words that run the command, such as `clear` for `/new`. The list of slash commands shows them as
+     * `/new (clear)`. Only a command with `slash` uses aliases. A slash word wins over an alias, and an earlier alias
+     * wins over a later one.
+     */
+    readonly aliases?: readonly string[] | undefined;
+    /**
      * A hint for the text after the slash word, such as `<mode>`. With it, `/word some text` in a chat runs the command
      * with `"some text"` as `args`. Without it, that draft stays a message.
      */
@@ -252,6 +258,8 @@ declare module "yuke:tui" {
     readonly description?: string | undefined;
     /** The word that this command answers to. A later command with a taken word has its full name here. */
     readonly slash?: string | undefined;
+    /** The aliases that this command answers to, without the words that a slash word or an earlier alias won. */
+    readonly aliases?: readonly string[] | undefined;
     readonly argumentHint?: string | undefined;
     readonly enabled: boolean;
   }

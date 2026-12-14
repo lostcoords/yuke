@@ -19,6 +19,7 @@ Call `tui.commands.add(command)` with these fields:
 | `name` | The command name. A bare name gets the plugin prefix. |
 | `description` | Optional. One line for command lists. |
 | `slash` | Optional. The word that a user types in the composer, such as `hi` for `/hi`. Without it, the command has no slash form. The first command with a word keeps it. |
+| `aliases` | Optional. More slash words, such as `["clear"]` for `/new`. The command list shows `/new (clear)`. Only a command with `slash` uses aliases. A slash word wins over an alias, and an earlier alias wins over a later one. |
 | `argumentHint` | Optional. A hint for the text after the slash word, such as `<mode>`. With it, `/word some text` runs the command with `"some text"` as `args`. |
 | `run(args)` | The action. It can return a promise, or `false` to show that it did nothing. |
 | `enabled()` | Optional. A disabled command passes its key on. |

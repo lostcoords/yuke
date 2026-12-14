@@ -137,7 +137,6 @@ test("the commands of the chat exist and run while the chat shows, and come back
     "interrupt",
     "model",
     "new",
-    "new-clear",
     "newer-message",
     "older-message",
     "page-down",

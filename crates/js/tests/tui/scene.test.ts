@@ -598,6 +598,33 @@ test("the first command with a slash word keeps it, and a later one shows its fu
   assertEquals(words()["fourth:run"], "fourth:run");
 });
 
+test("a slash word wins over an alias, and an alias takes only a free word", () => {
+  const core = new Core(fakeTerminal().driver);
+  const signal = new AbortController().signal;
+  const add = (owner: string, slash: string | undefined, aliases: readonly string[]) =>
+    createSurface(core, owner, signal).commands.add({ name: "run", slash, aliases, run() {} });
+  add("first", "new", ["clear", "go"]);
+  add("second", "go", ["clear", "reset"]);
+  add("plain", undefined, ["quiet"]);
+  const words = Object.fromEntries(
+    core.commands
+      .list()
+      .filter((item) => item.name.endsWith(":run"))
+      .map((item) => [item.name, [item.slash, item.aliases]]),
+  );
+  assertEquals(words, {
+    "first:run": ["new", ["clear"]],
+    "second:run": ["go", ["reset"]],
+    "plain:run": [undefined, undefined],
+  });
+  // An alias with a space never matches a draft, so the add refuses it.
+  assert(
+    assertThrows(() =>
+      createSurface(core, "bad", signal).commands.add({ name: "run", slash: "ok", aliases: ["a b"], run() {} }),
+    ) instanceof TypeError,
+  );
+});
+
 test("the cursor of the focused view reaches the screen inside its clip with its shape", () => {
   const terminal = fakeTerminal();
   const core = new Core(terminal.driver);

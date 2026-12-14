@@ -12,6 +12,7 @@ interface Entry {
   readonly command: Command;
   readonly description: string | undefined;
   readonly slash: string | undefined;
+  readonly aliases: readonly string[];
   readonly argumentHint: string | undefined;
 }
 
@@ -35,13 +36,14 @@ export class Commands {
    */
   add(command: Command, name: string = command.name): () => void {
     const { description, slash, argumentHint } = command;
+    const aliases = [...(command.aliases ?? [])];
     if (!NAME.test(name)) throw new TypeError(`'${name}' is no command name: letters, digits, and : . _ -`);
     // The text after a space is the text of the command, so a word with a space never matches.
-    if (slash !== undefined && !NAME.test(slash)) {
-      throw new TypeError(`'${slash}' is no slash word: letters, digits, and : . _ -`);
+    for (const word of slash === undefined ? aliases : [slash, ...aliases]) {
+      if (!NAME.test(word)) throw new TypeError(`'${word}' is no slash word: letters, digits, and : . _ -`);
     }
     if (this.#commands.has(name)) throw new TypeError(`the command ${name} exists`);
-    const entry: Entry = { command, description, slash, argumentHint };
+    const entry: Entry = { command, description, slash, aliases, argumentHint };
     this.#commands.set(name, entry);
     this.#changed();
     return () => {
@@ -90,15 +92,30 @@ export class Commands {
 
   /** The commands, in the order of their adds. */
   list(): CommandItem[] {
-    const claimed = new Set<string | undefined>();
-    return [...this.#commands].map(([name, entry]) => {
+    const entries = [...this.#commands];
+    const claimed = new Set<string>();
+    const slashes = entries.map(([name, entry]) => {
       // The first command with a word keeps it, and a later one shows its full name.
-      const slash = claimed.has(entry.slash) ? name : entry.slash;
+      const slash = entry.slash === undefined ? undefined : claimed.has(entry.slash) ? name : entry.slash;
       if (slash !== undefined) claimed.add(slash);
+      return slash;
+    });
+    // A slash word wins over an alias, so an alias takes only a word that is still free.
+    return entries.map(([name, entry], at) => {
+      const slash = slashes[at];
+      const aliases =
+        slash === undefined
+          ? []
+          : entry.aliases.filter((alias) => {
+              if (claimed.has(alias)) return false;
+              claimed.add(alias);
+              return true;
+            });
       return {
         name,
         ...(entry.description === undefined ? {} : { description: entry.description }),
         ...(slash === undefined ? {} : { slash }),
+        ...(aliases.length === 0 ? {} : { aliases }),
         ...(entry.argumentHint === undefined ? {} : { argumentHint: entry.argumentHint }),
         enabled: this.#enabled(entry),
       };

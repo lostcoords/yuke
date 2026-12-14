@@ -1,7 +1,13 @@
 // `ChatCompletions` above a bare editor: the rows, the scroll, the selection, the labels, the run, the
 // order of the providers, and a late list. The slash commands are the provider of the bundled chat.
 
-import { ChatCompletions, type CompletionProvider, type SlashCommands, slashCompletions } from "yuke:chat";
+import {
+  ChatCompletions,
+  type CompletionList,
+  type CompletionProvider,
+  type SlashCommands,
+  slashCompletions,
+} from "yuke:chat";
 import { assert, assertEquals, createFrame, type FrameTest, test, waitForSettled } from "yuke:test";
 import { type CommandItem, TextEditor } from "yuke:tui";
 
@@ -119,6 +125,56 @@ test("a word and text run the command with args, and only the whole word of a co
     frame.key("enter");
     assertEquals([ran.length, list.editor.state.text.startsWith(draft)], [count, true]);
   }
+});
+
+test("a command shows its aliases in one row, an alias runs it also with text, and tab writes its slash word", () => {
+  using frame = createFrame({ width: 40, height: 3 });
+  const ran: string[] = [];
+  const commands: SlashCommands = {
+    list: () => [
+      { name: "demo:new", slash: "new", aliases: ["clear", "reset"], description: "Start", enabled: true },
+      { name: "demo:pick", slash: "mode", aliases: ["set"], argumentHint: "<name>", enabled: true },
+    ],
+    run: (name, args) => {
+      ran.push(args === undefined ? name : `${name} ${args}`);
+      return true;
+    },
+  };
+  const list = mountList(frame, 2, commands);
+  frame.key("/");
+  frame.draw();
+  const rows = frame.rows().slice(0, 2);
+  // `/res` matches the second alias, so the highlight is on `res` inside the parentheses.
+  const completed = slashCompletions(commands).complete({
+    text: "/res",
+    caret: 4,
+    folder: "/w",
+    signal: new AbortController().signal,
+  }) as CompletionList;
+  const matched = completed.items.map((item) => [item.label, item.ranges, item.insert]);
+  frame.key("c l e a r enter");
+  const afterEnter = list.editor.state.text;
+  frame.key("/ s e t space f a s t enter");
+  frame.key("/ r e s tab");
+  assertEquals(
+    [rows, matched, ran, afterEnter, list.editor.state.text],
+    [
+      [" /new (clear, reset)  Start", " /mode (set) <name>"],
+      [
+        [
+          "/new (clear, reset)",
+          [
+            { from: 0, to: 1 },
+            { from: 13, to: 16 },
+          ],
+          "/new",
+        ],
+      ],
+      ["demo:new", "demo:pick fast"],
+      "",
+      "/new",
+    ],
+  );
 });
 
 test("tab writes the selected word without a run, with a space when the command takes text", () => {

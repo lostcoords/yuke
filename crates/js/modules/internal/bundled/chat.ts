@@ -478,15 +478,13 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
     const registration = {
       name: command.name,
       slash: command.slash,
+      aliases: command.aliases,
       description: command.description,
       // A command of the chat is enabled only while the chat shows, and a disabled command does not run.
       run: () => current?.commands[command.name].run(),
       enabled: () => current !== undefined && (current.commands[command.name].enabled?.() ?? true),
     };
     tui.commands.add(registration);
-    for (const alias of command.aliases ?? []) {
-      tui.commands.add({ ...registration, name: `${command.name}-${alias}`, slash: alias });
-    }
     for (const key of command.keys) tui.keys.add(key, command.name, { in: command.in });
   }
   return undefined;
