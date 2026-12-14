@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::config::without_comments;
+use yuke_ai::catalog::ChatFlags;
 
 fn built_in(id: &str) -> Provider {
     catalog::PROVIDERS
@@ -66,10 +67,11 @@ fn a_written_field_replaces_the_built_in_value_and_an_omitted_one_keeps_it() {
 }
 
 #[test]
-fn a_model_with_a_built_in_id_replaces_that_model_and_a_new_id_adds_one() {
+fn a_model_with_a_built_in_id_changes_only_its_written_fields_and_a_new_id_adds_one() {
     let providers = parse(
         r#"{ "id": "openai", "models": [
-            { "id": "gpt-5.5", "upstreamId": "proxy-gpt", "limits": { "maxOutputTokens": 1000 } },
+            { "id": "gpt-5.5", "upstreamId": "proxy-gpt", "limits": { "contextWindow": 200000 },
+              "flags": { "supportsCacheBreakpoint": true } },
             { "id": "mini", "name": "Mini", "reasoningLevels": [null, "high"],
               "cost": [{ "input": 1, "output": 2 }, { "minPromptTokens": 1000, "input": 3 }],
               "flags": { "supportsToolSearch": true, "canDisableReasoning": false,
@@ -78,26 +80,19 @@ fn a_model_with_a_built_in_id_replaces_that_model_and_a_new_id_adds_one() {
     )
     .unwrap();
 
-    let openai = provider(&providers, "openai");
-    let replaced = Model {
-        id: "gpt-5.5".into(),
-        upstream_id: "proxy-gpt".into(),
-        name: "gpt-5.5".into(),
-        protocol: Protocol::OpenaiResponses,
-        limits: Limits {
-            context_window: None,
-            max_output_tokens: Some(1000),
-        },
-        cost: Cow::Borrowed(catalog::UNKNOWN_COST),
-        caps: Caps::default(),
-        reasoning_levels: Cow::Borrowed(&[]),
-        dialect: Dialect::default(),
-        modalities: catalog::Modalities::default(),
-    };
+    let built_in_model = catalog::lookup_in(catalog::PROVIDERS, "openai/gpt-5.5").unwrap().model;
+    let mut changed = built_in_model.clone();
+    changed.upstream_id = "proxy-gpt".into();
+    changed.limits.context_window = Some(200_000);
+    changed.caps.cache_breakpoint = Some(true);
+    assert_ne!(built_in_model.limits.max_output_tokens, None);
+    assert_ne!(*built_in_model.cost, *catalog::UNKNOWN_COST);
+    assert_eq!(providers.lookup("openai/gpt-5.5").unwrap().model, &changed);
     let added = Model {
         id: "mini".into(),
         upstream_id: "mini".into(),
         name: "Mini".into(),
+        protocol: Protocol::OpenaiResponses,
         limits: Limits::default(),
         cost: vec![
             PriceBand {
@@ -112,22 +107,42 @@ fn a_model_with_a_built_in_id_replaces_that_model_and_a_new_id_adds_one() {
             },
         ]
         .into(),
-        reasoning_levels: vec![None, Some(Effort::High)].into(),
         caps: Caps {
             tool_search: Some(true),
             disable_reasoning: Some(false),
             cache_breakpoint: Some(true),
             ..Caps::default()
         },
-        ..replaced.clone()
+        reasoning_levels: vec![None, Some(Effort::High)].into(),
+        dialect: Dialect::default(),
+        modalities: catalog::Modalities::default(),
     };
-    assert_eq!(providers.lookup("openai/gpt-5.5").unwrap().model, &replaced);
     assert_eq!(providers.lookup("openai/mini").unwrap().model, &added);
-    let kept = built_in("openai");
-    assert_eq!(openai.models.len(), kept.models.len() + 1);
+    let openai = provider(&providers, "openai");
+    assert_eq!(openai.models.len(), built_in("openai").models.len() + 1);
     assert_eq!(
         providers.lookup("openai/gpt-5.6").unwrap().model,
         catalog::lookup_in(catalog::PROVIDERS, "openai/gpt-5.6").unwrap().model
+    );
+}
+
+#[test]
+fn a_written_reasoning_budget_bound_keeps_the_other_bound_of_the_budget() {
+    let providers = parse(&local(&serde_json::json!({
+        "models": [
+            { "id": "m", "limits": { "maxOutputTokens": 10 },
+              "flags": { "anthropicThinking": "budget", "reasoningBudgetMin": 1024, "reasoningBudgetMax": 8000 } },
+            { "id": "m", "flags": { "reasoningBudgetMax": 32000 } }
+        ]
+    })))
+    .unwrap();
+
+    assert_eq!(
+        providers.lookup("local/m").unwrap().model.dialect.anthropic_thinking,
+        AnthropicThinking::Budget {
+            min: Some(1024),
+            max: Some(32000)
+        }
     );
 }
 
@@ -387,7 +402,7 @@ fn a_repeated_provider_id_or_model_id_applies_in_file_order_so_the_last_value_wi
     let repeated = parse(&local(&serde_json::json!({
         "models": [
             { "id": "m", "upstreamId": "one", "limits": { "maxOutputTokens": 10 } },
-            { "id": "m", "upstreamId": "two", "limits": { "maxOutputTokens": 10 } }
+            { "id": "m", "upstreamId": "two" }
         ]
     })))
     .unwrap();
@@ -397,6 +412,7 @@ fn a_repeated_provider_id_or_model_id_applies_in_file_order_so_the_last_value_wi
     let models = &provider(&repeated, "local").models;
     assert_eq!(models.len(), 1);
     assert_eq!(models[0].upstream_id, "two");
+    assert_eq!(models[0].limits.max_output_tokens, Some(10));
 }
 
 #[test]
@@ -413,6 +429,16 @@ fn a_written_null_is_an_error_and_keeps_no_built_in_value() {
         // Without the check, a null reads as an omitted field and the parse succeeds.
         let parsed = parse(&format!(r#"{{ "id": "openai", "{field}": null }}"#));
         assert!(parsed.is_err(), "{field}");
+    }
+    for model in [
+        r#"{ "id": "gpt-5.5", "upstreamId": null }"#,
+        r#"{ "id": "gpt-5.5", "cost": null }"#,
+        r#"{ "id": "gpt-5.5", "reasoningLevels": null }"#,
+        r#"{ "id": "gpt-5.5", "limits": { "contextWindow": null } }"#,
+        r#"{ "id": "gpt-5.5", "flags": { "supportsToolSearch": null } }"#,
+    ] {
+        let parsed = parse(&format!(r#"{{ "id": "openai", "models": [{model}] }}"#));
+        assert!(parsed.is_err(), "{model}");
     }
 }
 

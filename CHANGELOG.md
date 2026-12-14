@@ -4,6 +4,12 @@ Each release has one section. The release job publishes the section of each tag 
 
 ## Unreleased
 
+### Breaking changes
+
+- A model entry of `providers.json` with the ID of an earlier model changes only the fields that it writes, also
+  each field of `limits` and `flags`. Before, it replaced the whole model, so an entry that set `contextWindow` lost the
+  prices, the efforts, and the flags of the model. A `null` model field is now an error.
+
 ### Features
 
 - A command of `yuke:tui` takes `aliases`, more slash words that run it. The list of slash commands shows one row,

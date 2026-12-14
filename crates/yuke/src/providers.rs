@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Deserializer};
 use yuke_ai::catalog::{
-    self, AnthropicThinking, Auth, Caps, ChatFlags, Dialect, Endpoint, Entry, Limits, Model, PriceBand, Provider,
+    self, AnthropicThinking, Auth, Caps, Dialect, Endpoint, Entry, Limits, Model, PriceBand, Provider,
 };
 use yuke_ai::oauth::Flow;
 use yuke_ai::{
@@ -161,20 +161,24 @@ struct EndpointEntry {
     chat_dialect: Option<ChatDialect>,
 }
 
-/// One model entry. It replaces the built-in model with its id as a whole.
+/// One model entry. On the id of an earlier model, it changes only the fields that it writes.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 struct ModelEntry {
     id: String,
+    #[serde(default, deserialize_with = "written")]
     upstream_id: Option<String>,
+    #[serde(default, deserialize_with = "written")]
     name: Option<String>,
+    #[serde(default, deserialize_with = "written")]
     protocol: Option<Protocol>,
     #[serde(default)]
-    limits: Limits,
+    limits: LimitsEntry,
+    #[serde(default, deserialize_with = "written")]
     cost: Option<Vec<PriceBand>>,
-    #[serde(default)]
-    reasoning_levels: Vec<Option<Effort>>,
+    #[serde(default, deserialize_with = "written")]
+    reasoning_levels: Option<Vec<Option<Effort>>>,
     #[serde(default)]
     flags: Flags,
 }
@@ -182,15 +186,34 @@ struct ModelEntry {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
+struct LimitsEntry {
+    #[serde(default, deserialize_with = "written")]
+    context_window: Option<u64>,
+    #[serde(default, deserialize_with = "written")]
+    max_output_tokens: Option<u64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Flags {
+    #[serde(default, deserialize_with = "written")]
     supports_tool_search: Option<bool>,
+    #[serde(default, deserialize_with = "written")]
     can_disable_reasoning: Option<bool>,
+    #[serde(default, deserialize_with = "written")]
     supports_cache_breakpoint: Option<bool>,
+    #[serde(default, deserialize_with = "written")]
     thinking_format: Option<ThinkingFormat>,
+    #[serde(default, deserialize_with = "written")]
     reasoning_replay: Option<ReasoningReplayMode>,
+    #[serde(default, deserialize_with = "written")]
     max_tokens_field: Option<MaxTokensField>,
+    #[serde(default, deserialize_with = "written")]
     anthropic_thinking: Option<ThinkingShape>,
+    #[serde(default, deserialize_with = "written")]
     reasoning_budget_min: Option<u64>,
+    #[serde(default, deserialize_with = "written")]
     reasoning_budget_max: Option<u64>,
 }
 
@@ -277,15 +300,21 @@ impl ProviderPatch {
             provider.endpoints = endpoints(entries)?.into();
         }
         if let Some(entries) = self.models {
-            // A model with an id that an earlier model has replaces it.
             for entry in entries {
                 let id = entry.id.clone();
-                let model = entry
-                    .model(&provider.endpoints)
+                let position = provider.models.iter().position(|model| model.id == id);
+                let mut model = match position {
+                    Some(index) => provider.models[index].clone(),
+                    None => entry
+                        .new_model(&provider.endpoints)
+                        .map_err(|error| format!("model {id}: {error}"))?,
+                };
+                entry
+                    .change(&mut model)
                     .map_err(|error| format!("model {id}: {error}"))?;
                 let models = provider.models.to_mut();
-                match models.iter_mut().find(|built_in| built_in.id == model.id) {
-                    Some(built_in) => *built_in = model,
+                match position {
+                    Some(index) => models[index] = model,
                     None => models.push(model),
                 }
             }
@@ -336,8 +365,8 @@ fn endpoints(entries: Vec<EndpointEntry>) -> Result<Vec<Endpoint>, String> {
 }
 
 impl ModelEntry {
-    /// The model of the entry on a provider with `endpoints`.
-    fn model(self, endpoints: &[Endpoint]) -> Result<Model, String> {
+    /// A model of the id of the entry, with no known facts, on a provider with `endpoints`.
+    fn new_model(&self, endpoints: &[Endpoint]) -> Result<Model, String> {
         if self.id.is_empty() {
             return Err("id: the id must not be empty".to_owned());
         }
@@ -346,16 +375,30 @@ impl ModelEntry {
             (None, [only]) => only.protocol,
             (None, _) => return Err("protocol: the provider has more than one endpoint, so name one".to_owned()),
         };
-        let cost = match self.cost {
-            None => Cow::Borrowed(catalog::UNKNOWN_COST),
-            Some(bands) if catalog::valid_cost(&bands) => Cow::Owned(bands),
-            Some(_) => {
-                return Err(
-                    "cost: the first band starts at 0, each next band starts higher, and no price is negative"
-                        .to_owned(),
-                );
-            }
-        };
+        Ok(Model {
+            id: self.id.clone().into(),
+            upstream_id: self.id.clone().into(),
+            name: self.id.clone().into(),
+            protocol,
+            limits: Limits::default(),
+            cost: Cow::Borrowed(catalog::UNKNOWN_COST),
+            caps: Caps::default(),
+            reasoning_levels: Cow::Borrowed(&[]),
+            dialect: Dialect::default(),
+            modalities: catalog::Modalities::default(),
+        })
+    }
+
+    /// Write each field of the entry into `model`. An omitted field keeps the value of `model`.
+    fn change(self, model: &mut Model) -> Result<(), String> {
+        if let Some(cost) = &self.cost
+            && !catalog::valid_cost(cost)
+        {
+            return Err(
+                "cost: the first band starts at 0, each next band starts higher, and no price is negative".to_owned(),
+            );
+        }
+        let protocol = self.protocol.unwrap_or(model.protocol);
         let flags = self.flags;
         let chat_flags = [
             flags.thinking_format.is_some(),
@@ -370,42 +413,50 @@ impl ModelEntry {
         if flags.anthropic_thinking.is_some() && protocol != Protocol::AnthropicMessages {
             return Err("flags.anthropicThinking: it needs the anthropic_messages protocol".to_owned());
         }
-        let anthropic_thinking = match flags.anthropic_thinking {
-            Some(ThinkingShape::Budget) => AnthropicThinking::Budget {
+        // A written bound changes the budget of the model, so the budget shape keeps the bound that is not written.
+        let anthropic_thinking = match (flags.anthropic_thinking, model.dialect.anthropic_thinking) {
+            (Some(ThinkingShape::Budget) | None, AnthropicThinking::Budget { min, max }) => AnthropicThinking::Budget {
+                min: flags.reasoning_budget_min.or(min),
+                max: flags.reasoning_budget_max.or(max),
+            },
+            (Some(ThinkingShape::Budget), _) => AnthropicThinking::Budget {
                 min: flags.reasoning_budget_min,
                 max: flags.reasoning_budget_max,
             },
             _ if flags.reasoning_budget_min.is_some() || flags.reasoning_budget_max.is_some() => {
                 return Err("flags: the reasoning budget needs \"anthropicThinking\": \"budget\"".to_owned());
             }
-            Some(ThinkingShape::Toggle) => AnthropicThinking::Toggle,
-            Some(ThinkingShape::Adaptive) => AnthropicThinking::Adaptive,
-            None => AnthropicThinking::None,
+            (Some(ThinkingShape::Toggle), _) => AnthropicThinking::Toggle,
+            (Some(ThinkingShape::Adaptive), _) => AnthropicThinking::Adaptive,
+            (None, shape) => shape,
         };
-        Ok(Model {
-            upstream_id: self.upstream_id.unwrap_or_else(|| self.id.clone()).into(),
-            name: self.name.unwrap_or_else(|| self.id.clone()).into(),
-            id: self.id.into(),
-            protocol,
-            limits: self.limits,
-            cost,
-            caps: Caps {
-                tool_search: flags.supports_tool_search,
-                disable_reasoning: flags.can_disable_reasoning,
-                cache_breakpoint: flags.supports_cache_breakpoint,
-                ..Caps::default()
-            },
-            reasoning_levels: self.reasoning_levels.into(),
-            dialect: Dialect {
-                chat: ChatFlags {
-                    thinking_format: flags.thinking_format.unwrap_or_default(),
-                    reasoning_replay: flags.reasoning_replay.unwrap_or_default(),
-                    max_tokens_field: flags.max_tokens_field.unwrap_or_default(),
-                },
-                anthropic_thinking,
-            },
-            modalities: catalog::Modalities::default(),
-        })
+
+        model.protocol = protocol;
+        if let Some(upstream_id) = self.upstream_id {
+            model.upstream_id = upstream_id.into();
+        }
+        if let Some(name) = self.name {
+            model.name = name.into();
+        }
+        if let Some(cost) = self.cost {
+            model.cost = cost.into();
+        }
+        if let Some(levels) = self.reasoning_levels {
+            model.reasoning_levels = levels.into();
+        }
+        let limits = &mut model.limits;
+        limits.context_window = self.limits.context_window.or(limits.context_window);
+        limits.max_output_tokens = self.limits.max_output_tokens.or(limits.max_output_tokens);
+        let caps = &mut model.caps;
+        caps.tool_search = flags.supports_tool_search.or(caps.tool_search);
+        caps.disable_reasoning = flags.can_disable_reasoning.or(caps.disable_reasoning);
+        caps.cache_breakpoint = flags.supports_cache_breakpoint.or(caps.cache_breakpoint);
+        let chat = &mut model.dialect.chat;
+        chat.thinking_format = flags.thinking_format.unwrap_or(chat.thinking_format);
+        chat.reasoning_replay = flags.reasoning_replay.unwrap_or(chat.reasoning_replay);
+        chat.max_tokens_field = flags.max_tokens_field.unwrap_or(chat.max_tokens_field);
+        model.dialect.anthropic_thinking = anthropic_thinking;
+        Ok(())
     }
 }
 

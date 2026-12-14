@@ -73,7 +73,7 @@ If the server needs no credential, omit `apiKeyEnv` and `credentialHeader`:
 
 ## Change a built-in provider
 
-Write an entry with the ID of a [built-in provider](https://github.com/lostcoords/yuke/blob/main/crates/ai/src/catalog/generated.rs). yuke **keeps** the built-in value of each field that you omit. When you write `endpoints` or a model entry, yuke **replaces** the built-in one **as a whole**. If you replace `endpoints`, keep an endpoint for the protocol of each model.
+Write an entry with the ID of a [built-in provider](https://github.com/lostcoords/yuke/blob/main/crates/ai/src/catalog/generated.rs). yuke **keeps** the built-in value of each field that you omit. A model entry with the ID of a built-in model changes that model in the same way: yuke keeps each model field that you omit, and each field of `limits` and `flags` that you omit. A list, such as `endpoints`, `cost`, or `reasoningLevels`, **replaces** the built-in list **as a whole**. If you replace `endpoints`, keep an endpoint for the protocol of each model.
 
 For example, this entry sends OpenAI requests through a proxy:
 
@@ -83,11 +83,19 @@ For example, this entry sends OpenAI requests through a proxy:
 }
 ```
 
+This entry makes a 1M model compact near 200,000 tokens. The bundled plugin `compaction` compacts when the context nears the window of the model, and each call of the model reads the whole context again, so a smaller window costs less. The model keeps its prices, its efforts, and its flags:
+
+```json
+{
+  "providers": [{ "id": "openai", "models": [{ "id": "gpt-5.5", "limits": { "contextWindow": 200000 } }] }]
+}
+```
+
 ## Fields
 
 The file accepts JSON with `//` and `/* */` comments. Unknown fields and bad routes stop startup. A `null` value is an error: omit a field to keep its built-in value.
 
-yuke applies the entries in file order. A provider ID that an earlier entry has changes the result of that entry, and a model ID that an earlier model of the provider has replaces that model. In both cases the last value wins.
+yuke applies the entries in file order. A provider ID that an earlier entry has changes the result of that entry, and a model ID that an earlier model of the provider has changes that model. In both cases the last value wins.
 
 ### Provider fields
 
@@ -117,13 +125,13 @@ yuke applies the entries in file order. A provider ID that an earlier entry has 
 | Field | Meaning |
 |---|---|
 | `id` | Required and not empty. The model part of the selector. |
-| `upstreamId` | The model name that the host receives. Defaults to `id`. |
-| `name` | Display name. Defaults to `id`. |
-| `protocol` | Required when the provider has more than one endpoint. |
-| `limits` | `contextWindow` and `maxOutputTokens`. Omitted values are unknown. |
+| `upstreamId` | The model name that the host receives. A new model defaults to `id`. |
+| `name` | Display name. A new model defaults to `id`. |
+| `protocol` | Required for a new model when the provider has more than one endpoint. |
+| `limits` | `contextWindow` and `maxOutputTokens`. On a new model, omitted values are unknown. |
 | `cost` | Price bands in USD per million tokens. See [Cost](#cost). |
 | `reasoningLevels` | The efforts that the model takes, from `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. A `null` item means no effort. An empty list, the default, accepts any effort. See below. |
-| `flags` | Capability facts. Omitted facts are unknown. See below. |
+| `flags` | Capability facts. On a new model, omitted facts are unknown. See below. |
 
 A list that is not empty limits the efforts: yuke rejects an effort that the list does not name. A `null` item adds no choice to `/model`. An empty list lets `--reasoning` take any effort, but `/model` then offers only `default` and `off`.
 
@@ -140,7 +148,7 @@ A list that is not empty limits the efforts: yuke rejects an effort that the lis
 | `reasoningReplay` | Chat Completions only: `none` (default), `reasoning_content`, or `reasoning_details`. |
 | `maxTokensField` | Chat Completions only: `max_tokens` (default) or `max_completion_tokens`. |
 | `anthropicThinking` | Messages only: `toggle`, `adaptive`, or `budget`. |
-| `reasoningBudgetMin`, `reasoningBudgetMax` | Bounds for `anthropicThinking: "budget"`. |
+| `reasoningBudgetMin`, `reasoningBudgetMax` | Bounds for `anthropicThinking: "budget"`. A model with a budget keeps the bound that you omit. |
 
 ### Cost
 
