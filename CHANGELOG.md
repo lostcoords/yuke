@@ -8,10 +8,6 @@ Each release has one section. The release job publishes the section of each tag 
 
 - A command of `yuke:tui` takes `aliases`, more slash words that run it. The list of slash commands shows one row,
   such as `/new (clear)`, and finds it by each word. `/clear` is an alias of `/new`.
-
-- The option `maxContextTokens` of the bundled plugin `compaction` compacts a session when its context passes that
-  count, also when the window of the model is larger. Each call reads the whole context again, so a 1M window
-  otherwise lets each call of a long session cost up to 900,000 input tokens.
 - The prompt leaves out a skill with `disable-model-invocation: true`, as Claude Code does. Load such a skill by name,
   such as with `$name`.
 
