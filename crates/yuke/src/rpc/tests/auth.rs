@@ -350,6 +350,10 @@ async fn a_logout_removes_the_saved_login_and_the_pushed_token_and_cancels_a_log
         "a_logout_removes_the_saved_login_and_the_pushed_token_and_cancels_a_login_in_progress",
     );
     std::fs::create_dir_all(&place.paths.data).unwrap();
+    std::fs::create_dir_all(&place.paths.config).unwrap();
+    // A declared model keeps the test independent of the bundled catalog.
+    let providers = json!({ "providers": [{ "id": "openai-codex", "models": [{ "id": "test" }] }] });
+    std::fs::write(place.paths.config.join("providers.json"), providers.to_string()).unwrap();
     let logins = json!({
         "xai-grok": { "access_token": "a", "refresh_token": "r", "expires_at": 0 },
         "openai-codex": { "access_token": "b", "refresh_token": "s", "expires_at": 0 },
@@ -361,7 +365,7 @@ async fn a_logout_removes_the_saved_login_and_the_pushed_token_and_cancels_a_log
     client.initialize().await;
     // A session of the provider makes its credential source, which keeps the pushed token.
     let mut settings = settings(&place);
-    settings["model"] = json!({ "provider": "openai-codex", "model": "gpt-5.5" });
+    settings["model"] = json!({ "provider": "openai-codex", "model": "test" });
     client.call("session/new", settings).await.unwrap();
     let token = json!({ "provider": "openai-codex", "accessToken": "pushed", "expiresAt": u64::MAX / 2 });
     client.call("credential/update", token).await.unwrap();
