@@ -1,16 +1,8 @@
 {
-  "extends": "../crates/js/tsconfig.json",
+  // `tools/kvik.py` writes the paths and the files of the docs, yuke, and kvik.
+  "extends": "./kvik.tsconfig.json",
   "compilerOptions": {
     "allowJs": true,
-    "checkJs": true,
-    "paths": {
-      "yuke:*": ["../crates/js/modules/*.ts"]
-    }
-  },
-  "include": [
-    "guide/examples/**/*.js",
-    "snippets/**/*.ts",
-    "tests/**/*.ts",
-    "../crates/js/types/**/*.d.ts"
-  ]
+    "checkJs": true
+  }
 }

@@ -10,19 +10,20 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use rquickjs::{Ctx, FromJs, Function, IntoJs, Object, Persistent, Value};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use tokio::sync::mpsc;
 use yuke_engine::{
     CancellationToken, Concurrency, DisplayBlock, MediaStore, Tool, ToolContent, ToolContext, ToolHints,
     check_tool_name,
 };
 
-use crate::error::{Error, caught};
 use crate::models::Attachment;
-use crate::native::{Operation, call};
+use crate::native::call;
 use crate::processes::Processes;
-use crate::runtime::EngineAccess;
+use crate::session::FolderError;
+use kvik::Handle as EngineAccess;
+use kvik::error::{Error, caught};
+use kvik::json::{Json, JsonText};
+use kvik::native::Operation;
 
 /// What the tools of one session need from the consumer. One process can serve sessions of several workspaces at
 /// once, so each session gives its own host. Give the same host to every
@@ -259,7 +260,7 @@ impl Registry {
     /// JavaScript, which can define a tool.
     fn start<'js>(&self, ctx: &Ctx<'js>, open: u64, id: u64) -> Result<Function<'js>, Error> {
         let failure = |message: &str| {
-            Error::Script(crate::ScriptError {
+            Error::Script(kvik::ScriptError {
                 name: None,
                 message: message.to_owned(),
                 stack: None,
@@ -281,10 +282,9 @@ impl Registry {
         caught(ctx, start.restore(ctx))
     }
 
-    /// Drop each saved function. The engine calls this before it drops the runtime, because a saved value that
-    /// outlives the runtime aborts the process.
-    pub(crate) fn clear(&self) {
-        self.tools.borrow_mut().clear();
+    /// The registry of the engine of `ctx`.
+    pub(crate) fn of(ctx: &Ctx<'_>) -> Result<Rc<Self>, Error> {
+        caught(ctx, kvik::native::state(ctx))
     }
 }
 
@@ -384,7 +384,7 @@ impl ScriptTool {
         // One folder for the whole call: the context, the commands, and the media paths of the answer.
         let folder = self.host.folder();
         let Some(folder_text) = folder.to_str().map(str::to_owned) else {
-            return Err(Error::Folder(folder).into());
+            return Err(FolderError(folder).into());
         };
         let (id, open) = (self.id, self.open);
         let host = Rc::clone(&self.host);
@@ -394,7 +394,8 @@ impl ScriptTool {
         let session_id = self.host.session_id().to_string();
         let answer = self
             .access
-            .run(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
+            .with(async move |ctx: Ctx<'_>| {
+                let registry = Registry::of(&ctx)?;
                 let start = registry.start(&ctx, open, id)?;
                 let output = caught(
                     &ctx,
@@ -495,7 +496,7 @@ pub(crate) async fn read_media(files: Vec<MediaFile>, folder: &Path) -> Result<V
 }
 
 /// The text of a failed call for the model: the message of a thrown error.
-pub(crate) fn error_text(error: &crate::ScriptError) -> String {
+pub(crate) fn error_text(error: &kvik::ScriptError) -> String {
     if error.message.is_empty() {
         error.name.clone().unwrap_or_else(|| "the tool failed".to_owned())
     } else {
@@ -516,39 +517,6 @@ struct CallRequest<'js> {
     output: Function<'js>,
     /// The natives that need the session or the life of the call.
     call: Object<'js>,
-}
-
-/// The JSON text of a value, which crosses to JavaScript as the parsed value.
-pub(crate) struct JsonText(pub(crate) String);
-
-impl<'js> IntoJs<'js> for JsonText {
-    fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
-        ctx.json_parse(self.0)
-    }
-}
-
-/// A value that crosses to JavaScript and back as its serde JSON, so a type of another crate needs no copy here.
-#[derive(Debug)]
-pub(crate) struct Json<T>(pub(crate) T);
-
-impl<'js, T: Serialize> IntoJs<'js> for Json<T> {
-    fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
-        let text = serde_json::to_string(&self.0)
-            .map_err(|error| rquickjs::Error::new_into_js_message("value", "JSON", error.to_string()))?;
-        ctx.json_parse(text)
-    }
-}
-
-impl<'js, T: DeserializeOwned> FromJs<'js> for Json<T> {
-    fn from_js(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<Self> {
-        let text = ctx
-            .json_stringify(value)?
-            .ok_or_else(|| rquickjs::Error::new_from_js("undefined", "JSON"))?
-            .to_string()?;
-        serde_json::from_str(&text)
-            .map(Json)
-            .map_err(|error| rquickjs::Error::new_from_js_message("JSON", "value", error.to_string()))
-    }
 }
 
 /// The checked result of a call. A missing field takes its default.
@@ -592,7 +560,7 @@ impl<'js> FromJs<'js> for MediaFile {
         let object = Object::from_value(value)?;
         let source = match object.get::<_, Option<String>>("path")? {
             Some(path) => Source::Path(path),
-            None => Source::Bytes(crate::bytes::copy(&object.get("bytes")?)?),
+            None => Source::Bytes(kvik::bytes::copy(&object.get("bytes")?)?),
         };
         Ok(Self {
             mime_type: object.get("mimeType")?,

@@ -10,9 +10,8 @@ use std::sync::Arc;
 use yuke_protocol::{
     CommitEvent, ExtensionRequestParams, Input, InputAccepted, InputId, InputRemoved, InteractionClosed, InteractionId,
     InteractionRequest, InteractionRequested, InteractionResponse, Job, JobUpdate, LiveUpdate, McpServer,
-    McpServerState, ModelReference, NoticeLevel, NoticeParams, ServerNotification, SessionEvent, SessionId,
-    SessionSettings, SessionSnapshot, SessionState, SessionSummary, SessionUpdate, SessionUpdateParams, StateUpdate,
-    StoredEvent,
+    McpServerState, ModelReference, NoticeLevel, ServerNotification, SessionEvent, SessionId, SessionSettings,
+    SessionSnapshot, SessionState, SessionSummary, SessionUpdate, SessionUpdateParams, StateUpdate, StoredEvent,
 };
 
 use async_trait::async_trait;
@@ -27,7 +26,7 @@ use yuke_mcp::{McpTool, OnChange, Servers, Services};
 use super::facts::Facts;
 use super::sessions::SessionService;
 use super::trust;
-use super::{AppError, Observer, RunMode, SOURCE, Shared, model_of, save_settings};
+use super::{AppError, Observer, RunMode, Shared, model_of, notice, save_settings};
 use crate::config::read_json;
 use crate::prompt::deferred_tools;
 
@@ -89,7 +88,7 @@ impl LiveSession {
         let script = runtime
             .open_session(Rc::clone(&host) as Rc<dyn SessionHost>)
             .await
-            .map_err(|error| AppError::Internal(chain_text(&error)))?;
+            .map_err(|error| AppError::Internal(chain_text(&*error)))?;
         let servers = start_servers(&host, &folder);
         let parts = Rc::new(Parts {
             session,
@@ -209,7 +208,7 @@ impl LiveSession {
         runtime
             .open_session(Rc::clone(&self.parts.host) as Rc<dyn SessionHost>)
             .await
-            .map_err(|error| AppError::Internal(chain_text(&error)))
+            .map_err(|error| AppError::Internal(chain_text(&*error)))
     }
 
     /// Give the next turn the tools and hooks of `script`, and close the old plugins. The caller holds the guard of
@@ -699,12 +698,8 @@ impl Output {
 
     /// Tell the observer about the session.
     fn notice(&self, level: NoticeLevel, text: &str) {
-        self.observer.notify(ServerNotification::Notice(NoticeParams {
-            session_id: Some(self.session),
-            level,
-            source: SOURCE.to_owned(),
-            text: text.to_owned(),
-        }));
+        self.observer
+            .notify(ServerNotification::Notice(notice(Some(self.session), level, text)));
     }
 }
 
@@ -905,7 +900,7 @@ async fn recover(session: &mut Session, output: &Output) -> Result<(), AppError>
 
 /// The toolset of a turn from the tools of the plugins and of the MCP servers. The tools run in `folder`.
 fn toolset_of(
-    tools: Result<Vec<(ToolDefinition, ScriptTool)>, yuke_js::Error>,
+    tools: Result<Vec<(ToolDefinition, ScriptTool)>, kvik::Error>,
     mcp: Vec<(ToolDefinition, McpTool)>,
     folder: &Path,
 ) -> Result<Toolset, String> {

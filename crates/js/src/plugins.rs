@@ -7,9 +7,9 @@ use std::path::PathBuf;
 
 use rquickjs::{Ctx, Function, IntoJs, Module, Object, Promise};
 
-use crate::error::{Error, caught};
-use crate::tools::Json;
-use crate::{Handle, Runtime};
+use crate::Handle;
+use kvik::error::{Error, caught};
+use kvik::json::Json;
 
 /// The name of the internal module that loads a plugin.
 const LOADER: &str = "yuke:internal/plugins";
@@ -115,33 +115,17 @@ impl std::error::Error for PluginFailure {
     }
 }
 
-impl Runtime {
-    /// Load `plugins` in their order, as [`Handle::load_plugins`] does.
-    pub async fn load_plugins(&self, plugins: &[Plugin]) -> Vec<PluginFailure> {
-        self.handle().load_plugins(plugins).await
-    }
-
-    /// Close the loaded plugins, as [`Handle::close_plugins`] does.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Stopped`] when the engine task has ended or ends during the close.
-    pub async fn close_plugins(&self) -> Result<(), Error> {
-        self.handle().close_plugins().await
-    }
-}
-
 impl Handle {
     /// Close the loaded plugins: abort the signal of each one, then await the cleanup of each `apply`, newest plugin
     /// first, with no time limit. A failed cleanup is a notice. Call it after each session closed, before
-    /// [`Runtime::shutdown`]; a second call does nothing.
+    /// [`Runtime::shutdown`](kvik::Runtime::shutdown); a second call does nothing.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Stopped`] when the engine task has ended or ends during the close.
     pub async fn close_plugins(&self) -> Result<(), Error> {
         self.access
-            .run(async move |ctx: Ctx<'_>, _registry| {
+            .with(async move |ctx: Ctx<'_>| {
                 let close: Function<'_> = caught(&ctx, loader(&ctx).await?.get("closePlugins"))?;
                 let promise: Promise<'_> = caught(&ctx, close.call(()))?;
                 caught(&ctx, promise.into_future::<()>().await)
@@ -200,7 +184,7 @@ impl Handle {
     pub(crate) async fn load_plugin(&self, plugin: &Plugin) -> Result<(), Error> {
         let plugin = plugin.clone();
         self.access
-            .run(async move |ctx: Ctx<'_>, _registry| {
+            .with(async move |ctx: Ctx<'_>| {
                 let load: Function<'_> = caught(&ctx, loader(&ctx).await?.get("load"))?;
                 let path = |path: &PathBuf| path.to_string_lossy().into_owned();
                 let entry = match &plugin.origin {

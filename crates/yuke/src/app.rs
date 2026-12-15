@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
+use kvik::{Level, Runtime};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use yuke_agent::{Session, SessionError, Store, StoreError};
@@ -32,7 +33,7 @@ use yuke_ai::catalog::Auth;
 use yuke_ai::oauth::Flow;
 use yuke_ai::transport::{Exchange, Transport};
 use yuke_engine::{CancellationToken, CredentialSource, ModelAccess, Timer, chain_text};
-use yuke_js::{Options, PluginCode, Processes, Report, Runtime};
+use yuke_js::{Handle, PluginCode, Processes, Report, Yuke};
 use yuke_mcp::{LoginError, PendingLogin, Servers};
 use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult,
@@ -57,6 +58,16 @@ use crate::providers::Providers;
 /// The source of the notices of yuke. A plugin name has no `:`, so no plugin notice has this source.
 pub(crate) const SOURCE: &str = "host:yuke";
 
+/// A notice of yuke for the session `session_id`, or for the whole app when it is `None`.
+pub(crate) fn notice(session_id: Option<SessionId>, level: NoticeLevel, text: impl Into<String>) -> NoticeParams {
+    NoticeParams {
+        session_id,
+        level,
+        source: SOURCE.to_owned(),
+        text: text.into(),
+    }
+}
+
 /// A function that reads one environment variable.
 pub(crate) type Variable = dyn Fn(&str) -> Option<OsString>;
 
@@ -74,10 +85,10 @@ pub(crate) struct Machine {
     pub(crate) exchange: Arc<dyn Exchange>,
     /// Sends the requests of `fetch` in the plugins and of the remote MCP servers. Neither sets an idle timeout: the
     /// signal stops a fetch, and a tool call can work for long.
-    pub(crate) http: Arc<yuke_http::Client>,
+    pub(crate) http: Arc<kvik_http::Client>,
     /// The terminal interface, or `None` with no view.
     /// Each runtime of a reload draws on its display.
-    pub(crate) interface: Option<yuke_js::Interface>,
+    pub(crate) interface: Option<crate::tui::Interface>,
     /// Every module can import the `yuke:internal/` modules, as in the tests of yuke. It is `false` in production.
     pub(crate) internal_imports: bool,
     /// What the app of a test needs beyond production, or `None` outside a test.
@@ -236,22 +247,14 @@ impl Shared {
                 )
             }
         };
-        self.observer.notify(ServerNotification::Notice(NoticeParams {
-            session_id: None,
-            level: NoticeLevel::Error,
-            source: SOURCE.to_owned(),
-            text,
-        }));
+        self.observer
+            .notify(ServerNotification::Notice(notice(None, NoticeLevel::Error, text)));
     }
 
     /// Send `text` to the observer as a warning of yuke.
     fn warn(&self, text: &str) {
-        self.observer.notify(ServerNotification::Notice(NoticeParams {
-            session_id: None,
-            level: NoticeLevel::Warn,
-            source: SOURCE.to_owned(),
-            text: text.to_owned(),
-        }));
+        self.observer
+            .notify(ServerNotification::Notice(notice(None, NoticeLevel::Warn, text)));
     }
 
     /// The providers now.
@@ -645,6 +648,8 @@ impl Shared {
 pub(crate) struct App {
     shared: Rc<Shared>,
     runtime: Runtime,
+    /// Shows the terminal interface of `runtime`.
+    tui: kvik_tui::Tui,
     reporter: JoinHandle<()>,
     processes_folder: PathBuf,
     sessions: Rc<SessionService>,
@@ -721,7 +726,7 @@ impl App {
             last_login: Cell::new(0),
         });
         let sessions = SessionService::new(Rc::clone(&shared));
-        let (runtime, reporter) = match start_runtime(&shared, &sessions).await {
+        let (runtime, tui, reporter) = match start_runtime(&shared, &sessions).await {
             Ok(started) => started,
             Err(error) => {
                 if let Err(shutdown) = shared.processes.shutdown().await {
@@ -730,10 +735,11 @@ impl App {
                 return Err(chain_text(&error));
             }
         };
-        sessions.set_runtime(runtime.handle());
+        sessions.set_runtime(Handle::of(&runtime));
         let app = App {
             shared,
             runtime,
+            tui,
             reporter,
             processes_folder,
             sessions,
@@ -744,12 +750,13 @@ impl App {
     /// Start the frame loop of the runtime on the display, with `snapshot` for its start event. The terminal interface
     /// calls it after the start and after each reload; without a display it does nothing.
     pub(crate) fn show(&mut self, snapshot: Option<String>) {
-        self.runtime.show(snapshot);
+        self.tui.show(snapshot);
     }
 
     /// Load `plugins`. The plugins that do not load give one notice, and the other plugins load.
     pub(crate) async fn load_plugins(&self, plugins: &[yuke_js::Plugin]) {
-        self.shared.report_failures(self.runtime.load_plugins(plugins).await);
+        self.shared
+            .report_failures(Handle::of(&self.runtime).load_plugins(plugins).await);
     }
 
     /// Load the plugins of `config.json` and the providers of `providers.json` again. Each open session stays open. Its
@@ -777,15 +784,15 @@ impl App {
         let (profile, plugins) = Profile::load(&self.shared.machine.paths).map_err(AppError::Invalid)?;
         let old_profile = std::mem::replace(&mut *self.shared.profile.borrow_mut(), profile);
         // The new plugins load before the old plugins close. A runtime cannot load plugins after it closes its plugins.
-        let (runtime, reporter) = match start_runtime(&self.shared, &self.sessions).await {
+        let (runtime, tui, reporter) = match start_runtime(&self.shared, &self.sessions).await {
             Ok(started) => started,
             Err(error) => {
                 *self.shared.profile.borrow_mut() = old_profile;
                 return Err(AppError::Internal(chain_text(&error)));
             }
         };
-        let failures = runtime.load_plugins(&plugins).await;
-        let handle = runtime.handle();
+        let failures = Handle::of(&runtime).load_plugins(&plugins).await;
+        let handle = Handle::of(&runtime);
         let mut opened = Vec::with_capacity(reload.sessions.len());
         for live in &reload.sessions {
             match live.open_plugins(&handle).await {
@@ -806,6 +813,7 @@ impl App {
         }
         self.sessions.set_runtime(handle);
         let old_runtime = std::mem::replace(&mut self.runtime, runtime);
+        self.tui = tui;
         let old_reporter = std::mem::replace(&mut self.reporter, reporter);
         stop_runtime(&self.shared, old_runtime, old_reporter).await;
         drop(held);
@@ -860,6 +868,7 @@ impl App {
         let App {
             shared,
             runtime,
+            tui: _,
             reporter,
             processes_folder,
             sessions,
@@ -966,25 +975,44 @@ impl Error for AppError {
 async fn start_runtime(
     shared: &Rc<Shared>,
     sessions: &Rc<SessionService>,
-) -> Result<(Runtime, JoinHandle<()>), yuke_js::Error> {
+) -> Result<(Runtime, kvik_tui::Tui, JoinHandle<()>), kvik::Error> {
     let test = shared.machine.test.as_ref();
-    let (runtime, reports) = Runtime::start(Options {
-        cache: test.map_or_else(|| shared.machine.paths.cache.join("js"), |test| test.cache.clone()),
-        processes: Rc::clone(&shared.processes),
-        models: Rc::new(PluginModels(Rc::clone(shared))),
-        sessions: Rc::new(PluginSessions {
-            login_ends: RefCell::default(),
-            service: Rc::downgrade(sessions),
-            shared: Rc::clone(shared),
-        }),
-        http: Arc::clone(&shared.machine.http),
-        interface: shared.machine.interface.clone(),
+    let cache = test.map_or_else(|| shared.machine.paths.cache.join("js"), |test| test.cache.clone());
+    let (reports, receiver) = mpsc::unbounded_channel();
+    let runtime = Runtime::new_with(kvik::Options {
+        cache: Some(cache),
+        http: Some(Arc::clone(&shared.machine.http)),
         internal_imports: shared.machine.internal_imports,
-        test_host: test.map(|test| Rc::clone(&test.host) as Rc<dyn yuke_js::TestHost>),
     })
     .await?;
+    yuke_js::install(
+        &runtime,
+        Yuke {
+            models: Rc::new(PluginModels(Rc::clone(shared))),
+            sessions: Rc::new(PluginSessions {
+                login_ends: RefCell::default(),
+                service: Rc::downgrade(sessions),
+                shared: Rc::clone(shared),
+            }),
+            processes: Rc::clone(&shared.processes),
+            test_host: test.map(|test| Rc::clone(&test.host) as Rc<dyn yuke_js::TestHost>),
+            reports,
+            tui_startup: shared
+                .machine
+                .interface
+                .as_ref()
+                .map(|interface| interface.startup.clone()),
+        },
+    )
+    .await?;
+    let display = shared
+        .machine
+        .interface
+        .as_ref()
+        .map(|interface| Arc::clone(&interface.display));
+    let tui = kvik_tui::install(&runtime, display).await?;
     let copy = test.map(|test| test.reports.clone());
-    let reporter = tokio::task::spawn_local(report(reports, Rc::clone(&shared.observer), copy));
+    let reporter = tokio::task::spawn_local(report(receiver, Rc::clone(&shared.observer), copy));
     if let Err(error) = runtime.import("yuke:internal/builtins").await {
         stop_runtime(shared, runtime, reporter).await;
         return Err(error);
@@ -996,13 +1024,13 @@ async fn start_runtime(
         stop_runtime(shared, runtime, reporter).await;
         return Err(error);
     }
-    Ok((runtime, reporter))
+    Ok((runtime, tui, reporter))
 }
 
 /// Close the plugins of `runtime`, and stop the runtime. Then wait for the end of `reporter`. The process jobs go on,
 /// because they belong to the processes.
 async fn stop_runtime(shared: &Shared, runtime: Runtime, reporter: JoinHandle<()>) {
-    if let Err(error) = runtime.close_plugins().await {
+    if let Err(error) = Handle::of(&runtime).close_plugins().await {
         shared.warn(&chain_text(&error));
     }
     if let Err(error) = runtime.shutdown().await {
@@ -1128,7 +1156,7 @@ async fn system_prompt(workspace: PathBuf, home: Option<PathBuf>, plugins: Vec<P
             workspace: &workspace,
             home: home.as_deref(),
             plugins: &plugins,
-            shell: yuke_js::shell(),
+            shell: kvik::programs::shell(),
             now: SystemTime::now(),
         })
         .map_err(AppError::Internal)
@@ -1158,17 +1186,19 @@ async fn report(
             // The runner of the test has left.
         }
         let notification = match report {
-            Report::Fault(fault) => ServerNotification::Notice(NoticeParams {
-                session_id: None,
-                level: NoticeLevel::Warn,
-                source: SOURCE.to_owned(),
-                text: format!("A script failed: {fault}"),
-            }),
+            Report::Fault(fault) => {
+                ServerNotification::Notice(notice(None, NoticeLevel::Warn, format!("A script failed: {fault}")))
+            }
             Report::Notice(notice) => ServerNotification::Notice(notice),
             Report::Event(event) => ServerNotification::ExtensionEvent(event),
             Report::Console { level, text } => ServerNotification::Notice(NoticeParams {
                 session_id: None,
-                level,
+                level: match level {
+                    Level::Debug => NoticeLevel::Debug,
+                    Level::Info => NoticeLevel::Info,
+                    Level::Warn => NoticeLevel::Warn,
+                    Level::Error => NoticeLevel::Error,
+                },
                 source: "console".to_owned(),
                 text,
             }),
@@ -1235,12 +1265,12 @@ mod tests {
         let recorder = Rc::new(Recorder::default());
         reports
             .send(Report::Console {
-                level: NoticeLevel::Error,
+                level: Level::Error,
                 text: "for the operator".to_owned(),
             })
             .unwrap();
         reports
-            .send(Report::Fault(yuke_js::ScriptError {
+            .send(Report::Fault(kvik::ScriptError {
                 name: None,
                 message: "lost".to_owned(),
                 stack: None,

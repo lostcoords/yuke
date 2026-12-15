@@ -1,7 +1,7 @@
 // The text functions of the terminal interface: cells, graphemes, fit, truncate, and wrap, in UTF-16 units. They need no display.
 
+import { fit, graphemes, measure, truncate, wrap } from "kvik:tui";
 import { assertEquals, test } from "yuke:test";
-import { fit, graphemes, measure, truncate, wrap } from "yuke:tui";
 
 test("text functions count utf16 units and cells", () => {
   const text = "a\u4e2de\u0301\ud834\udd1e";

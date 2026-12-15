@@ -1,7 +1,7 @@
-// The public module `yuke:net` against the test server of `yuke:test`: the bytes both ways, the end, the order of the
+// The public module `kvik:net` against the test server of `yuke:test`: the bytes both ways, the end, the order of the
 // writes, the close, the aborts, and a missing socket.
 
-import { ConnectionError, connect, type UnixConn } from "yuke:net";
+import { ConnectionError, connect, type UnixConn } from "kvik:net";
 import { assert, assertEquals, assertRejects, listenOnTemporarySocket, test } from "yuke:test";
 
 /** The bytes of `text` as UTF-8. */
@@ -81,7 +81,7 @@ test("an abort stops an open read and an open write with its reason, and closes 
   while (!(await reader.read()).done);
 });
 
-test("an aborted signal stops the connect, and an option that is not valid throws a TypeError", async () => {
+test("an aborted signal stops the connect", async () => {
   using server = listenOnTemporarySocket();
   const path = server.addr.path;
   const reason = new Error("before");
@@ -89,8 +89,6 @@ test("an aborted signal stops the connect, and an option that is not valid throw
     await assertRejects(() => connect({ transport: "unix", path, signal: AbortSignal.abort(reason) })),
     reason,
   );
-  const error = await assertRejects(() => connect({ transport: "unix", path: "relative.sock" }));
-  assert(error instanceof TypeError);
 });
 
 test("a connect to a removed socket fails with ENOENT and names its path", async () => {

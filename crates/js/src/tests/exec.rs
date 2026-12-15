@@ -10,10 +10,12 @@ use yuke_engine::CancellationToken;
 use yuke_protocol::{Input, JobState};
 
 use super::tools::{TestHost, Tools, error_of, text_of, tools_in, tools_of};
-use super::{folder, options, start};
-use crate::native;
-use crate::processes::{Request, recovered_home};
-use crate::{Processes, Runtime};
+use super::{folder, options, start, started_with, yuke};
+use crate::Processes;
+use crate::processes::Request;
+use kvik::Runtime;
+use kvik::programs::recovered_home;
+use tokio::sync::mpsc;
 
 /// The id of the job that the start text `started` names, for example `job-a1b2`.
 fn job_id(started: &str) -> String {
@@ -45,7 +47,7 @@ async fn a_cancel_stops_the_command_and_the_tool_still_answers() {
     let folder = folder("a_cancel_stops_the_command_and_the_tool_still_answers");
     let (_runtime, _host, tools) = tools_of(&folder, &["yuke:internal/builtins"]).await;
     let token = CancellationToken::new();
-    let (output, mut texts) = tokio::sync::mpsc::unbounded_channel();
+    let (output, mut texts) = mpsc::unbounded_channel();
     let answer = tools["exec"].answer(
         r#"{"command": "echo ready; exec sleep 30"}"#,
         "call-1",
@@ -78,7 +80,7 @@ async fn a_dropped_exec_call_stops_its_command() {
     );
 
     {
-        let (output, mut texts) = tokio::sync::mpsc::unbounded_channel();
+        let (output, mut texts) = mpsc::unbounded_channel();
         let answer = tools["exec"].answer(&command, "call-1", CancellationToken::new(), output);
         tokio::pin!(answer);
         let ready = tokio::select! {
@@ -142,12 +144,12 @@ async fn a_background_job_starts_and_its_end_reaches_the_session() {
 #[tokio::test(flavor = "local")]
 async fn a_background_start_fails_when_the_processes_start_no_jobs() {
     let folder = folder("a_background_start_fails_when_the_processes_start_no_jobs");
-    let (runtime, _faults) = Runtime::start(options(
-        &folder,
-        Rc::new(Processes::without_jobs(folder.join("processes"))),
-    ))
-    .await
-    .unwrap();
+    let (sender, _faults) = mpsc::unbounded_channel();
+    let runtime = started_with(
+        options(&folder),
+        yuke(Rc::new(Processes::without_jobs(folder.join("processes"))), sender),
+    )
+    .await;
     let (_runtime, host, tools) = tools_in(runtime, Rc::new(TestHost::new(&folder)), &["yuke:internal/builtins"]).await;
 
     let error = error_of(&tools["exec"], r#"{"command": "touch started", "background": true}"#).await;
@@ -211,8 +213,9 @@ async fn a_background_job_with_a_timeout_ends_and_reports_it() {
 
 /// A runtime with `processes` and the built-in tools, for the session of `host`.
 async fn runtime_with(folder: &Path, processes: &Rc<Processes>, host: &Rc<TestHost>) -> (Runtime, Tools) {
-    let started = Runtime::start(options(folder, Rc::clone(processes)));
-    let (runtime, _faults) = tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
+    let (sender, _faults) = mpsc::unbounded_channel();
+    let started = started_with(options(folder), yuke(Rc::clone(processes), sender));
+    let runtime = tokio::time::timeout(WAIT, started).await.unwrap();
     let (runtime, _host, tools) = tools_in(runtime, Rc::clone(host), &["yuke:internal/builtins"]).await;
     (runtime, tools)
 }
@@ -326,7 +329,7 @@ async fn a_shutdown_waits_until_a_job_that_ended_has_delivered_its_end() {
     tokio::select! {
         biased;
         result = &mut shutdown => panic!("the shutdown ended before delivery: {result:?}"),
-        () = crate::wait_for_settled() => {}
+        () = kvik::wait_for_settled() => {}
     }
     gate.notify_one();
     tokio::time::timeout(WAIT, shutdown).await.unwrap().unwrap();
@@ -396,32 +399,24 @@ fn a_child_gets_the_home_folder_of_the_user_when_home_is_missing_or_empty() {
     assert_eq!(recovered_home(Some(OsStr::new("/home/someone"))), None);
 }
 
+// kvik checks its own native modules.
 #[tokio::test(flavor = "local")]
-async fn the_native_module_declares_the_names_that_it_exports() {
-    let folder = folder("the_native_module_declares_the_names_that_it_exports");
+async fn the_native_module_of_yuke_declares_the_names_that_it_exports() {
+    let folder = folder("the_native_module_of_yuke_declares_the_names_that_it_exports");
     let (runtime, _reports) = start(&folder).await;
-    let declarations = include_str!("../../types/native.d.ts");
-    let mut declared: Vec<String> = declarations
-        .lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            line.strip_prefix("export function ")
-                .or_else(|| line.strip_prefix("export class "))
-        })
-        .map(|line| line.split(['(', '<', ' ']).next().unwrap_or_default().to_owned())
-        .collect();
-    declared.sort_unstable();
-    // Each overload declares its name again.
-    declared.dedup();
 
-    let mut exported = runtime
-        .access()
-        .run(async |ctx: rquickjs::Ctx<'_>, _registry| Ok(native::names(&ctx).unwrap()))
+    let exported = runtime
+        .with(async |ctx: rquickjs::Ctx<'_>| {
+            let mut names = kvik::native::names(&ctx, crate::native::YUKE).unwrap();
+            names.sort_unstable();
+            Ok(names)
+        })
         .await
         .unwrap();
-    exported.sort_unstable();
 
-    assert_eq!(declared, exported);
+    let declared = kvik_build::declared_names(include_str!("../../types/native.d.ts"), crate::native::YUKE);
+    assert_ne!(declared, Vec::<String>::new());
+    assert_eq!(exported, declared);
 }
 
 #[tokio::test(flavor = "local")]
@@ -667,7 +662,7 @@ async fn a_call_dropped_after_a_move_leaves_a_job_that_a_stop_ends() {
     let processes = Processes::new(folder.join("processes"));
     let host = Rc::new(TestHost::new(&folder));
     let pid_file = folder.join("pid");
-    let (chunks, _texts) = tokio::sync::mpsc::unbounded_channel();
+    let (chunks, _texts) = mpsc::unbounded_channel();
     let running = processes.run(
         Request {
             command: format!(

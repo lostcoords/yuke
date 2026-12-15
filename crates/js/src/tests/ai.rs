@@ -9,8 +9,10 @@ use yuke_engine::{CancellationToken, Hooks, RoundStart};
 use yuke_protocol::ModelReference;
 
 use super::tools::{TestHost, Tools};
-use super::{evaluate, folder, load_entry, options, write};
-use crate::{Attachment, CompleteAnswer, CompleteRequest, Models, Processes, Runtime, SessionHost, SideRequest};
+use super::{evaluate, folder, load_entry, options, started_with, write, yuke};
+use crate::Yuke;
+use crate::{Attachment, CompleteAnswer, CompleteRequest, Models, Processes, SessionHost, SideRequest};
+use kvik::Runtime;
 
 /// Records each request. With `answer`, it returns that answer. Without one, it waits for
 /// the cancel.
@@ -74,11 +76,12 @@ impl Models for Recorded {
 async fn runtime_with(name: &str, models: &Rc<Recorded>) -> Runtime {
     let folder = folder(name);
     let processes = Rc::new(Processes::new(folder.join("processes")));
-    let options = crate::Options {
+    let (sender, _reports) = tokio::sync::mpsc::unbounded_channel();
+    let extension = Yuke {
         models: Rc::clone(models) as Rc<dyn Models>,
-        ..options(&folder, processes)
+        ..yuke(processes, sender)
     };
-    Runtime::start(options).await.unwrap().0
+    started_with(options(&folder), extension).await
 }
 
 fn reference(provider: &str, model: &str) -> ModelReference {
@@ -225,7 +228,7 @@ async fn an_abort_stops_the_request_and_rejects_with_the_reason_of_the_signal() 
     )
     .await
     .unwrap();
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(models.requests.borrow_mut().len(), 1);
     let reason = evaluate::<String>(
         &runtime,
@@ -251,13 +254,13 @@ async fn a_shutdown_stops_a_request_that_waits_for_its_answer() {
     )
     .await
     .unwrap();
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(models.requests.borrow_mut().len(), 1);
     assert!(!models.request_tokens.borrow_mut()[0].is_cancelled());
 
     runtime.shutdown().await.unwrap();
 
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(models.request_tokens.borrow_mut()[0].is_cancelled());
     assert_eq!(*models.alive.borrow_mut(), 0);
 }
@@ -296,13 +299,13 @@ async fn a_shutdown_stops_a_side_request_that_waits_for_its_answer() {
         })
         .await
         .unwrap();
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(models.request_tokens.borrow_mut().len(), 1);
     assert!(!models.request_tokens.borrow_mut()[0].is_cancelled());
 
     runtime.shutdown().await.unwrap();
 
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert!(models.request_tokens.borrow_mut()[0].is_cancelled());
     assert_eq!(*models.alive.borrow_mut(), 0);
 }

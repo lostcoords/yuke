@@ -1,6 +1,6 @@
 // The tools of a plugin: their definitions, the check of their arguments, their results, and their signal.
 
-import { mkdir, readDir, writeTextFile } from "yuke:fs";
+import { mkdir, readDir, writeTextFile } from "kvik:fs";
 import type { PluginSession } from "yuke:plugins";
 import { assertEquals, assertRejects, createHost, folder, reply, test, waitForSettled } from "yuke:test";
 import type { Tool } from "yuke:tools";

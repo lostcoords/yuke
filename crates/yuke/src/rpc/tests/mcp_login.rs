@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 
-use yuke_http::http::Method;
-use yuke_http::http::header::LOCATION;
+use kvik_http::http::Method;
+use kvik_http::http::header::LOCATION;
 
 use super::mcp::mcp_state;
 use super::*;
@@ -124,8 +124,8 @@ fn parameters(query: &str) -> HashMap<String, String> {
 /// What the user does on the page of `login`: the authorization server redirects the browser to yuke. Gives the
 /// redirect.
 async fn approve(login: &Value) -> String {
-    let client = yuke_http::Client::new(yuke_http::http::HeaderValue::from_static("test"));
-    let request = yuke_http::Request::new(Method::GET, login["url"].as_str().unwrap());
+    let client = kvik_http::Client::new(kvik_http::http::HeaderValue::from_static("test"));
+    let request = kvik_http::Request::new(Method::GET, login["url"].as_str().unwrap());
     let response = client.send(request).await.unwrap();
     assert_eq!(response.status, 302);
     response.headers[LOCATION].to_str().unwrap().to_owned()
@@ -133,9 +133,9 @@ async fn approve(login: &Value) -> String {
 
 /// The browser opens the redirect `location`, and the listener of yuke answers with its status.
 async fn visit(location: &str) -> u16 {
-    let client = yuke_http::Client::new(yuke_http::http::HeaderValue::from_static("test"));
+    let client = kvik_http::Client::new(kvik_http::http::HeaderValue::from_static("test"));
     let response = client
-        .send(yuke_http::Request::new(Method::GET, location))
+        .send(kvik_http::Request::new(Method::GET, location))
         .await
         .unwrap();
     response.status.as_u16()

@@ -1,7 +1,7 @@
 // The built-in tool `exec`: its answer, its live output, its caps, and its deadline. Rust tests cover the cancel, the
 // background jobs, and the processes.
 
-import { readTextFile } from "yuke:fs";
+import { readTextFile } from "kvik:fs";
 import type { Sessions } from "yuke:plugins";
 import { assert, assertEquals, createHost, folder, type TestSession, test, waitForSettled } from "yuke:test";
 

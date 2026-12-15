@@ -25,7 +25,20 @@
  * ```
  */
 declare module "yuke:test" {
-  import type { UnixListener } from "yuke:net";
+  import type { UnixListener } from "kvik:net";
+  import type {
+    CellStyle,
+    ClipboardImage,
+    Frame,
+    KeyEvent,
+    Mount,
+    MouseEvent,
+    Point,
+    ScreenCell,
+    ScreenColor,
+    Size,
+    ViewFactory,
+  } from "kvik:tui";
   import type { ParsedToolCall, PluginApply, PluginSession, RoundFailureKind, ToolCallResult } from "yuke:plugins";
   import type {
     Block,
@@ -44,48 +57,9 @@ declare module "yuke:test" {
   } from "yuke:protocol";
   import type { ObjectSchema, ToolMedia } from "yuke:tools";
   import type { Interaction, Transcript } from "yuke:transcript";
-  import type {
-    ClipboardImage,
-    Cursor,
-    KeyEvent,
-    Mount,
-    MouseEvent,
-    Point,
-    Size,
-    Startup,
-    Tui,
-    ViewFactory,
-  } from "yuke:tui";
+  import type { Startup, Tui } from "yuke:tui";
 
-  /** A color of a frame cell: a palette index from 0 to 255, or `#` and six lower-case hex digits. */
-  export type ScreenColor = number | `#${string}`;
-
-  /** The style of a frame cell: each color that is not the default, and each attribute that is on. */
-  export interface CellStyle {
-    readonly fg?: ScreenColor;
-    readonly bg?: ScreenColor;
-    readonly underlineColor?: ScreenColor;
-    readonly bold?: true;
-    readonly dim?: true;
-    readonly italic?: true;
-    readonly reverse?: true;
-    readonly underline?: true;
-  }
-
-  export interface ScreenCell {
-    readonly text: string;
-    /** The cells of the grapheme. 0 is the second cell of a wide grapheme, with no text. */
-    readonly width: 0 | 1 | 2;
-    readonly style: CellStyle;
-  }
-
-  /** One drawn frame: the rows of cells, and the cursor in screen cells. */
-  export interface Frame extends Size {
-    readonly cells: readonly (readonly ScreenCell[])[];
-    readonly cursor: Cursor | undefined;
-    /** The window title that the frame gave the terminal, or `undefined` for the title of the shell. */
-    readonly title: string | undefined;
-  }
+  export type { CellStyle, Frame, ScreenCell, ScreenColor };
 
   /** The surface of a plugin in a frame test. `close()` removes its registrations and mounts, as a plugin stop does. */
   export interface TestSurface extends Mount {
@@ -186,7 +160,7 @@ declare module "yuke:test" {
   export function folder(): string;
 
   /**
-   * A listener for tests of `yuke:net`, at a new socket path in the folder for temporary files. A failure throws a
+   * A listener for tests of `kvik:net`, at a new socket path in the folder for temporary files. A failure throws a
    * `ConnectionError`.
    */
   export function listenOnTemporarySocket(): UnixListener;

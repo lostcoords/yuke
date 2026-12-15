@@ -1,7 +1,6 @@
-// The text view of `yuke:tui`: positions on sections, copy, the mouse, hidden sections, Markdown rows, extensions,
+// The text view of `kvik:tui`: positions on sections, copy, the mouse, hidden sections, Markdown rows, extensions,
 // and its scroll control.
 
-import { assertEquals, assertThrows, createFrame, test, waitForSettled } from "yuke:test";
 import {
   Markdown,
   type MouseEvent,
@@ -11,7 +10,8 @@ import {
   type TextRow,
   TextView,
   type TextViewChange,
-} from "yuke:tui";
+} from "kvik:tui";
+import { assertEquals, assertThrows, createFrame, test, waitForSettled } from "yuke:test";
 import { grayPng } from "./png.ts";
 
 const MODIFIERS = { shift: false, alt: false, ctrl: false, super: false, hyper: false, meta: false };

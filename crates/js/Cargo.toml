@@ -1,7 +1,7 @@
 [package]
 name = "yuke-js"
 version.workspace = true
-description = "The JavaScript runtime of yuke: QuickJS as a local tokio task, with TypeScript modules and tools."
+description = "The parts of yuke on the kvik runtime: the plugins, the tools, the sessions, and the built-in modules."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -9,50 +9,35 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+kvik = { workspace = true, features = ["fs", "net", "process"] }
 async-trait = "0.1.92"
-base64 = "0.23.1"
 # clipboard-rs reads the image of the clipboard on macOS (PNG or TIFF), X11, and Wayland. `to_png` encodes it.
 clipboard-rs = { version = "0.3.5", default-features = false, features = ["image", "wayland"] }
 # image scales a large image of a tool result or an attachment before the session stores it. The formats are the four
 # that the providers take.
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
-# oxc makes a breaking release each week, so each crate pins one exact version. The cache key holds this file too.
-oxc_allocator = "=0.153.0"
-oxc_codegen = { version = "=0.153.0", default-features = false }
-oxc_parser = "=0.153.0"
-oxc_semantic = "=0.153.0"
-oxc_span = "=0.153.0"
-oxc_transformer = "=0.153.0"
 # image decodes a whole PNG at once. The rows of png let a large PNG shrink while it decodes. image depends on it too.
 png = "0.18.1"
-rquickjs = { version = "0.14.0", default-features = false, features = ["std", "classes", "futures", "loader", "macro"] }
-sha2 = { version = "0.11.0", default-features = false }
-# rustix sends process group signals and shuts down sockets through safe system calls.
-rustix = { version = "1.1", default-features = false, features = ["std", "net", "process"] }
+rquickjs = { version = "0.15.0", default-features = false, features = ["std", "classes", "futures", "loader", "macro"] }
+# rustix sends process group signals through safe system calls.
+rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
 serde = "1.0.229"
 serde_json = "1.0.151"
 tokio = { version = "1.53", features = ["io-util", "macros", "net", "process", "rt", "sync", "test-util", "time"] }
-# url gives `URL` and `URLSearchParams` the WHATWG parser. Its IDNA back end is ICU4X (idna_adapter 1.2).
-url = "2.5.8"
 yuke-agent = { path = "../agent" }
 yuke-ai = { path = "../ai", default-features = false }
 yuke-engine = { path = "../engine" }
-yuke-http = { path = "../http" }
 yuke-protocol = { path = "../protocol" }
-yuke-term = { path = "../term" }
 
 [build-dependencies]
-# build.rs strips and compiles the built-in modules with the same versions as the runtime.
-oxc_allocator = "=0.153.0"
-oxc_codegen = { version = "=0.153.0", default-features = false }
-oxc_parser = "=0.153.0"
-oxc_semantic = "=0.153.0"
-oxc_span = "=0.153.0"
-oxc_transformer = "=0.153.0"
-rquickjs = { version = "0.14.0", default-features = false, features = ["std", "loader"] }
+# build.rs strips and compiles the built-in modules with the stripper of the runtime.
+kvik-build = { workspace = true }
 
 [dev-dependencies]
-yuke-http = { path = "../http", features = ["testing"] }
+# A test reads the names of the native declaration.
+kvik-build = { workspace = true }
+kvik-http = { workspace = true, features = ["testing"] }
+kvik-tui = { workspace = true }
 yuke-testing = { path = "../testing" }
 
 [lints]

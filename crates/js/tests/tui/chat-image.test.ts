@@ -1,7 +1,7 @@
 // The paste of a large image into the composer: the session stores and sends the scaled image.
 
+import { TextEditor } from "kvik:tui";
 import { assertEquals, test, waitForSettled } from "yuke:test";
-import { TextEditor } from "yuke:tui";
 import { fakeSessions, openChat, SETTINGS } from "./chat.ts";
 import { grayPng } from "./png.ts";
 

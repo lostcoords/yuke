@@ -2,15 +2,19 @@
  * `createFrame` of `yuke:test`: the real core on a `TestScreen` instead of the terminal. Each input goes to
  * `Core.event`, and a frame follows each input. The timers of the core run on a manual clock that `advance` moves.
  */
-import { TestScreen, termCreateImage, termCreateLiveImage, termUpdateLiveImage } from "yuke:internal/native";
-import { ManualClock } from "yuke:internal/tui/clock";
-import { Core } from "yuke:internal/tui/core";
-import { parseKeys, splitStroke } from "yuke:internal/tui/keys";
-import { createMount } from "yuke:internal/tui/mount";
-import { createSurface } from "yuke:internal/tui/surface";
+
+import { ManualClock } from "kvik:internal/tui/clock";
+import { Core } from "kvik:internal/tui/core";
+import { parseKeys, splitStroke } from "kvik:internal/tui/keys";
+import { createMount } from "kvik:internal/tui/mount";
+import { TestScreen, termCreateImage, termCreateLiveImage, termUpdateLiveImage } from "kvik:internal/tui/native";
+import type { ClipboardImage, KeyCode, KeyEvent, MouseEvent, Point, Size, ViewFactory } from "kvik:tui";
+import { announce } from "yuke:internal/facts";
+import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
+import { pluginSurface } from "yuke:internal/tui/host";
 import type { NoticeParams } from "yuke:protocol";
 import type { Frame, FrameTest, TestSurface } from "yuke:test";
-import type { ClipboardImage, KeyCode, KeyEvent, MouseEvent, Point, Size, Startup, ViewFactory } from "yuke:tui";
+import type { Startup } from "yuke:tui";
 
 const NONE = Object.freeze({ shift: false, alt: false, ctrl: false, super: false, hyper: false, meta: false });
 
@@ -34,6 +38,7 @@ export function createFrame(
     height: () => height,
     background: () => "dark",
     truecolor: () => true,
+    defaultTheme: DEFAULT_THEME,
     // As `term.text`, the boundary before the native grid makes the text well formed.
     text: (column, row, text, style, left, right) => screen.text(column, row, text.toWellFormed(), style, left, right),
     fill: (column, row, fillWidth, fillHeight, style) => screen.fill(column, row, fillWidth, fillHeight, style),
@@ -62,9 +67,8 @@ export function createFrame(
       quits.push(text);
     },
     suspend: () => {},
-    reload: () => {},
-    startup: () => shown,
   });
+  core.addThemeListener((change) => announce("theme.changed", change));
   const root = create === undefined ? undefined : core.scene.wrapRoot("test", create);
   let frame: Frame;
   const draw = (): Frame => {
@@ -120,7 +124,7 @@ export function createFrame(
       const surface: TestSurface = {
         close: mount.close,
         signal: mount.signal,
-        tui: createSurface(core, name, mount.signal),
+        tui: pluginSurface(core, name, mount.signal, shown),
       };
       surfaces.add(surface);
       return surface;
@@ -167,7 +171,7 @@ export function createFrame(
     },
     snapshot: () => core.snapshot(),
     notice(notice: NoticeParams): void {
-      core.event({ type: "notice", ...notice });
+      core.notices.add(notice);
       draw();
     },
     advance(ms: number): void {

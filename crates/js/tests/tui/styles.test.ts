@@ -1,23 +1,22 @@
-// The styles of the core: the event `theme.changed`, and a theme against the palette, the plugin styles, and Markdown.
+// The styles of the core: its theme listeners, and a theme against the palette, the plugin styles, and Markdown.
 
-import { addListener } from "yuke:internal/facts";
-import { Core } from "yuke:internal/tui/core";
-import { Styles } from "yuke:internal/tui/styles";
-import { createSurface } from "yuke:internal/tui/surface";
+import { Core } from "kvik:internal/tui/core";
+import { Styles } from "kvik:internal/tui/styles";
+import { createSurface } from "kvik:internal/tui/surface";
+import { Markdown } from "kvik:tui";
+import { addListener, announce } from "yuke:internal/facts";
+import { DEFAULT_THEME } from "yuke:internal/tui/default-theme";
 import { assert, assertEquals, createFrame, test } from "yuke:test";
-import { Markdown } from "yuke:tui";
 import { fakeTerminal } from "./terminal.ts";
 
-test("theme.changed tells each new theme and each new background", () => {
+test("a theme listener hears each new theme and each new background until its remover runs", () => {
   const core = new Core(fakeTerminal().driver);
-  const stop = new AbortController();
   const seen: unknown[] = [];
-  addListener("author", stop.signal, "theme.changed", (data) => seen.push([data.name, data.background]));
-  addListener("author", stop.signal, "notice", () => seen.push("a notice"));
+  const remove = core.addThemeListener((change) => seen.push([change.name, change.background]));
   core.styles.setTheme("nord");
   core.styles.setTheme("nord");
   core.event({ type: "background", background: "light" });
-  stop.abort();
+  remove();
   core.styles.setTheme("default");
   assertEquals(seen, [
     ["nord", "dark"],
@@ -35,6 +34,7 @@ test("a background event gives the cells the palette of the new background", () 
   const styles = new Styles(
     () => true,
     () => "light",
+    DEFAULT_THEME,
     () => {},
   );
   styles.add({ title: { fg: "accent" } });
@@ -46,6 +46,7 @@ test("a background event gives the cells the palette of the new background", () 
 
 test("the abort of a plugin that owns the active theme and listens gives that plugin no call", () => {
   const core = new Core(fakeTerminal().driver);
+  core.addThemeListener((change) => announce("theme.changed", change));
   const stop = new AbortController();
   const tui = createSurface(core, "pack", stop.signal);
   const other = new AbortController();

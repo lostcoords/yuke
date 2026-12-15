@@ -44,9 +44,9 @@ use crate::providers::Providers;
 const USER_AGENT: &str = concat!("yuke/", env!("YUKE_VERSION"));
 
 /// The HTTP client of yuke. One client serves the whole process.
-fn http_client() -> yuke_http::Client {
+fn http_client() -> kvik_http::Client {
     // The check of the value runs at compile time.
-    yuke_http::Client::new(const { yuke_http::http::HeaderValue::from_static(USER_AGENT) })
+    kvik_http::Client::new(const { kvik_http::http::HeaderValue::from_static(USER_AGENT) })
 }
 
 /// The longest wait of `yuke --rpc` for the client to read the last messages after the end of its input.
@@ -242,7 +242,7 @@ fn main() -> ExitCode {
     // The JavaScript engine runs on the runtime of this thread, so the thread needs the stack of the engine.
     let thread = std::thread::Builder::new()
         .name("yuke".into())
-        .stack_size(yuke_js::THREAD_STACK)
+        .stack_size(kvik::THREAD_STACK)
         .spawn(run);
     match thread.map(std::thread::JoinHandle::join) {
         Ok(Ok(code)) => code,

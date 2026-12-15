@@ -8,6 +8,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures_util::FutureExt as _;
 use futures_util::future::LocalBoxFuture;
+use kvik_http::http::HeaderMap;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
@@ -15,7 +16,6 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use yuke_ai::oauth::form;
-use yuke_http::http::HeaderMap;
 
 use super::store::StoredLogin;
 use super::{Auth, CLIENT_METADATA, blocking, discover, exchange, post, request_tokens, server_metadata};

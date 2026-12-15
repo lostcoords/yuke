@@ -1,4 +1,4 @@
-//! The web classes of `yuke:internal/events` where a test needs the garbage collector or the faults of the runtime.
+//! The web classes of `kvik:internal/events` where a test needs the garbage collector or the faults of the runtime.
 //! crates/js/tests/web/events.test.ts holds the other tests.
 
 use super::{collect_garbage, evaluate, folder, next_fault, start};

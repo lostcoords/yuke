@@ -1,6 +1,6 @@
 // The browser of the user, for the bundled plugins that send the user to a page.
 
-import { Command } from "yuke:process";
+import { Command } from "kvik:process";
 
 /** Open `url` in the browser. This module cannot read the platform, and `open` on Linux can be another program. */
 export async function openBrowser(url: string, folder: string): Promise<boolean> {

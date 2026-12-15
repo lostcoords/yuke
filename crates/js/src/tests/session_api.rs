@@ -15,8 +15,12 @@ use yuke_protocol::{
     StoredEvent, SyncPluginsResult,
 };
 
-use super::{evaluate, folder, load_entry, options, write};
-use crate::{Fact, FactSink, Processes, Runtime, Sessions, SessionsError, ViewEvent, ViewSink};
+use super::{evaluate, folder, load_entry, options, started_with, write, yuke};
+use crate::Handle;
+use crate::Yuke;
+use crate::{Fact, FactSink, Processes, Sessions, SessionsError, ViewEvent, ViewSink};
+use kvik::Runtime;
+use tokio::sync::mpsc;
 
 /// A consumer that records each request and keeps the sink of each view.
 #[derive(Default)]
@@ -400,14 +404,19 @@ impl Sessions for Scripted {
 async fn started(name: &str, scripted: &Rc<Scripted>) -> Runtime {
     let folder = folder(name);
     let processes = Rc::new(Processes::new(folder.join("processes")));
-    let (runtime, _reports) = Runtime::start(crate::Options {
-        sessions: Rc::clone(scripted) as Rc<dyn Sessions>,
-        // The plugin of the test reaches the credentials and the plugin manager, as the bundled plugins do.
-        internal_imports: true,
-        ..options(&folder, processes)
-    })
-    .await
-    .unwrap();
+    // The plugin of the test reaches the credentials and the plugin manager, as the bundled plugins do.
+    let (sender, _reports) = mpsc::unbounded_channel();
+    let runtime = started_with(
+        kvik::Options {
+            internal_imports: true,
+            ..options(&folder)
+        },
+        Yuke {
+            sessions: Rc::clone(scripted) as Rc<dyn Sessions>,
+            ..yuke(processes, sender)
+        },
+    )
+    .await;
     write(
         &folder,
         &[(
@@ -531,7 +540,7 @@ async fn idle_delivers_prior_events_when_a_listener_calls_the_host() {
     )
     .await
     .unwrap();
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     let all = evaluate::<Vec<String>>(&runtime, "return updates;").await.unwrap();
     let recursed = evaluate::<bool>(&runtime, "return recursed;").await.unwrap();
 
@@ -591,7 +600,7 @@ async fn an_aborted_handle_ends_its_hold_and_gets_no_later_update() {
     // The feed keeps the order, so the update of the second view comes after the one of the first view.
     scripted.send(0, state(SessionState::Running));
     scripted.send(1, state(SessionState::Running));
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     assert_eq!(evaluate::<usize>(&runtime, "return later.length;").await.unwrap(), 2);
     let input = evaluate::<String>(
         &runtime,
@@ -639,7 +648,7 @@ async fn the_stop_of_the_plugin_ends_its_handles() {
     let signal = evaluate::<bool>(&runtime, "globalThis.signal = handle.signal; return signal.aborted;")
         .await
         .unwrap();
-    runtime.close_plugins().await.unwrap();
+    Handle::of(&runtime).close_plugins().await.unwrap();
     let ended = evaluate::<bool>(&runtime, "return signal.aborted;").await.unwrap();
 
     assert!(!signal && ended);
@@ -879,7 +888,7 @@ async fn the_plugin_requests_reach_the_consumer_and_an_abort_of_a_check_drops_it
     .await
     .unwrap();
     // An abort before the first poll creates no hold, so the drop assertion must wait for the task to start.
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
     let aborted = evaluate::<bool>(
         &runtime,
         "controller.abort();
@@ -888,7 +897,7 @@ async fn the_plugin_requests_reach_the_consumer_and_an_abort_of_a_check_drops_it
     .await
     .unwrap();
     // The abort of the task drops it at the next poll of the host runtime.
-    crate::wait_for_settled().await;
+    kvik::wait_for_settled().await;
 
     assert_eq!(
         answers,
@@ -989,8 +998,7 @@ async fn a_failed_request_rejects_with_the_text_of_its_failure() {
 async fn ask_delivers_host_events_before_its_reply() {
     let scripted = Rc::new(Scripted::default());
     let runtime = started("ask_delivers_host_events_before_its_reply", &scripted).await;
-    let session = runtime
-        .handle()
+    let session = Handle::of(&runtime)
         .open_session(Rc::clone(&scripted) as Rc<dyn crate::SessionHost>)
         .await
         .unwrap();
@@ -1021,8 +1029,9 @@ async fn start_job_delivers_host_events_before_its_reply() {
     });
     let runtime = started(name, &scripted).await;
     runtime
-        .access()
-        .run(async move |ctx: rquickjs::Ctx<'_>, registry| {
+        .handle()
+        .with(async move |ctx: rquickjs::Ctx<'_>| {
+            let registry = crate::tools::Registry::of(&ctx)?;
             let host = Rc::clone(&scripted) as Rc<dyn crate::SessionHost>;
             let call = crate::native::call::object(
                 &ctx,
@@ -1066,8 +1075,9 @@ async fn stop_job_delivers_host_events_before_its_reply() {
     });
     let runtime = started(name, &scripted).await;
     runtime
-        .access()
-        .run(async move |ctx: rquickjs::Ctx<'_>, registry| {
+        .handle()
+        .with(async move |ctx: rquickjs::Ctx<'_>| {
+            let registry = crate::tools::Registry::of(&ctx)?;
             let host = Rc::clone(&scripted) as Rc<dyn crate::SessionHost>;
             let call = crate::native::call::object(
                 &ctx,

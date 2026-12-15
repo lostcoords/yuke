@@ -4,7 +4,7 @@
  * too small for all of it shows nothing.
  */
 
-import { type Canvas, type CanvasStyle, measure, type Style, truncate, type View } from "yuke:tui";
+import { type Canvas, type CanvasStyle, measure, type Style, truncate, type View } from "kvik:tui";
 
 /**
  * The icon, one character per pixel: `.` none, `g` face, `e` eye, `w` highlight. A sextant cell shows 2 x 3 pixels, and

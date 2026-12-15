@@ -11,10 +11,11 @@ use yuke_ai::{Block, FinishReason, RequestSettings, ToolDefinition, Usage};
 use yuke_engine::{CancellationToken, ModelAccess, chain_text};
 use yuke_protocol::{ModelReference, SessionId};
 
-use super::{Operation, cancelled};
-use crate::error::{ErrorClass, throw};
 use crate::models::{CompleteAnswer, CompleteRequest, Models, SideRequest, merge_settings};
-use crate::tools::{Json, MediaFile, read_media};
+use crate::tools::{MediaFile, read_media};
+use kvik::error::{ErrorClass, throw};
+use kvik::json::Json;
+use kvik::native::{Operation, cancelled};
 
 /// The request of `aiComplete`, as `yuke:ai` builds it after its checks.
 #[derive(FromJs)]
@@ -39,15 +40,14 @@ struct Completion {
 }
 
 /// Add `aiComplete` to `object`, the export object of the native module.
-pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, models: &Rc<dyn Models>) -> rquickjs::Result<()> {
-    let models = Rc::clone(models);
+pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
     object.set(
         "aiComplete",
         Function::new(
             ctx.clone(),
             move |ctx: Ctx<'js>, request: Request| -> rquickjs::Result<Operation<'js>> {
                 let (mut request, files) = checked(&ctx, request)?;
-                let models = Rc::clone(&models);
+                let models: Rc<dyn Models> = kvik::native::state(&ctx)?;
                 Operation::start(&ctx, move |ctx, stop| async move {
                     // Each path is absolute, so the join keeps it. A read can block, as on a FIFO, so a stop ends the wait.
                     let read = tokio::select! {
@@ -178,11 +178,7 @@ pub(crate) fn tokens<'js>(ctx: &Ctx<'js>, round: Rc<Round>) -> rquickjs::Result<
 
 /// The native `sideRequest(options)` of a round event: the request of `round`, with the context as the handler sees
 /// it, cut to `blocks`, then `prompt`. A head that is not a list of blocks throws a `TypeError`.
-pub(crate) fn side_request<'js>(
-    ctx: &Ctx<'js>,
-    round: Rc<Round>,
-    models: Rc<dyn Models>,
-) -> rquickjs::Result<Function<'js>> {
+pub(crate) fn side_request<'js>(ctx: &Ctx<'js>, round: Rc<Round>) -> rquickjs::Result<Function<'js>> {
     Function::new(
         ctx.clone(),
         move |ctx: Ctx<'js>, options: SideOptions| -> rquickjs::Result<Operation<'js>> {
@@ -205,7 +201,7 @@ pub(crate) fn side_request<'js>(
                 blocks,
                 prompt: options.prompt,
             };
-            let models = Rc::clone(&models);
+            let models: Rc<dyn Models> = kvik::native::state(&ctx)?;
             Operation::start(&ctx, move |ctx, stop| async move {
                 // The guard cancels the request token when a shutdown drops this future.
                 let guard = stop.clone().drop_guard();

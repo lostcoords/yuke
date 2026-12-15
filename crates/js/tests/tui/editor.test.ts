@@ -1,8 +1,8 @@
-// The text editor of `yuke:tui`: whole graphemes and spans, its states and changes, its coordinates, its keys, and its
+// The text editor of `kvik:tui`: whole graphemes and spans, its states and changes, its coordinates, its keys, and its
 // frames.
 
+import { type EditorChange, type EditorState, TextEditor, type View } from "kvik:tui";
 import { assert, assertEquals, assertThrows, createFrame, test } from "yuke:test";
-import { type EditorChange, type EditorState, TextEditor, type View } from "yuke:tui";
 
 /** A root view that shows `editor` at `width` by `height` cells from (1, 1), and gives it the first focus. */
 function root(editor: View, width: number, height: number): View {

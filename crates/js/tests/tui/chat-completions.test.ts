@@ -1,6 +1,7 @@
 // `ChatCompletions` above a bare editor: the rows, the scroll, the selection, the labels, the run, the
 // order of the providers, and a late list. The slash commands are the provider of the bundled chat.
 
+import { type CommandItem, TextEditor } from "kvik:tui";
 import {
   ChatCompletions,
   type CompletionList,
@@ -9,7 +10,6 @@ import {
   slashCompletions,
 } from "yuke:chat";
 import { assert, assertEquals, createFrame, type FrameTest, test, waitForSettled } from "yuke:test";
-import { type CommandItem, TextEditor } from "yuke:tui";
 
 /** Put a list of `height` rows above a one-row editor in `frame`, with the providers `providers`. */
 function mountProviders(frame: FrameTest, height: number, providers: readonly CompletionProvider[]) {

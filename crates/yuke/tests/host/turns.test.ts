@@ -1,6 +1,6 @@
 // The plugins in the turns of the app: the prompt, the hooks, the tools, the skills, and the sessions of a plugin.
 
-import { mkdir, writeTextFile } from "yuke:fs";
+import { mkdir, writeTextFile } from "kvik:fs";
 import type { PluginApply, PluginSession, Sessions } from "yuke:plugins";
 import {
   assertEquals,

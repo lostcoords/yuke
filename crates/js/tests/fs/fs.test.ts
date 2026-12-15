@@ -1,7 +1,7 @@
-// The public module `yuke:fs`: reads, writes, directories, facts, failures, and stops.
+// The public module `kvik:fs`: reads, writes, directories, facts, failures, and stops.
 
-import * as fs from "yuke:fs";
-import { Command } from "yuke:process";
+import * as fs from "kvik:fs";
+import { Command } from "kvik:process";
 import { assert, assertEquals, assertRejects, folder, test } from "yuke:test";
 
 /** Run `program` with `args` in `cwd`, check that it succeeds, and give its stdout. */
@@ -43,19 +43,29 @@ test("text and bytes round trip through a relative path and a base folder", asyn
   assertEquals(await run(base, "cat", "data.bin"), new Uint8Array([1, 2, 3]));
 });
 
-test("a bad path or option throws a type error", async () => {
+test("a relative path without a folder starts in the working folder of the process, as in Deno", async () => {
+  const base = folder();
+  await fs.writeTextFile(`${base}/note.txt`, "here");
+  const here = new TextDecoder().decode((await new Command("pwd").output()).stdout).trim();
+  // Up to the root, then down to the absolute path.
+  const relative = `${"../".repeat(here.split("/").length - 1)}${base.slice(1)}`;
+
+  assertEquals(
+    [await fs.readTextFile(`${relative}/note.txt`), await fs.readTextFile("note.txt", { folder: relative })],
+    ["here", "here"],
+  );
+});
+
+test("a bad option throws a type error", async () => {
   const base = folder();
   const errors = await Promise.all([
-    assertRejects(() => fs.readTextFile("relative.txt")),
-    assertRejects(() => fs.readTextFile("relative.txt", { folder: "not/absolute" })),
-    assertRejects(() => fs.readTextFile("")),
     assertRejects(() => fs.readFile("x", { folder: base, position: -1 })),
     // @ts-expect-error: the data is an array, not bytes.
     assertRejects(() => fs.writeFile("x", [1], { folder: base })),
   ]);
   assertEquals(
     errors.map((error) => (error instanceof Error ? error.name : error)),
-    Array(5).fill("TypeError"),
+    Array(2).fill("TypeError"),
   );
 });
 

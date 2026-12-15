@@ -206,7 +206,7 @@ The installer puts the public API of your release in `~/.local/lib/yuke`:
 | Path | Content |
 |---|---|
 | `modules/*.ts` | `yuke:plugins` (`PluginContext`, `SessionContext`, `SessionHooks`, `HostEvents`, `Sessions`), `yuke:tools`, and `yuke:protocol`. |
-| `types/*.d.ts` | The host modules: `yuke:tui`, `yuke:chat`, `yuke:ai`, `yuke:transcript`, `yuke:fs`, `yuke:net`, `yuke:process`, and `yuke:test`. |
+| `types/*.d.ts` | The host modules: `kvik:tui`, `yuke:tui`, `yuke:chat`, `yuke:ai`, `yuke:transcript`, `kvik:fs`, `kvik:net`, `kvik:process`, and `yuke:test`. |
 | `protocol/` | The RPC protocol reference and its types. |
 | `tsconfig.json` | The configuration that maps each `yuke:*` import to these files. |
 

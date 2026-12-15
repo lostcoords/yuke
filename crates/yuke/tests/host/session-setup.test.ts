@@ -1,6 +1,6 @@
 // The session of a plugin: its setup, its tools, its failure, and its close.
 
-import { mkdir, writeTextFile } from "yuke:fs";
+import { mkdir, writeTextFile } from "kvik:fs";
 import type { PluginSession, SessionContext } from "yuke:plugins";
 import { assertEquals, assertRejects, assertThrows, createHost, folder, reply, test, waitForSettled } from "yuke:test";
 import type { Tool } from "yuke:tools";

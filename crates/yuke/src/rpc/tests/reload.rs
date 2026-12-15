@@ -209,7 +209,7 @@ async fn a_reload_runs_the_cleanups_of_the_old_plugins() {
     let place = Place::new("rpc", "reload_cleanups");
     let marks = place.work.join("marks");
     let source = format!(
-        "import {{ writeTextFile, readTextFile }} from 'yuke:fs';
+        "import {{ writeTextFile, readTextFile }} from 'kvik:fs';
          const mark = async (text) => {{
            const before = await readTextFile('{marks}').catch(() => '');
            await writeTextFile('{marks}', before + text + '\\n');
@@ -267,7 +267,7 @@ async fn the_apply_of_a_new_plugin_can_call_a_model_of_the_new_providers() {
         "asker",
         &format!(
             "import {{ generateText }} from 'yuke:ai';
-             import {{ writeTextFile }} from 'yuke:fs';
+             import {{ writeTextFile }} from 'kvik:fs';
              export async function apply(ctx) {{
                const answer = await generateText({{ model: {{ provider: 'local', model: 'small' }}, prompt: 'hi' }});
                await writeTextFile('{}', answer.text);

@@ -17,6 +17,10 @@ run = "python3 tools/test-package.py"
 description = "Test the package version rules"
 run = "python3 tools/test-builder.py"
 
+[tasks."kvik:paths"]
+description = "Write the TypeScript paths to the kvik crates that cargo resolves"
+run = "python3 tools/kvik.py"
+
 [tasks.check]
 description = "Run every check that a change must pass"
 run = [
@@ -24,6 +28,7 @@ run = [
   "cargo clippy --all-targets --all-features -- -D warnings",
   "cargo test --all-features",
   "RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --all-features",
+  "python3 tools/kvik.py",
   "tsc -p crates/js/tsconfig.json",
   "tsc -p docs/tsconfig.json",
   "cargo run --package yuke -- test docs/tests",

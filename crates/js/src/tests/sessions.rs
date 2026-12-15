@@ -9,7 +9,9 @@ use tokio::sync::mpsc;
 use super::plugins::tool;
 use super::tools::{TestHost, Tools, call, error_of, text_of};
 use super::{descriptor, evaluate, folder, load_entry, start, write};
-use crate::{Error, Report, Runtime, SessionHost};
+use crate::Handle;
+use crate::{Report, SessionHost};
+use kvik::{Error, Runtime};
 
 /// A runtime in a new folder `name` with the plugin `test` whose entry is `source`.
 async fn loaded(name: &str, source: &str) -> (PathBuf, Runtime, mpsc::UnboundedReceiver<Report>) {
@@ -33,8 +35,7 @@ async fn the_first_tools_wait_for_session_and_a_dropped_wait_leaves_it_running()
         ),
     )
     .await;
-    let session = runtime
-        .handle()
+    let session = Handle::of(&runtime)
         .open_session(Rc::new(TestHost::new(&folder)))
         .await
         .unwrap();
@@ -45,7 +46,7 @@ async fn the_first_tools_wait_for_session_and_a_dropped_wait_leaves_it_running()
         tokio::select! {
             biased;
             _ = &mut pending => panic!("the tools arrived before release"),
-            () = crate::wait_for_settled() => {}
+            () = kvik::wait_for_settled() => {}
         }
     }
     evaluate::<bool>(&runtime, "globalThis.release(); return true;")
@@ -119,8 +120,7 @@ async fn a_closed_session_has_no_tools() {
     let folder = folder("a_closed_session_has_no_tools");
     let (runtime, _reports) = start(&folder).await;
     runtime.import("yuke:internal/builtins").await.unwrap();
-    let session = runtime
-        .handle()
+    let session = Handle::of(&runtime)
         .open_session(Rc::new(TestHost::new(&folder)))
         .await
         .unwrap();
@@ -183,8 +183,7 @@ async fn a_shutdown_ends_while_a_session_waits_for_its_setup() {
         "export function session() { return new Promise(() => {}); }",
     )
     .await;
-    let session = runtime
-        .handle()
+    let session = Handle::of(&runtime)
         .open_session(Rc::new(TestHost::new(&folder)))
         .await
         .unwrap();
@@ -203,12 +202,13 @@ async fn sessions_and_tools_do_not_keep_the_engine_alive_after_shutdown() {
         &format!("export function session(s) {{ s.tools.add({}); }}", tool("held")),
     )
     .await;
-    let access = runtime.access();
+    let access = runtime.handle();
     let tools = Tools::open(&runtime, Rc::new(TestHost::new(&folder))).await;
 
     runtime.shutdown().await.unwrap();
 
-    assert!(access.engine.upgrade().is_none());
+    let engine_call = access.with(async |_ctx: rquickjs::Ctx<'_>| Ok(())).await;
+    assert!(matches!(engine_call, Err(Error::Stopped)), "{engine_call:?}");
     let session_call = tokio::time::timeout(Duration::ZERO, tools.session.tools())
         .await
         .unwrap();
@@ -260,8 +260,7 @@ async fn a_plugin_that_loads_after_the_open_of_a_session_runs_in_that_session() 
         )],
     );
     let (runtime, _reports) = start(&folder).await;
-    let session = runtime
-        .handle()
+    let session = Handle::of(&runtime)
         .open_session(Rc::new(TestHost::new(&folder)))
         .await
         .unwrap();
@@ -290,8 +289,7 @@ async fn the_tools_of_an_open_session_wait_for_the_end_of_the_plugin_load() {
         ],
     );
     let (runtime, _reports) = start(&folder).await;
-    let session = runtime
-        .handle()
+    let session = Handle::of(&runtime)
         .open_session(Rc::new(TestHost::new(&folder)))
         .await
         .unwrap();
@@ -307,7 +305,7 @@ async fn the_tools_of_an_open_session_wait_for_the_end_of_the_plugin_load() {
         )
     };
     let plugins = [plugin("slow"), plugin("late")];
-    let handle = runtime.handle();
+    let handle = Handle::of(&runtime);
 
     // The load starts first, so the wait for the tools begins while the slow plugin loads.
     let (failures, tools) = tokio::join!(handle.load_plugins(&plugins), session.tools());

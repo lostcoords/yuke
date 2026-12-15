@@ -3,11 +3,12 @@
  * takes an API key. A dialog shows the page and the code of a device login. `/logout` removes what yuke stored.
  */
 
+import type { Canvas, View } from "kvik:tui";
 import { openBrowser } from "yuke:internal/browser";
 import { type Auth, auth as credentials, type LoginInProgress } from "yuke:internal/sessions";
 import type { PluginContext } from "yuke:plugins";
 import type { LoginOutcome, ProviderInfo, ProviderState } from "yuke:protocol";
-import type { Canvas, Tui, View } from "yuke:tui";
+import type { Tui } from "yuke:tui";
 
 /** A notice must not repeat the text after `/login`, because that text can be a key. */
 const NO_PROVIDER = "No provider with this id: run /login to see the list";

@@ -1,7 +1,7 @@
-// The fuzzy match and the picker of `yuke:tui`: ranges, ranking, selection by key, and the keys.
+// The fuzzy match and the picker of `kvik:tui`: ranges, ranking, selection by key, and the keys.
 
+import { fuzzyMatch, Picker, type PickerOptions } from "kvik:tui";
 import { assert, assertEquals, createFrame, test } from "yuke:test";
-import { fuzzyMatch, Picker, type PickerOptions } from "yuke:tui";
 
 interface Command {
   readonly name: string;

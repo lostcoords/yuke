@@ -9,9 +9,9 @@ use rquickjs::{Ctx, Function, IntoJs, Object, Promise};
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinError};
 
-use crate::error::{Error, ErrorClass, Report, caught, throw};
 use crate::sessions::{Fact, ViewEvent};
-use crate::tools::Json;
+use kvik::error::{Error, ErrorClass, Reporter, caught, throw};
+use kvik::json::Json;
 
 /// The dispatcher yields after this many records, so other local tasks can run.
 const BATCH: usize = 256;
@@ -31,6 +31,15 @@ struct Routes<'js> {
     facts: Option<Function<'js>>,
     replies: HashMap<u64, Reply<'js>>,
     last_key: u64,
+}
+
+/// Add `sessionsListen` and `factsListen` to `object`, and store the queue of the engine.
+pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
+    let queue = Queue::new(ctx, object)?;
+    match ctx.store_userdata(queue) {
+        Ok(_) => Ok(()),
+        Err(_) => Err(throw(ctx, ErrorClass::Error, "the delivery queue cannot be stored")),
+    }
 }
 
 /// `Queue` sends Rust data to the engine dispatcher. A sink holds only a clone of `sender`.
@@ -55,11 +64,8 @@ impl<'js> Queue<'js> {
             .clone()
     }
 
-    pub(super) fn new(
-        ctx: &Ctx<'js>,
-        object: &Object<'js>,
-        faults: mpsc::UnboundedSender<Report>,
-    ) -> rquickjs::Result<Self> {
+    fn new(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<Self> {
+        let reporter: Reporter = kvik::native::state(ctx)?;
         let (sender, receiver) = mpsc::unbounded_channel();
         let routes = Rc::new(RefCell::new(Routes::default()));
         for (name, views) in [("sessionsListen", true), ("factsListen", false)] {
@@ -80,7 +86,7 @@ impl<'js> Queue<'js> {
             sender,
             routes: Rc::downgrade(&routes),
         };
-        ctx.spawn(dispatch(ctx.clone(), receiver, routes, faults));
+        ctx.spawn(dispatch(ctx.clone(), receiver, routes, reporter));
         Ok(queue)
     }
 
@@ -143,7 +149,7 @@ async fn dispatch<'js>(
     ctx: Ctx<'js>,
     mut received: mpsc::UnboundedReceiver<Delivery>,
     routes: Rc<RefCell<Routes<'js>>>,
-    faults: mpsc::UnboundedSender<Report>,
+    reporter: Reporter,
 ) {
     while let Some(first) = received.recv().await {
         for delivery in std::iter::once(first)
@@ -169,8 +175,7 @@ async fn dispatch<'js>(
                 }
             };
             if let Err(Error::Script(error)) = caught(&ctx, result) {
-                // The owner dropped the receiver, so it ignores faults.
-                _ = faults.send(Report::Fault(error));
+                reporter.fault(error);
             }
         }
         tokio::task::yield_now().await;

@@ -1,7 +1,7 @@
 // The command `new` of the bundled chat: the chat lets go of its session, shows the empty header, and opens a new
 // session in the folder of the session before.
 
-import { writeTextFile } from "yuke:fs";
+import { writeTextFile } from "kvik:fs";
 import { assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
 import { commit, fakeSessions, loadChat, openChat, replies } from "./chat.ts";
 

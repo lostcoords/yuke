@@ -1,4 +1,6 @@
 {
+  // `tools/kvik.py` writes the paths and the files of yuke and kvik.
+  "extends": "./kvik.tsconfig.json",
   "compilerOptions": {
     "target": "es2025",
     "lib": [
@@ -18,7 +20,6 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": false,
     "noEmit": true,
-    "paths": { "yuke:*": ["./modules/*.ts"] },
 
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
@@ -32,6 +33,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true,
     "forceConsistentCasingInFileNames": true
-  },
-  "include": ["modules/**/*.ts", "types/**/*.d.ts", "type-tests/**/*.ts", "tests/**/*.ts", "../yuke/tests/**/*.ts"]
+  }
 }

@@ -11,5 +11,8 @@
 # macOS creates local directory metadata.
 .DS_Store
 
+# `tools/kvik.py` writes the TypeScript paths to the kvik checkout of this machine.
+kvik.tsconfig.json
+
 # Notes of the maintainers. They are not part of the repository.
 notes/

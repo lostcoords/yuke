@@ -84,3 +84,36 @@ test("adjacent empty reasoning blocks keep one working phase without drawing tho
     [" Thinking", " first", "     second"],
   );
 });
+
+test("a saved thought shows how long the model thought, also without text", async () => {
+  using frame = createFrame({ width: 60, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
+  const sessions = fakeSessions([
+    { seq: 1, kind: "settings", ...SETTINGS },
+    commit(
+      2,
+      [
+        { kind: "reasoning", text: "plan" },
+        { kind: "assistantText", text: "Done." },
+        { kind: "reasoning", text: "" },
+      ],
+      {
+        display: {
+          reasoning: [
+            { blockIndex: 0, durationMs: 72_400 },
+            { blockIndex: 2, durationMs: 3900 },
+          ],
+          calls: [],
+          results: [],
+        },
+      },
+    ),
+  ]);
+  await loadChat(frame, sessions);
+  frame.start();
+  await waitForSettled();
+
+  assertEquals(
+    transcriptRows(frame).filter((row) => row !== ""),
+    [" Thought for 1m 12s", " Done.", " Thought for 3s"],
+  );
+});

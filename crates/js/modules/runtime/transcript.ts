@@ -259,7 +259,7 @@ export class Transcript {
             if (parts === undefined) {
               parts = new Map();
               draft.reasoning.set(group, parts);
-              this.#put({ kind: "reasoning", id: group, text: "", draft: true });
+              this.#put({ kind: "reasoning", id: group, text: "", durationMs: undefined, draft: true });
             }
             parts.set(model.blockId, "");
             draft.keys.set(model.blockId, group);
@@ -343,19 +343,22 @@ export class Transcript {
     }
     const refusal = commit.answer?.finishReason === "refusal";
     let answer = false;
-    let reasoning: { key: string; parts: string[] } | undefined;
+    let reasoning: { key: string; parts: string[]; durationMs: number | undefined } | undefined;
     const flushReasoning = (): void => {
       if (reasoning === undefined) return;
       const text = reasoning.parts.join("\n\n");
-      if (text !== "") this.#put({ kind: "reasoning", id: reasoning.key, text, draft: false });
+      if (text !== "" || reasoning.durationMs !== undefined)
+        this.#put({ kind: "reasoning", id: reasoning.key, text, durationMs: reasoning.durationMs, draft: false });
       reasoning = undefined;
     };
     for (const [index, block] of commit.blocks.entries()) {
       if (index < offset) continue;
       const key = `${event.seq}:${index}`;
       if (block.kind === "reasoning") {
-        reasoning ??= { key, parts: [] };
+        reasoning ??= { key, parts: [], durationMs: undefined };
         if (block.text.trim() !== "") reasoning.parts.push(block.text);
+        const shown = commit.display?.reasoning.find((thought) => thought.blockIndex === index);
+        if (shown !== undefined) reasoning.durationMs = (reasoning.durationMs ?? 0) + shown.durationMs;
         continue;
       }
       flushReasoning();

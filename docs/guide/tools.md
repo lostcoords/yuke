@@ -53,11 +53,11 @@ Return `{ text, isError: true }` when the failed output is useful evidence, such
 
 ## Context and cancellation
 
-`execute` gets a `ToolContext` as its second argument. `folder` is the workspace folder of the call: relative paths and commands start there. `output(text)` streams text to the user, not the model.
+`execute` gets a `ToolContext` as its second argument. `folder` is the workspace folder of the call: relative paths and commands start there. Pass it as the `folder` option of `kvik:fs` and the `cwd` of `Command`: without them, a relative path starts in the folder where yuke started. `output(text)` streams text to the user, not the model.
 
 Pass `context.signal` to cancellable I/O. After a cancel, the host still waits for `execute` to settle, so stop the work when the signal aborts.
 
-For processes, use `Command` from `yuke:process`. It needs an absolute `cwd`, such as `context.folder`, and takes an optional `signal`. `output()` gives the output at the end. `spawn()` gives `stdout` and `stderr` as streams while the program runs. Read each piped stream, or set it to `"null"`: a full pipe stops the program.
+For processes, use `Command` from `kvik:process`. It needs an absolute `cwd`, such as `context.folder`, and takes an optional `signal`. `output()` gives the output at the end. `spawn()` gives `stdout` and `stderr` as streams while the program runs. Read each piped stream, or set it to `"null"`: a full pipe stops the program.
 
 ```ts
 const child = new Command("make", { cwd: context.folder, stderr: "null", signal: context.signal }).spawn();

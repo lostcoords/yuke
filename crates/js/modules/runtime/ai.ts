@@ -1,8 +1,8 @@
 /** The code of the public module `yuke:ai`. Its declaration is `types/ai.d.ts`, and `type-tests/modules.ts` compares the two. */
 
+import { underStop } from "kvik:internal/events";
 import type { GenerateTextOptions, GenerateTextResult, ObjectOutput, TextAnswer } from "yuke:ai";
 import { checkArguments } from "yuke:internal/arguments";
-import { underStop } from "yuke:internal/events";
 import { aiComplete } from "yuke:internal/native";
 import type { FinishReason, Usage } from "yuke:protocol";
 import type { Infer, ObjectSchema, Schema } from "yuke:tools";

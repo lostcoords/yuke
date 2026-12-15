@@ -14,8 +14,10 @@ use yuke_engine::{CancellationToken, Concurrency, MediaStore, Tool, ToolContent}
 use yuke_protocol::{InteractionRequest, InteractionResponse, SessionId};
 
 use super::{evaluate, folder, load_entry, module, next_fault, script_error, start, write};
+use crate::Handle;
 use crate::tools::forward;
-use crate::{RequestFailure, Runtime, ScriptSession, ScriptTool, SessionHost, baked};
+use crate::{RequestFailure, ScriptSession, ScriptTool, SessionHost, baked};
+use kvik::Runtime;
 
 /// A host error with an I/O cause.
 #[derive(Debug)]
@@ -177,7 +179,7 @@ pub(super) struct Tools {
 impl Tools {
     /// Open the session of `host` on `runtime`, and wait for its tools.
     pub(super) async fn open(runtime: &Runtime, host: Rc<dyn SessionHost>) -> Tools {
-        let session = runtime.handle().open_session(host).await.unwrap();
+        let session = Handle::of(runtime).open_session(host).await.unwrap();
         let list = tokio::time::timeout(Duration::from_secs(5), session.tools())
             .await
             .unwrap()
@@ -296,12 +298,15 @@ async fn every_built_in_module_loads_from_its_bytecode() {
     let (runtime, _faults) = start(&folder).await;
 
     let loaded = runtime
-        .access()
-        .run(async |ctx: Ctx<'_>, _registry| {
+        .handle()
+        .with(async |ctx: Ctx<'_>| {
             let mut loaded = Vec::new();
-            for name in baked::names() {
-                let module = crate::error::caught(&ctx, baked::load(&ctx, name).unwrap())?;
-                let module_name: String = crate::error::caught(&ctx, module.name())?;
+            for (_, bytes) in baked::MODULES {
+                #[expect(unsafe_code, reason = "the engine reads the bytecode without checks")]
+                // SAFETY: build.rs wrote the bytecode with `kvik_build::bake` and the rquickjs version of this build.
+                let declared = unsafe { rquickjs::Module::load(ctx.clone(), bytes) };
+                let module = kvik::error::caught(&ctx, declared)?;
+                let module_name: String = kvik::error::caught(&ctx, module.name())?;
                 loaded.push(module_name);
             }
             Ok(loaded)

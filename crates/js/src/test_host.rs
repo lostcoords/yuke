@@ -1,22 +1,26 @@
 //! The host of `createHost` in `yuke:test`: a capability that the consumer gives to the runtime of a test, and the
-//! natives that reach it. Without it, each `testHost` native fails with a clear text. `testWaitForSettled` needs no host.
+//! natives that reach it. Without it, each `testHost` native fails with a clear text. `testSocketPath` needs no host.
 
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use rquickjs::prelude::Async;
 use rquickjs::{Ctx, FromJs, Function, IntoJs, Object};
 use yuke_ai::Blob;
 use yuke_engine::CancellationToken;
 use yuke_protocol::SessionId;
 
 use crate::ScriptSession;
-use crate::error::{ErrorClass, throw};
-use crate::native::Operation;
 use crate::native::delivery::Queue;
 use crate::test_drive::{CallRequest, RunRequest, call_tool, run_point};
 use crate::test_runner::TestError;
-use crate::tools::Json;
+use kvik::error::{ErrorClass, throw};
+use kvik::json::Json;
+use kvik::native::Operation;
+
+/// The count of the socket paths that `testSocketPath` gave, so each one is new.
+static SOCKETS: AtomicU64 = AtomicU64::new(0);
 
 /// The text of a native call in a runtime without a test host.
 const NO_HOST: &str = "no test host: run this file with yuke test";
@@ -61,54 +65,43 @@ pub trait TestHost {
 }
 
 /// Add the natives of the test host to `object`, the export object of the native module.
-pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, host: Option<&Rc<dyn TestHost>>) -> rquickjs::Result<()> {
+pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> rquickjs::Result<()> {
     object.set(
-        "testWaitForSettled",
-        Function::new(
-            ctx.clone(),
-            Async(|| async {
-                crate::wait_for_settled().await;
-                rquickjs::Result::Ok(())
-            }),
-        )?,
+        "testSocketPath",
+        Function::new(ctx.clone(), || {
+            // The scratch folder of a test can be too long for a socket path, so the server takes a short one.
+            // The time keeps the name new when a later process gets the pid of a killed one that left its file.
+            let time = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |time| time.as_micros());
+            let id = SOCKETS.fetch_add(1, Ordering::Relaxed);
+            std::env::temp_dir()
+                .join(format!("yuke-{}-{time}-{id}.sock", std::process::id()))
+                .to_string_lossy()
+                .into_owned()
+        })?,
     )?;
-    let record_host = host.cloned();
     object.set(
         "testHostRecord",
         Function::new(
             ctx.clone(),
-            move |ctx: Ctx<'js>| -> rquickjs::Result<Json<serde_json::Value>> {
-                let host = record_host
-                    .as_ref()
-                    .ok_or_else(|| throw(&ctx, ErrorClass::Error, NO_HOST))?;
-                Ok(Json(host.record()))
-            },
+            |ctx: Ctx<'js>| -> rquickjs::Result<Json<serde_json::Value>> { Ok(Json(host_of(&ctx)?.record())) },
         )?,
     )?;
     add_operation(
         object,
         "testHostCreate",
-        host,
         |host, request: Json<serde_json::Value>, _token| async move { host.create(request.0).await.map(Json) },
     )?;
-    add_operation(
-        object,
-        "testHostClose",
-        host,
-        |host, _request: Json<()>, _token| async move { host.close().await.map(Json) },
-    )?;
-    add_operation(
-        object,
-        "testHostRun",
-        host,
-        |host, request: RunRequest, token| async move { run_point(&*host, request, token).await },
-    )?;
-    add_operation(
-        object,
-        "testHostCall",
-        host,
-        |host, request: CallRequest, token| async move { call_tool(&*host, request, token).await },
-    )
+    add_operation(object, "testHostClose", |host, _request: Json<()>, _token| async move {
+        host.close().await.map(Json)
+    })?;
+    add_operation(object, "testHostRun", |host, request: RunRequest, token| async move {
+        run_point(&*host, request, token).await
+    })?;
+    add_operation(object, "testHostCall", |host, request: CallRequest, token| async move {
+        call_tool(&*host, request, token).await
+    })
 }
 
 /// Add the native `name`. The engine task reads its argument, and `run` runs as a local task. It
@@ -116,7 +109,6 @@ pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, host: Option<&Rc<dy
 fn add_operation<'js, A, T, F>(
     object: &Object<'js>,
     name: &str,
-    host: Option<&Rc<dyn TestHost>>,
     run: impl Fn(Rc<dyn TestHost>, A, CancellationToken) -> F + 'js,
 ) -> rquickjs::Result<()>
 where
@@ -124,13 +116,12 @@ where
     T: IntoJs<'js> + 'static,
     F: Future<Output = Result<T, TestError>> + 'static,
 {
-    let host = host.cloned();
     object.set(
         name,
         Function::new(
             object.ctx().clone(),
             move |ctx: Ctx<'js>, argument: A| -> rquickjs::Result<Operation<'js>> {
-                let host = host.clone().ok_or_else(|| throw(&ctx, ErrorClass::Error, NO_HOST))?;
+                let host = host_of(&ctx)?;
                 let token = CancellationToken::new();
                 let (promise, _abort) = Queue::of(&ctx).request(&ctx, run(host, argument, token.clone()), joined)?;
                 let cancel = Function::new(ctx, move || token.cancel())?;
@@ -140,13 +131,18 @@ where
     )
 }
 
+/// The test host of the runtime of `ctx`. A runtime without one throws [`NO_HOST`].
+fn host_of(ctx: &Ctx<'_>) -> rquickjs::Result<Rc<dyn TestHost>> {
+    kvik::native::state::<Option<Rc<dyn TestHost>>>(ctx)?.ok_or_else(|| throw(ctx, ErrorClass::Error, NO_HOST))
+}
+
 /// The answer of a host task for JavaScript: its value, or a throw with the text of its failure.
 fn joined<T>(ctx: &Ctx<'_>, joined: Result<Result<T, TestError>, tokio::task::JoinError>) -> rquickjs::Result<T> {
     match joined {
         Ok(Ok(value)) => Ok(value),
         // A throw of a plugin keeps its name, its message, and its stack, as in the plugin.
-        Ok(Err(error)) => Err(match error.downcast_ref::<crate::Error>() {
-            Some(crate::Error::Script(script)) => script.rethrow(ctx),
+        Ok(Err(error)) => Err(match error.downcast_ref::<kvik::Error>() {
+            Some(kvik::Error::Script(script)) => script.rethrow(ctx),
             _ => throw(ctx, ErrorClass::Error, &yuke_engine::chain_text(error.as_ref())),
         }),
         Err(error) => Err(throw(ctx, ErrorClass::Error, &error.to_string())),
@@ -180,7 +176,7 @@ mod tests {
         context.with(|ctx| {
             let failure = HostFailed(std::io::Error::other("the cause"));
             let result = joined::<()>(&ctx, Ok(Err(failure.into())));
-            let error = crate::error::caught(&ctx, result).unwrap_err();
+            let error = kvik::error::caught(&ctx, result).unwrap_err();
 
             assert_eq!(error.to_string(), "Error: the host failed: the cause");
         });

@@ -1,6 +1,6 @@
 // The `tool.after` hook: its chain, its answers, its media, and its failures.
 
-import { writeFile, writeTextFile } from "yuke:fs";
+import { writeFile, writeTextFile } from "kvik:fs";
 import type { PluginSession } from "yuke:plugins";
 import { assertEquals, createHost, folder, reply, type TestMedia, type TestToolResult, test } from "yuke:test";
 

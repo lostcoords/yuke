@@ -1,155 +1,31 @@
-//! The native module `yuke:internal/native`: Rust functions for the built-in modules. The engine builds its export
-//! object at its start, so a function can hold Rust state.
+//! The native module `yuke:internal/native`: the Rust functions of the parts of yuke. [`crate::install`] adds it to a
+//! runtime.
 
 pub(crate) mod ai;
 pub(crate) mod call;
-mod clipboard;
-mod console;
+pub(crate) mod clipboard;
 pub(crate) mod delivery;
-mod encoding;
 mod exec;
-pub(crate) mod fs;
-mod http;
 pub(crate) mod images;
 mod lines;
-mod net;
-mod process;
-mod sessions;
-pub(crate) mod term;
-mod tools;
-mod url;
+pub(crate) mod sessions;
+pub(crate) mod tools;
+pub(crate) mod tui;
 
-use std::rc::Rc;
+use kvik::NativeGroup;
 
-use rquickjs::module::{Declarations, Declared, Exports, ModuleDef};
-use rquickjs::{Ctx, Function, IntoJs, Module, Object};
+/// The name of the native module of yuke.
+pub(crate) const YUKE: &str = "yuke:internal/native";
 
-use tokio::sync::mpsc;
-use yuke_engine::CancellationToken;
-
-use crate::error::{ErrorClass, Report, throw};
-use crate::runtime::Options;
-use crate::tools::Registry;
-
-/// Throw `record`, the value that the promise of a native rejects with.
-pub(crate) fn reject<'js>(ctx: &Ctx<'js>, record: impl IntoJs<'js>) -> rquickjs::Error {
-    match record.into_js(ctx) {
-        Ok(value) => ctx.throw(value),
-        Err(error) => error,
-    }
-}
-
-/// Throw the record `{ cancelled: true }`, which the promise of a native rejects with after a call of `cancel`.
-pub(crate) fn cancelled(ctx: &Ctx<'_>) -> rquickjs::Error {
-    #[derive(IntoJs)]
-    struct Cancelled {
-        cancelled: bool,
-    }
-    reject(ctx, Cancelled { cancelled: true })
-}
-
-/// A started operation: the promise of its value, and the function that stops it. Rust gives one to JavaScript for a
-/// native, and JavaScript gives one to Rust for a tool call or a hook run.
-#[derive(rquickjs::IntoJs, rquickjs::FromJs)]
-pub(crate) struct Operation<'js> {
-    pub(crate) promise: rquickjs::Promise<'js>,
-    pub(crate) cancel: Function<'js>,
-}
-
-impl<'js> Operation<'js> {
-    /// Start the future that `run` makes with a new token. A call of `cancel` cancels the token.
-    pub(crate) fn start<F, R>(
-        ctx: &Ctx<'js>,
-        run: impl FnOnce(Ctx<'js>, CancellationToken) -> F,
-    ) -> rquickjs::Result<Self>
-    where
-        F: Future<Output = rquickjs::Result<R>> + 'js,
-        R: IntoJs<'js>,
-    {
-        let token = CancellationToken::new();
-        let promise = rquickjs::Promise::wrap_future(ctx, run(ctx.clone(), token.clone()))?;
-        let cancel = Function::new(ctx.clone(), move || token.cancel())?;
-        Ok(Self { promise, cancel })
-    }
-}
-
-/// The name of the native module.
-const NAME: &str = "yuke:internal/native";
-
-/// The module definition of the native module. Its exports are the functions of the object that the engine built, so
-/// one place names each function.
-struct Native;
-
-impl ModuleDef for Native {
-    fn declare(declarations: &Declarations<'_>) -> rquickjs::Result<()> {
-        for name in names(declarations.module().ctx())? {
-            declarations.declare(name)?;
-        }
-        Ok(())
-    }
-
-    fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> rquickjs::Result<()> {
-        let object = exports_object(ctx)?;
-        for name in names(ctx)? {
-            let function = object.get::<_, Function<'js>>(name.as_str())?;
-            exports.export(name, function)?;
-        }
-        Ok(())
-    }
-}
-
-/// The protocol notice level of `name`: `debug`, `info`, `warn`, or `error`.
-pub(crate) fn notice_level(name: &str) -> Option<yuke_protocol::NoticeLevel> {
-    serde_json::from_value(serde_json::Value::String(name.to_owned())).ok()
-}
-
-/// The export object that [`install`] built. It is the only `Object` that the context keeps as user data.
-fn exports_object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
-    ctx.userdata::<Object<'js>>()
-        .map(|object| object.clone())
-        .ok_or_else(|| throw(ctx, ErrorClass::Error, "the native module has no exports"))
-}
-
-/// The names of the functions of the native module.
-pub(crate) fn names(ctx: &Ctx<'_>) -> rquickjs::Result<Vec<String>> {
-    exports_object(ctx)?.keys::<String>().collect()
-}
-
-/// Declare the native module when `name` names it, or `None` otherwise.
-pub(crate) fn declare<'js>(ctx: &Ctx<'js>, name: &str) -> Option<rquickjs::Result<Module<'js, Declared>>> {
-    (name == NAME).then(|| Module::declare_def::<Native, _>(ctx.clone(), name))
-}
-
-/// Build the export object of the native module.
-pub(crate) fn install(
-    ctx: &Ctx<'_>,
-    registry: &Rc<Registry>,
-    options: &Options,
-    frames: &Rc<term::Frames>,
-    reports: mpsc::UnboundedSender<Report>,
-) -> rquickjs::Result<()> {
-    let object = Object::new(ctx.clone())?;
-    let queue = delivery::Queue::new(ctx, &object, reports.clone())?;
-    sessions::add(ctx, &object, &options.sessions)?;
-    term::add(ctx, &object, frames)?;
-    ai::add(ctx, &object, &options.models)?;
-    fs::add(ctx, &object)?;
-    clipboard::add(ctx, &object)?;
-    images::add(ctx, &object)?;
-    http::add(ctx, &object, &options.http)?;
-    process::add(ctx, &object)?;
-    net::add(ctx, &object)?;
-    lines::add(ctx, &object)?;
-    encoding::add(ctx, &object)?;
-    url::add(ctx, &object)?;
-    console::add(ctx, &object, reports.clone())?;
-    tools::add(ctx, &object, registry, reports)?;
-    crate::test_host::add(ctx, &object, options.test_host.as_ref())?;
-    if ctx.store_userdata(queue).is_err() {
-        return Err(throw(ctx, ErrorClass::Error, "the delivery queue cannot be stored"));
-    }
-    match ctx.store_userdata(object) {
-        Ok(_) => Ok(()),
-        Err(_) => Err(throw(ctx, ErrorClass::Error, "the native module cannot be stored")),
-    }
-}
+/// The native groups of yuke. Each one reads its state from the app data that [`crate::install`] stores.
+pub(crate) const GROUPS: [NativeGroup; 9] = [
+    delivery::add,
+    lines::add,
+    sessions::add,
+    ai::add,
+    clipboard::add,
+    images::add,
+    tools::add,
+    crate::test_host::add,
+    tui::add,
+];
