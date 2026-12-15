@@ -18,7 +18,8 @@ new files.
 - Show file paths clearly when working with files.";
 
 const SKILLS_LEAD: &str = "Skills are specialized instructions for specific tasks. When a task matches a skill \
-                           description, read its SKILL.md with the read tool. A relative path in a skill starts at the \
+                           description, read its SKILL.md with the read tool, unless its full text is already \
+                           in this conversation. A relative path in a skill starts at the \
                            directory of its SKILL.md, so give each tool call the absolute path.";
 
 const INSTRUCTIONS_LEAD: &str = "Project instructions follow. Explicit user instructions take precedence. Workspace \
