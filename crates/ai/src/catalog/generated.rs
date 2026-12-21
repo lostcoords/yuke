@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// The identifier of this catalog snapshot.
-pub const REVISION: &str = "5224559d8adca6c8d0c3eabd1011d3b0c0713a3c64f113871629ff2409a579d73d4a24712cf96b28b07c8183005621081c926b347cc72106867efa990944c330";
+pub const REVISION: &str = "3df636be997c47b7590568179cc5f28744e76ba97dba249d7dec787f30b97c41e5c3e5d5b9c1083a4aabb99dcec68b863c29b8053dbe63086f184bef5461ce09";
 
 /// The provider table. Each row borrows static storage.
 pub static PROVIDERS: &[Provider] = &[
@@ -13769,7 +13769,7 @@ pub static PROVIDERS: &[Provider] = &[
                 },
                 cost: Cow::Borrowed(&[PriceBand {
                     min_prompt_tokens: 0,
-                    input: Some(0.881228),
+                    input: Some(0.888188),
                     output: Some(1.5082),
                     reasoning: Some(1.5082),
                     cache_read: Some(0.2),
@@ -13843,10 +13843,10 @@ pub static PROVIDERS: &[Provider] = &[
                 },
                 cost: Cow::Borrowed(&[PriceBand {
                     min_prompt_tokens: 0,
-                    input: Some(0.05),
-                    output: Some(0.48),
-                    reasoning: Some(0.48),
-                    cache_read: Some(0.018),
+                    input: Some(0.13),
+                    output: Some(0.59),
+                    reasoning: Some(0.59),
+                    cache_read: Some(0.002),
                     cache_write: None,
                 }]),
                 caps: Caps {
@@ -14865,10 +14865,10 @@ pub static PROVIDERS: &[Provider] = &[
                 },
                 cost: Cow::Borrowed(&[PriceBand {
                     min_prompt_tokens: 0,
-                    input: Some(0.05625),
-                    output: Some(0.16875),
-                    reasoning: Some(0.16875),
-                    cache_read: Some(0.028125),
+                    input: Some(0.075),
+                    output: Some(0.225),
+                    reasoning: Some(0.225),
+                    cache_read: Some(0.0375),
                     cache_write: None,
                 }]),
                 caps: Caps {
@@ -17098,14 +17098,14 @@ pub static PROVIDERS: &[Provider] = &[
                 protocol: Protocol::OpenaiChat,
                 limits: Limits {
                     context_window: Some(1048576),
-                    max_output_tokens: Some(770000),
+                    max_output_tokens: Some(1048576),
                 },
                 cost: Cow::Borrowed(&[PriceBand {
                     min_prompt_tokens: 0,
-                    input: Some(0.207),
-                    output: Some(8.1),
-                    reasoning: Some(8.1),
-                    cache_read: Some(0.155),
+                    input: Some(0.2298),
+                    output: Some(8.991),
+                    reasoning: Some(8.991),
+                    cache_read: Some(0.17205),
                     cache_write: None,
                 }]),
                 caps: Caps {
@@ -21306,10 +21306,10 @@ pub static PROVIDERS: &[Provider] = &[
                 },
                 cost: Cow::Borrowed(&[PriceBand {
                     min_prompt_tokens: 0,
-                    input: Some(0.085),
-                    output: Some(0.125),
-                    reasoning: Some(0.125),
-                    cache_read: Some(0.0765),
+                    input: Some(0.075),
+                    output: Some(0.11),
+                    reasoning: Some(0.11),
+                    cache_read: Some(0.067),
                     cache_write: None,
                 }]),
                 caps: Caps {
@@ -21548,10 +21548,10 @@ pub static PROVIDERS: &[Provider] = &[
                 },
                 cost: Cow::Borrowed(&[PriceBand {
                     min_prompt_tokens: 0,
-                    input: Some(0.117),
-                    output: Some(0.878),
-                    reasoning: Some(0.878),
-                    cache_read: Some(0.105),
+                    input: Some(0.12),
+                    output: Some(0.9),
+                    reasoning: Some(0.9),
+                    cache_read: Some(0.108),
                     cache_write: None,
                 }]),
                 caps: Caps {
@@ -21892,10 +21892,10 @@ pub static PROVIDERS: &[Provider] = &[
                 },
                 cost: Cow::Borrowed(&[PriceBand {
                     min_prompt_tokens: 0,
-                    input: Some(0.075),
-                    output: Some(1.56),
-                    reasoning: Some(1.56),
-                    cache_read: Some(0.0204),
+                    input: Some(0.04),
+                    output: Some(1.25),
+                    reasoning: Some(1.25),
+                    cache_read: Some(0.01632),
                     cache_write: None,
                 }]),
                 caps: Caps {
@@ -23393,6 +23393,49 @@ pub static PROVIDERS: &[Provider] = &[
                 },
             },
             Model {
+                id: Cow::Borrowed("thinkingmachines/inkling-2-small:tee"),
+                upstream_id: Cow::Borrowed("thinkingmachines/inkling-2-small:tee"),
+                name: Cow::Borrowed("Inkling 2 Small (TEE)"),
+                protocol: Protocol::OpenaiChat,
+                limits: Limits {
+                    context_window: Some(524288),
+                    max_output_tokens: Some(262144),
+                },
+                cost: Cow::Borrowed(&[PriceBand {
+                    min_prompt_tokens: 0,
+                    input: Some(0.3),
+                    output: Some(1.0),
+                    reasoning: Some(1.0),
+                    cache_read: Some(0.03),
+                    cache_write: None,
+                }]),
+                caps: Caps {
+                    tools: Some(true),
+                    tool_search: None,
+                    disable_reasoning: Some(false),
+                    cache_breakpoint: None,
+                },
+                reasoning_levels: Cow::Borrowed(&[
+                    Some(Effort::Minimal),
+                    Some(Effort::Low),
+                    Some(Effort::Medium),
+                    Some(Effort::High),
+                    Some(Effort::Max),
+                ]),
+                dialect: Dialect {
+                    chat: ChatFlags {
+                        thinking_format: ThinkingFormat::Openrouter,
+                        reasoning_replay: ReasoningReplayMode::ReasoningContent,
+                        max_tokens_field: MaxTokensField::MaxTokens,
+                    },
+                    anthropic_thinking: AnthropicThinking::None,
+                },
+                modalities: Modalities {
+                    input: Cow::Borrowed(&[Modality::Image, Modality::Text]),
+                    output: Cow::Borrowed(&[Modality::Text]),
+                },
+            },
+            Model {
                 id: Cow::Borrowed("tngtech/deepseek-r1t2-chimera"),
                 upstream_id: Cow::Borrowed("tngtech/deepseek-r1t2-chimera"),
                 name: Cow::Borrowed("DeepSeek R1T2 Chimera"),
@@ -24387,10 +24430,10 @@ pub static PROVIDERS: &[Provider] = &[
                 },
                 cost: Cow::Borrowed(&[PriceBand {
                     min_prompt_tokens: 0,
-                    input: Some(0.0697),
-                    output: Some(1.4),
-                    reasoning: Some(1.4),
-                    cache_read: Some(0.0689),
+                    input: Some(0.0774),
+                    output: Some(1.554),
+                    reasoning: Some(1.554),
+                    cache_read: Some(0.0765),
                     cache_write: None,
                 }]),
                 caps: Caps {
@@ -24613,6 +24656,43 @@ pub static PROVIDERS: &[Provider] = &[
                     output: Some(0.0),
                     reasoning: Some(0.0),
                     cache_read: None,
+                    cache_write: None,
+                }]),
+                caps: Caps {
+                    tools: Some(true),
+                    tool_search: None,
+                    disable_reasoning: Some(false),
+                    cache_breakpoint: None,
+                },
+                reasoning_levels: Cow::Borrowed(&[Some(Effort::Low), Some(Effort::High), Some(Effort::Max)]),
+                dialect: Dialect {
+                    chat: ChatFlags {
+                        thinking_format: ThinkingFormat::Openrouter,
+                        reasoning_replay: ReasoningReplayMode::ReasoningContent,
+                        max_tokens_field: MaxTokensField::MaxTokens,
+                    },
+                    anthropic_thinking: AnthropicThinking::None,
+                },
+                modalities: Modalities {
+                    input: Cow::Borrowed(&[Modality::Text]),
+                    output: Cow::Borrowed(&[Modality::Text]),
+                },
+            },
+            Model {
+                id: Cow::Borrowed("z-ai/glm-5.3:tee"),
+                upstream_id: Cow::Borrowed("z-ai/glm-5.3:tee"),
+                name: Cow::Borrowed("GLM 5.3 (TEE)"),
+                protocol: Protocol::OpenaiChat,
+                limits: Limits {
+                    context_window: Some(1048576),
+                    max_output_tokens: Some(131072),
+                },
+                cost: Cow::Borrowed(&[PriceBand {
+                    min_prompt_tokens: 0,
+                    input: Some(1.8),
+                    output: Some(5.75),
+                    reasoning: Some(5.75),
+                    cache_read: Some(0.45),
                     cache_write: None,
                 }]),
                 caps: Caps {
@@ -25352,14 +25432,14 @@ pub static PROVIDERS: &[Provider] = &[
                 protocol: Protocol::OpenaiChat,
                 limits: Limits {
                     context_window: Some(1048576),
-                    max_output_tokens: Some(693000),
+                    max_output_tokens: Some(943718),
                 },
                 cost: Cow::Borrowed(&[PriceBand {
                     min_prompt_tokens: 0,
-                    input: Some(0.207),
-                    output: Some(8.1),
-                    reasoning: Some(8.1),
-                    cache_read: Some(0.155),
+                    input: Some(0.2298),
+                    output: Some(8.991),
+                    reasoning: Some(8.991),
+                    cache_read: Some(0.17205),
                     cache_write: None,
                 }]),
                 caps: Caps {
@@ -25796,6 +25876,43 @@ pub static PROVIDERS: &[Provider] = &[
                 },
                 modalities: Modalities {
                     input: Cow::Borrowed(&[Modality::Image, Modality::Text, Modality::Video]),
+                    output: Cow::Borrowed(&[Modality::Text]),
+                },
+            },
+            Model {
+                id: Cow::Borrowed("~z-ai/glm-latest:tee"),
+                upstream_id: Cow::Borrowed("~z-ai/glm-latest:tee"),
+                name: Cow::Borrowed("GLM Latest (TEE)"),
+                protocol: Protocol::OpenaiChat,
+                limits: Limits {
+                    context_window: Some(1048576),
+                    max_output_tokens: Some(943718),
+                },
+                cost: Cow::Borrowed(&[PriceBand {
+                    min_prompt_tokens: 0,
+                    input: Some(1.8),
+                    output: Some(5.75),
+                    reasoning: Some(5.75),
+                    cache_read: Some(0.45),
+                    cache_write: None,
+                }]),
+                caps: Caps {
+                    tools: Some(true),
+                    tool_search: None,
+                    disable_reasoning: Some(false),
+                    cache_breakpoint: None,
+                },
+                reasoning_levels: Cow::Borrowed(&[Some(Effort::Low), Some(Effort::High), Some(Effort::Max)]),
+                dialect: Dialect {
+                    chat: ChatFlags {
+                        thinking_format: ThinkingFormat::Openrouter,
+                        reasoning_replay: ReasoningReplayMode::None,
+                        max_tokens_field: MaxTokensField::MaxTokens,
+                    },
+                    anthropic_thinking: AnthropicThinking::None,
+                },
+                modalities: Modalities {
+                    input: Cow::Borrowed(&[Modality::Text]),
                     output: Cow::Borrowed(&[Modality::Text]),
                 },
             },
@@ -30052,10 +30169,10 @@ pub static PROVIDERS: &[Provider] = &[
                 },
                 cost: Cow::Borrowed(&[PriceBand {
                     min_prompt_tokens: 0,
-                    input: Some(5.4),
-                    output: Some(27.0),
-                    reasoning: Some(27.0),
-                    cache_read: Some(0.27),
+                    input: Some(6.0),
+                    output: Some(30.0),
+                    reasoning: Some(30.0),
+                    cache_read: Some(0.3),
                     cache_write: None,
                 }]),
                 caps: Caps {
@@ -31673,10 +31790,10 @@ pub static PROVIDERS: &[Provider] = &[
                 caps: Caps {
                     tools: Some(true),
                     tool_search: None,
-                    disable_reasoning: Some(true),
+                    disable_reasoning: Some(false),
                     cache_breakpoint: None,
                 },
-                reasoning_levels: Cow::Borrowed(&[Some(Effort::Low), Some(Effort::Medium), Some(Effort::High)]),
+                reasoning_levels: Cow::Borrowed(&[Some(Effort::Low), Some(Effort::High), Some(Effort::Max)]),
                 dialect: Dialect {
                     chat: ChatFlags {
                         thinking_format: ThinkingFormat::None,
@@ -31710,10 +31827,10 @@ pub static PROVIDERS: &[Provider] = &[
                 caps: Caps {
                     tools: Some(true),
                     tool_search: None,
-                    disable_reasoning: Some(true),
+                    disable_reasoning: Some(false),
                     cache_breakpoint: None,
                 },
-                reasoning_levels: Cow::Borrowed(&[Some(Effort::Low), Some(Effort::Medium), Some(Effort::High)]),
+                reasoning_levels: Cow::Borrowed(&[Some(Effort::Low), Some(Effort::High), Some(Effort::Max)]),
                 dialect: Dialect {
                     chat: ChatFlags {
                         thinking_format: ThinkingFormat::None,
@@ -36545,10 +36662,10 @@ pub static PROVIDERS: &[Provider] = &[
                 },
                 cost: Cow::Borrowed(&[PriceBand {
                     min_prompt_tokens: 0,
-                    input: Some(0.0),
-                    output: Some(0.0),
-                    reasoning: Some(0.0),
-                    cache_read: None,
+                    input: Some(0.05),
+                    output: Some(0.25),
+                    reasoning: Some(0.25),
+                    cache_read: Some(0.005),
                     cache_write: None,
                 }]),
                 caps: Caps {
