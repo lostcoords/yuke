@@ -18,7 +18,6 @@ Each release has one section. The release job publishes the section of each tag 
 ### Features
 
 - RPC: `session/events { sessionId, before?, limit }` gives a page of the saved events, also of a closed session.
-
 - A command of `yuke:tui` takes `aliases`, more slash words that run it. The list of slash commands shows one row,
   such as `/new (clear)`, and finds it by each word. `/clear` is an alias of `/new`.
 - The prompt leaves out a skill with `disable-model-invocation: true`, as Claude Code does. Load such a skill by name,
