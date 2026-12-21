@@ -9,8 +9,15 @@ Each release has one section. The release job publishes the section of each tag 
 - A model entry of `providers.json` with the ID of an earlier model changes only the fields that it writes, also
   each field of `limits` and `flags`. Before, it replaced the whole model, so an entry that set `contextWindow` lost the
   prices, the efforts, and the flags of the model. A `null` model field is now an error.
+- `SessionSnapshot` of `yuke:protocol` has no `settings`. The settings come first in its updates, as a live
+  `{ kind: "settings" }` update. A saved `settings` event after it replaces it.
+- RPC: `session/load` takes `history` in place of `after`: `{ kind: "tail", limit }` for the last saved events, or
+  `{ kind: "after", after }` for the events after the last event that the client has. The load sends a live `settings`
+  update before the saved events.
 
 ### Features
+
+- RPC: `session/events { sessionId, before?, limit }` gives a page of the saved events, also of a closed session.
 
 - A command of `yuke:tui` takes `aliases`, more slash words that run it. The list of slash commands shows one row,
   such as `/new (clear)`, and finds it by each word. `/clear` is an alias of `/new`.
