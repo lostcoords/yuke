@@ -10,7 +10,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use yuke_agent::EventPage;
 use yuke_js::{ViewEvent, ViewSink};
 use yuke_protocol::{
-    EmptyParams, ExtensionCancelParams, ExtensionEventParams, ExtensionRequestParams, ExtensionTakenParams, LiveUpdate,
+    CancelRequestParams, EmptyParams, ExtensionEventParams, ExtensionRequestParams, ExtensionTakenParams, LiveUpdate,
     LoginFinishedParams, McpLoginFinishedParams, NoticeParams, RequestId, Response, ResponseOutcome,
     ServeExtensionsParams, ServerNotification, ServerRequest, SessionId, SessionState, SessionUpdate,
     SessionUpdateParams, StateUpdate,
@@ -564,12 +564,12 @@ impl Observer for Hub {
             return;
         };
         if let Some(client) = state.clients.get(&pending.client) {
-            let params = ExtensionCancelParams {
+            let params = CancelRequestParams {
                 request_id: RequestId::Number(id),
             };
             client
                 .writer
-                .send(ServerMessage::Notification(ServerNotification::ExtensionCancel(params)));
+                .send(ServerMessage::Notification(ServerNotification::CancelRequest(params)));
         }
     }
 }

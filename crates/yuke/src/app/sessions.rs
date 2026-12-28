@@ -886,7 +886,7 @@ impl SessionService {
                 "no plugin {extension} answers the request {request}"
             ))),
             Ok(ExtensionAnswer::Failed(text)) => Err(AppError::Extension(text)),
-            Ok(ExtensionAnswer::Cancelled) => Err(AppError::Extension("the client cancelled the request".to_owned())),
+            Ok(ExtensionAnswer::Cancelled) => Err(AppError::Cancelled),
             Err(yuke_js::Error::Stopped) => Err(AppError::Extension(format!(
                 "the plugin {extension} ended before its answer"
             ))),

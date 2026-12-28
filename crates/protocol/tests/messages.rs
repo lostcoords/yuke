@@ -4,9 +4,9 @@
 
 use std::borrow::Cow;
 use yuke_protocol::{
-    BlockStarted, ClientNotification, ClientRequest, CommitEvent, ConsumedInput, DraftCommitted, DraftModelUpdate,
-    DraftStarted, EventNumber, ExtensionCancelParams, ExtensionEventParams, ExtensionRequestParams, Input,
-    InputAccepted, InputError, InputId, InputKind, InputRemoved, InputSource, JobId, JobKind, JobState, JobUpdate,
+    BlockStarted, CancelRequestParams, ClientNotification, ClientRequest, CommitEvent, ConsumedInput, DraftCommitted,
+    DraftModelUpdate, DraftStarted, EventNumber, ExtensionEventParams, ExtensionRequestParams, Input, InputAccepted,
+    InputError, InputId, InputKind, InputRemoved, InputSource, JobId, JobKind, JobState, JobUpdate,
     ListMcpServersResult, LiveUpdate, LoginId, LoginOutcome, McpLoginFinishedParams, McpServer, McpServerSource,
     McpServerState, ModelReference, NoticeLevel, NoticeParams, Notification, PendingInput, ReasoningSelection, Request,
     Response, ServerNotification, ServerRequest, SessionEvent, SessionId, SessionSettings, SessionTitle, SessionUpdate,
@@ -723,10 +723,10 @@ fn a_plugin_request_and_its_cancel_read_and_write_their_json() {
         },
     );
     assert_json(
-        &json!({ "jsonrpc": "2.0", "method": "extension/cancel", "params": { "requestId": 7 } }),
+        &json!({ "jsonrpc": "2.0", "method": "request/cancel", "params": { "requestId": 7 } }),
         &Notification {
             jsonrpc: yuke_protocol::JsonRpc::V2,
-            message: ServerNotification::ExtensionCancel(ExtensionCancelParams {
+            message: ServerNotification::CancelRequest(CancelRequestParams {
                 request_id: yuke_protocol::RequestId::Number(7),
             }),
         },

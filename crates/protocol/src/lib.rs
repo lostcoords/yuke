@@ -33,7 +33,7 @@ pub use mcp::{
     McpLogoutParams, McpServer, McpServerSource, McpServerState,
 };
 pub use message::{
-    ClientNotification, ClientRequest, EmptyParams, EmptyResult, ExtensionCancelParams, ExtensionEventParams,
+    CancelRequestParams, ClientNotification, ClientRequest, EmptyParams, EmptyResult, ExtensionEventParams,
     ExtensionRequestParams, ExtensionResult, ExtensionTakenParams, ForkSessionParams, GetBlobParams, GetBlobResult,
     GetSessionParams, Implementation, InitializeParams, InitializeResult, InputParams, InputResult, Job, JobKind,
     JobState, JsonRpc, ListEventsParams, ListEventsResult, ListJobsResult, ListSessionsParams, ListSessionsResult,

@@ -39,6 +39,8 @@ export const ErrorCode = {
   NOT_INITIALIZED: -32012,
   /** Another client answers the requests of a plugin that `extension/serve` names. */
   EXTENSION_OWNED: -32013,
-  /** A plugin failed to answer an `extension/request`, or the client cancelled the request. */
+  /** A plugin failed to answer an `extension/request`. */
   EXTENSION_FAILED: -32014,
+  /** A `request/cancel` of the client stopped the request. */
+  REQUEST_CANCELLED: -32015,
 } as const;

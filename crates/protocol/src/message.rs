@@ -172,7 +172,7 @@ client_requests!(
     /// changes. With `takeover`, that client loses the plugin and gets `extension/taken`.
     "extension/serve" => ServeExtensions(ServeExtensionsParams) -> EmptyResult,
     /// A request of a client to a plugin. The client chooses `request` and `data`, and the plugin chooses the result. The
-    /// server sets no time limit, and an `extension/cancel` of the client ends the wait. A plugin that does not run or
+    /// server sets no time limit, and a `request/cancel` of the client ends the wait. A plugin that does not run or
     /// does not know the request gives the error -32601.
     "extension/request" => RequestExtension(RequestExtensionParams) -> ExtensionResult,
     /// List the MCP servers of an open session.
@@ -252,10 +252,11 @@ pub enum ClientNotification {
     /// The turn goes on.
     #[serde(rename = "session/background")]
     Background(SessionParams),
-    /// Stop waiting for the answer to an `extension/request` of this client. The plugin can stop its work. The request
-    /// still gets a response: the error -32014, or the result when it came first.
-    #[serde(rename = "extension/cancel")]
-    CancelExtension(ExtensionCancelParams),
+    /// Stop a request of this client: `extension/request`, `session/waitForIdle`, `job/stop`, `plugin/sync`, `plugin/check`,
+    /// `plugin/find`, or `plugin/add`. A cancel of another request does nothing. The request still gets a response: the
+    /// error -32015, or the result when it came first. A cancelled `job/stop` ends only the wait: the job still stops.
+    #[serde(rename = "request/cancel")]
+    CancelRequest(CancelRequestParams),
 }
 
 /// The method and the params of a server request. A client answers each one. It answers the error -32601
@@ -265,7 +266,7 @@ pub enum ClientNotification {
 #[serde(tag = "method", content = "params")]
 pub enum ServerRequest {
     /// A request of a plugin. The plugin chooses `request` and `data`, and the client chooses the result or the error. An
-    /// `extension/cancel` can end it.
+    /// `request/cancel` can end it.
     #[serde(rename = "extension/request")]
     ExtensionRequest(ExtensionRequestParams),
 }
@@ -286,8 +287,8 @@ pub enum ServerNotification {
     ExtensionEvent(ExtensionEventParams),
     /// The plugin of an `extension/request` stopped waiting for the answer. The client can stop its work. The answer is
     /// optional, and the server ignores it.
-    #[serde(rename = "extension/cancel")]
-    ExtensionCancel(ExtensionCancelParams),
+    #[serde(rename = "request/cancel")]
+    CancelRequest(CancelRequestParams),
     /// Another client took plugins that this client served. Their waiting requests to this client ended, and it gets no
     /// more.
     #[serde(rename = "extension/taken")]
@@ -414,12 +415,12 @@ pub struct ExtensionRequestParams {
     pub data: serde_json::Value,
 }
 
-/// The params of `extension/cancel`.
+/// The params of `request/cancel`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-pub struct ExtensionCancelParams {
-    /// The id of the `extension/request`.
+pub struct CancelRequestParams {
+    /// The id of the request.
     pub request_id: RequestId,
 }
 
@@ -510,8 +511,10 @@ error_codes!(
     NOT_INITIALIZED = -32_012,
     /// Another client answers the requests of a plugin that `extension/serve` names.
     EXTENSION_OWNED = -32_013,
-    /// A plugin failed to answer an `extension/request`, or the client cancelled the request.
+    /// A plugin failed to answer an `extension/request`.
     EXTENSION_FAILED = -32_014,
+    /// A `request/cancel` of the client stopped the request.
+    REQUEST_CANCELLED = -32_015,
 );
 
 /// The name, an optional title, and the version of a client or a server.

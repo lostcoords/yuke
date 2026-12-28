@@ -964,6 +964,8 @@ pub(crate) enum AppError {
     NoExtension(String),
     /// Another client answers the requests of the plugin with this name.
     ExtensionOwned(String),
+    /// The client cancelled the request.
+    Cancelled,
     /// The connection sent no `initialize` yet.
     NotInitialized,
     /// A plugin failed to answer a request of a client. The text tells why.
@@ -1003,6 +1005,7 @@ impl fmt::Display for AppError {
             AppError::ExtensionOwned(extension) => {
                 write!(f, "another client answers the requests of the plugin {extension}")
             }
+            AppError::Cancelled => f.write_str("the client cancelled the request"),
             AppError::NotInitialized => f.write_str("send initialize first"),
             AppError::Busy => f.write_str("a turn runs or waits: change the settings after it ends"),
             AppError::TurnRuns => f.write_str("a turn runs: reload after it ends"),

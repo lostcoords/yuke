@@ -105,8 +105,8 @@ async fn a_cancelled_plugin_request_sends_a_cancel_and_drops_the_late_answer() {
     let request = client.until(is_request).await.pop().unwrap();
     client.notify("session/cancel", json!({ "sessionId": session })).await;
     let mut ended = client.until(is_idle).await;
-    if !ended.iter().any(|message| message["method"] == "extension/cancel") {
-        ended.extend(client.until(|message| message["method"] == "extension/cancel").await);
+    if !ended.iter().any(|message| message["method"] == "request/cancel") {
+        ended.extend(client.until(|message| message["method"] == "request/cancel").await);
     }
     let late = json!({ "jsonrpc": "2.0", "id": request["id"], "result": { "title": "too late" } });
     client.write(&late.to_string()).await;
@@ -115,7 +115,7 @@ async fn a_cancelled_plugin_request_sends_a_cancel_and_drops_the_late_answer() {
 
     let cancels: Vec<&Value> = ended
         .iter()
-        .filter(|message| message["method"] == "extension/cancel")
+        .filter(|message| message["method"] == "request/cancel")
         .collect();
     assert_eq!(cancels.len(), 1, "{ended:?}");
     assert_eq!(cancels[0]["params"], json!({ "requestId": request["id"] }));
@@ -151,9 +151,7 @@ async fn a_closed_session_cancels_its_pending_requests() {
     let request = opened.iter().find(|message| is_request(message)).unwrap();
     client.request("session/close", json!({ "sessionId": session })).await;
     let mut seen = Vec::new();
-    while !(seen
-        .iter()
-        .any(|message: &Value| message["method"] == "extension/cancel")
+    while !(seen.iter().any(|message: &Value| message["method"] == "request/cancel")
         && seen
             .iter()
             .any(|message: &Value| message["method"] == "extension/event"))
@@ -163,7 +161,7 @@ async fn a_closed_session_cancels_its_pending_requests() {
 
     let cancel = seen
         .iter()
-        .find(|message| message["method"] == "extension/cancel")
+        .find(|message| message["method"] == "request/cancel")
         .unwrap();
     let ended = seen
         .iter()

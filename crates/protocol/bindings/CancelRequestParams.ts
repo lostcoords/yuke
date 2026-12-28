@@ -2,10 +2,10 @@
 import type { RequestId } from "./RequestId.ts";
 
 /**
- * The params of `extension/cancel`.
+ * The params of `request/cancel`.
  */
-export type ExtensionCancelParams = { 
+export type CancelRequestParams = { 
 /**
- * The id of the `extension/request`.
+ * The id of the request.
  */
 requestId: RequestId, };

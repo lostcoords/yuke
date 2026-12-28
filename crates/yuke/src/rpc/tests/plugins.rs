@@ -136,3 +136,32 @@ async fn plugin_find_add_and_remove_answer_in_their_wire_shapes() {
     assert_eq!(removed, Ok(json!({})));
     client.end().await;
 }
+
+#[tokio::test(flavor = "local")]
+async fn a_cancel_of_a_slow_plugin_request_stops_git_and_lets_the_next_one_run() {
+    use tokio::io::AsyncReadExt as _;
+
+    let place = Place::new("rpc", "plugins_cancel");
+    let remote = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("git://{}/slow", remote.local_addr().unwrap());
+    let mut client = Client::initialized(&place, Box::new(ScriptedTransport::new([]))).await;
+
+    let id = client.request("plugin/find", json!({ "git": url })).await;
+    let (mut git, _) = tokio::time::timeout(Duration::from_secs(10), remote.accept())
+        .await
+        .expect("git did not connect")
+        .unwrap();
+    client.notify("request/cancel", json!({ "requestId": id })).await;
+    let answer = client.until(|message| is_response(message, id)).await.pop().unwrap();
+    let listed = client.call("plugin/list", json!({})).await;
+
+    assert_eq!(answer["error"]["code"], json!(ResponseError::REQUEST_CANCELLED));
+    assert!(listed.is_ok(), "{listed:?}");
+    // The end of the connection shows that git ended.
+    let mut sent = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), git.read_to_end(&mut sent))
+        .await
+        .expect("git still runs")
+        .unwrap();
+    client.end().await;
+}

@@ -162,11 +162,11 @@ async fn a_cancel_aborts_the_handler_and_answers_the_request_and_other_requests_
     let id = client.request("extension/request", params).await;
     client.until(waits).await;
     let meanwhile = client.call("job/list", json!({ "sessionId": session })).await;
-    client.notify("extension/cancel", json!({ "requestId": id })).await;
+    client.notify("request/cancel", json!({ "requestId": id })).await;
     let answer = client.until(|message| is_response(message, id)).await.pop().unwrap();
 
     assert!(meanwhile.is_ok(), "{meanwhile:?}");
-    assert_eq!(answer["error"]["code"], json!(ResponseError::EXTENSION_FAILED));
+    assert_eq!(answer["error"]["code"], json!(ResponseError::REQUEST_CANCELLED));
     aborted(&place).await;
     client.end().await;
 }

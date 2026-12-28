@@ -153,7 +153,7 @@ initialize: InitializeResult,
 "extension/serve": EmptyResult, 
 /**
  * A request of a client to a plugin. The client chooses `request` and `data`, and the plugin chooses the result. The
- * server sets no time limit, and an `extension/cancel` of the client ends the wait. A plugin that does not run or
+ * server sets no time limit, and a `request/cancel` of the client ends the wait. A plugin that does not run or
  * does not know the request gives the error -32601.
  */
 "extension/request": ExtensionResult, 
