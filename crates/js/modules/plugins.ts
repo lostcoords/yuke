@@ -309,7 +309,10 @@ export interface PluginRequestOptions {
   readonly signal?: AbortSignal | undefined;
 }
 
-/** The facts of `ctx.addListener`, by event. */
+/**
+ * The facts of `ctx.addListener`, by event. A server part hears every session. A terminal part hears the sessions that this
+ * terminal opened and the sessions that work for them, and of the notices only theirs and the ones of the whole process.
+ */
 export interface HostEvents {
   /** An update of an open session, as a handle of `sessions.open` gets it. */
   readonly "session.update": { readonly sessionId: SessionId; readonly update: Frozen<SessionUpdate> };
@@ -324,7 +327,9 @@ export interface HostEvents {
     readonly jobs: readonly Frozen<Job>[];
     readonly interactions: readonly InteractionId[];
   };
-  /** A session closed. No update of it follows. A later open gives a new `session.opened`. */
+  /**
+   * A session closed, or this terminal left it. No update of it follows. A later open gives a new `session.opened`.
+   */
   readonly "session.closed": { readonly sessionId: SessionId };
   /**
    * A notice of yuke or of a plugin, when it happens. The terminal interface also keeps a history of the notices from

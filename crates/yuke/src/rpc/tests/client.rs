@@ -389,3 +389,76 @@ async fn the_drop_of_the_client_ends_its_holds() {
     drop(tasks);
     app.shutdown().await;
 }
+
+#[tokio::test(flavor = "local")]
+async fn a_listener_hears_each_saved_event_once_and_before_a_handle_also_while_a_subagent_opens() {
+    let (to_server, mut requests) = mpsc::unbounded_channel();
+    let (to_client, messages) = mpsc::unbounded_channel();
+    let client = LocalClient::start(to_server, messages);
+    let (parent, child) = (SessionId::generate(), SessionId::generate());
+    let saved = |number: u64| {
+        SessionUpdate::Saved(yuke_protocol::StoredEvent {
+            event_number: yuke_protocol::EventNumber(number),
+            event: SessionEvent::Settings(SessionSettings {
+                model: ModelReference {
+                    provider: "p".to_owned(),
+                    model: number.to_string(),
+                },
+                settings: yuke_ai::RequestSettings::new(),
+                folder: PathBuf::from("/"),
+            }),
+        })
+    };
+    let opened = |parent| SessionUpdate::Live(LiveUpdate::Opened(SessionOpened { parent }));
+    let send = |session_id, update| {
+        let params = yuke_protocol::SessionUpdateParams { session_id, update };
+        let update = yuke_protocol::ServerNotification::SessionUpdate(Box::new(params));
+        assert!(to_client.send(wire::ServerMessage::Notification(update)).is_ok());
+    };
+    let show = |session, updates| {
+        assert!(to_client.send(wire::ServerMessage::Snapshot(session, updates)).is_ok());
+    };
+    let number = |update: &SessionUpdate| match update {
+        SessionUpdate::Saved(event) => Some(event.event_number.0),
+        SessionUpdate::Live(_) => None,
+    };
+    let heard: Kept<(&str, u64)> = Rc::default();
+    let listener = Rc::clone(&heard);
+    let _watch = client.watch_facts(Rc::new(move |fact| {
+        if let Fact::Update { update, .. } = fact {
+            listener
+                .borrow_mut()
+                .extend(number(&update).map(|number| ("listener", number)));
+        }
+    }));
+    show(parent, vec![opened(None)]);
+    show(child, vec![opened(Some(parent))]);
+    send(child, saved(3));
+
+    let handle = Rc::clone(&heard);
+    let sink: ViewSink = Rc::new(move |event| {
+        if let ViewEvent::Update(update) = event {
+            handle
+                .borrow_mut()
+                .extend(number(&update).map(|number| ("handle", number)));
+        }
+    });
+    let opens = Rc::clone(&client);
+    let open =
+        tokio::task::spawn_local(async move { opens.open(child, 10, sink).await.map_err(|error| error.to_string()) });
+    let Some(ClientMessage::Request(id, ClientRequest::LoadSession(_))) = requests.recv().await else {
+        panic!("the client loads the session");
+    };
+    // The server saved the event 4 during its read, so only the snapshot has it.
+    show(child, vec![opened(Some(parent)), saved(3), saved(4)]);
+    let loaded = Ok(ServerResult::LoadSession(EmptyResult {}));
+    assert!(to_client.send(wire::ServerMessage::Response(Some(id), loaded)).is_ok());
+    let _handle = open.await.unwrap().unwrap();
+    send(child, saved(5));
+    yuke_js::wait_for_settled().await;
+
+    assert_eq!(
+        *heard.borrow(),
+        [("listener", 3), ("listener", 4), ("listener", 5), ("handle", 5)]
+    );
+}

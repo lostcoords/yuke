@@ -100,11 +100,12 @@ impl Outbox {
     }
 
     fn send(self) {
-        for (sink, event) in self.views {
-            sink(event);
-        }
+        // The order of the server: a listener hears an update before a handle.
         for (sink, fact) in self.facts {
             sink(fact);
+        }
+        for (sink, event) in self.views {
+            sink(event);
         }
     }
 }
@@ -322,9 +323,21 @@ impl Client {
     fn shown(&self, session: SessionId, updates: Vec<SessionUpdate>, outbox: &mut Outbox) {
         let mut state = self.state.borrow_mut();
         let mirror = Mirror::of(&updates);
-        let loading = state.loading.get_mut(&session);
-        let held = loading.is_some();
-        if let Some(loading) = loading {
+        let held = state.loading.contains_key(&session);
+        let last = state.sessions.get(&session).and_then(|known| known.mirror.last);
+        // The snapshot has the events that the server saved since the last update, and no update repeats them.
+        let missed: Vec<Fact> = updates
+            .iter()
+            .filter(|update| matches!(update, SessionUpdate::Saved(event) if last.is_some_and(|last| event.event_number > last)))
+            .map(|update| Fact::Update {
+                session_id: session,
+                update: Box::new(update.clone()),
+            })
+            .collect();
+        for fact in &missed {
+            outbox.fact(&state, fact);
+        }
+        if let Some(loading) = state.loading.get_mut(&session) {
             *loading = Loading {
                 snapshot: Some(SessionSnapshot { updates }),
                 updates: Vec::new(),
