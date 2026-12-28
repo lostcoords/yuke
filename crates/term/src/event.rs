@@ -136,7 +136,7 @@ impl Modifiers {
 
     /// The set without the modifiers of `other`.
     #[must_use]
-    pub(crate) const fn without(self, other: Self) -> Self {
+    pub const fn without(self, other: Self) -> Self {
         Self(self.0 & !other.0)
     }
 }

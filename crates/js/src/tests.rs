@@ -869,3 +869,32 @@ async fn an_interrupt_stops_a_loop_and_the_runtime_goes_on_after_it() {
     }
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "local")]
+async fn a_cleanup_that_never_ends_does_not_stop_other_javascript_at_its_limit() {
+    let folder = folder("a_cleanup_that_never_ends_does_not_stop_other_javascript");
+    let entry = folder.join("entry.js");
+    std::fs::write(
+        &entry,
+        "export function apply() { return () => new Promise(() => {}); }",
+    )
+    .unwrap();
+    let (runtime, _reports) = start(&folder).await;
+    load_entry(&runtime, &entry).await.unwrap();
+
+    // The work runs across the limit of the cleanup, in stretches that are far shorter than the limit.
+    let work = async {
+        for _ in 0..15 {
+            let source =
+                "const end = Date.now() + 390; let count = 0; while (Date.now() < end) count += 1; return count;";
+            evaluate::<f64>(&runtime, source).await?;
+            tokio::task::yield_now().await;
+        }
+        Ok::<_, Error>(())
+    };
+    let (closed, worked) = tokio::join!(runtime.close_plugins(), work);
+
+    assert!(closed.is_ok(), "{closed:?}");
+    assert!(worked.is_ok(), "{worked:?}");
+    runtime.shutdown().await.unwrap();
+}

@@ -64,42 +64,59 @@ impl Interrupt {
     }
 }
 
-/// Stops a loop in the work of a plugin at a close. Any other stretch of JavaScript is short, so it goes on.
-#[derive(Debug, Default)]
+/// The time that one stretch of JavaScript has while a close runs. The plugins have the same time for the whole close.
+const CLOSE_STRETCH: Duration = Duration::from_secs(5);
+
+/// Stops a loop that holds the engine while a close waits for the plugins.
+#[derive(Debug)]
 pub(crate) struct CloseLimit {
-    /// The time of the stop, and the length of the limit.
-    due: Cell<Option<(Instant, Duration)>>,
     /// The closes that run now.
-    running: Cell<usize>,
+    closes: Cell<usize>,
+    /// The start of the stretch that runs now.
+    stretch: Cell<Instant>,
     /// The stops so far.
     stops: Cell<u64>,
 }
 
+impl Default for CloseLimit {
+    fn default() -> Self {
+        Self {
+            closes: Cell::default(),
+            stretch: Cell::new(Instant::now()),
+            stops: Cell::default(),
+        }
+    }
+}
+
 impl CloseLimit {
-    pub(crate) fn start(&self, limit: Duration) {
-        self.running.set(self.running.get() + 1);
-        self.due.set(Some((Instant::now() + limit, limit)));
+    /// Count one close until the drop of the result.
+    fn enter(self: &Rc<Self>) -> Closing {
+        self.closes.set(self.closes.get() + 1);
+        Closing(Rc::clone(self))
     }
 
-    pub(crate) fn end(&self) {
-        self.running.set(self.running.get().saturating_sub(1));
-        if self.running.get() == 0 {
-            self.due.set(None);
-        }
+    /// The engine starts to run JavaScript.
+    fn start_stretch(&self) {
+        self.stretch.set(Instant::now());
     }
 
-    /// Whether the stretch that runs now must stop. The next one has the whole limit again.
+    /// Whether the stretch that runs now must stop. The JavaScript after it has the whole time again.
     fn stops_now(&self) -> bool {
-        let Some((at, limit)) = self.due.get() else {
-            return false;
-        };
-        let now = Instant::now();
-        if now < at {
+        if self.closes.get() == 0 || self.stretch.get().elapsed() < CLOSE_STRETCH {
             return false;
         }
-        self.due.set(Some((now + limit, limit)));
+        self.start_stretch();
         self.stops.set(self.stops.get() + 1);
         true
+    }
+}
+
+/// A close that [`CloseLimit`] counts.
+struct Closing(Rc<CloseLimit>);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        self.0.closes.set(self.0.closes.get() - 1);
     }
 }
 
@@ -420,15 +437,13 @@ impl EngineAccess {
     where
         F: for<'js> AsyncFnOnce(Ctx<'js>, Rc<Registry>) -> Result<(), Error> + Clone + 'static,
     {
-        let stops = || {
-            self.engine
-                .upgrade()
-                .map(|engine| engine.registry.close_limit.stops.get())
-        };
+        let limit = Rc::clone(&self.engine.upgrade().ok_or(Error::Stopped)?.registry.close_limit);
+        let _closing = limit.enter();
         loop {
-            let before = stops();
+            let before = limit.stops.get();
             match self.run(f.clone()).await {
-                Err(Error::Stopped) if stops().is_some_and(|now| Some(now) != before) => {}
+                // The end of the engine fails each run without a stop.
+                Err(Error::Stopped) if limit.stops.get() != before => {}
                 closed => return closed,
             }
         }
@@ -445,6 +460,7 @@ async fn drive_engine(engine: Rc<Engine>, mut stopped: oneshot::Receiver<()>, re
             () = engine.close_requested.notified() => {},
             () = std::future::poll_fn(|context| {
                 // The drive ends only with the runtime, and the runtime outlives it.
+                engine.registry.close_limit.start_stretch();
                 let polled = drive.as_mut().poll(context);
                 debug_assert!(polled.is_pending());
                 // A poll can end before it runs each job: the lock is busy, or the futures yield. So a rejection gets

@@ -175,7 +175,11 @@ let closing: Promise<void> | undefined;
 
 async function cleanPlugins(): Promise<void> {
   const plugins = loaded.splice(0).reverse();
-  for (const { plugin, abort } of plugins) abort(`the runtime of plugin ${plugin} closed`);
+  for (const { plugin, abort } of plugins) {
+    // A listener of the plugin can loop.
+    if (await endsInTime(() => abort(`the runtime of plugin ${plugin} closed`))) continue;
+    notify(plugin, "error", `The abort listener of the plugin ${STOPPED}`, undefined);
+  }
   for (const { plugin, cleanup } of plugins) {
     if (cleanup === undefined || (await endsInTime(() => clean(plugin, cleanup)))) continue;
     notify(plugin, "error", `The cleanup of the plugin ${STOPPED}`, undefined);

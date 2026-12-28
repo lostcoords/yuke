@@ -1,7 +1,6 @@
 //! The native tool functions register definitions and name removals. They also send plugin notices and events.
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use rquickjs::convert::Coerced;
 use rquickjs::{Ctx, Function, Object, Persistent};
@@ -38,15 +37,6 @@ pub(super) fn add<'js>(
             },
         )?,
     )?;
-    let limit = Rc::clone(&registry.close_limit);
-    object.set(
-        "closeLimitStart",
-        Function::new(ctx.clone(), move |milliseconds: u32| {
-            limit.start(Duration::from_millis(milliseconds.into()));
-        })?,
-    )?;
-    let limit = Rc::clone(&registry.close_limit);
-    object.set("closeLimitEnd", Function::new(ctx.clone(), move || limit.end())?)?;
     add_reports(ctx, object, reports)?;
     let registry = Rc::clone(registry);
     object.set(

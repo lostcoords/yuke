@@ -174,8 +174,7 @@ async fn serve(settings: Settings, started: oneshot::Sender<Result<(), String>>,
         // Nothing reads the snapshot of a view at a quit.
         _ = current.leave().await;
     }
-    // The cleanups have their own limit.
-    display.drawing_interrupt().disarm();
+    display.end_drawing();
     engines.stop().await;
 }
 

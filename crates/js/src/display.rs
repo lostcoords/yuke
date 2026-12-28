@@ -81,8 +81,7 @@ pub struct Display {
     pub(crate) image_mode: ImageMode,
     /// The images of the runtimes by id. A lock of their own lets a decode thread and a hold of the output reach them.
     pub(crate) images: Mutex<HashMap<u32, Image>>,
-    /// The inputs that wait for the frame loop.
-    inputs: Mutex<VecDeque<DisplayInput>>,
+    inputs: Mutex<Inputs>,
     /// A new input wakes the frame loop of the runtime.
     pub(crate) arrived: Notify,
     requests: mpsc::UnboundedSender<DisplayRequest>,
@@ -94,6 +93,14 @@ pub struct Display {
     interrupt: Interrupt,
     /// Stops the engine that draws when it does not take a ctrl+c.
     drawing_interrupt: Interrupt,
+}
+
+/// The inputs that wait for the frame loop.
+#[derive(Default)]
+struct Inputs {
+    queue: VecDeque<DisplayInput>,
+    /// No frame loop follows, so a ctrl+c stops nothing.
+    drawing_ended: bool,
 }
 
 /// The light or dark class of a terminal background.
@@ -273,14 +280,17 @@ impl Display {
 
     /// Give `input` to the frame loop. A call from any thread works.
     pub fn send(&self, input: DisplayInput) {
+        let mut inputs = lock(&self.inputs);
         if let DisplayInput::Event(Event::Key(key)) = &input
             && key.code == Code::Char('c')
-            && key.modifiers == Modifiers::CTRL
+            && key.modifiers.without(Modifiers::CAPS_LOCK | Modifiers::NUM_LOCK) == Modifiers::CTRL
+            && !inputs.drawing_ended
         {
             // A loop of a plugin blocks each key of the user, and this one is the way out.
             self.drawing_interrupt.arm(BREAK_WAIT);
         }
-        lock(&self.inputs).push_back(input);
+        inputs.queue.push_back(input);
+        drop(inputs);
         self.arrived.notify_one();
     }
 
@@ -327,6 +337,12 @@ impl Display {
         &self.interrupt
     }
 
+    /// Tell that no frame loop follows. The cleanups of the engine then run without the interrupt of a ctrl+c.
+    pub fn end_drawing(&self) {
+        lock(&self.inputs).drawing_ended = true;
+        self.drawing_interrupt.disarm();
+    }
+
     /// The interrupt of the engine that draws on this display.
     pub fn drawing_interrupt(&self) -> &Interrupt {
         &self.drawing_interrupt
@@ -344,9 +360,11 @@ impl Display {
     }
 
     pub(crate) fn take_inputs(&self) -> VecDeque<DisplayInput> {
-        let mut inputs = std::mem::take(&mut *lock(&self.inputs));
+        // The lock is held across the disarm, so a ctrl+c that comes now arms the interrupt again.
+        let mut inputs = lock(&self.inputs);
+        let mut taken = std::mem::take(&mut inputs.queue);
         if self.drawing_interrupt.disarm() {
-            inputs.push_front(DisplayInput::Notice(NoticeParams {
+            taken.push_front(DisplayInput::Notice(NoticeParams {
                 session_id: None,
                 level: NoticeLevel::Error,
                 source: "host:yuke".to_owned(),
@@ -354,7 +372,7 @@ impl Display {
                     .to_owned(),
             }));
         }
-        inputs
+        taken
     }
 
     pub(crate) fn frame(&self) -> MutexGuard<'_, Frame> {

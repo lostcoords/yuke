@@ -678,13 +678,11 @@ async function endSession(open: number): Promise<void> {
   for (const scope of state.scopes) {
     for (const job of scope.jobs) job.stop();
   }
-  for (const scope of state.scopes) {
-    scope.abort("the session closed");
-    scope.removeState();
-  }
+  for (const scope of state.scopes) scope.removeState();
   await Promise.all(
     state.scopes.map(async (scope) => {
       const inTime = await endsInTime(async () => {
+        scope.abort("the session closed");
         const cleanup = await scope.settled;
         if (cleanup !== undefined) await scope.clean(cleanup);
         // The work of a job can use what the cleanup leaves, so the close waits for it.

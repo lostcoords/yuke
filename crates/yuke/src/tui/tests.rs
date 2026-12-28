@@ -924,6 +924,22 @@ async fn a_stop_goes_on_after_the_limit_of_a_cleanup_that_loops_in_each_part() {
 }
 
 #[tokio::test(flavor = "local")]
+async fn a_loop_in_an_abort_listener_stops_and_the_cleanup_of_the_plugin_still_runs() {
+    let listens = "export function apply(ctx) {
+      ctx.signal.addEventListener('abort', () => { while (true) {} });
+      return () => ctx.notify('warn', 'the cleanup ran');
+    }";
+
+    let (_, notices) = stop_with("abort_loops", &[("server", listens), ("tui", listens)]).await;
+
+    let part = [
+        "stuck: The abort listener of the plugin did not end in 5 seconds, so yuke goes on without it",
+        "stuck: the cleanup ran",
+    ];
+    assert_eq!(notices, [part, part].concat());
+}
+
+#[tokio::test(flavor = "local")]
 async fn a_loop_after_an_await_in_a_cleanup_stops_at_the_limit_and_the_next_cleanup_still_runs() {
     let place = Place::new("tui", "cleanup_loops_late");
     let ended = place.work.join("ended");
@@ -985,8 +1001,9 @@ async fn ctrl_c_stops_a_loop_of_a_terminal_part_and_the_interface_takes_keys_aga
     until(async || looping.exists()).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
 
+    // A lock key does not hide the ctrl+c.
     display.send(DisplayInput::Event(Event::Key(Key {
-        modifiers: Modifiers::CTRL,
+        modifiers: Modifiers::CTRL | Modifiers::CAPS_LOCK,
         ..Key::new(Code::Char('c'))
     })));
     display.send(DisplayInput::Event(Event::Paste("typed after the loop".to_owned())));

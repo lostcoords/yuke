@@ -112,6 +112,8 @@ async fn serve(
             ended = &mut serve => ended,
         }
     };
+    // The host has its thread again, so the cleanups of the plugins run without the interrupt of a quit.
+    host.display.interrupt().disarm();
     interface.stop().await;
     ended
 }
@@ -185,7 +187,7 @@ impl Host {
                 () = shutdown.cancelled() => return Ok(None),
                 // The host keeps the display, so the requests never end.
                 request = self.requests.recv() => match request {
-                    Some(DisplayRequest::Quit(text)) => return Ok(self.taken(text)),
+                    Some(DisplayRequest::Quit(text)) => return Ok(text),
                     None => return Ok(None),
                     // After a resume the reader sends a resize, which draws every cell again.
                     Some(DisplayRequest::Suspend) => self.display.hold(|| {
@@ -200,12 +202,6 @@ impl Host {
                 }),
             }
         }
-    }
-
-    /// Take the quit with `text`. The host has its thread, so the cleanups of the plugins run without the interrupt.
-    fn taken(&self, text: Option<String>) -> Option<String> {
-        self.display.interrupt().disarm();
-        text
     }
 }
 
