@@ -83,23 +83,73 @@ async fn a_plugin_gets_the_options_of_its_config_item_and_a_reload_reads_them_ag
     client.end().await;
 }
 
-#[tokio::test(flavor = "local")]
-async fn a_reload_during_a_turn_answers_an_error() {
-    let place = Place::new("rpc", "reload_during_a_turn");
+/// A place with the plugin `tools`, a client with a stalled turn, and its session. The plugin then changes to `beta`.
+async fn stalled_turn(name: &str) -> (Place, Client, Value) {
+    let place = Place::new("rpc", name);
+    place.plugin("tools", &tool_plugin("alpha"));
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["tools"] }"#).unwrap();
     let mut client = Client::initialized(&place, Box::new(Stalled)).await;
     let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
     client.request("session/input", input_params(&session, "wait")).await;
     client
         .until(|message| message["params"]["update"]["state"] == "running")
         .await;
+    (place, client, session)
+}
 
-    let refused = client.call("profile/reload", json!({})).await.unwrap_err();
+const WAITS: &str = "The reload waits for the running turns";
 
-    assert_eq!(refused["code"], ResponseError::TURN_ACTIVE);
-    assert_eq!(refused["message"], "a turn runs: reload after it ends");
+#[tokio::test(flavor = "local")]
+async fn a_reload_waits_for_the_running_turn_and_tells_it_before_its_response() {
+    let (_place, mut client, session) = stalled_turn("reload_waits").await;
+
+    let reload = client.request("profile/reload", json!({})).await;
+    client.until(|message| message["params"]["text"] == WAITS).await;
+    // A plugin request of the client does not wait for the turn, and neither does another session.
+    let listed = client.request("plugin/list", json!({})).await;
+    let before = client.until(|message| is_response(message, listed)).await;
+    client.notify("session/cancel", json!({ "sessionId": session })).await;
+    let after = client.until(|message| is_response(message, reload)).await;
+
+    assert!(!before.iter().any(|message| is_response(message, reload)));
+    let at = |holds: &dyn Fn(&Value) -> bool| after.iter().position(holds).unwrap();
+    let idle = at(&|message| is_idle(message));
+    let reloaded = at(&|message| message["method"] == "profile/reloaded");
+    assert!(idle < reloaded && reloaded < after.len() - 1, "{after:?}");
+    assert_eq!(after.last().unwrap()["result"], json!({}));
+    client.end().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_cancelled_reload_stops_its_wait_and_changes_nothing() {
+    let (_place, mut client, session) = stalled_turn("reload_cancelled").await;
+    let reload = client.request("profile/reload", json!({})).await;
+    client.until(|message| message["params"]["text"] == WAITS).await;
+
+    client.notify("request/cancel", json!({ "requestId": reload })).await;
+    let ended = client.until(|message| is_response(message, reload)).await;
     client.notify("session/cancel", json!({ "sessionId": session })).await;
     client.until(is_idle).await;
+    let listed = client.request("plugin/list", json!({})).await;
+    let later = client.until(|message| is_response(message, listed)).await;
+
+    assert_eq!(
+        ended.last().unwrap()["error"]["code"],
+        json!(ResponseError::REQUEST_CANCELLED)
+    );
+    assert!(!later.iter().any(|message| message["method"] == "profile/reloaded"));
     client.end().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_shutdown_does_not_wait_for_a_reload_that_waits_for_a_turn() {
+    let (_place, mut client, _session) = stalled_turn("reload_shutdown").await;
+    client.request("profile/reload", json!({})).await;
+    client.until(|message| message["params"]["text"] == WAITS).await;
+
+    tokio::time::timeout(Duration::from_secs(10), client.end())
+        .await
+        .unwrap();
 }
 
 #[tokio::test(flavor = "local")]

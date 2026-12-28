@@ -362,4 +362,11 @@ pub trait Sessions {
     ///
     /// Returns why the request failed.
     async fn remove_plugin(&self, params: yuke_protocol::RemovePluginParams) -> Result<(), SessionsError>;
+
+    /// Load the server parts of the plugins and the providers again, as `profile/reload` does.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the request failed. A server part cannot reload itself.
+    async fn reload_profile(&self) -> Result<(), SessionsError>;
 }

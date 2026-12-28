@@ -16,7 +16,7 @@ use yuke_protocol::SessionId;
 use super::{Shared, model_of};
 
 /// The models of the terminal parts: none. The server holds the credentials, and the terminal can be on another machine.
-pub(super) struct ServerOnly;
+pub(crate) struct ServerOnly;
 
 const SERVER_ONLY: &str = "only the server part of a plugin can call a model";
 
@@ -169,12 +169,12 @@ mod tests {
     }
 
     /// An app of the test `name` that sends the requests of the model through `transport`.
-    async fn app(name: &str, transport: Box<dyn Transport>) -> App {
+    async fn app(name: &str, transport: Box<dyn Transport>) -> Rc<App> {
         timed_app(name, transport, Rc::new(TokioTimer)).await
     }
 
     /// An app as [`app`] that waits for the retries of a model request with `timer`.
-    async fn timed_app(name: &str, transport: Box<dyn Transport>, timer: Rc<dyn Timer>) -> App {
+    async fn timed_app(name: &str, transport: Box<dyn Transport>, timer: Rc<dyn Timer>) -> Rc<App> {
         let place = Place::new("models", name);
         App::start(
             place.machine(Box::new(with_key), transport),

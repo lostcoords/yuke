@@ -585,7 +585,7 @@ fn machine() -> Result<Machine, String> {
         transport: Arc::clone(&http) as Arc<dyn yuke_ai::transport::Transport>,
         exchange: Arc::clone(&http) as Arc<dyn yuke_ai::transport::Exchange>,
         http,
-        terminal: None,
+        interrupt: yuke_js::Interrupt::default(),
         internal_imports: false,
         test: None,
     })

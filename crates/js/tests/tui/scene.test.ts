@@ -648,7 +648,65 @@ test("the core commands reach the driver", () => {
   const terminal = fakeTerminal();
   const core = new Core(terminal.driver);
   for (const name of ["quit", "suspend", "reload"]) core.commands.run(`core:${name}`);
-  assertEquals(terminal.calls, ["quit", "suspend", ["reload", {}]]);
+  assertEquals(terminal.calls, ["quit", "suspend", "reload server"]);
+});
+
+test("a reload of the terminal parts asks nothing of the server, and another argument reloads nothing", () => {
+  const terminal = fakeTerminal();
+  const core = new Core(terminal.driver);
+  core.commands.run("core:reload", "tui");
+  core.commands.run("core:reload", "all");
+  assertEquals(terminal.calls, ["reload"]);
+  assertEquals(
+    core.notices.list().map((notice) => notice.text),
+    ["/reload takes only tui, not all"],
+  );
+});
+
+test("a reload that fails gives a notice, and a second one asks nothing while the first one waits", async () => {
+  const terminal = fakeTerminal();
+  const first = Promise.withResolvers<void>();
+  let asked = 0;
+  const core = new Core({
+    ...terminal.driver,
+    reloadServer: () => {
+      asked += 1;
+      return first.promise;
+    },
+  });
+  core.commands.run("core:reload");
+  core.commands.run("core:reload");
+  assertEquals(asked, 1);
+
+  first.reject(new Error("config.json: a bad value"));
+  await new Promise((done) => setTimeout(done, 0));
+  assertEquals(
+    core.notices.list().map((notice) => notice.text),
+    ["The reload failed: Error: config.json: a bad value"],
+  );
+  core.commands.run("core:reload");
+  assertEquals(asked, 2);
+});
+
+test("a reload keeps the notices, and only the ones since its start show again", () => {
+  const terminal = fakeTerminal();
+  const before = new Core(terminal.driver);
+  before.notices.add("error", "old", "an old failure");
+  terminal.clock.advance(1);
+  before.commands.run("core:reload");
+  before.notices.add("error", "new", "a new failure");
+  const after = new Core(fakeTerminal().driver);
+  after.notices.add("info", "loaded", "a notice of the load");
+  const shown: string[] = [];
+  after.notices.addListener((notice) => shown.push(notice.text));
+
+  after.event({ type: "start", snapshot: before.snapshot() });
+
+  assertEquals(
+    after.notices.list().map((notice) => notice.text),
+    ["an old failure", "a new failure", "a notice of the load"],
+  );
+  assertEquals(shown, ["a new failure"]);
 });
 
 test("a view that leaves the tree gets its focus loss and its capture cancel", () => {
@@ -826,7 +884,7 @@ test("a reload gives the saved value of the main view back to a factory of the s
     return terminal.screen(next)[0];
   };
   assertEquals(JSON.parse(snapshot), { main: { owner: "notes", state: 1 } });
-  // A snapshot of an older yuke has no `main`, so its factory starts new.
+  // A snapshot without `main` starts the factory new.
   assertEquals(
     [restored("notes", snapshot), restored("other", snapshot), restored("notes", '{"tree":null,"focus":0}')],
     ["note 1", "note 2", "note 2"],

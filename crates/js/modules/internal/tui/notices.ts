@@ -9,17 +9,29 @@ import type { Notice } from "yuke:tui";
 /** The notices that the history keeps. */
 const HISTORY = 100;
 
+/** A notice that a reload keeps. A `recent` one shows again. */
+export interface SavedNotice {
+  readonly notice: Notice;
+  readonly recent: boolean;
+}
+
 export class Notices {
-  readonly #entries: Notice[] = [];
+  readonly #entries: { readonly notice: Notice; readonly at: number }[] = [];
+  readonly #now: () => number;
   /** Each registration is its own entry, so a disposer removes only its own one. */
   readonly #listeners = new Listeners<[Notice]>();
+
+  /** `now` gives the time in milliseconds. */
+  constructor(now: () => number) {
+    this.#now = now;
+  }
 
   /**
    * Add a notice and give it to each listener. A notice with the level, source, text, and session of the last one
    * raises its count.
    */
   add(level: NoticeLevel, source: string, text: string, sessionId?: SessionId): void {
-    const last = this.#entries.at(-1);
+    const last = this.#entries.at(-1)?.notice;
     let notice: Notice;
     if (
       last !== undefined &&
@@ -29,10 +41,10 @@ export class Notices {
       last.sessionId === sessionId
     ) {
       notice = Object.freeze({ ...last, count: last.count + 1 });
-      this.#entries[this.#entries.length - 1] = notice;
+      this.#entries[this.#entries.length - 1] = { notice, at: this.#now() };
     } else {
       notice = Object.freeze({ level, source, text, ...(sessionId === undefined ? {} : { sessionId }), count: 1 });
-      this.#entries.push(notice);
+      this.#entries.push({ notice, at: this.#now() });
       if (this.#entries.length > HISTORY) this.#entries.shift();
     }
     this.#listeners.call(notice);
@@ -40,7 +52,20 @@ export class Notices {
 
   /** The kept notices, the oldest first. */
   list(): readonly Notice[] {
-    return [...this.#entries];
+    return this.#entries.map((entry) => entry.notice);
+  }
+
+  /** What a reload keeps. The notices from the time `since` on are recent. */
+  save(since: number): SavedNotice[] {
+    return this.#entries.map((entry) => ({ notice: entry.notice, recent: entry.at >= since }));
+  }
+
+  /** Put `saved` of the runtime before a reload in front of the history, and give each recent one to the listeners. */
+  restore(saved: readonly SavedNotice[]): void {
+    const at = this.#now();
+    this.#entries.unshift(...saved.map(({ notice }) => ({ notice: Object.freeze(notice), at })));
+    this.#entries.splice(0, this.#entries.length - HISTORY);
+    for (const { notice, recent } of saved) if (recent) this.#listeners.call(notice);
   }
 
   /** Give each later notice to `listener`, and return the disposer. */

@@ -6,14 +6,14 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 use yuke_agent::{Session, Store};
-use yuke_ai::scripted::ScriptedTransport;
+use yuke_ai::scripted::{ScriptedTransport, Stalled};
+use yuke_ai::transport::Transport;
+use yuke_engine::CancellationToken;
 use yuke_js::{Display, DisplayInput, DisplayRequest, Startup};
 use yuke_protocol::{ModelReference, SessionId, SessionSettings, SessionState, SessionTitle};
 use yuke_term::{Capabilities, Code, Event, Key, Modifiers, Size};
 
-use super::{prepare, reload};
-use crate::app::App;
-use crate::rpc::local::LocalTasks;
+use super::{Running, prepare};
 use crate::testing::{Place, with_key};
 
 /// An output that keeps what the frames write.
@@ -119,22 +119,44 @@ fn display_with_requests() -> (Arc<Display>, Output, mpsc::UnboundedReceiver<Dis
 }
 
 /// Start the app of `place` on `display` as the interface does: show the runtime, then load the plugins.
-async fn started(place: &Place, display: &Arc<Display>) -> (App, LocalTasks) {
+async fn started(place: &Place, display: &Arc<Display>) -> Running {
     started_on(place, display, None).await
 }
 
 /// [`started`] with `session` as the session of the startup.
-async fn started_on(place: &Place, display: &Arc<Display>, session: Option<SessionId>) -> (App, LocalTasks) {
+async fn started_on(place: &Place, display: &Arc<Display>, session: Option<SessionId>) -> Running {
+    let transport = ScriptedTransport::new([]);
+    started_with(place, display, session, Box::new(transport)).await
+}
+
+/// [`started_on`] with the model of `transport`.
+async fn started_with(
+    place: &Place,
+    display: &Arc<Display>,
+    session: Option<SessionId>,
+    transport: Box<dyn Transport>,
+) -> Running {
     let startup = Startup {
         folder: "/work".to_owned(),
         session_id: session,
         version: env!("YUKE_VERSION").to_owned(),
     };
-    let machine = place.machine(Box::new(with_key), Box::new(ScriptedTransport::new([])));
+    let machine = place.machine(Box::new(with_key), transport);
     let store = crate::app::open_store(&place.paths.data).await.unwrap();
-    let (app, plugins, server) = prepare(display, machine, store, startup).await.unwrap();
-    app.load_plugins(&plugins).await;
-    (app, server)
+    let (interface, plugins) = prepare(display, machine, store, startup).await.unwrap();
+    interface.app.load_plugins(plugins).await;
+    interface
+}
+
+/// Type `/reload` and `argument` in the chat, and send it. The command is there from the start.
+fn type_reload(display: &Display, argument: &str) {
+    display.send(DisplayInput::Event(Event::Paste(format!("/reload{argument}"))));
+    display.send(DisplayInput::Event(Event::Key(Key::new(Code::Enter))));
+}
+
+/// Load the plugins of `interface` again, as `/reload` does.
+async fn reload(interface: &Running) {
+    interface.app.reload(&CancellationToken::new(), || {}).await.unwrap();
 }
 
 /// A test plugin whose root view draws the newest notice on the first row and the root below it. The views of yuke
@@ -165,18 +187,18 @@ async fn the_console_of_a_plugin_reaches_the_screen_as_a_notice() {
     .unwrap();
     let (display, output) = display();
 
-    let (app, _server) = started(&place, &display).await;
+    let interface = started(&place, &display).await;
 
     output.shows("info console: hello from a plugin").await;
-    app.shutdown().await;
+    interface.stop().await;
 }
 
-/// A plugin whose main view shows its saved id, or `new`.
+/// A plugin whose main view shows its saved id, or `new`. A reload saves the next id.
 const NOTES: &str = "export function apply(ctx) {
   const tui = ctx.tui;
   tui.setMain((mount, saved) => ({
     draw: (canvas) => { canvas.text(0, 0, `note ${saved?.id ?? 'new'}`); },
-    snapshot: () => saved,
+    snapshot: () => ({ id: (saved?.id ?? 3) + 1 }),
   }));
 }";
 
@@ -186,15 +208,16 @@ async fn a_plugin_main_view_gets_its_saved_value_after_a_reload() {
     place.tui_plugin("notes", NOTES);
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["notes"] }"#).unwrap();
     let (display, output) = display();
-    let (mut app, _server) = started(&place, &display).await;
+    let interface = started(&place, &display).await;
     // The plugin loads after the bundled chat, so its main view wins.
     output.shows("note new").await;
 
-    let snapshot = r#"{"main":{"owner":"notes","state":{"id":4}}}"#;
-    reload(Some(&mut app), &display, snapshot.to_owned()).await;
-
+    reload(&interface).await;
     output.shows("note 4").await;
-    app.shutdown().await;
+    reload(&interface).await;
+
+    output.shows("note 5").await;
+    interface.stop().await;
 }
 
 #[tokio::test(flavor = "local")]
@@ -221,14 +244,14 @@ async fn the_load_of_a_terminal_part_waits_for_its_new_server_part_at_the_start_
     write("the first answer");
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["asker"] }"#).unwrap();
     let (display, output) = display();
-    let (mut app, _server) = started(&place, &display).await;
+    let interface = started(&place, &display).await;
     output.contains("the first answer").await;
     write("the second answer");
 
-    reload(Some(&mut app), &display, r"{}".to_owned()).await;
+    reload(&interface).await;
 
     output.contains("the second answer").await;
-    app.shutdown().await;
+    interface.stop().await;
 }
 
 #[tokio::test(flavor = "local")]
@@ -266,13 +289,13 @@ async fn the_parts_of_a_plugin_share_no_module_and_only_the_server_part_can_call
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["halves"] }"#).unwrap();
     let (display, output) = display();
 
-    let (app, _server) = started(&place, &display).await;
+    let interface = started(&place, &display).await;
 
     output.shows(r#"[["tui"],["server"]]"#).await;
     output
         .shows("Error: only the server part of a plugin can call a model")
         .await;
-    app.shutdown().await;
+    interface.stop().await;
 }
 
 /// A busy server part holds the thread of the app, and this test with it. So another thread types, and it tells what the
@@ -297,7 +320,7 @@ async fn the_interface_takes_keys_and_draws_while_a_server_part_is_busy() {
     );
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["busy"] }"#).unwrap();
     let (display, output) = display();
-    let (app, _server) = started(&place, &display).await;
+    let interface = started(&place, &display).await;
     output.contains("Message").await;
     let (keys, screen) = (Arc::clone(&display), output.clone());
     std::fs::write(&go, "").unwrap();
@@ -333,7 +356,7 @@ async fn the_interface_takes_keys_and_draws_while_a_server_part_is_busy() {
     );
     let shown = shown.expect("the screen never showed the text");
     assert!(shown < Duration::from_millis(1500), "the text came after {shown:?}");
-    app.shutdown().await;
+    interface.stop().await;
 }
 
 #[tokio::test(flavor = "local")]
@@ -357,7 +380,7 @@ async fn a_quit_stops_a_server_part_that_never_ends_and_the_app_still_shuts_down
     );
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["endless"] }"#).unwrap();
     let (display, output, mut requests) = display_with_requests();
-    let (app, _server) = started(&place, &display).await;
+    let interface = started(&place, &display).await;
     output.contains("Message").await;
     let (keys, free) = (
         Arc::clone(&display),
@@ -388,7 +411,7 @@ async fn a_quit_stops_a_server_part_that_never_ends_and_the_app_still_shuts_down
     assert_eq!(requests.recv().await, Some(DisplayRequest::Quit(None)));
     free.store(true, std::sync::atomic::Ordering::SeqCst);
     display.interrupt().disarm();
-    app.shutdown().await;
+    interface.stop().await;
 
     assert_eq!(std::fs::read_to_string(&ended).unwrap(), "the cleanup ran");
     let in_time = tokio::task::spawn_blocking(move || typist.join().unwrap())
@@ -410,10 +433,10 @@ async fn options_that_no_part_of_a_plugin_takes_give_a_notice_and_options_of_one
     std::fs::write(place.paths.config.join("config.json"), config.to_string()).unwrap();
     let (display, output) = display();
 
-    let (app, _server) = started(&place, &display).await;
+    let interface = started(&place, &display).await;
 
     output.contains("The terminal part of plugin lost did not load").await;
-    app.shutdown().await;
+    interface.stop().await;
 }
 
 #[tokio::test(flavor = "local")]
@@ -429,18 +452,18 @@ async fn a_notice_of_a_new_plugin_during_a_reload_shows_in_the_new_interface() {
     );
     std::fs::write(place.paths.config.join("config.json"), "{}").unwrap();
     let (display, output) = display();
-    let (mut app, _server) = started(&place, &display).await;
+    let interface = started(&place, &display).await;
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["talker"] }"#).unwrap();
 
-    reload(Some(&mut app), &display, r"{}".to_owned()).await;
+    reload(&interface).await;
     yuke_js::wait_for_settled().await;
 
     output.contains("the server part speaks").await;
-    app.shutdown().await;
+    interface.stop().await;
 }
 
 #[tokio::test(flavor = "local")]
-async fn a_dropped_reload_loses_no_cleanup_of_the_old_and_the_new_plugins() {
+async fn a_reload_during_a_load_that_never_ends_replaces_it_and_loses_no_cleanup() {
     let place = Place::new("tui", "reload_quit");
     let ended = place.work.join("ended");
     let write = |version: &str, load: &str| {
@@ -453,31 +476,36 @@ async fn a_dropped_reload_loses_no_cleanup_of_the_old_and_the_new_plugins() {
             ended.display()
         );
         // The new terminal part never ends its load.
-        let hangs = if load.is_empty() {
-            ""
+        let tui = if load.is_empty() {
+            format!(
+                "export function apply(ctx) {{
+                   ctx.tui.wrapRoot(() => ({{ draw: (canvas) => canvas.text(0, 0, 'the {version} part draws') }}));
+                 }}"
+            )
         } else {
-            "await new Promise(() => {});"
+            "export async function apply(ctx) {
+               ctx.notify('warn', 'the new part loads');
+               await new Promise(() => {});
+             }"
+            .to_owned()
         };
-        let tui = format!("export async function apply() {{ {hangs} }}");
         place.plugin_parts("closer", &[("server", &source), ("tui", &tui)]);
     };
     write("old", "");
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["closer"] }"#).unwrap();
-    let (display, _output) = display();
-    let (mut app, _server) = started(&place, &display).await;
+    let (display, output) = display();
+    let interface = started(&place, &display).await;
+    output.contains("the old part draws").await;
     write("new", "await undefined;");
 
-    let dropped = tokio::time::timeout(
-        Duration::from_millis(500),
-        reload(Some(&mut app), &display, r"{}".to_owned()),
-    )
-    .await;
-    // A later reload stops what the dropped one left.
+    reload(&interface).await;
+    // The load of the new terminal part has started.
+    output.contains("the new part loads").await;
     write("last", "");
-    reload(Some(&mut app), &display, r"{}".to_owned()).await;
-    app.shutdown().await;
+    reload(&interface).await;
+    output.contains("the last part draws").await;
+    interface.stop().await;
 
-    assert!(dropped.is_err(), "the reload ended");
     assert_eq!(std::fs::read_to_string(&ended).unwrap(), "old new last ");
 }
 
@@ -491,12 +519,12 @@ async fn the_bundled_sessions_list_opens_through_the_service_of_the_bundled_chat
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["opener"] }"#).unwrap();
     let (display, output) = display();
 
-    let (app, _server) = started(&place, &display).await;
+    let interface = started(&place, &display).await;
 
     // The screen of the test reads bytes, so it matches the ASCII start of the head row: the folder of the list.
     // The footer of the sessions dialog names the other scope.
     output.shows(" tab: every folder").await;
-    app.shutdown().await;
+    interface.stop().await;
 }
 
 #[tokio::test(flavor = "local")]
@@ -515,7 +543,7 @@ async fn a_bundled_plugin_checks_its_options_at_the_start_and_at_a_reload() {
     };
     config(r#""no""#);
     let (display, output) = display();
-    let (mut app, _server) = started(&place, &display).await;
+    let interface = started(&place, &display).await;
     output.contains("Plugin bar did not load").await;
     assert!(
         output.rows().iter().all(|row| !row.contains("marked")),
@@ -524,18 +552,14 @@ async fn a_bundled_plugin_checks_its_options_at_the_start_and_at_a_reload() {
     );
 
     config("[]");
-    reload(Some(&mut app), &display, r"{}".to_owned()).await;
+    reload(&interface).await;
     output.contains("marked").await;
 
     config(r#""no""#);
-    reload(Some(&mut app), &display, r"{}".to_owned()).await;
+    reload(&interface).await;
+    until(async || output.rows().iter().all(|row| !row.contains("marked"))).await;
     output.contains("Plugin bar did not load").await;
-    assert!(
-        output.rows().iter().all(|row| !row.contains("marked")),
-        "{:?}",
-        output.rows()
-    );
-    app.shutdown().await;
+    interface.stop().await;
 }
 
 /// A saved session of `place` that no app holds open.
@@ -565,11 +589,14 @@ async fn the_chat_opens_the_session_of_the_startup() {
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["opened"] }"#).unwrap();
     let (display, output) = display();
 
-    let (app, _server) = started_on(&place, &display, Some(id)).await;
+    let interface = started_on(&place, &display, Some(id)).await;
 
     output.contains(&format!("opened {id}")).await;
-    assert_eq!(app.sessions().get(id).await.unwrap().state, SessionState::Idle);
-    app.shutdown().await;
+    assert_eq!(
+        interface.app.sessions().get(id).await.unwrap().state,
+        SessionState::Idle
+    );
+    interface.stop().await;
 }
 
 /// A test plugin whose root view draws `tui.startup` as JSON.
@@ -585,37 +612,32 @@ async fn the_startup_gives_the_folder_the_session_and_the_version_of_the_start()
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["startup"] }"#).unwrap();
     let id = saved_session(&place).await;
     let (display, output) = display();
-    let (app, _server) = started_on(&place, &display, Some(id)).await;
+    let interface = started_on(&place, &display, Some(id)).await;
     let version = env!("YUKE_VERSION");
     output
         .shows(&format!(
             r#"{{"folder":"/work","sessionId":"{id}","version":"{version}"}}"#
         ))
         .await;
-    app.shutdown().await;
-}
-
-#[tokio::test(flavor = "local")]
-async fn a_reload_while_the_first_plugins_load_gives_a_notice() {
-    let (display, _output) = display();
-
-    reload(None, &display, "{}".to_owned()).await;
-
-    let messages: Vec<String> = display.take_notices().into_iter().map(|notice| notice.text).collect();
-    assert_eq!(messages, ["The reload failed: yuke is still loading the plugins"]);
+    interface.stop().await;
 }
 
 #[tokio::test(flavor = "local")]
 async fn a_title_renamed_through_the_terminal_appears_in_the_picker_after_a_restart() {
     let place = Place::new("tui", "rename_session_title");
     let id = saved_session(&place).await;
+    // The banner loads after the bundled plugins, so it shows that their commands are there.
+    banner(&place, "ready");
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["banner"] }"#).unwrap();
     let (display, output) = display();
-    let (app, _server) = started_on(&place, &display, Some(id)).await;
-    app.sessions()
+    let interface = started_on(&place, &display, Some(id)).await;
+    interface
+        .app
+        .sessions()
         .rename(id, SessionTitle::new("Before rename").unwrap())
         .await
         .unwrap();
-    output.shows("Message").await;
+    output.shows("ready").await;
 
     display.send(DisplayInput::Event(Event::Paste("/rename".to_owned())));
     display.send(DisplayInput::Event(Event::Key(Key::new(Code::Enter))));
@@ -628,7 +650,7 @@ async fn a_title_renamed_through_the_terminal_appears_in_the_picker_after_a_rest
     display.send(DisplayInput::Event(Event::Key(Key::new(Code::Enter))));
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            if app.sessions().get(id).await.unwrap().session.title.as_deref() == Some("Saved from TUI") {
+            if interface.app.sessions().get(id).await.unwrap().session.title.as_deref() == Some("Saved from TUI") {
                 break;
             }
             tokio::task::yield_now().await;
@@ -636,33 +658,105 @@ async fn a_title_renamed_through_the_terminal_appears_in_the_picker_after_a_rest
     })
     .await
     .unwrap();
-    app.shutdown().await;
+    interface.stop().await;
 
     let (restarted_display, restarted_output) = self::display();
-    let (restarted, _server) = started_on(&place, &restarted_display, Some(id)).await;
-    restarted_output.shows("Message").await;
+    let restarted = started_on(&place, &restarted_display, Some(id)).await;
+    restarted_output.shows("ready").await;
     restarted_display.send(DisplayInput::Event(Event::Paste("/sessions".to_owned())));
     restarted_display.send(DisplayInput::Event(Event::Key(Key::new(Code::Enter))));
     restarted_output.contains("Saved from TUI").await;
     assert_eq!(
-        restarted.sessions().get(id).await.unwrap().session.title.as_deref(),
+        restarted.app.sessions().get(id).await.unwrap().session.title.as_deref(),
         Some("Saved from TUI")
     );
-    restarted.shutdown().await;
+    restarted.stop().await;
+}
+
+/// A plugin whose terminal part draws `text` on the first row, above the chat.
+fn banner(place: &Place, text: &str) {
+    place.tui_plugin(
+        "banner",
+        &format!(
+            "export function apply(ctx) {{
+               ctx.tui.wrapRoot((mount, inner) => ({{
+                 layout: (size) => [{{ view: inner, rect: {{ column: 0, row: 1, width: size.width, height: size.height - 1 }} }}],
+                 draw: (canvas) => canvas.text(0, 0, '{text}'),
+               }}));
+             }}"
+        ),
+    );
 }
 
 #[tokio::test(flavor = "local")]
-async fn a_quit_during_a_reload_keeps_its_text_and_drops_the_other_requests() {
-    let (sender, mut requests) = mpsc::unbounded_channel();
-    for request in [
-        DisplayRequest::Suspend,
-        DisplayRequest::Reload("{}".to_owned()),
-        DisplayRequest::Quit(Some("bye".to_owned())),
-    ] {
-        sender.send(request).unwrap();
-    }
-    drop(sender);
+async fn a_reload_of_the_terminal_parts_needs_no_end_of_a_turn_and_loses_no_typed_text() {
+    let place = Place::new("tui", "reload_tui_during_a_turn");
+    let id = saved_session(&place).await;
+    let closed = place.work.join("closed");
+    banner(&place, "the first banner");
+    place.plugin(
+        "keeper",
+        &format!(
+            "import {{ writeTextFile }} from 'yuke:fs';
+             export function apply() {{ return () => writeTextFile('{}', 'closed'); }}",
+            closed.display()
+        ),
+    );
+    std::fs::write(
+        place.paths.config.join("config.json"),
+        r#"{ "plugins": ["banner", "keeper"] }"#,
+    )
+    .unwrap();
+    let (display, output) = display();
+    let interface = started_with(&place, &display, Some(id), Box::new(Stalled)).await;
+    output.shows("the first banner").await;
+    display.send(DisplayInput::Event(Event::Paste("work".to_owned())));
+    display.send(DisplayInput::Event(Event::Key(Key::new(Code::Enter))));
+    let state = async || interface.app.sessions().get(id).await.unwrap().state;
+    until(async || state().await == SessionState::Running).await;
+    banner(&place, "the second banner");
 
-    assert_eq!(super::quit(&mut requests).await, Some("bye".to_owned()));
-    assert_eq!(super::quit(&mut requests).await, None);
+    type_reload(&display, " tui");
+    display.send(DisplayInput::Event(Event::Paste("a draft of the user".to_owned())));
+
+    output.shows("the second banner").await;
+    output.contains("a draft of the user").await;
+    assert_eq!(state().await, SessionState::Running);
+    assert!(!closed.exists(), "the server part stopped");
+    interface.stop().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_reload_during_a_turn_waits_for_its_end_and_then_loads_both_parts() {
+    let place = Place::new("tui", "reload_after_a_turn");
+    let id = saved_session(&place).await;
+    banner(&place, "the first banner");
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["banner"] }"#).unwrap();
+    let (display, output) = display();
+    let interface = started_with(&place, &display, Some(id), Box::new(Stalled)).await;
+    output.shows("the first banner").await;
+    display.send(DisplayInput::Event(Event::Paste("work".to_owned())));
+    display.send(DisplayInput::Event(Event::Key(Key::new(Code::Enter))));
+    let state = async || interface.app.sessions().get(id).await.unwrap().state;
+    until(async || state().await == SessionState::Running).await;
+    banner(&place, "the second banner");
+
+    type_reload(&display, "");
+    output.contains("The reload waits for the running turns").await;
+    output.shows("the first banner").await;
+    interface.app.sessions().cancel(id);
+
+    output.shows("the second banner").await;
+    interface.stop().await;
+}
+
+/// Wait until `holds` gives true.
+async fn until(mut holds: impl AsyncFnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !holds().await {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .unwrap();
 }

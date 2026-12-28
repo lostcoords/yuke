@@ -155,6 +155,10 @@ impl Observer for Noticed {
         self.observer.catalog_changed();
     }
 
+    fn profile_reloaded(&self) {
+        self.observer.profile_reloaded();
+    }
+
     fn session_opened(&self, session: SessionId, parent: Option<SessionId>) {
         self.observer.session_opened(session, parent);
     }

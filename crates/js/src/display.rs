@@ -60,8 +60,6 @@ pub enum DisplayRequest {
     Quit(Option<String>),
     /// `term.suspend()` ran: give the terminal to the shell until the shell resumes yuke.
     Suspend,
-    /// `term.reload(snapshot)` ran: load the plugins again, and give `snapshot` to the start event of the new runtime.
-    Reload(String),
 }
 
 /// The cell grid of the terminal interface, its output, the queue of [`DisplayInput`], and the sender of [`DisplayRequest`]. Give it
@@ -80,35 +78,15 @@ pub struct Display {
     pub(crate) image_mode: ImageMode,
     /// The images of the runtimes by id. A lock of their own lets a decode thread and a hold of the output reach them.
     pub(crate) images: Mutex<HashMap<u32, Image>>,
-    inputs: Mutex<Inputs>,
+    /// The inputs that wait for the frame loop.
+    inputs: Mutex<VecDeque<DisplayInput>>,
     /// A new input wakes the frame loop of the runtime.
     pub(crate) arrived: Notify,
     requests: mpsc::UnboundedSender<DisplayRequest>,
+    /// `term.reload()` ran.
+    reload: Notify,
     /// Stops the engine that holds the thread of the host after a quit.
     interrupt: Interrupt,
-}
-
-/// The inputs that wait for the frame loop.
-#[derive(Default)]
-struct Inputs {
-    queue: VecDeque<DisplayInput>,
-    /// The notices that wait for the end of a [`HeldNotices`], or `None` without one.
-    held: Option<Vec<NoticeParams>>,
-}
-
-/// Keeps each new notice from the frame loop until its drop. During a reload, the old runtime would take the notices of
-/// the new plugins and end with them.
-#[derive(Debug)]
-pub struct HeldNotices<'a>(&'a Display);
-
-impl Drop for HeldNotices<'_> {
-    fn drop(&mut self) {
-        let mut inputs = lock(&self.0.inputs);
-        let held = inputs.held.take().unwrap_or_default();
-        inputs.queue.extend(held.into_iter().map(DisplayInput::Notice));
-        drop(inputs);
-        self.0.arrived.notify_one();
-    }
 }
 
 /// The light or dark class of a terminal background.
@@ -273,6 +251,7 @@ impl Display {
             inputs: Mutex::default(),
             arrived: Notify::new(),
             requests,
+            reload: Notify::new(),
             interrupt: Interrupt::default(),
         });
         let weak = Arc::downgrade(&display);
@@ -284,19 +263,18 @@ impl Display {
 
     /// Give `input` to the frame loop. A call from any thread works.
     pub fn send(&self, input: DisplayInput) {
-        let mut inputs = lock(&self.inputs);
-        match (input, &mut inputs.held) {
-            (DisplayInput::Notice(notice), Some(held)) => held.push(notice),
-            (input, _) => inputs.queue.push_back(input),
-        }
-        drop(inputs);
+        lock(&self.inputs).push_back(input);
         self.arrived.notify_one();
     }
 
-    /// Hold each new notice until the drop of the result. One hold runs at a time.
-    pub fn hold_notices(&self) -> HeldNotices<'_> {
-        lock(&self.inputs).held = Some(Vec::new());
-        HeldNotices(self)
+    /// Ask for a reload of the terminal parts.
+    pub(crate) fn request_reload(&self) {
+        self.reload.notify_one();
+    }
+
+    /// Wait for `term.reload()`. Many calls before the wait count as one.
+    pub async fn reload_requested(&self) {
+        self.reload.notified().await;
     }
 
     /// Wait until the output wrote each frame, then run `f`, such as a write of the host to the terminal. A frame waits
@@ -338,7 +316,7 @@ impl Display {
     }
 
     pub(crate) fn take_inputs(&self) -> VecDeque<DisplayInput> {
-        std::mem::take(&mut lock(&self.inputs).queue)
+        std::mem::take(&mut lock(&self.inputs))
     }
 
     pub(crate) fn frame(&self) -> MutexGuard<'_, Frame> {

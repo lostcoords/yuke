@@ -172,6 +172,7 @@ async fn hidden(name: &str) -> Started {
          term.run({
            event: (event) => { seen.push(event); },
            draw: () => { frames += 1; term.text(0, 0, `frame ${frames}`, undefined, 0, term.width); term.cursor(globalThis.cursor); },
+           snapshot: () => seen.map((event) => event.type).join(),
          });",
     )
     .await
@@ -619,7 +620,7 @@ async fn quit_suspend_and_reload_reach_the_host_and_a_scheme_change_asks_for_the
     let (runtime, _reports, display, output, mut requests) = started("quit_and_suspend_reach_the_host").await;
     evaluate::<()>(
         &runtime,
-        "term.quit(); term.quit('bye'); term.suspend(); term.reload('{\"main\":2}');",
+        "term.quit(); term.quit('bye'); term.suspend(); term.reload();",
     )
     .await
     .unwrap();
@@ -629,10 +630,9 @@ async fn quit_suspend_and_reload_reach_the_host_and_a_scheme_change_asks_for_the
         Some(DisplayRequest::Quit(Some("bye".to_owned())))
     );
     assert_eq!(requests.recv().await, Some(DisplayRequest::Suspend));
-    assert_eq!(
-        requests.recv().await,
-        Some(DisplayRequest::Reload(r#"{"main":2}"#.to_owned()))
-    );
+    tokio::time::timeout(Duration::from_secs(5), display.reload_requested())
+        .await
+        .unwrap();
     output.clear(&display);
     display.send(DisplayInput::Event(Event::SchemeChanged));
     // The scheme change gives the handler no event, so the key is the next event.
@@ -699,6 +699,38 @@ async fn a_frame_asked_before_the_run_waits_for_it() {
     .unwrap();
     crate::wait_for_settled().await;
     assert!(evaluate::<bool>(&runtime, "return frames === 1;").await.unwrap());
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_runtime_that_leaves_gives_its_snapshot_and_leaves_each_later_input_to_the_next_one() {
+    let (first, _reports, display, _output, _requests) = started("a_runtime_that_leaves").await;
+    let folder = folder("a_runtime_that_leaves_next");
+    let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
+    options.interface = Some(interface(Arc::clone(&display)));
+    let (mut next, _next_reports) = Runtime::start(options).await.unwrap();
+    global_term(&next).await;
+    evaluate::<()>(
+        &next,
+        "globalThis.seen = []; term.run({ event: (event) => { seen.push(event); }, draw() {} });",
+    )
+    .await
+    .unwrap();
+    display.send(key('a'));
+    crate::wait_for_settled().await;
+
+    let snapshot = first.leave().await.unwrap();
+    display.send(key('b'));
+    next.show(snapshot.clone());
+    for _ in 0..3 {
+        display.send(key('c'));
+        crate::wait_for_settled().await;
+    }
+
+    assert_eq!(snapshot.as_deref(), Some("start,key"));
+    let count = "return seen.length;";
+    assert_eq!(evaluate::<u32>(&first, count).await.unwrap(), 2);
+    assert_eq!(evaluate::<u32>(&next, count).await.unwrap(), 5);
+    assert_eq!(first.leave().await.unwrap(), None);
 }
 
 #[tokio::test(flavor = "local")]

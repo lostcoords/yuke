@@ -260,6 +260,11 @@ impl SessionService {
         live.close().await;
     }
 
+    /// Wait for the end of an open or a close. The wait starts at the call.
+    pub(super) fn settled(&self) -> tokio::sync::futures::Notified<'_> {
+        self.settled.notified()
+    }
+
     /// Refuse each open and close until the drop of the result, and give each open session.
     ///
     /// # Errors

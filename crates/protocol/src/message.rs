@@ -216,7 +216,9 @@ client_requests!(
     "plugin/remove" => RemovePlugin(crate::RemovePluginParams) -> EmptyResult,
     /// Load the plugins of `config.json` and the providers of `providers.json` again. Each open session stays open, and
     /// its next turn takes the tools and hooks of the new plugins.
-    /// - It fails while a turn runs. Then nothing changes.
+    /// - It waits for the end of the running turns, and a notice tells it. `request/cancel` and the end of the client's
+    ///   input stop only this wait.
+    /// - Each client gets `profile/reloaded` before the response.
     /// - It fails when the server cannot read or check a file. Then the old plugins and providers stay.
     /// - A plugin that does not load sends a notice, and the other plugins load.
     /// - The next request of an open session can miss the prompt cache when the reload changes the tools of that session.
@@ -253,8 +255,9 @@ pub enum ClientNotification {
     #[serde(rename = "session/background")]
     Background(SessionParams),
     /// Stop a request of this client: `extension/request`, `session/waitForIdle`, `job/stop`, `plugin/sync`, `plugin/check`,
-    /// `plugin/find`, or `plugin/add`. A cancel of another request does nothing. The request still gets a response: the
-    /// error -32015, or the result when it came first. A cancelled `job/stop` ends only the wait: the job still stops.
+    /// `plugin/find`, `plugin/add`, or a `profile/reload` that waits. A cancel of another request does nothing. The request
+    /// still gets a response: the error -32015, or the result when it came first. A cancelled `job/stop` ends only the
+    /// wait: the job still stops.
     #[serde(rename = "request/cancel")]
     CancelRequest(CancelRequestParams),
 }
@@ -303,6 +306,10 @@ pub enum ServerNotification {
     /// `catalog/list` again.
     #[serde(rename = "catalog/changed")]
     CatalogChanged(EmptyParams),
+    /// A client loaded the profile again with `profile/reload`. The plugins, their commands, and the models can differ,
+    /// so a client reads what it shows of them again.
+    #[serde(rename = "profile/reloaded")]
+    ProfileReloaded(EmptyParams),
 }
 
 /// The params of `notice`.

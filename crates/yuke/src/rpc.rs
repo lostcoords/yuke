@@ -174,7 +174,7 @@ pub(crate) async fn serve(
     let server = Rc::new(Server {
         sessions: Rc::clone(app.sessions()),
         shared: Rc::clone(app.shared()),
-        app: tokio::sync::Mutex::new(Some(app)),
+        app: Rc::clone(&app),
         hub: Rc::clone(&hub),
         instance_id: InstanceId::generate(),
         stopping: Cell::new(false),
@@ -224,9 +224,7 @@ pub(crate) async fn serve(
     drop(socket);
     server.stopping.set(true);
     running.wait().await;
-    if let Some(app) = server.app.lock().await.take() {
-        app.shutdown().await;
-    }
+    app.shutdown().await;
     drop(readers);
     hub.disconnect_all(drain_limit).await;
     Ok(())
@@ -393,8 +391,7 @@ pub(crate) async fn connect(
 struct Server {
     sessions: Rc<SessionService>,
     shared: Rc<Shared>,
-    /// A reload changes the app, and the shutdown takes it.
-    app: tokio::sync::Mutex<Option<App>>,
+    app: Rc<App>,
     hub: Rc<Hub>,
     instance_id: InstanceId,
     /// The shutdown started, so each new request fails.
@@ -485,6 +482,7 @@ impl Server {
                     reply.send(idle.map(|()| ServerResult::WaitForIdle(EmptyResult {})));
                 });
             }
+            ClientRequest::ReloadProfile(EmptyParams {}) => self.reload(connection, id, reply),
             call => {
                 let turn = lane_of(&call).map(|lane| connection.lanes.enter(lane));
                 // A drop of these stops the Git process, and it leaves the files whole.
@@ -523,6 +521,23 @@ impl Server {
         }
     }
 
+    /// Start the reload that the request `id` of `connection` asks for. A turn that it waits for has no limit, and the
+    /// shutdown of the app ends the reload, so the shutdown must not wait for this.
+    fn reload(&self, connection: &mut Connection, id: RequestId, reply: Reply) {
+        let app = Rc::clone(&self.app);
+        let turn = connection.lanes.enter(Lane::Profile);
+        let (ends, token) = connection.cancellable(id, true);
+        let counted = connection.in_flight.enter();
+        tokio::task::spawn_local(async move {
+            let _counted = counted;
+            let turn = turn.wait().await;
+            // The later plugin requests of the client do not wait for the turns of the sessions.
+            let reloaded = app.reload(&token, || drop(turn)).await;
+            drop(ends);
+            reply.send(reloaded.map(|()| ServerResult::ReloadProfile(EmptyResult {})));
+        });
+    }
+
     /// Do what `notification` asks. One for a session comes after the earlier requests of `connection` for it.
     fn notified(&self, connection: &mut Connection, running: &Running, notification: ClientNotification) {
         let (session, act): (SessionId, fn(&SessionService, SessionId)) = match notification {
@@ -551,6 +566,7 @@ impl Server {
             | ClientRequest::ServeExtensions(_)
             | ClientRequest::StopJob(_)
             | ClientRequest::WaitForIdle(_)
+            | ClientRequest::ReloadProfile(_)
             | ClientRequest::RequestExtension(_) => {
                 unreachable!("`requested` answers this request")
             }
@@ -680,11 +696,6 @@ impl Server {
                 shared.remove_plugin(params).await?;
                 Ok(ServerResult::RemovePlugin(EmptyResult {}))
             }
-            ClientRequest::ReloadProfile(EmptyParams {}) => {
-                let mut app = self.app.lock().await;
-                app.as_mut().ok_or(AppError::Stopped)?.reload().await?;
-                Ok(ServerResult::ReloadProfile(EmptyResult {}))
-            }
             ClientRequest::PutBlob(params) => Ok(ServerResult::PutBlob(
                 sessions.put_blob(params.session_id, params.data).await?,
             )),
@@ -719,8 +730,7 @@ fn lane_of(call: &ClientRequest) -> Option<Lane> {
         | ClientRequest::ApplyPlugins(_)
         | ClientRequest::FindPlugins(_)
         | ClientRequest::AddPlugins(_)
-        | ClientRequest::RemovePlugin(_)
-        | ClientRequest::ReloadProfile(_) => return Some(Lane::Profile),
+        | ClientRequest::RemovePlugin(_) => return Some(Lane::Profile),
         ClientRequest::NewSession(params) => params.parent?,
         ClientRequest::ForkSession(params) => params.session_id,
         ClientRequest::LoadSession(params) => params.session_id,
@@ -741,6 +751,7 @@ fn lane_of(call: &ClientRequest) -> Option<Lane> {
         | ClientRequest::ServeExtensions(_)
         | ClientRequest::StopJob(_)
         | ClientRequest::WaitForIdle(_)
+        | ClientRequest::ReloadProfile(_)
         | ClientRequest::RequestExtension(_)
         | ClientRequest::ListSessions(_)
         | ClientRequest::ListCatalog(_)
@@ -897,7 +908,7 @@ fn response_error(error: &AppError) -> ResponseError {
         AppError::NotOpen(_) => ResponseError::SESSION_NOT_FOUND,
         AppError::Invalid(_) => ResponseError::INVALID_PARAMS,
         AppError::Open(_) => ResponseError::SESSION_OPEN,
-        AppError::Busy | AppError::TurnRuns => ResponseError::TURN_ACTIVE,
+        AppError::Busy => ResponseError::TURN_ACTIVE,
         AppError::Changing(_) | AppError::Reloading => ResponseError::TRY_AGAIN,
         AppError::Stopped => ResponseError::STOPPING,
         AppError::NoJob(_) => ResponseError::JOB_NOT_FOUND,

@@ -520,6 +520,10 @@ impl Observer for Hub {
         self.send(None, &ServerNotification::CatalogChanged(EmptyParams {}));
     }
 
+    fn profile_reloaded(&self) {
+        self.send(None, &ServerNotification::ProfileReloaded(EmptyParams {}));
+    }
+
     fn session_opened(&self, session: SessionId, parent: Option<SessionId>) {
         let Some(parent) = parent else { return };
         let subscribers: Vec<ClientId> = self

@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::cell::{OnceCell, RefCell};
 use std::ffi::OsString;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use tokio::sync::MutexGuard;
 use tokio::sync::mpsc;
 use yuke_agent::MemoryStore;
 use yuke_ai::scripted::{Call, ScriptedAnswer, ScriptedTransport, Sent};
@@ -428,21 +430,27 @@ impl TestHost for AppTestHost {
 
 /// The app of one test, and the owner of its runtime for the runner.
 pub(crate) struct TestPlace {
-    app: App,
+    app: Rc<App>,
     /// The server of the terminal parts.
     server: LocalTasks,
     host: Rc<AppTestHost>,
 }
 
 impl TestRuntime for TestPlace {
-    fn runtime(&self) -> &Runtime {
-        &self.app.server.engine.runtime
+    fn runtime(&self) -> impl Deref<Target = Runtime> {
+        let slot = self.app.server.try_lock().ok();
+        let runtime = slot
+            .and_then(|slot| MutexGuard::try_map(slot, |slot| slot.as_mut().map(|slot| &mut slot.engine.runtime)).ok());
+        let Some(runtime) = runtime else {
+            unreachable!("no load, no reload, and no shutdown runs beside a test")
+        };
+        runtime
     }
 
     async fn shutdown(self, timed_out: bool) -> Result<(), TestError> {
         // A test past its time limit can still loop, and the close of the sessions would wait for it.
         if timed_out {
-            self.app.server.engine.runtime.interrupt();
+            self.runtime().interrupt();
         }
         // A host that the test did not close checks its script here, so an unused reply still fails the test.
         let unchecked = self.host.created.get() && !self.host.closed.get();
@@ -491,7 +499,7 @@ impl TestPlace {
             transport: Arc::new(host.transport.clone()),
             exchange: Arc::clone(&http) as _,
             http,
-            terminal: None,
+            interrupt: yuke_js::Interrupt::default(),
             internal_imports,
             test: Some(TestSetup {
                 cache: cache.to_owned(),

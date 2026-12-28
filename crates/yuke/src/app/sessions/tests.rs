@@ -19,11 +19,11 @@ impl Observer for Silent {
     fn notice(&self, _notice: NoticeParams) {}
 }
 
-async fn started(place: &Place) -> App {
+async fn started(place: &Place) -> Rc<App> {
     started_with(place, Box::new(ScriptedTransport::default())).await
 }
 
-async fn started_with(place: &Place, transport: Box<dyn Transport>) -> App {
+async fn started_with(place: &Place, transport: Box<dyn Transport>) -> Rc<App> {
     let machine = place.machine(Box::new(with_key), transport);
     let store = open_store(&place.paths.data).await.unwrap();
     App::start(machine, RunMode::Server, Rc::new(Silent), store, Rc::new(TokioTimer))

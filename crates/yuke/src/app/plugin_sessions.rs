@@ -228,4 +228,9 @@ impl Sessions for PluginSessions {
     async fn remove_plugin(&self, params: yuke_protocol::RemovePluginParams) -> Result<(), SessionsError> {
         Ok(self.shared.remove_plugin(params).await?)
     }
+
+    async fn reload_profile(&self) -> Result<(), SessionsError> {
+        // The reload would wait for the turn or the request that asks for it.
+        Err("a server part cannot reload the plugins".into())
+    }
 }

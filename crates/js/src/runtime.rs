@@ -270,6 +270,19 @@ impl Runtime {
         }
     }
 
+    /// End the frame loop, and give the snapshot of its handler for the start event of the next runtime. `None` without a
+    /// handler. The JavaScript goes on, so its cleanups run at the stop.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Script`] when the handler throws, and [`Error::Stopped`] when the engine has ended.
+    pub async fn leave(&self) -> Result<Option<String>, Error> {
+        let frames = Rc::clone(&self.access.engine.upgrade().ok_or(Error::Stopped)?.frames);
+        self.access()
+            .run(async move |ctx: Ctx<'_>, _registry: Rc<Registry>| caught(&ctx, frames.leave(&ctx)))
+            .await
+    }
+
     /// Stop the JavaScript and wait for the end of the task.
     ///
     /// # Errors

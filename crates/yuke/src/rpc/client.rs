@@ -20,11 +20,11 @@ use yuke_protocol::{
     InputSource, InteractionId, InteractionRespondParams, InteractionResponse, JobId, ListCatalogParams,
     ListCatalogResult, ListEventsParams, ListPluginsResult, ListSessionsParams, ListSessionsResult, LiveUpdate,
     LoadHistory, LoadSessionParams, LoginId, LoginOutcome, LoginParams, LoginResult, LogoutParams,
-    McpCompleteLoginParams, McpLoginParams, McpLoginResult, McpLogoutParams, NewSessionParams, PutBlobParams,
-    RemoveInputParams, RemovePluginParams, RenameSessionParams, RequestExtensionParams, RequestId, ResponseError,
-    ServerNotification, ServerResult, SessionId, SessionParams, SessionRow, SessionSettings, SessionSnapshot,
-    SessionState, SessionTitle, SessionUpdate, SessionUpdateParams, SetApiKeyParams, SetSettingsParams, StateUpdate,
-    StopJobParams, StoredEvent, SyncPluginsResult,
+    McpCompleteLoginParams, McpLoginParams, McpLoginResult, McpLogoutParams, NewSessionParams, NoticeParams,
+    PluginLoad, PutBlobParams, RemoveInputParams, RemovePluginParams, RenameSessionParams, RequestExtensionParams,
+    RequestId, ResponseError, ServerNotification, ServerResult, SessionId, SessionParams, SessionRow, SessionSettings,
+    SessionSnapshot, SessionState, SessionTitle, SessionUpdate, SessionUpdateParams, SetApiKeyParams,
+    SetSettingsParams, StateUpdate, StopJobParams, StoredEvent, SyncPluginsResult,
 };
 
 use super::mirror::Mirror;
@@ -64,6 +64,8 @@ struct State {
     logins: HashMap<LoginId, Login>,
     /// The count of the login requests without an answer. The end of a login can come before its answer.
     starting_logins: usize,
+    /// The plugins whose terminal part did not load, each with the text of its failure. The server does not know them.
+    failed_parts: HashMap<String, String>,
 }
 
 /// A session that the client subscribes to.
@@ -228,6 +230,18 @@ impl Client {
         client
     }
 
+    /// Tell `notice` of a terminal part to the listeners of the terminal parts.
+    pub(crate) fn tell(&self, notice: NoticeParams) {
+        let mut outbox = Outbox::default();
+        outbox.fact(&self.state.borrow(), &Fact::Notice(notice));
+        outbox.send();
+    }
+
+    /// Set the names of the plugins whose terminal part did not load, each with the text of its failure.
+    pub(crate) fn set_failed_parts(&self, failed: Vec<(String, String)>) {
+        self.state.borrow_mut().failed_parts = failed.into_iter().collect();
+    }
+
     /// The server has gone: fail each wait, and close each session.
     fn end(&self) {
         let mut outbox = Outbox::default();
@@ -313,7 +327,9 @@ impl Client {
                 ServerNotification::LoginFinished(params) => self.login_ended(params.login_id, params.outcome),
                 ServerNotification::McpLoginFinished(params) => self.login_ended(params.login_id, params.outcome),
                 // The client serves no plugin, and the terminal parts read the state of their server part.
-                ServerNotification::ExtensionEvent(_)
+                // The thread of the terminal parts follows each load of the server parts itself.
+                ServerNotification::ProfileReloaded(EmptyParams {})
+                | ServerNotification::ExtensionEvent(_)
                 | ServerNotification::CancelRequest(_)
                 | ServerNotification::ExtensionTaken(_) => {}
             },
@@ -796,7 +812,17 @@ impl Sessions for Client {
     }
 
     async fn list_plugins(&self) -> Result<ListPluginsResult, SessionsError> {
-        answer!(self, ListPlugins(EmptyParams {}))
+        let mut listed = answer!(self, ListPlugins(EmptyParams {}))?;
+        let state = self.state.borrow();
+        for plugin in &mut listed.plugins {
+            let failure = plugin.name.as_ref().and_then(|name| state.failed_parts.get(name));
+            if let Some(error) = failure
+                && plugin.load == PluginLoad::Loaded
+            {
+                plugin.load = PluginLoad::Failed { error: error.clone() };
+            }
+        }
+        Ok(listed)
     }
 
     async fn sync_plugins(&self) -> Result<SyncPluginsResult, SessionsError> {
@@ -821,5 +847,9 @@ impl Sessions for Client {
 
     async fn remove_plugin(&self, params: RemovePluginParams) -> Result<(), SessionsError> {
         answer!(self, RemovePlugin(params)).map(drop)
+    }
+
+    async fn reload_profile(&self) -> Result<(), SessionsError> {
+        answer!(self, ReloadProfile(EmptyParams {})).map(drop)
     }
 }

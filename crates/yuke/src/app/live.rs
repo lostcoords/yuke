@@ -31,6 +31,9 @@ use super::{AppError, Observer, RunMode, SOURCE, Shared, model_of, save_settings
 use crate::config::read_json;
 use crate::prompt::deferred_tools;
 
+/// Keeps a session from the start of a turn until its drop.
+pub(super) type HeldSession = tokio::sync::OwnedMutexGuard<Session>;
+
 /// An open session.
 pub(super) struct LiveSession {
     parts: Rc<Parts>,
@@ -41,7 +44,7 @@ pub(super) struct LiveSession {
 /// The parts of an open session that the app and the task of the session share.
 struct Parts {
     /// A turn holds the lock for its whole run, so new settings never meet a turn.
-    session: Rc<tokio::sync::Mutex<Session>>,
+    session: Arc<tokio::sync::Mutex<Session>>,
     /// The cancellation token of the running turn, or `None` while the session is idle.
     turn: RefCell<Option<CancellationToken>>,
     /// The host of the tools. The `closed` token of the host ends the task,
@@ -67,7 +70,7 @@ impl LiveSession {
         let parent = session.parent();
         let id = session.id();
         let saved = Cell::new(session.is_saved());
-        let session = Rc::new(tokio::sync::Mutex::new(session));
+        let session = Arc::new(tokio::sync::Mutex::new(session));
         let host = Rc::new(Host {
             settings,
             parent,
@@ -86,7 +89,7 @@ impl LiveSession {
             handled: watch::Sender::new(0),
             closed: CancellationToken::new(),
             ended: CancellationToken::new(),
-            session: Rc::downgrade(&session),
+            session: Arc::downgrade(&session),
         });
         let script = runtime
             .open_session(Rc::clone(&host) as Rc<dyn SessionHost>)
@@ -207,8 +210,13 @@ impl LiveSession {
     }
 
     /// The lock of the session, so no turn starts while the caller holds it. `None` while a turn runs or starts.
-    pub(super) fn try_hold(&self) -> Option<tokio::sync::MutexGuard<'_, Session>> {
-        self.parts.session.try_lock().ok()
+    pub(super) fn try_hold(&self) -> Option<HeldSession> {
+        Arc::clone(&self.parts.session).try_lock_owned().ok()
+    }
+
+    /// [`LiveSession::try_hold`], after the end of the turn that runs. The input that waits runs after the drop.
+    pub(super) async fn hold(&self) -> HeldSession {
+        Arc::clone(&self.parts.session).lock_owned().await
     }
 
     /// The session of the plugins now.
@@ -1112,7 +1120,7 @@ fn check_answer(request: &InteractionRequest, response: &InteractionResponse) ->
 /// The session of the tools: its folder, its blob store, and the input of its background jobs.
 struct Host {
     /// The session of [`Parts`]. The plugins can keep the host after the close, which must free the session.
-    session: Weak<tokio::sync::Mutex<Session>>,
+    session: std::sync::Weak<tokio::sync::Mutex<Session>>,
     /// Whether the store holds the session. Only [`Host::save`] sets it, so a call reads it without the lock.
     saved: Cell<bool>,
     /// The parent session.

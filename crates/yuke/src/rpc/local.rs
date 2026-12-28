@@ -71,13 +71,12 @@ impl LocalServer {
     }
 
     /// Answer the requests of the client with `app`.
-    pub(crate) fn start(self, app: &App) -> LocalTasks {
+    pub(crate) fn start(self, app: &Rc<App>) -> LocalTasks {
         self.hub.set_sessions(app.sessions());
         let server = Rc::new(Server {
             sessions: Rc::clone(app.sessions()),
             shared: Rc::clone(app.shared()),
-            // The host of the client owns the app, and it reloads it.
-            app: tokio::sync::Mutex::new(None),
+            app: Rc::clone(app),
             hub: Rc::clone(&self.hub),
             instance_id: InstanceId::generate(),
             stopping: Cell::new(false),
@@ -123,6 +122,10 @@ impl Observer for Shared {
 
     fn catalog_changed(&self) {
         self.hub.catalog_changed();
+    }
+
+    fn profile_reloaded(&self) {
+        self.hub.profile_reloaded();
     }
 
     fn session_opened(&self, session: SessionId, parent: Option<SessionId>) {

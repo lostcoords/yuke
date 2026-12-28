@@ -8,7 +8,6 @@ mod live;
 mod models;
 mod plugin_sessions;
 mod sessions;
-mod terminal;
 mod test_host;
 mod trust;
 
@@ -25,7 +24,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use yuke_agent::{Session, SessionError, Store, StoreError};
 use yuke_ai::Credential;
@@ -33,7 +32,7 @@ use yuke_ai::catalog::Auth;
 use yuke_ai::oauth::Flow;
 use yuke_ai::transport::{Exchange, Transport};
 use yuke_engine::{CancellationToken, CredentialSource, ModelAccess, Timer, chain_text};
-use yuke_js::{Options, PluginCode, PluginFailure, Processes, Report, Runtime};
+use yuke_js::{Options, PluginCode, PluginFailure, Processes, Report, Runtime, ServerLoad, ServerParts};
 use yuke_mcp::{LoginError, PendingLogin, Servers};
 use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult,
@@ -46,11 +45,11 @@ use yuke_protocol::{
 use yuke_store::FileStore;
 
 pub(crate) use self::live::{Audience, View};
+use self::live::{HeldSession, LiveSession};
 use self::models::PluginModels;
+pub(crate) use self::models::ServerOnly;
 use self::plugin_sessions::PluginSessions;
 pub(crate) use self::sessions::{Attachment, GRACE, SessionService};
-use self::terminal::Terminal;
-pub(crate) use self::terminal::TerminalParts;
 pub(crate) use self::test_host::{TestPlace, TestSetup};
 use crate::auth::{LoginSource, Pushed, StoredKind};
 use crate::config::{Config, read_json};
@@ -80,8 +79,8 @@ pub(crate) struct Machine {
     /// Sends the requests of `fetch` in the plugins and of the remote MCP servers. Neither sets an idle timeout: the
     /// signal stops a fetch, and a tool call can work for long.
     pub(crate) http: Arc<yuke_http::Client>,
-    /// What the terminal parts of the plugins need, or `None` with no view. The app takes it at its start.
-    pub(crate) terminal: Option<TerminalParts>,
+    /// Stops the JavaScript of the server parts from another thread. The terminal interface arms it at a quit.
+    pub(crate) interrupt: yuke_js::Interrupt,
     /// Every module can import the `yuke:internal/` modules, as in the tests of yuke. It is `false` in production.
     pub(crate) internal_imports: bool,
     /// What the app of a test needs beyond production, or `None` outside a test.
@@ -116,6 +115,9 @@ pub(crate) trait Observer {
     /// The providers that are ready changed, so the catalog can list other models.
     fn catalog_changed(&self) {}
 
+    /// A reload replaced the providers and the server parts of the plugins.
+    fn profile_reloaded(&self) {}
+
     /// The session `session` is open now, and no update of it went out. `parent` is the session that it works for.
     fn session_opened(&self, _session: SessionId, _parent: Option<SessionId>) {}
 
@@ -135,8 +137,6 @@ pub(crate) type Answer = Result<serde_json::Value, ResponseError>;
 /// The parts of the app that each open session uses.
 pub(crate) struct Shared {
     machine: Machine,
-    /// Stops the JavaScript of the server parts when they hold the thread after a quit.
-    interrupt: yuke_js::Interrupt,
     /// The parts of the profile that a reload replaces.
     profile: RefCell<Profile>,
     store: Arc<dyn Store>,
@@ -231,7 +231,6 @@ const SESSION_IDLE_MINUTES: u32 = 30;
 
 impl Shared {
     /// Add the runtime `failures` to the outcomes of the profile, and send one notice for the plugins that did not load.
-    /// One failure gives its own text, and more give their names.
     fn report_failures(&self, failures: Vec<PluginFailure>) {
         let mut failed: Vec<(String, String)> = Vec::new();
         {
@@ -253,24 +252,9 @@ impl Shared {
                 }
             }
         }
-        let text = match failed.as_slice() {
-            [] => return,
-            [(_, text)] => text.clone(),
-            _ => {
-                let names: Vec<&str> = failed.iter().map(|(name, _)| name.as_str()).collect();
-                format!(
-                    "{} plugins did not load: {} · /plugins or `yuke plugin list` shows why",
-                    names.len(),
-                    names.join(", ")
-                )
-            }
-        };
-        self.observer.notice(NoticeParams {
-            session_id: None,
-            level: NoticeLevel::Error,
-            source: SOURCE.to_owned(),
-            text,
-        });
+        if let Some(notice) = failures_notice(&failed) {
+            self.observer.notice(notice);
+        }
     }
 
     /// Send `text` to the observer as a warning of yuke.
@@ -686,18 +670,23 @@ impl Shared {
 }
 
 /// The core of one mode of yuke: the store, the JavaScript runtime, the jobs, the logins, and the open sessions.
-///
-/// # Cancel safety
-///
-/// The methods are not cancel safe. A caller awaits each call to its end, as the request loop of `yuke --rpc` does.
 pub(crate) struct App {
     shared: Rc<Shared>,
-    /// Runs the server parts of the plugins.
-    server: Slot,
-    /// The thread that runs the terminal parts, when the app has a terminal interface.
-    terminal: Option<Terminal>,
+    /// Runs the server parts of the plugins, or `None` after the shutdown. A load and a reload hold the lock.
+    server: tokio::sync::Mutex<Option<Slot>>,
+    /// The last load of the server parts, for the terminal parts.
+    loaded: watch::Sender<Option<Loaded>>,
+    /// The shutdown started. It ends a reload.
+    stopping: CancellationToken,
     processes_folder: PathBuf,
     sessions: Rc<SessionService>,
+}
+
+/// The plugins of a load, and what their server parts gave. The terminal parts load after them.
+#[derive(Debug, Clone)]
+pub(crate) struct Loaded {
+    pub(crate) plugins: Vec<yuke_js::Plugin>,
+    pub(crate) parts: ServerParts,
 }
 
 /// The engine of the server parts.
@@ -756,9 +745,9 @@ impl App {
         observer: Rc<dyn Observer>,
         store: Arc<dyn Store>,
         timer: Rc<dyn Timer>,
-    ) -> Result<App, String> {
+    ) -> Result<Rc<App>, String> {
         let (app, plugins) = Self::prepare(machine, mode, observer, store, timer).await?;
-        app.load_plugins(&plugins).await;
+        app.load_plugins(plugins).await;
         Ok(app)
     }
 
@@ -769,12 +758,12 @@ impl App {
     ///
     /// Returns a text for the user when a part does not start.
     pub(crate) async fn prepare(
-        mut machine: Machine,
+        machine: Machine,
         mode: RunMode,
         observer: Rc<dyn Observer>,
         store: Arc<dyn Store>,
         timer: Rc<dyn Timer>,
-    ) -> Result<(App, Vec<yuke_js::Plugin>), String> {
+    ) -> Result<(Rc<App>, Vec<yuke_js::Plugin>), String> {
         let mcp: yuke_mcp::Config = read_json(&machine.paths.config.join("mcp.json"))?.unwrap_or_default();
         let facts = Rc::new(facts::Facts::default());
         let observer: Rc<dyn Observer> = Rc::new(facts::Noticed {
@@ -804,14 +793,8 @@ impl App {
                 told.catalog_changed();
             }
         });
-        let parts = machine.terminal.take();
-        // The host of the terminal shares this thread with the server parts.
-        let interrupt = parts
-            .as_ref()
-            .map_or_default(|parts| parts.interface.display.interrupt().clone());
         let shared = Rc::new(Shared {
             machine,
-            interrupt,
             profile: RefCell::new(profile),
             store,
             timer,
@@ -829,104 +812,161 @@ impl App {
             last_login: Cell::new(0),
         });
         let sessions = SessionService::new(Rc::clone(&shared));
-        let started = async {
-            let server = start_server_engine(&shared, &sessions)
-                .await
-                .map_err(|error| chain_text(&error))?;
-            let Some(parts) = parts else { return Ok((server, None)) };
-            match Terminal::start(&shared, parts).await {
-                Ok(terminal) => Ok((server, Some(terminal))),
-                Err(text) => {
-                    stop_engine(&shared, server).await;
-                    Err(text)
-                }
-            }
-        };
-        let (server, terminal) = match started.await {
-            Ok(started) => started,
-            Err(text) => {
+        let server = match start_server_engine(&shared, &sessions).await {
+            Ok(server) => server,
+            Err(error) => {
                 if let Err(shutdown) = shared.processes.shutdown().await {
                     shared.warn(&format!("{}: {shutdown}", processes_folder.display()));
                 }
-                return Err(text);
+                return Err(chain_text(&error));
             }
         };
         sessions.set_runtime(server.runtime.handle());
         let app = App {
             shared,
-            server: Slot::new(server),
-            terminal,
+            server: tokio::sync::Mutex::new(Some(Slot::new(server))),
+            loaded: watch::Sender::new(None),
+            stopping: CancellationToken::new(),
             processes_folder,
             sessions,
         };
-        Ok((app, plugins))
+        Ok((Rc::new(app), plugins))
     }
 
-    /// Start the frame loop of the runtime on the display, with `snapshot` for its start event. The terminal interface
-    /// calls it after the start and after each reload; without a display it does nothing.
-    pub(crate) fn show(&mut self, snapshot: Option<String>) {
-        if let Some(terminal) = &self.terminal {
-            terminal.show(snapshot);
-        }
+    /// Load the server parts of `plugins`. The plugins that do not load give one notice, and the other plugins load.
+    pub(crate) async fn load_plugins(&self, plugins: Vec<yuke_js::Plugin>) {
+        let server = self.server.lock().await;
+        let Some(slot) = server.as_ref() else { return };
+        let load = slot.engine.runtime.handle().load_server_parts(&plugins).await;
+        self.finish_load(plugins, load);
     }
 
-    /// Load `plugins`. The plugins that do not load give one notice, and the other plugins load.
-    pub(crate) async fn load_plugins(&self, plugins: &[yuke_js::Plugin]) {
-        let mut load = self.server.engine.runtime.handle().load_server_parts(plugins).await;
-        if let Some(terminal) = &self.terminal {
-            terminal.load(plugins, &mut load).await;
-        }
+    /// Report the failures of `load`, and give the load to the terminal parts.
+    fn finish_load(&self, plugins: Vec<yuke_js::Plugin>, load: ServerLoad) {
         self.shared.report_failures(load.failures);
+        self.loaded.send_replace(Some(Loaded {
+            plugins,
+            parts: load.parts,
+        }));
     }
 
-    /// Load the plugins of `config.json` and the providers of `providers.json` again. Each open session stays open. Its
-    /// process jobs go on, and its plugin jobs stop. Its next turn takes the tools and hooks of the new plugins. A new
-    /// session scans the skill folders of the new plugin list.
+    /// Gives each load of the server parts, for the terminal parts.
+    pub(crate) fn loaded(&self) -> watch::Receiver<Option<Loaded>> {
+        self.loaded.subscribe()
+    }
+
+    /// Load the server parts of `config.json` and the providers of `providers.json` again. The reload waits until no
+    /// turn runs and no session opens or closes. It calls `waits` before its first wait, and `cancel` ends only the wait.
+    /// The shutdown ends the reload at any time.
+    ///
+    /// Each open session stays open. Its process jobs go on, and its plugin jobs stop. Its next turn takes the tools and
+    /// hooks of the new plugins. A new session scans the skill folders of the new plugin list.
     ///
     /// # Errors
     ///
-    /// - Returns [`AppError::TurnRuns`] while a turn runs in an open session.
-    /// - Returns [`AppError::Changing`] while a call opens or closes a session.
+    /// - Returns [`AppError::Cancelled`] and [`AppError::Stopped`].
     /// - Returns [`AppError::Invalid`] when yuke cannot read or check `config.json`, `plugins.lock`, or
     ///   `providers.json`.
     /// - Returns [`AppError::Internal`] when the new runtime does not start.
     ///
     /// Each error keeps the old plugins and providers. A plugin that does not load is no error: the other plugins load,
     /// and a notice tells which one failed.
-    pub(crate) async fn reload(&mut self) -> Result<(), AppError> {
-        let sessions = Rc::clone(&self.sessions);
-        let reload = sessions.start_reload()?;
-        // A turn starts only under the session lock, so no turn starts while the reload holds each one.
-        let mut held = Vec::with_capacity(reload.sessions.len());
-        for live in &reload.sessions {
-            held.push(live.try_hold().ok_or(AppError::TurnRuns)?);
+    pub(crate) async fn reload(&self, cancel: &CancellationToken, waits: impl FnOnce()) -> Result<(), AppError> {
+        tokio::select! {
+            biased;
+            () = self.stopping.cancelled() => Err(AppError::Stopped),
+            reloaded = self.reload_when_idle(cancel, waits) => reloaded,
         }
+    }
+
+    async fn reload_when_idle(&self, cancel: &CancellationToken, waits: impl FnOnce()) -> Result<(), AppError> {
+        let mut server = tokio::select! {
+            biased;
+            server = self.server.lock() => server,
+            () = cancel.cancelled() => return Err(AppError::Cancelled),
+        };
+        let slot = server.as_mut().ok_or(AppError::Stopped)?;
+        let mut waits = Some(waits);
+        // The session whose turn ended last. The reload holds it, so its waiting input does not run first.
+        let mut waited: Option<(Rc<LiveSession>, HeldSession)> = None;
+        let (reload, held) = loop {
+            let settled = self.sessions.settled();
+            // A turn starts only under the session lock, so no turn starts while the reload holds each one.
+            let busy = match self.sessions.start_reload() {
+                Ok(reload) => {
+                    let mut held = Vec::with_capacity(reload.sessions.len());
+                    let busy = reload.sessions.iter().find(|live| {
+                        let hold = match waited.take_if(|(waited, _)| Rc::ptr_eq(waited, live)) {
+                            Some((_, hold)) => Some(hold),
+                            None => live.try_hold(),
+                        };
+                        let busy = hold.is_none();
+                        held.extend(hold);
+                        busy
+                    });
+                    match busy {
+                        None => break (reload, held),
+                        Some(busy) => Some(Rc::clone(busy)),
+                    }
+                }
+                Err(AppError::Changing(_)) => None,
+                Err(error) => return Err(error),
+            };
+            // The turn of a session can wait for the turn of another one, so no hold outlives the try.
+            drop(waited.take());
+            if let Some(waits) = waits.take() {
+                waits();
+                self.shared.observer.notice(NoticeParams {
+                    session_id: None,
+                    level: NoticeLevel::Info,
+                    source: SOURCE.to_owned(),
+                    text: "The reload waits for the running turns".to_owned(),
+                });
+            }
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Err(AppError::Cancelled),
+                hold = async {
+                    if let Some(live) = busy {
+                        let hold = live.hold().await;
+                        return Some((live, hold));
+                    }
+                    settled.await;
+                    None
+                } => waited = hold,
+            }
+        };
+        let replaced = self.replace_server_parts(slot, &reload.sessions).await;
+        drop(held);
+        drop(reload);
+        let (plugins, load) = replaced?;
+        slot.stop_other(&self.shared).await;
+        self.finish_load(plugins, load);
+        self.shared.observer.profile_reloaded();
+        Ok(())
+    }
+
+    /// Load the profile and its server parts in a new engine, and move `sessions` to it. The caller holds each session.
+    async fn replace_server_parts(
+        &self,
+        slot: &mut Slot,
+        sessions: &[Rc<LiveSession>],
+    ) -> Result<(Vec<yuke_js::Plugin>, ServerLoad), AppError> {
         // The new plugins use the new providers, for example in a model request of their `apply`.
         let (profile, plugins) = Profile::load(&self.shared.machine.paths).map_err(AppError::Invalid)?;
         let old_profile = std::mem::replace(&mut *self.shared.profile.borrow_mut(), profile);
-        // A dropped reload can have left engines.
-        self.stop_others().await;
         // The new plugins load before the old plugins close. An engine cannot load plugins after it closes its plugins.
-        // Both engines start first, so a failed start changes nothing.
-        let started = async {
-            let server = start_server_engine(&self.shared, &sessions).await?;
-            let handle = self.server.other.insert(server).runtime.handle();
-            if let Some(terminal) = &mut self.terminal {
-                terminal.start_engine(&self.shared).await?;
-            }
-            Ok::<_, yuke_js::Error>(handle)
-        };
-        let handle = match started.await {
-            Ok(handle) => handle,
+        let started = start_server_engine(&self.shared, &self.sessions).await;
+        let handle = match started {
+            Ok(server) => slot.other.insert(server).runtime.handle(),
             Err(error) => {
-                self.stop_others().await;
                 *self.shared.profile.borrow_mut() = old_profile;
                 return Err(AppError::Internal(chain_text(&error)));
             }
         };
-        let mut load = handle.load_server_parts(&plugins).await;
-        let mut opened = Vec::with_capacity(reload.sessions.len());
-        for live in &reload.sessions {
+        let load = handle.load_server_parts(&plugins).await;
+        let mut opened = Vec::with_capacity(sessions.len());
+        for live in sessions {
             match live.open_plugins(&handle).await {
                 Ok(script) => opened.push((live, script)),
                 Err(error) => {
@@ -934,7 +974,7 @@ impl App {
                     for (_, script) in opened {
                         live::close_plugins(&self.shared, &script).await;
                     }
-                    self.stop_others().await;
+                    slot.stop_other(&self.shared).await;
                     *self.shared.profile.borrow_mut() = old_profile;
                     return Err(error);
                 }
@@ -943,27 +983,9 @@ impl App {
         for (live, script) in opened {
             live.replace_plugins(script).await;
         }
-        sessions.set_runtime(handle);
-        self.server.swap();
-        drop(held);
-        drop(reload);
-        self.server.stop_other(&self.shared).await;
-        // The new server parts answer now, so a terminal part can use them during its load. The old terminal parts draw
-        // until then.
-        if let Some(terminal) = &self.terminal {
-            terminal.load(&plugins, &mut load).await;
-            terminal.replace(&self.shared).await;
-        }
-        self.shared.report_failures(load.failures);
-        Ok(())
-    }
-
-    /// Stop the engines that a dropped reload left.
-    async fn stop_others(&mut self) {
-        if let Some(terminal) = &self.terminal {
-            terminal.discard(&self.shared).await;
-        }
-        self.server.stop_other(&self.shared).await;
+        self.sessions.set_runtime(handle);
+        slot.swap();
+        Ok((plugins, load))
     }
 
     /// The open sessions and the calls on them.
@@ -986,23 +1008,17 @@ impl App {
         &self.shared
     }
 
-    /// Close each session, close the plugins, stop the runtime, and stop the jobs.
-    pub(crate) async fn shutdown(self) {
-        let App {
-            shared,
-            server,
-            terminal,
-            processes_folder,
-            sessions,
-        } = self;
-        sessions.close_all().await;
-        // The terminal parts are a client of the server parts, so they end first.
-        if let Some(terminal) = terminal {
-            terminal.stop(&shared).await;
+    /// End a reload, close each session, close the plugins, stop the runtime, and stop the jobs.
+    pub(crate) async fn shutdown(&self) {
+        self.stopping.cancel();
+        let slot = self.server.lock().await.take();
+        self.sessions.close_all().await;
+        if let Some(slot) = slot {
+            slot.stop(&self.shared).await;
         }
-        server.stop(&shared).await;
-        if let Err(error) = shared.processes.shutdown().await {
-            shared.warn(&format!("{}: {error}", processes_folder.display()));
+        if let Err(error) = self.shared.processes.shutdown().await {
+            self.shared
+                .warn(&format!("{}: {error}", self.processes_folder.display()));
         }
     }
 }
@@ -1018,8 +1034,6 @@ pub(crate) enum AppError {
     Invalid(String),
     /// A turn runs or input waits, so the settings cannot change.
     Busy,
-    /// A turn runs in an open session, so the plugins cannot reload.
-    TurnRuns,
     /// The session runs no job with this id.
     NoJob(JobId),
     /// The session has no open question with this id.
@@ -1074,7 +1088,6 @@ impl fmt::Display for AppError {
             AppError::Cancelled => f.write_str("the client cancelled the request"),
             AppError::NotInitialized => f.write_str("send initialize first"),
             AppError::Busy => f.write_str("a turn runs or waits: change the settings after it ends"),
-            AppError::TurnRuns => f.write_str("a turn runs: reload after it ends"),
             AppError::NoJob(id) => write!(f, "the session runs no job {id}"),
             AppError::NoInteraction(id) => write!(f, "the session has no open question {}", id.0),
             AppError::NoLogin(id) => write!(f, "no login {} is in progress", id.0),
@@ -1129,7 +1142,7 @@ async fn start_server_engine(shared: &Rc<Shared>, sessions: &Rc<SessionService>)
         client: test.map(|test| Rc::clone(&test.client)),
         http: Arc::clone(&shared.machine.http),
         interface: None,
-        interrupt: shared.interrupt.clone(),
+        interrupt: shared.machine.interrupt.clone(),
         internal_imports: shared.machine.internal_imports,
         test_host: test.map(|test| Rc::clone(&test.host) as Rc<dyn yuke_js::TestHost>),
     })
@@ -1298,7 +1311,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, AppError> + S
 /// Send each report to `observer`. A script fault becomes a warning of yuke, and an entry of `console` becomes a notice
 /// from the source `console`. A notice or an event of a plugin goes as it is. `copy`, the runner of a test, gets each
 /// report first as it is.
-async fn report(
+pub(crate) async fn report(
     mut reports: mpsc::UnboundedReceiver<Report>,
     observer: Rc<dyn Observer>,
     copy: Option<mpsc::UnboundedSender<Report>>,
@@ -1326,6 +1339,29 @@ async fn report(
             }),
         }
     }
+}
+
+/// The notice of the plugins that did not load, from their names and failures. One failure gives its own text, and more
+/// give their names.
+pub(crate) fn failures_notice(failed: &[(String, String)]) -> Option<NoticeParams> {
+    let text = match failed {
+        [] => return None,
+        [(_, text)] => text.clone(),
+        _ => {
+            let names: Vec<&str> = failed.iter().map(|(name, _)| name.as_str()).collect();
+            format!(
+                "{} plugins did not load: {} · /plugins or `yuke plugin list` shows why",
+                names.len(),
+                names.join(", ")
+            )
+        }
+    };
+    Some(NoticeParams {
+        session_id: None,
+        level: NoticeLevel::Error,
+        source: SOURCE.to_owned(),
+        text,
+    })
 }
 
 /// Write `text` to stderr as a notice of yuke.

@@ -419,7 +419,7 @@ test("a palette color follows the depth and the background", () => {
 });
 
 test("notices keep the last hundred and count a repeat", () => {
-  const notices = new Notices();
+  const notices = new Notices(() => 0);
   const seen: [string, number][] = [];
   const dispose = notices.addListener((notice) => seen.push([notice.text, notice.count]));
   notices.add("error", "notes", "broken");
@@ -440,7 +440,7 @@ test("notices keep the last hundred and count a repeat", () => {
 });
 
 test("a notice of another session is no repeat", () => {
-  const notices = new Notices();
+  const notices = new Notices(() => 0);
   notices.add("warn", "lint", "3 errors", "a");
   notices.add("warn", "lint", "3 errors", "b");
   notices.add("warn", "lint", "3 errors", "b");

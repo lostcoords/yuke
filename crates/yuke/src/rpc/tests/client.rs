@@ -17,7 +17,7 @@ const DEVICE: &str = r#"{"device_code":"d","user_code":"CODE","verification_uri"
 /// A server with its client in this process.
 struct Local {
     client: Rc<LocalClient>,
-    app: App,
+    app: Rc<App>,
     _tasks: LocalTasks,
 }
 

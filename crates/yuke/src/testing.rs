@@ -74,7 +74,7 @@ impl Place {
             http: Arc::new(yuke_http::Client::new(yuke_http::http::HeaderValue::from_static(
                 "yuke-test",
             ))),
-            terminal: None,
+            interrupt: yuke_js::Interrupt::default(),
             internal_imports: false,
             test: None,
         }

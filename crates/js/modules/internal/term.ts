@@ -29,7 +29,7 @@ export type Style = TermStyle;
 
 /** An event of the frame loop. The key and the mouse events are the public ones of `yuke:tui`. */
 export type TermEvent =
-  /** The first event of a runtime. After a reload, `snapshot` is the text that the old runtime gave `term.reload`. */
+  /** The first event of a runtime. After a reload, `snapshot` is the text of `Handler.snapshot` of the old runtime. */
   | { readonly type: "start"; readonly snapshot?: string }
   | KeyEvent
   | MouseEvent
@@ -51,16 +51,19 @@ export type TermEvent =
 interface Handler {
   event: (event: TermEvent) => void;
   draw: () => void;
+  /** Give what the next runtime of a reload keeps. No event and no draw come after it. */
+  snapshot: () => string;
 }
 
 // `fill`, `cursor`, `suspend`, and `reload` are the natives, which document their calls in `native.d.ts`.
 export const term = {
   /** Start the frame loop. A second call in a runtime throws. The events that came earlier wait for it. */
   run(handler: Handler): void {
-    const { event, draw } = handler;
+    const { event, draw, snapshot } = handler;
     termRun(
       (value) => event.call(handler, value as TermEvent),
       () => draw.call(handler),
+      () => snapshot.call(handler),
     );
   },
   /**

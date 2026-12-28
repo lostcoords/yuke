@@ -3,6 +3,7 @@
 use std::fmt::{self, Write as _};
 use std::io;
 use std::num::NonZeroUsize;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -23,14 +24,14 @@ pub type TestError = Box<dyn std::error::Error + Send + Sync>;
 /// the test.
 pub trait TestRuntime: Sized {
     /// The runtime that imports the file and runs the test.
-    fn runtime(&self) -> &Runtime;
+    fn runtime(&self) -> impl Deref<Target = Runtime>;
 
     /// Stop the owner and its runtime. With `timed_out`, the JavaScript can still run. Then stop the JavaScript first.
     fn shutdown(self, timed_out: bool) -> impl Future<Output = Result<(), TestError>>;
 }
 
 impl TestRuntime for Runtime {
-    fn runtime(&self) -> &Runtime {
+    fn runtime(&self) -> impl Deref<Target = Runtime> {
         self
     }
 
@@ -133,7 +134,7 @@ pub async fn run_test_file<T: TestRuntime>(
             .map_err(|error| TestFileError::Runtime(Box::new(error)))?;
         let (owner, mut reports) = start(&place).await.map_err(TestFileError::Runtime)?;
         let expected = names.as_ref().and_then(|names| names.get(index)).map(String::as_str);
-        let ran = run_test(owner.runtime(), &mut reports, path, &scratch, index, expected, limit).await;
+        let ran = run_test(&owner.runtime(), &mut reports, path, &scratch, index, expected, limit).await;
         let timed_out = matches!(
             ran,
             Ok(Ran {

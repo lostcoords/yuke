@@ -433,7 +433,7 @@ declare module "yuke:internal/native" {
     readonly underline?: boolean;
   }
   /** Start the frame loop with `event` and `draw`. A second call throws. Without a display, it and the grid calls throw. */
-  export function termRun(event: (event: object) => void, draw: () => void): void;
+  export function termRun(event: (event: object) => void, draw: () => void, snapshot: () => string): void;
   /** Ask for a frame in `delay` milliseconds. The earliest ask wins. */
   export function termRequestFrame(delay: number): void;
   /** Blank a rectangle of the next frame with `style`. */
@@ -524,8 +524,8 @@ declare module "yuke:internal/native" {
   export function termQuit(text: string | undefined): void;
   /** Ask the host to give the terminal to the shell until it resumes yuke. */
   export function termSuspend(): void;
-  /** Ask the host to load the plugins again in a new runtime, whose start event gets `snapshot`. */
-  export function termReload(snapshot: string): void;
+  /** Load the terminal parts of the plugins again in a new runtime, whose start event gets the snapshot of this one. */
+  export function termReload(): void;
   /** The columns and the rows of the grid. */
   export function termSize(): [columns: number, rows: number];
   /** The light or dark class of the terminal background. */
@@ -596,6 +596,8 @@ declare module "yuke:internal/native" {
     readonly pluginsList: (nothing: null) => Promise<ListPluginsResult>;
     readonly pluginsSync: (nothing: null) => Operation<SyncPluginsResult>;
     readonly pluginsRemove: (params: RemovePluginParams) => Promise<Record<string, never>>;
+    /** Load the server parts and the providers again, after the running turns. A server part gets an error. */
+    readonly profileReload: (nothing: null) => Promise<null>;
     readonly mcpCompleteLogin: (request: readonly [id: LoginId, redirectUrl: string]) => Promise<void>;
     readonly pluginsCheck: (params: CheckPluginsParams) => Operation<CheckPluginsResult>;
     readonly pluginsFind: (params: FindPluginsParams) => Operation<FindPluginsResult>;

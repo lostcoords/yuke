@@ -16,7 +16,7 @@ import type { CreatedImage, ImageSize } from "yuke:internal/tui/image";
 import { Keymap } from "yuke:internal/tui/keymap";
 import { strokeOf } from "yuke:internal/tui/keys";
 import { createMount, startView } from "yuke:internal/tui/mount";
-import { Notices } from "yuke:internal/tui/notices";
+import { Notices, type SavedNotice } from "yuke:internal/tui/notices";
 import { Scene } from "yuke:internal/tui/scene";
 import { StatusItems } from "yuke:internal/tui/status";
 import { Styles } from "yuke:internal/tui/styles";
@@ -53,6 +53,12 @@ interface Main {
 interface SavedMain {
   readonly owner: string;
   readonly state: JsonValue;
+}
+
+/** What a reload keeps. Each field is absent when it holds nothing. */
+interface Snapshot {
+  readonly main?: SavedMain;
+  readonly notices?: readonly SavedNotice[];
 }
 
 /** A guard of a quit: it calls `quit` to let the quit go on, later or never. */
@@ -99,7 +105,10 @@ export interface Driver {
   /** Quit. The host writes `text`, when there is one, after it restores the terminal. */
   readonly quit: (text?: string) => void;
   readonly suspend: () => void;
-  readonly reload: (snapshot: string) => void;
+  /** Load the terminal parts again in a new runtime. */
+  readonly reload: () => void;
+  /** Load the server parts and the providers again. The terminal parts then load again too. */
+  readonly reloadServer: () => Promise<void>;
   /** How the terminal interface started. The core reads it once. */
   readonly startup: () => Startup;
 }
@@ -107,11 +116,14 @@ export interface Driver {
 /** The source of the faults and the commands of the core itself. */
 export const CORE = "core";
 
+/** The time before a reload of another client whose notices show again after it. They can be those of the reload. */
+const RECENT_MS = 10_000;
+
 /** The status item of the pending keys of a sequence. */
 const KEYS_ITEM = `${CORE}:keys`;
 
 export class Core {
-  readonly notices = new Notices();
+  readonly notices: Notices;
   readonly status: StatusItems;
   readonly styles: Styles;
   readonly commands: Commands;
@@ -124,6 +136,8 @@ export class Core {
   #main: Main | undefined;
   /** The start event came, so a new slot shows at once. */
   #started = false;
+  /** The start of the reload that a command of this core asked for. */
+  #reload: number | undefined;
   /** The main view of the snapshot of a reload. The first main view after the start takes it, or drops it. */
   #saved: SavedMain | undefined;
   readonly #titles = new Stack<() => string>();
@@ -144,6 +158,7 @@ export class Core {
       },
     };
     this.startup = frozen(driver.startup());
+    this.notices = new Notices(driver.now);
     const frame = (): void => this.driver.requestFrame();
     const report = (source: string, text: string): void => this.notices.add("error", source, text);
     const themeChanged = (): void =>
@@ -308,9 +323,11 @@ export class Core {
       case "start":
         // The plugins of a first start load after this event, and those of a reload before it.
         this.#started = true;
-        // A snapshot of an older yuke has no `main`, so its main view starts new.
-        this.#saved =
-          event.snapshot === undefined ? undefined : (JSON.parse(event.snapshot) as { main?: SavedMain }).main;
+        if (event.snapshot !== undefined) {
+          const snapshot = JSON.parse(event.snapshot) as Snapshot;
+          this.#saved = snapshot.main;
+          this.notices.restore(snapshot.notices ?? []);
+        }
         this.#showMain();
         return;
       case "background":
@@ -331,11 +348,21 @@ export class Core {
     this.scene.layout();
   }
 
-  /** What a reload keeps: the plugin of the main view and the value of its `snapshot`. */
+  /** What a reload keeps: the plugin of the main view, the value of its `snapshot`, and the notices. */
   snapshot(): string {
     const main = this.#main;
-    const state = main?.view?.snapshot?.();
-    return JSON.stringify(main === undefined || state === undefined ? {} : { main: { owner: main.slot.owner, state } });
+    let state: JsonValue | undefined;
+    try {
+      state = main?.view?.snapshot?.();
+    } catch (error) {
+      this.notices.add("error", main?.slot.owner ?? CORE, `The snapshot of the view failed: ${failureOf(error)}`);
+    }
+    const notices = this.notices.save(this.#reload ?? this.driver.now() - RECENT_MS);
+    const snapshot: Snapshot = {
+      ...(main === undefined || state === undefined ? {} : { main: { owner: main.slot.owner, state } }),
+      ...(notices.length === 0 ? {} : { notices }),
+    };
+    return JSON.stringify(snapshot);
   }
 
   /** Lay out and draw each view, and give the terminal the window title. */
@@ -420,6 +447,35 @@ export class Core {
       "quit",
     );
     add("suspend", "Suspend yuke to the shell", () => driver.suspend());
-    add("reload", "Reload the plugins", () => driver.reload(this.snapshot()), "reload");
+    let waits = false;
+    this.commands.add({
+      name: `${CORE}:reload`,
+      description: "Reload the plugins",
+      slash: "reload",
+      argumentHint: "[tui]",
+      run: async (args) => {
+        if (args === "tui") {
+          this.#reload ??= driver.now();
+          driver.reload();
+          return;
+        }
+        if (args !== undefined) {
+          this.notices.add("error", CORE, `/reload takes only tui, not ${args}`);
+          return;
+        }
+        // The first reload can still wait for a turn, and it loads each later change too.
+        if (waits) return;
+        waits = true;
+        this.#reload = driver.now();
+        try {
+          await driver.reloadServer();
+        } catch (error) {
+          this.#reload = undefined;
+          this.notices.add("error", CORE, `The reload failed: ${String(error)}`);
+        } finally {
+          waits = false;
+        }
+      },
+    });
   }
 }

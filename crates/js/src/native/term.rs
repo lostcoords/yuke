@@ -33,8 +33,10 @@ pub(crate) struct Frames {
     /// The time of the earliest asked frame.
     deadline: Cell<Option<Instant>>,
     last: Cell<Option<Instant>>,
-    /// A run or an ask for a frame wakes the loop.
+    /// A run, an ask for a frame, or the end wakes the loop.
     changed: Notify,
+    /// Another runtime took the display, so the loop ends.
+    left: Cell<bool>,
 }
 
 /// The functions of `term.run`.
@@ -42,6 +44,7 @@ pub(crate) struct Frames {
 struct Handler {
     event: Persistent<Function<'static>>,
     draw: Persistent<Function<'static>>,
+    snapshot: Persistent<Function<'static>>,
 }
 
 impl Frames {
@@ -52,7 +55,18 @@ impl Frames {
             deadline: Cell::new(None),
             last: Cell::new(None),
             changed: Notify::new(),
+            left: Cell::new(false),
         }
+    }
+
+    /// End the loop, and give the snapshot of the handler. No input reaches the handler after its snapshot.
+    pub(crate) fn leave(&self, ctx: &Ctx<'_>) -> rquickjs::Result<Option<String>> {
+        self.left.set(true);
+        self.changed.notify_one();
+        let handler = self.handler.take();
+        handler
+            .map(|handler| handler.snapshot.restore(ctx)?.call(()))
+            .transpose()
     }
 
     /// Drop the saved functions before the runtime ends. A saved value that outlives the runtime aborts the process.
@@ -182,7 +196,11 @@ fn add_loop<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -> r
         "termRun",
         Function::new(
             ctx.clone(),
-            move |ctx: Ctx<'js>, event: Function<'js>, draw: Function<'js>| -> rquickjs::Result<_> {
+            move |ctx: Ctx<'js>,
+                  event: Function<'js>,
+                  draw: Function<'js>,
+                  snapshot: Function<'js>|
+                  -> rquickjs::Result<_> {
                 held.display(&ctx)?;
                 if held.handler.borrow().is_some() {
                     return Err(throw(&ctx, ErrorClass::TypeError, "term.run runs once in a runtime"));
@@ -190,6 +208,7 @@ fn add_loop<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -> r
                 *held.handler.borrow_mut() = Some(Handler {
                     event: Persistent::save(&ctx, event),
                     draw: Persistent::save(&ctx, draw),
+                    snapshot: Persistent::save(&ctx, snapshot),
                 });
                 held.changed.notify_one();
                 Ok(())
@@ -239,13 +258,10 @@ fn add_loop<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -> r
     let held = Rc::clone(frames);
     set(
         "termReload",
-        Function::new(
-            ctx.clone(),
-            move |ctx: Ctx<'js>, snapshot: String| -> rquickjs::Result<_> {
-                held.display(&ctx)?.ask(DisplayRequest::Reload(snapshot));
-                Ok(())
-            },
-        )?,
+        Function::new(ctx.clone(), move |ctx: Ctx<'js>| -> rquickjs::Result<_> {
+            held.display(&ctx)?.request_reload();
+            Ok(())
+        })?,
     )?;
 
     let held = Rc::clone(frames);
@@ -357,6 +373,11 @@ pub(crate) async fn drive(
             () = display.arrived.notified() => {}
             () = frames.changed.notified() => {}
             () = sleep_until(due) => {}
+        }
+        if frames.left.get() {
+            // This loop can have taken the wake of an input that the next runtime needs.
+            display.arrived.notify_one();
+            return;
         }
         let Some((event, draw)) = restore(&ctx, &frames) else {
             // The inputs wait for `term.run`.

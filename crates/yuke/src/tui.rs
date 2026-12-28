@@ -1,5 +1,7 @@
-//! The terminal interface: `yuke` with no `-p`. The terminal and its display live here, so they outlive a reload of
-//! the plugins. The plugin runtime imports `yuke:internal/tui`, which draws on the display.
+//! The terminal interface: `yuke` with no `-p`. The terminal, its display, and the server live on the main thread. The
+//! terminal parts of the plugins have a thread of their own, and they are a client of the server.
+
+mod terminal;
 
 use std::io::{self, Write};
 use std::rc::Rc;
@@ -9,10 +11,10 @@ use tokio::sync::mpsc;
 use yuke_agent::Store;
 use yuke_engine::{CancellationToken, chain_text};
 use yuke_js::{Display, DisplayInput, DisplayRequest, Interface, Startup};
-use yuke_protocol::{NoticeLevel, NoticeParams};
+use yuke_protocol::NoticeParams;
 use yuke_term::{Input, Terminal};
 
-use crate::app::{App, Machine, Observer, RunMode, SOURCE, TerminalParts, TokioTimer, open_store, warn};
+use crate::app::{App, Machine, Observer, RunMode, TokioTimer, open_store, warn};
 use crate::print::{SessionChoice, newest_session};
 use crate::rpc::local::{LocalTasks, local};
 
@@ -98,47 +100,74 @@ async fn serve(
     startup: Startup,
     shutdown: &CancellationToken,
 ) -> Result<Option<String>, String> {
-    let (mut app, plugins, server) = prepare(&host.display, machine, store, startup).await?;
+    let (interface, plugins) = prepare(&host.display, machine, store, startup).await?;
     // The host answers quit and suspend while the plugins load. A quit drops the load, so a slow plugin does not hold
     // the terminal, and the app shuts down before the terminal restores.
-    let ended = tokio::select! {
-        () = app.load_plugins(&plugins) => {
-            // The empty start frame is new, so the first frame of the plugins would wait for the frame limit.
-            host.display.send(DisplayInput::Redraw);
-            host.serve(shutdown, Some(&mut app)).await
+    let ended = {
+        let mut serve = std::pin::pin!(host.serve(shutdown));
+        tokio::select! {
+            () = interface.app.load_plugins(plugins) => serve.await,
+            ended = &mut serve => ended,
         }
-        ended = host.serve(shutdown, None) => ended,
     };
-    app.shutdown().await;
-    // The cleanups of the terminal parts can still use the sessions.
-    drop(server);
+    interface.stop().await;
     ended
 }
 
-/// Start the app on `display` with `store` and `startup`, and show its first frame. The terminal parts of its plugins are
-/// a client of the server in the last result, which lives as long as the app. The plugins still have to load.
+/// The server of this process, and the thread of the terminal parts, which are its client.
+struct Running {
+    app: Rc<App>,
+    terminal: terminal::Terminal,
+    server: LocalTasks,
+}
+
+impl Running {
+    /// Stop the terminal parts, then the server. The cleanups of the terminal parts can still use the sessions.
+    async fn stop(self) {
+        self.terminal.stop().await;
+        self.app.shutdown().await;
+        drop(self.server);
+    }
+}
+
+/// Start the server and the terminal parts on `display` with `store` and `startup`, and show the first frame. The plugins
+/// of the result still have to load.
 async fn prepare(
     display: &Arc<Display>,
     machine: Machine,
     store: Arc<dyn Store>,
     startup: Startup,
-) -> Result<(App, Vec<yuke_js::Plugin>, LocalTasks), String> {
+) -> Result<(Running, Vec<yuke_js::Plugin>), String> {
     let (client, server) = local();
     let machine = Machine {
-        terminal: Some(TerminalParts {
-            interface: Interface {
-                display: Arc::clone(display),
-                startup,
-            },
-            client,
-        }),
+        // The host of the terminal shares this thread with the server parts.
+        interrupt: display.interrupt().clone(),
         ..machine
     };
+    let cache = machine.paths.cache.join("js");
+    let http = Arc::new(machine.http.separate());
+    let internal_imports = machine.internal_imports;
     let observer = server.observer(Rc::new(Notices(Arc::clone(display))));
-    let (mut app, plugins) = App::prepare(machine, RunMode::Server, observer, store, Rc::new(TokioTimer)).await?;
+    let (app, plugins) = App::prepare(machine, RunMode::Server, observer, store, Rc::new(TokioTimer)).await?;
     let server = server.start(&app);
-    app.show(None);
-    Ok((app, plugins, server))
+    let started = terminal::Terminal::start(terminal::Settings {
+        interface: Interface {
+            display: Arc::clone(display),
+            startup,
+        },
+        client,
+        loaded: app.loaded(),
+        cache,
+        http,
+        internal_imports,
+    });
+    match started.await {
+        Ok(terminal) => Ok((Running { app, terminal, server }, plugins)),
+        Err(text) => {
+            app.shutdown().await;
+            Err(text)
+        }
+    }
 }
 
 /// The terminal, its display, and the things that the loop of the host waits for.
@@ -152,14 +181,10 @@ struct Host {
 
 impl Host {
     /// Answer the requests of the JavaScript, until a quit, the end of the input, or `shutdown`.
-    /// Returns the quit text, if any. Without `app`, while the first plugins load, a reload gives a notice.
-    async fn serve(
-        &mut self,
-        shutdown: &CancellationToken,
-        mut app: Option<&mut App>,
-    ) -> Result<Option<String>, String> {
+    /// Returns the quit text, if any.
+    async fn serve(&mut self, shutdown: &CancellationToken) -> Result<Option<String>, String> {
         loop {
-            let answered = tokio::select! {
+            tokio::select! {
                 () = shutdown.cancelled() => return Ok(None),
                 // The host keeps the display, so the requests never end.
                 request = self.requests.recv() => match request {
@@ -170,22 +195,13 @@ impl Host {
                         self.terminal.suspend()?;
                         self.display.forget_kitty_images();
                         io::Result::Ok(())
-                    }),
-                    Some(DisplayRequest::Reload(snapshot)) => {
-                        // A quit drops the reload, as it drops the first load, and the app shuts down after it.
-                        tokio::select! {
-                            () = reload(app.as_deref_mut(), &self.display, snapshot) => Ok(()),
-                            () = shutdown.cancelled() => return Ok(None),
-                            text = quit(&mut self.requests) => return Ok(self.taken(text)),
-                        }
-                    }
+                    }).map_err(|error| format!("the terminal: {}", chain_text(&error)))?,
                 },
                 Some(error) = self.input_end.recv() => return Err(match error.kind() {
                     io::ErrorKind::UnexpectedEof => "the terminal input ended".to_owned(),
                     _ => format!("the terminal input: {}", chain_text(&error)),
                 }),
-            };
-            answered.map_err(|error| format!("the terminal: {}", chain_text(&error)))?;
+            }
         }
     }
 
@@ -194,44 +210,6 @@ impl Host {
         self.display.interrupt().disarm();
         text
     }
-}
-
-/// Wait for a quit or the end of `requests`, and return the quit text, if any. Drop the other requests, so a second
-/// ctrl+r during a reload does nothing.
-async fn quit(requests: &mut mpsc::UnboundedReceiver<DisplayRequest>) -> Option<String> {
-    while let Some(request) = requests.recv().await {
-        match request {
-            DisplayRequest::Quit(text) => return text,
-            DisplayRequest::Suspend | DisplayRequest::Reload(_) => {}
-        }
-    }
-    None
-}
-
-/// Load the plugins of `app` again, and show the new runtime with `snapshot`. A failure keeps the old runtime and gives
-/// `display` a notice. The old runtime draws until it stops, and the notices of the reload wait for the runtime that stays.
-async fn reload(app: Option<&mut App>, display: &Display, snapshot: String) {
-    let failure = match app {
-        Some(app) => {
-            let held = display.hold_notices();
-            let reloaded = app.reload().await;
-            drop(held);
-            match reloaded {
-                Ok(()) => {
-                    app.show(Some(snapshot));
-                    return;
-                }
-                Err(error) => chain_text(&error),
-            }
-        }
-        None => "yuke is still loading the plugins".to_owned(),
-    };
-    display.send(DisplayInput::Notice(NoticeParams {
-        session_id: None,
-        level: NoticeLevel::Error,
-        source: SOURCE.to_owned(),
-        text: format!("The reload failed: {failure}"),
-    }));
 }
 
 #[cfg(test)]

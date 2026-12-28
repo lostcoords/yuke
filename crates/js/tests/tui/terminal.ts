@@ -11,8 +11,7 @@ const HEIGHT = 6;
 interface Terminal {
   readonly driver: Driver;
   /**
-   * What the core asks of the terminal. `quit` and `suspend` come by name, a reload with its snapshot, and a copy with
-   * its text.
+   * What the core asks of the terminal. `quit`, `suspend`, and the reloads come by name, and a copy with its text.
    */
   readonly calls: unknown[];
   /** The cursor of each frame: a point, or `undefined` when the frame hides it. */
@@ -73,8 +72,11 @@ export function fakeTerminal(): Terminal {
     suspend: () => {
       calls.push("suspend");
     },
-    reload: (snapshot) => {
-      calls.push(["reload", JSON.parse(snapshot)]);
+    reload: () => {
+      calls.push("reload");
+    },
+    reloadServer: async () => {
+      calls.push("reload server");
     },
     copy: (text) => {
       calls.push(["copy", text]);
