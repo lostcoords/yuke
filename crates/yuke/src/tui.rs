@@ -163,7 +163,7 @@ impl Host {
                 () = shutdown.cancelled() => return Ok(None),
                 // The host keeps the display, so the requests never end.
                 request = self.requests.recv() => match request {
-                    Some(DisplayRequest::Quit(text)) => return Ok(text),
+                    Some(DisplayRequest::Quit(text)) => return Ok(self.taken(text)),
                     None => return Ok(None),
                     // After a resume the reader sends a resize, which draws every cell again.
                     Some(DisplayRequest::Suspend) => self.display.hold(|| {
@@ -176,7 +176,7 @@ impl Host {
                         tokio::select! {
                             () = reload(app.as_deref_mut(), &self.display, snapshot) => Ok(()),
                             () = shutdown.cancelled() => return Ok(None),
-                            text = quit(&mut self.requests) => return Ok(text),
+                            text = quit(&mut self.requests) => return Ok(self.taken(text)),
                         }
                     }
                 },
@@ -187,6 +187,12 @@ impl Host {
             };
             answered.map_err(|error| format!("the terminal: {}", chain_text(&error)))?;
         }
+    }
+
+    /// Take the quit with `text`. The host has its thread, so the cleanups of the plugins run without the interrupt.
+    fn taken(&self, text: Option<String>) -> Option<String> {
+        self.display.interrupt().disarm();
+        text
     }
 }
 

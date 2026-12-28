@@ -9,10 +9,14 @@ use std::thread::JoinHandle;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use yuke_engine::chain_text;
-use yuke_js::{Error, Options, Plugin, PluginFailure, Processes, Report, Runtime, ServerLoad, Sessions};
+use yuke_js::{
+    Display, DisplayInput, Error, Interrupt, Options, Plugin, PluginFailure, Processes, Report, Runtime, ServerLoad,
+    ServerParts, Sessions,
+};
+use yuke_protocol::{NoticeLevel, NoticeParams};
 
 use super::models::ServerOnly;
-use super::{Shared, report};
+use super::{SOURCE, Shared, report};
 use crate::rpc::local::{Client, ClientEnd};
 
 /// What the terminal parts of the plugins need.
@@ -43,11 +47,7 @@ enum Command {
     /// Start an engine: the first one, or the next one of a reload.
     Start(oneshot::Sender<Result<mpsc::UnboundedReceiver<Report>, Error>>),
     /// Load the terminal parts into the engine that started last.
-    Load(
-        Vec<Plugin>,
-        ServerLoad,
-        oneshot::Sender<(Vec<PluginFailure>, ServerLoad)>,
-    ),
+    Load(Vec<Plugin>, ServerParts, oneshot::Sender<Vec<PluginFailure>>),
     /// Start the frame loop, with the snapshot for its start event.
     Show(Option<String>),
     /// Use the next engine, and stop the one before it. The answer holds the texts of the failures.
@@ -59,11 +59,12 @@ enum Command {
 }
 
 impl Terminal {
-    /// Start the thread and its first engine.
-    pub(super) async fn start(shared: &Rc<Shared>, parts: TerminalParts) -> Result<Terminal, Error> {
+    /// Start the thread and its first engine. An error is a text for the user.
+    pub(super) async fn start(shared: &Rc<Shared>, parts: TerminalParts) -> Result<Terminal, String> {
         let settings = Settings {
             cache: shared.machine.paths.cache.join("js"),
-            http: Arc::clone(&shared.machine.http),
+            // The thread has its own tokio runtime.
+            http: Arc::new(shared.machine.http.separate()),
             internal_imports: shared.machine.internal_imports,
         };
         let (commands, received) = mpsc::unbounded_channel();
@@ -71,19 +72,24 @@ impl Terminal {
             .name("yuke-terminal".to_owned())
             .stack_size(yuke_js::THREAD_STACK)
             .spawn(move || run(parts, settings, received))
-            .map_err(|_| Error::Stopped)?;
+            .map_err(|error| format!("the thread of the terminal interface did not start: {error}"))?;
         let mut terminal = Terminal {
             commands,
             thread,
             reporters: JoinSet::new(),
         };
-        terminal.start_engine(shared).await?;
+        terminal
+            .start_engine(shared)
+            .await
+            .map_err(|error| format!("the terminal interface did not start: {}", chain_text(&error)))?;
         Ok(terminal)
     }
 
     /// Start one more engine. The first engine draws at once, and a later one waits for [`Terminal::replace`].
     pub(super) async fn start_engine(&mut self, shared: &Rc<Shared>) -> Result<(), Error> {
         let reports = self.ask(Command::Start).await.unwrap_or(Err(Error::Stopped))?;
+        // The reporters of the engines that stopped.
+        while self.reporters.try_join_next().is_some() {}
         self.reporters
             .spawn_local(report(reports, Rc::clone(&shared.observer), None));
         Ok(())
@@ -91,16 +97,11 @@ impl Terminal {
 
     /// Load the terminal parts of `plugins` into the engine that started last, after the server parts gave `load`. Add the
     /// failures to `load`.
-    pub(super) async fn load(&self, plugins: &[Plugin], load: ServerLoad) -> ServerLoad {
-        let plugins = plugins.to_vec();
-        match self.ask(|reply| Command::Load(plugins, load, reply)).await {
-            Some((failures, mut load)) => {
-                load.failures.extend(failures);
-                load
-            }
-            // The next request to the thread tells that it ended.
-            None => ServerLoad::default(),
-        }
+    pub(super) async fn load(&self, plugins: &[Plugin], load: &mut ServerLoad) {
+        let (plugins, parts) = (plugins.to_vec(), load.parts.clone());
+        // The end of the thread asks the host to quit, so it needs no failure here.
+        let failures = self.ask(|reply| Command::Load(plugins, parts, reply)).await;
+        load.failures.extend(failures.unwrap_or_default());
     }
 
     pub(super) fn show(&self, snapshot: Option<String>) {
@@ -153,8 +154,26 @@ struct Engines {
     other: Option<Runtime>,
 }
 
+/// Ends the interface when the thread panics. No one else would draw or take the keys of a quit.
+struct EndOnPanic(Arc<Display>);
+
+impl Drop for EndOnPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.send(DisplayInput::Notice(NoticeParams {
+                session_id: None,
+                level: NoticeLevel::Error,
+                source: SOURCE.to_owned(),
+                text: "The terminal interface failed. This is a bug of yuke.".to_owned(),
+            }));
+            self.0.quit(None);
+        }
+    }
+}
+
 /// Run the thread until [`Command::Stop`], or until the drop of the handle.
 fn run(parts: TerminalParts, settings: Settings, commands: mpsc::UnboundedReceiver<Command>) {
+    let _end = EndOnPanic(Arc::clone(&parts.interface.display));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build_local(tokio::runtime::LocalOptions::default());
@@ -175,6 +194,8 @@ async fn serve(parts: TerminalParts, settings: Settings, mut commands: mpsc::Unb
         // The engine has no way to the server but its client.
         sessions: Client::start(client) as Rc<dyn Sessions>,
         client: None,
+        // The host waits for this thread only at the end, so its quit needs no interrupt here.
+        interrupt: Interrupt::default(),
         http: settings.http,
         interface: Some(interface),
         internal_imports: settings.internal_imports,
@@ -184,13 +205,7 @@ async fn serve(parts: TerminalParts, settings: Settings, mut commands: mpsc::Unb
     while let Some(command) = commands.recv().await {
         match command {
             Command::Start(reply) => answer(reply, engines.start(options.clone())).await,
-            Command::Load(plugins, load, reply) => {
-                answer(reply, async {
-                    let failures = engines.load(&plugins, &load).await;
-                    (failures, load)
-                })
-                .await;
-            }
+            Command::Load(plugins, parts, reply) => answer(reply, engines.load(&plugins, &parts)).await,
             Command::Show(snapshot) => {
                 if let Some(current) = &mut engines.current {
                     current.show(snapshot);
@@ -243,9 +258,9 @@ impl Engines {
         Ok(reports)
     }
 
-    async fn load(&self, plugins: &[Plugin], load: &ServerLoad) -> Vec<PluginFailure> {
+    async fn load(&self, plugins: &[Plugin], parts: &ServerParts) -> Vec<PluginFailure> {
         match self.other.as_ref().or(self.current.as_ref()) {
-            Some(runtime) => runtime.handle().load_tui_parts(plugins, load).await,
+            Some(runtime) => runtime.handle().load_tui_parts(plugins, parts).await,
             None => Vec::new(),
         }
     }
@@ -265,5 +280,29 @@ impl Engines {
             failures.push(chain_text(&error));
         }
         failures
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use yuke_js::DisplayRequest;
+    use yuke_term::{Capabilities, Size};
+
+    #[test]
+    fn a_panic_of_the_thread_quits_the_interface_with_a_notice() {
+        let size = Size { columns: 20, rows: 4 };
+        let (display, mut requests) = Display::new(size, Box::new(std::io::sink()), Capabilities::default()).unwrap();
+        let shown = Arc::clone(&display);
+
+        let ended = std::thread::spawn(move || {
+            let _end = EndOnPanic(shown);
+            panic!("a test panic");
+        })
+        .join();
+
+        assert!(ended.is_err());
+        assert_eq!(requests.try_recv(), Ok(DisplayRequest::Quit(None)));
+        assert_eq!(display.take_notices().len(), 1);
     }
 }

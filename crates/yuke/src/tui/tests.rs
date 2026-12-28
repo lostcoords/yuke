@@ -4,11 +4,12 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tokio::sync::mpsc;
 use yuke_agent::{Session, Store};
 use yuke_ai::scripted::ScriptedTransport;
-use yuke_js::{Display, DisplayInput, Startup};
+use yuke_js::{Display, DisplayInput, DisplayRequest, Startup};
 use yuke_protocol::{ModelReference, SessionId, SessionSettings, SessionState, SessionTitle};
-use yuke_term::{Capabilities, Code, Event, Key, Size};
+use yuke_term::{Capabilities, Code, Event, Key, Modifiers, Size};
 
 use super::{prepare, reload};
 use crate::app::App;
@@ -95,8 +96,14 @@ const ROWS: usize = 12;
 
 /// A wide display, so a notice fits on its row.
 fn display() -> (Arc<Display>, Output) {
+    let (display, output, _requests) = display_with_requests();
+    (display, output)
+}
+
+/// [`display`] with the requests to its host.
+fn display_with_requests() -> (Arc<Display>, Output, mpsc::UnboundedReceiver<DisplayRequest>) {
     let output = Output::default();
-    let (display, _requests) = Display::new(
+    let (display, requests) = Display::new(
         Size {
             columns: u16::try_from(COLUMNS).unwrap(),
             rows: u16::try_from(ROWS).unwrap(),
@@ -108,7 +115,7 @@ fn display() -> (Arc<Display>, Output) {
         },
     )
     .unwrap();
-    (display, output)
+    (display, output, requests)
 }
 
 /// Start the app of `place` on `display` as the interface does: show the runtime, then load the plugins.
@@ -327,6 +334,67 @@ async fn the_interface_takes_keys_and_draws_while_a_server_part_is_busy() {
     let shown = shown.expect("the screen never showed the text");
     assert!(shown < Duration::from_millis(1500), "the text came after {shown:?}");
     app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_quit_stops_a_server_part_that_never_ends_and_the_app_still_shuts_down() {
+    let place = Place::new("tui", "endless_server");
+    let (go, ended) = (place.work.join("go"), place.work.join("ended"));
+    place.plugin(
+        "endless",
+        &format!(
+            "import {{ stat, writeTextFile }} from 'yuke:fs';
+             export function apply() {{
+               const timer = setInterval(() => stat('{}').then(() => {{
+                 clearInterval(timer);
+                 while (true) {{}}
+               }}, () => {{}}), 10);
+               return () => writeTextFile('{}', 'the cleanup ran');
+             }}",
+            go.display(),
+            ended.display()
+        ),
+    );
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["endless"] }"#).unwrap();
+    let (display, output, mut requests) = display_with_requests();
+    let (app, _server) = started(&place, &display).await;
+    output.contains("Message").await;
+    let (keys, free) = (
+        Arc::clone(&display),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
+    let seen = Arc::clone(&free);
+    let typist = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        for _ in 0..2 {
+            keys.send(DisplayInput::Event(Event::Key(Key {
+                modifiers: Modifiers::CTRL,
+                ..Key::new(Code::Char('c'))
+            })));
+        }
+        for _ in 0..1000 {
+            if seen.load(std::sync::atomic::Ordering::SeqCst) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Without the interrupt of the quit, the test itself would never end.
+        keys.interrupt().arm(Duration::ZERO);
+        false
+    });
+    std::fs::write(&go, "").unwrap();
+
+    // As the host does. The thread of the app is in the loop until the quit stops it.
+    assert_eq!(requests.recv().await, Some(DisplayRequest::Quit(None)));
+    free.store(true, std::sync::atomic::Ordering::SeqCst);
+    display.interrupt().disarm();
+    app.shutdown().await;
+
+    assert_eq!(std::fs::read_to_string(&ended).unwrap(), "the cleanup ran");
+    let in_time = tokio::task::spawn_blocking(move || typist.join().unwrap())
+        .await
+        .unwrap();
+    assert!(in_time, "the quit did not stop the server part");
 }
 
 #[tokio::test(flavor = "local")]
@@ -585,11 +653,11 @@ async fn a_title_renamed_through_the_terminal_appears_in_the_picker_after_a_rest
 
 #[tokio::test(flavor = "local")]
 async fn a_quit_during_a_reload_keeps_its_text_and_drops_the_other_requests() {
-    let (sender, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let (sender, mut requests) = mpsc::unbounded_channel();
     for request in [
-        yuke_js::DisplayRequest::Suspend,
-        yuke_js::DisplayRequest::Reload("{}".to_owned()),
-        yuke_js::DisplayRequest::Quit(Some("bye".to_owned())),
+        DisplayRequest::Suspend,
+        DisplayRequest::Reload("{}".to_owned()),
+        DisplayRequest::Quit(Some("bye".to_owned())),
     ] {
         sender.send(request).unwrap();
     }

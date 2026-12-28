@@ -6,9 +6,9 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::pin;
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rquickjs::{AsyncContext, AsyncRuntime, Ctx, Module, Persistent, Value};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -39,6 +39,30 @@ pub const THREAD_STACK: usize = STACK + THREAD_HEADROOM;
 /// The built-in module that adds the web globals, such as `AbortController`. It runs before any other module.
 const WEB: &str = "yuke:internal/web";
 
+/// Stops the JavaScript of a runtime from another thread, so a loop without an end does not hold the thread of the runtime.
+#[derive(Debug, Clone, Default)]
+pub struct Interrupt(Arc<Mutex<Option<Instant>>>);
+
+impl Interrupt {
+    /// Stop each stretch of JavaScript after `wait`, until [`Interrupt::disarm`].
+    pub fn arm(&self, wait: Duration) {
+        *self.at() = Some(Instant::now() + wait);
+    }
+
+    /// Let the JavaScript run again.
+    pub fn disarm(&self) {
+        *self.at() = None;
+    }
+
+    fn due(&self) -> bool {
+        self.at().is_some_and(|at| Instant::now() >= at)
+    }
+
+    fn at(&self) -> MutexGuard<'_, Option<Instant>> {
+        crate::display::lock(&self.0)
+    }
+}
+
 /// The settings of a runtime.
 #[derive(Clone)]
 pub struct Options {
@@ -58,7 +82,10 @@ pub struct Options {
     /// The sessions and the catalog that the terminal parts use: a client of the server. With none, they use `sessions`.
     pub client: Option<Rc<dyn Sessions>>,
 
-    /// The client of `fetch`. The consumer chooses its idle timeout. With none, only the signal stops a slow fetch.
+    /// Stops the JavaScript from another thread. The default never does.
+    pub interrupt: Interrupt,
+
+    /// The client of `fetch`, for the tokio runtime of this engine. The consumer chooses its idle timeout. With none, only the signal stops a slow fetch.
     pub http: Arc<yuke_http::Client>,
 
     /// The terminal interface, or `None` for a runtime with no view, such as `yuke -p`. The runtime draws its frames
@@ -301,6 +328,10 @@ impl EngineAccess {
         engine
             .context
             .with(|ctx| {
+                // An interrupt of a promise callback leaves its error behind, and that error would fail this call.
+                if ctx.has_exception() {
+                    drop(ctx.catch());
+                }
                 engine.close_sessions(&ctx);
                 let registry = Rc::clone(&engine.registry);
                 ctx.clone().spawn(async move { f(ctx, registry).await });
@@ -402,9 +433,10 @@ impl Engine {
             )
             .await;
         // The engine asks once for each 10,000 interrupt checks.
+        let interrupt = options.interrupt.clone();
         runtime
             .set_interrupt_handler(Some(Box::new(move || {
-                stopping.get() || deadline.get().is_some_and(|deadline| Instant::now() >= deadline)
+                stopping.get() || interrupt.due() || deadline.get().is_some_and(|deadline| Instant::now() >= deadline)
             })))
             .await;
 

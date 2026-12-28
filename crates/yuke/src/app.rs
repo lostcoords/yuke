@@ -135,6 +135,8 @@ pub(crate) type Answer = Result<serde_json::Value, ResponseError>;
 /// The parts of the app that each open session uses.
 pub(crate) struct Shared {
     machine: Machine,
+    /// Stops the JavaScript of the server parts when they hold the thread after a quit.
+    interrupt: yuke_js::Interrupt,
     /// The parts of the profile that a reload replaces.
     profile: RefCell<Profile>,
     store: Arc<dyn Store>,
@@ -803,8 +805,13 @@ impl App {
             }
         });
         let parts = machine.terminal.take();
+        // The host of the terminal shares this thread with the server parts.
+        let interrupt = parts
+            .as_ref()
+            .map_or_default(|parts| parts.interface.display.interrupt().clone());
         let shared = Rc::new(Shared {
             machine,
+            interrupt,
             profile: RefCell::new(profile),
             store,
             timer,
@@ -823,24 +830,25 @@ impl App {
         });
         let sessions = SessionService::new(Rc::clone(&shared));
         let started = async {
-            let server = start_server_engine(&shared, &sessions).await?;
+            let server = start_server_engine(&shared, &sessions)
+                .await
+                .map_err(|error| chain_text(&error))?;
             let Some(parts) = parts else { return Ok((server, None)) };
             match Terminal::start(&shared, parts).await {
                 Ok(terminal) => Ok((server, Some(terminal))),
-                Err(error) => {
+                Err(text) => {
                     stop_engine(&shared, server).await;
-                    Err(error)
+                    Err(text)
                 }
             }
         };
         let (server, terminal) = match started.await {
             Ok(started) => started,
-            Err(error) => {
-                let error: yuke_js::Error = error;
+            Err(text) => {
                 if let Err(shutdown) = shared.processes.shutdown().await {
                     shared.warn(&format!("{}: {shutdown}", processes_folder.display()));
                 }
-                return Err(chain_text(&error));
+                return Err(text);
             }
         };
         sessions.set_runtime(server.runtime.handle());
@@ -866,7 +874,7 @@ impl App {
     pub(crate) async fn load_plugins(&self, plugins: &[yuke_js::Plugin]) {
         let mut load = self.server.engine.runtime.handle().load_server_parts(plugins).await;
         if let Some(terminal) = &self.terminal {
-            load = terminal.load(plugins, load).await;
+            terminal.load(plugins, &mut load).await;
         }
         self.shared.report_failures(load.failures);
     }
@@ -943,7 +951,7 @@ impl App {
         // The new server parts answer now, so a terminal part can use them during its load. The old terminal parts draw
         // until then.
         if let Some(terminal) = &self.terminal {
-            load = terminal.load(&plugins, load).await;
+            terminal.load(&plugins, &mut load).await;
             terminal.replace(&self.shared).await;
         }
         self.shared.report_failures(load.failures);
@@ -1121,6 +1129,7 @@ async fn start_server_engine(shared: &Rc<Shared>, sessions: &Rc<SessionService>)
         client: test.map(|test| Rc::clone(&test.client)),
         http: Arc::clone(&shared.machine.http),
         interface: None,
+        interrupt: shared.interrupt.clone(),
         internal_imports: shared.machine.internal_imports,
         test_host: test.map(|test| Rc::clone(&test.host) as Rc<dyn yuke_js::TestHost>),
     })

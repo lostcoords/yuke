@@ -221,7 +221,7 @@ fn add_loop<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -> r
         Function::new(
             ctx.clone(),
             move |ctx: Ctx<'js>, text: Option<String>| -> rquickjs::Result<_> {
-                held.display(&ctx)?.ask(DisplayRequest::Quit(text));
+                held.display(&ctx)?.quit(text);
                 Ok(())
             },
         )?,

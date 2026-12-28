@@ -383,7 +383,7 @@ impl TestHost for AppTestHost {
         // folder still share no module.
         let mut server = handle.load_server_parts(&plugins).await;
         if request.terminal {
-            let failures = handle.load_tui_parts(&plugins, &server).await;
+            let failures = handle.load_tui_parts(&plugins, &server.parts).await;
             server.failures.extend(failures);
         }
         let failures = server.failures;

@@ -6,12 +6,15 @@ use std::fmt;
 use std::io::{self, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
+use std::time::Duration;
 
 use image::RgbaImage;
 use serde::Serialize;
 use tokio::sync::{Notify, mpsc, oneshot};
 use yuke_protocol::{NoticeParams, SessionId};
 use yuke_term::{Capabilities, Event, Pixels, Rgb, Screen, Size};
+
+use crate::runtime::Interrupt;
 
 /// The terminal interface of a runtime: the display, and how yuke started. Give each runtime of a reload the same
 /// display.
@@ -35,6 +38,9 @@ pub struct Startup {
     /// The version of yuke.
     pub version: String,
 }
+
+/// The time that the host has to take a quit before the interrupt stops the JavaScript of its thread.
+const QUIT_WAIT: Duration = Duration::from_secs(1);
 
 /// What the host gives the display.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +84,8 @@ pub struct Display {
     /// A new input wakes the frame loop of the runtime.
     pub(crate) arrived: Notify,
     requests: mpsc::UnboundedSender<DisplayRequest>,
+    /// Stops the engine that holds the thread of the host after a quit.
+    interrupt: Interrupt,
 }
 
 /// The inputs that wait for the frame loop.
@@ -265,6 +273,7 @@ impl Display {
             inputs: Mutex::default(),
             arrived: Notify::new(),
             requests,
+            interrupt: Interrupt::default(),
         });
         let weak = Arc::downgrade(&display);
         thread::Builder::new()
@@ -309,6 +318,18 @@ impl Display {
                 DisplayInput::Event(_) | DisplayInput::Redraw => None,
             })
             .collect()
+    }
+
+    /// The interrupt of the engine that shares the thread of the host. A quit arms it, because that engine can hold the
+    /// thread in a loop. The host disarms it when it takes the quit.
+    pub fn interrupt(&self) -> &Interrupt {
+        &self.interrupt
+    }
+
+    /// Ask the host to quit, and to write `text` after it restores the terminal.
+    pub fn quit(&self, text: Option<String>) {
+        self.interrupt.arm(QUIT_WAIT);
+        self.ask(DisplayRequest::Quit(text));
     }
 
     pub(crate) fn ask(&self, request: DisplayRequest) {

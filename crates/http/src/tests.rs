@@ -145,6 +145,27 @@ async fn requests_in_a_row_to_one_host_share_one_connection() {
     assert_eq!(connections(served).await, [0, 0, 0]);
 }
 
+#[tokio::test]
+async fn a_separate_client_takes_no_idle_connection_of_the_first_one() {
+    let (port, served) = serve(vec![answer(), answer()]).await;
+    let client = client();
+    let separate = client.separate();
+
+    let first = run(&client, post(port)).await;
+    // The first client still has its idle connection. The server reads the next connection only after the end of this
+    // one, so the separate client gets its answer after the drop.
+    let second = tokio::spawn(async move { run(&separate, post(port)).await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    drop(client);
+    let second = tokio::time::timeout(Duration::from_secs(5), second)
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!((first.error, second.error), (None, None));
+    assert_eq!(connections(served).await, [0, 1]);
+}
+
 // A stream reader stops after its last event and drops the body before it reads the end.
 #[tokio::test]
 async fn a_body_dropped_after_its_last_byte_gives_its_connection_back() {

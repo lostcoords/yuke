@@ -408,6 +408,7 @@ async fn started(name: &str, scripted: &Rc<Scripted>) -> Runtime {
     let (runtime, _reports) = Runtime::start(crate::Options {
         sessions: Rc::clone(scripted) as Rc<dyn Sessions>,
         client: None,
+        interrupt: crate::Interrupt::default(),
         // The plugin of the test reaches the credentials and the plugin manager, as the bundled plugins do.
         internal_imports: true,
         ..options(&folder, processes)

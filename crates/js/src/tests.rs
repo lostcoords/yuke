@@ -268,6 +268,7 @@ fn options(folder: &Path, processes: Rc<Processes>) -> Options {
         models: Rc::new(NoModels),
         sessions: Rc::new(NoSessions),
         client: None,
+        interrupt: crate::Interrupt::default(),
         http: Arc::new(yuke_http::Client::new(yuke_http::http::HeaderValue::from_static(
             "yuke-js-test",
         ))),
@@ -833,4 +834,38 @@ async fn opened(name: &str, plugins: &[(&str, &str)]) -> (Runtime, ScriptSession
         .await
         .unwrap();
     (runtime, session, reports)
+}
+
+#[tokio::test(flavor = "local")]
+async fn an_interrupt_stops_a_loop_and_the_runtime_goes_on_after_it() {
+    let folder = folder("an_interrupt_stops_a_loop_and_the_runtime_goes_on_after_it");
+    let interrupt = crate::Interrupt::default();
+    let options = Options {
+        interrupt: interrupt.clone(),
+        ..options(&folder, Rc::new(Processes::new(folder.join("processes"))))
+    };
+    let (runtime, _reports) = Runtime::start(options).await.unwrap();
+    for source in [
+        "setTimeout(() => { entered = true; while (true) {} }, 0);",
+        "void Promise.resolve().then(() => { entered = true; while (true) {} });",
+    ] {
+        evaluate::<()>(&runtime, "globalThis.kept = 'kept'; globalThis.entered = false;")
+            .await
+            .unwrap();
+        interrupt.arm(Duration::from_millis(100));
+        evaluate::<()>(&runtime, source).await.unwrap();
+        // The loop holds this thread, so an answer comes only before it or after the interrupt.
+        while !evaluate::<bool>(&runtime, "return entered;").await.unwrap() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        interrupt.disarm();
+
+        let kept = evaluate::<String>(
+            &runtime,
+            "await new Promise((done) => setTimeout(done, 5)); return kept;",
+        )
+        .await;
+        assert_eq!(kept.unwrap(), "kept", "{source}");
+    }
+    runtime.shutdown().await.unwrap();
 }

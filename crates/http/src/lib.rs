@@ -158,7 +158,8 @@ impl std::error::Error for Error {}
 ///   file.
 /// - The key exchange offers the hybrid post-quantum group `X25519MLKEM768` first.
 ///
-/// One client serves the whole process, so each request shares its TLS configuration and its idle connections.
+/// One client serves a whole tokio runtime, so each request shares its TLS configuration and its idle connections. An idle
+/// connection works only on the runtime that opened it, so a second runtime needs [`Client::separate`].
 #[derive(Debug)]
 pub struct Client {
     user_agent: HeaderValue,
@@ -175,6 +176,16 @@ impl Client {
         Client {
             user_agent,
             tls: OnceLock::new(),
+            pool: Arc::default(),
+        }
+    }
+
+    /// A client with the same settings and its own connections, for another tokio runtime.
+    #[must_use]
+    pub fn separate(&self) -> Self {
+        Client {
+            user_agent: self.user_agent.clone(),
+            tls: self.tls.clone(),
             pool: Arc::default(),
         }
     }
