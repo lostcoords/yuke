@@ -52,8 +52,11 @@ pub struct Options {
     /// The models that the plugins call.
     pub models: Rc<dyn Models>,
 
-    /// The sessions and the catalog that the plugins use.
+    /// The sessions and the catalog that the server parts of the plugins use.
     pub sessions: Rc<dyn Sessions>,
+
+    /// The sessions and the catalog that the terminal parts use: a client of the server. With none, they use `sessions`.
+    pub client: Option<Rc<dyn Sessions>>,
 
     /// The client of `fetch`. The consumer chooses its idle timeout. With none, only the signal stops a slow fetch.
     pub http: Arc<yuke_http::Client>,

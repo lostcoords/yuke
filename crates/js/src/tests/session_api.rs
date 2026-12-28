@@ -407,6 +407,7 @@ async fn started(name: &str, scripted: &Rc<Scripted>) -> Runtime {
     let processes = Rc::new(Processes::new(folder.join("processes")));
     let (runtime, _reports) = Runtime::start(crate::Options {
         sessions: Rc::clone(scripted) as Rc<dyn Sessions>,
+        client: None,
         // The plugin of the test reaches the credentials and the plugin manager, as the bundled plugins do.
         internal_imports: true,
         ..options(&folder, processes)

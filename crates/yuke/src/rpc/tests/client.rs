@@ -1,0 +1,353 @@
+//! The client in this process: its handles, its facts, and its requests against the real server.
+
+use yuke_js::{Fact, FactSink, Sessions, ViewEvent, ViewSink};
+use yuke_protocol::{
+    CommitEvent, FindPluginsParams, LiveUpdate, LoginOutcome, SessionEvent, SessionOpened, SessionState, SessionUpdate,
+    StateUpdate,
+};
+
+use super::*;
+use crate::app::GRACE;
+use crate::rpc::client::Client as LocalClient;
+use crate::rpc::local::{LocalTasks, local};
+
+/// A server with its client in this process.
+struct Local {
+    client: Rc<LocalClient>,
+    app: App,
+    _tasks: LocalTasks,
+}
+
+/// Drops what the app tells its host.
+struct Silent;
+
+impl Observer for Silent {
+    fn notice(&self, _: yuke_protocol::NoticeParams) {}
+}
+
+impl Local {
+    async fn start(place: &Place, transport: ScriptedTransport) -> Local {
+        Self::start_with(place, transport, ScriptedExchange::default()).await
+    }
+
+    async fn start_with(place: &Place, transport: ScriptedTransport, exchange: ScriptedExchange) -> Local {
+        let machine = Machine {
+            exchange: Arc::new(exchange),
+            ..place.machine(Box::new(with_key), Box::new(transport))
+        };
+        let (client, server) = local();
+        let store = open_store(&place.paths.data).await.unwrap();
+        let observer = server.observer(Rc::new(Silent));
+        let app = App::start(machine, RunMode::Server, observer, store, Rc::new(TokioTimer))
+            .await
+            .unwrap();
+        let tasks = server.start(&app);
+        Local {
+            client,
+            app,
+            _tasks: tasks,
+        }
+    }
+
+    async fn new_session(&self, place: &Place, parent: Option<SessionId>) -> SessionId {
+        let settings = serde_json::from_value(settings(place)).unwrap();
+        self.client.create(settings, parent).await.unwrap()
+    }
+
+    async fn say(&self, session: SessionId, text: &str) {
+        let block = yuke_ai::Block::UserText { text: text.to_owned() };
+        let input = Input::new(InputSource::User, InputKind::Message, vec![block]).unwrap();
+        self.client.input(session, input).await.unwrap();
+    }
+}
+
+type Kept<T> = Rc<RefCell<Vec<T>>>;
+
+/// A sink, and what it gets.
+fn kept<T: 'static>() -> (Rc<dyn Fn(T)>, Kept<T>) {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let kept = Rc::clone(&events);
+    (Rc::new(move |event| kept.borrow_mut().push(event)), events)
+}
+
+/// Every update that `events` hold, with the ones of the snapshot.
+fn all_updates(events: &[ViewEvent]) -> Vec<SessionUpdate> {
+    events
+        .iter()
+        .flat_map(|event| match event {
+            ViewEvent::Snapshot(snapshot) => snapshot.updates.clone(),
+            ViewEvent::Update(update) => vec![update.clone()],
+            ViewEvent::Closed => Vec::new(),
+        })
+        .collect()
+}
+
+/// The numbers of the saved commits in `events`, in order.
+fn commits(events: &[ViewEvent]) -> Vec<u64> {
+    all_updates(events)
+        .into_iter()
+        .filter_map(|update| match update {
+            SessionUpdate::Saved(event) if matches!(event.event, SessionEvent::Commit(CommitEvent { .. })) => {
+                Some(event.event_number.0)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Wait until `holds`, while the other tasks run.
+async fn until(holds: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !holds() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the wait took ten seconds");
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_second_handle_that_opens_during_a_turn_misses_and_repeats_no_event() {
+    let place = Place::new("rpc", "client_second_handle");
+    let go = place.work.join("go");
+    let command = format!("while [ ! -e {} ]; do sleep 0.02; done", go.display());
+    let arguments = json!({ "command": command }).to_string();
+    let transport = ScriptedTransport::new([
+        text_reply("one"),
+        tool_reply(&[("c1", "exec", &arguments)]),
+        text_reply("two"),
+    ]);
+    let local = Local::start(&place, transport).await;
+    let session = local.new_session(&place, None).await;
+    let (sink, first): (ViewSink, _) = kept();
+    let first_handle = local.client.open(session, 100, sink).await.unwrap();
+    local.say(session, "hi").await;
+    local.client.idle(session).await.unwrap();
+    local.say(session, "again").await;
+    // The call saved its commit, and the command runs.
+    until(|| {
+        all_updates(&first.borrow()).iter().any(
+            |update| matches!(update, SessionUpdate::Live(LiveUpdate::Background(background)) if background.available),
+        )
+    })
+    .await;
+
+    let (sink, second): (ViewSink, _) = kept();
+    let second_handle = local.client.open(session, 100, sink).await.unwrap();
+    let (sink, tail): (ViewSink, _) = kept();
+    let tail_handle = local.client.open(session, 1, sink).await.unwrap();
+    std::fs::write(&go, "").unwrap();
+    local.client.idle(session).await.unwrap();
+
+    let (first, second, tail) = (first.borrow().clone(), second.borrow().clone(), tail.borrow().clone());
+    let numbers = commits(&first);
+    assert_eq!(commits(&second), numbers);
+    // The snapshot of the last handle has one saved event, and no event is missing after it.
+    let saved = |event: &ViewEvent| commits(std::slice::from_ref(event));
+    assert_eq!(saved(&tail[0]).len(), 1);
+    assert_eq!(commits(&tail), numbers[numbers.len() - commits(&tail).len()..]);
+    let ViewEvent::Snapshot(snapshot) = &second[0] else {
+        panic!("{second:?}");
+    };
+    let live = |wanted: fn(&LiveUpdate) -> bool| {
+        snapshot
+            .updates
+            .iter()
+            .filter(|update| matches!(update, SessionUpdate::Live(live) if wanted(live)))
+            .count()
+    };
+    assert_eq!(live(|live| matches!(live, LiveUpdate::Opened(_))), 1);
+    assert_eq!(live(|live| matches!(live, LiveUpdate::Background(_))), 1);
+    assert_eq!(
+        live(|live| matches!(
+            live,
+            LiveUpdate::State(StateUpdate {
+                state: SessionState::Running
+            })
+        )),
+        1
+    );
+    drop((first_handle, second_handle, tail_handle));
+    local.app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_facts_tell_the_sessions_of_the_client_and_the_ones_that_work_for_them_until_it_leaves() {
+    let place = Place::new("rpc", "client_facts");
+    let local = Local::start(&place, ScriptedTransport::new([text_reply("one")])).await;
+    // Another holder keeps this session open, so the client must not hear of it.
+    let settings: SessionSettings = serde_json::from_value(settings(&place)).unwrap();
+    let foreign = local.app.sessions().create(settings.clone(), None).await.unwrap();
+    let _foreign = local.app.sessions().attach(foreign).unwrap();
+    let (sink, facts): (FactSink, _) = kept();
+    let _watch = local.client.watch_facts(sink);
+
+    let parent = local.new_session(&place, None).await;
+    let (sink, _events): (ViewSink, _) = kept();
+    let handle = local.client.open(parent, 10, sink).await.unwrap();
+    let child = local.app.sessions().create(settings, Some(parent)).await.unwrap();
+    let _child = local.app.sessions().attach(child).unwrap();
+    yuke_js::wait_for_settled().await;
+    let (sink, late): (FactSink, _) = kept();
+    let _late = local.client.watch_facts(sink);
+    drop(handle);
+
+    let label = |fact: &Fact| match fact {
+        Fact::Opened { session_id, parent, .. } => Some(("opened", *session_id, *parent)),
+        Fact::Closed { session_id } => Some(("closed", *session_id, None)),
+        _ => None,
+    };
+    let opens = [("opened", parent, None), ("opened", child, Some(parent))];
+    let ends = [("closed", parent, None), ("closed", child, None)];
+    assert_eq!(
+        facts.borrow().iter().filter_map(label).collect::<Vec<_>>(),
+        [opens, ends].concat()
+    );
+    assert_eq!(
+        late.borrow().iter().filter_map(label).collect::<Vec<_>>(),
+        [opens, ends].concat()
+    );
+    local.app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_handle_on_a_child_ends_and_the_parent_still_brings_the_child() {
+    let place = Place::new("rpc", "client_child_handle");
+    let local = Local::start(&place, ScriptedTransport::new([text_reply("one")])).await;
+    let parent = local.new_session(&place, None).await;
+    let (sink, _parent_events): (ViewSink, _) = kept();
+    let _parent = local.client.open(parent, 10, sink).await.unwrap();
+    let child = local.new_session(&place, Some(parent)).await;
+    let (sink, events): (ViewSink, _) = kept();
+    let handle = local.client.open(child, 10, sink).await.unwrap();
+    let (sink, facts): (FactSink, _) = kept();
+    let _watch = local.client.watch_facts(sink);
+
+    drop(handle);
+    local.say(child, "hi").await;
+    local.client.idle(child).await.unwrap();
+
+    let ViewEvent::Snapshot(snapshot) = events.borrow()[0].clone() else {
+        panic!("no snapshot");
+    };
+    assert_eq!(
+        snapshot.updates[0],
+        SessionUpdate::Live(LiveUpdate::Opened(SessionOpened { parent: Some(parent) }))
+    );
+    // The ended handle gets nothing more, and the listeners still get the turn of the child.
+    assert_eq!(events.borrow().len(), 1);
+    let updates = facts.borrow().clone();
+    assert!(updates.iter().any(|fact| matches!(
+        fact,
+        Fact::Update { session_id, update } if *session_id == child && matches!(**update, SessionUpdate::Saved(_))
+    )));
+    assert!(!updates.iter().any(|fact| matches!(fact, Fact::Closed { .. })));
+    local.app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_close_ends_each_handle_and_a_later_open_loads_the_session_again() {
+    let place = Place::new("rpc", "client_close");
+    let local = Local::start(&place, ScriptedTransport::new([text_reply("one")])).await;
+    let session = local.new_session(&place, None).await;
+    let (sink, events): (ViewSink, _) = kept();
+    let handle = local.client.open(session, 10, sink).await.unwrap();
+    local.say(session, "hi").await;
+    local.client.idle(session).await.unwrap();
+
+    local.client.close(session).await.unwrap();
+    let ended = events.borrow().last().cloned();
+    drop(handle);
+    let (sink, again): (ViewSink, _) = kept();
+    let _again = local.client.open(session, 10, sink).await.unwrap();
+    let unknown = local.client.open(SessionId::generate(), 10, Rc::new(|_| {})).await;
+
+    assert_eq!(ended, Some(ViewEvent::Closed));
+    assert_eq!(commits(&again.borrow()), commits(&events.borrow()));
+    assert_ne!(commits(&again.borrow()), Vec::<u64>::new());
+    assert!(unknown.is_err());
+    local.app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local", start_paused = true)]
+async fn a_created_session_without_a_handle_closes_after_the_grace_of_the_client_and_of_the_server() {
+    let place = Place::new("rpc", "client_created");
+    let local = Local::start(&place, ScriptedTransport::default()).await;
+    let unused = local.new_session(&place, None).await;
+    let used = local.new_session(&place, None).await;
+    let _used = local.client.open(used, 0, Rc::new(|_| {})).await.unwrap();
+
+    tokio::time::sleep(GRACE + Duration::from_secs(1)).await;
+    let kept = local.app.sessions().attach(unused).is_ok();
+    tokio::time::sleep(GRACE * 3).await;
+
+    assert!(
+        kept,
+        "the server closed the session at the end of the grace of the client"
+    );
+    assert!(local.app.sessions().attach(unused).is_err());
+    assert!(local.app.sessions().attach(used).is_ok());
+    local.app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_login_gives_its_end_to_its_wait_and_a_dropped_request_stops_its_work() {
+    use tokio::io::AsyncReadExt as _;
+
+    let place = Place::new("rpc", "client_login");
+    let exchange = ScriptedExchange::default();
+    exchange.push(
+        200,
+        r#"{"device_code":"d","user_code":"CODE","verification_uri":"https://example.com/device","expires_in":600,"interval":1}"#,
+    );
+    let local = Local::start_with(&place, ScriptedTransport::default(), exchange).await;
+    let remote = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let git = format!("git://{}/slow", remote.local_addr().unwrap());
+
+    let started = local.client.login("xai-grok".to_owned()).await.unwrap();
+    local.client.cancel_login(started.login_id);
+    let outcome = local.client.wait_for_login(started.login_id).await.unwrap();
+    let again = local.client.wait_for_login(started.login_id).await;
+    let client = Rc::clone(&local.client);
+    let find = tokio::task::spawn_local(async move { client.find_plugins(FindPluginsParams { git }).await });
+    let (mut stream, _) = remote.accept().await.unwrap();
+    find.abort();
+
+    assert_eq!(outcome, LoginOutcome::Cancelled);
+    assert!(again.is_err());
+    let mut sent = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut sent))
+        .await
+        .expect("git still runs")
+        .unwrap();
+    local.app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_end_of_the_server_fails_each_request_that_waits() {
+    let place = Place::new("rpc", "client_end");
+    let transport = ScriptedTransport::new([tool_reply(&[("c1", "exec", r#"{"command":"sleep 30"}"#)])]);
+    let Local {
+        client,
+        app,
+        _tasks: tasks,
+    } = Local::start(&place, transport).await;
+    let session = {
+        let settings = serde_json::from_value(settings(&place)).unwrap();
+        client.create(settings, None).await.unwrap()
+    };
+    let block = yuke_ai::Block::UserText { text: "hi".to_owned() };
+    let input = Input::new(InputSource::User, InputKind::Message, vec![block]).unwrap();
+    client.input(session, input).await.unwrap();
+    let waiting = Rc::clone(&client);
+    let wait = tokio::task::spawn_local(async move { waiting.idle(session).await.map_err(|error| error.to_string()) });
+    yuke_js::wait_for_settled().await;
+
+    drop(tasks);
+    let waited = tokio::time::timeout(Duration::from_secs(5), wait).await;
+    let later = tokio::time::timeout(Duration::from_secs(5), client.catalog(false)).await;
+
+    assert!(waited.expect("the wait goes on").unwrap().is_err());
+    assert!(later.expect("a later request waits").is_err());
+    app.shutdown().await;
+}

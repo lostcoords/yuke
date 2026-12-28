@@ -548,76 +548,83 @@ declare module "yuke:internal/native" {
     | { readonly kind: "snapshot"; readonly snapshot: SessionSnapshot }
     | { readonly kind: "update"; readonly update: SessionUpdate }
     | "closed";
+  /** The session functions of one part of the plugins. */
+  export interface SessionNatives {
+    /** Open the session `id` when it is not open, hold it, and watch it as the view `key` with its last `tail` events. */
+    readonly sessionsOpen: (request: readonly [key: number, id: SessionId, tail: number]) => Promise<void>;
+    /** End the hold and the view `key`. */
+    readonly sessionsRelease: (key: number) => void;
+    readonly sessionsRemove: (id: SessionId) => Promise<null>;
+    readonly sessionsRename: (request: readonly [id: SessionId, title: SessionTitle]) => Promise<null>;
+    /** Watch the facts of `event` as the watch `key`. The open sessions come first, as `session.opened` facts. */
+    readonly factsWatch: (key: number, event: string) => void;
+    readonly sessionsCreate: (
+      request: readonly [settings: SessionSettings, parent: SessionId | undefined],
+    ) => Promise<SessionId>;
+    readonly sessionsFork: (request: readonly [id: SessionId, through: EventNumber | undefined]) => Promise<SessionId>;
+    readonly sessionsList: (params: ListSessionsParams) => Promise<ListSessionsResult>;
+    readonly sessionsGet: (id: SessionId) => Promise<SessionRow>;
+    /** End the watch `key`. */
+    readonly factsRelease: (key: number) => void;
+    readonly sessionsEvents: (
+      request: readonly [id: SessionId, before: EventNumber | undefined, limit: number],
+    ) => Promise<StoredEvent[]>;
+    /** Send `content` as a message of the user. The model reads `modelContent` in place of `content` when it is set. */
+    readonly sessionInput: (
+      request: readonly [id: SessionId, content: readonly Block[], modelContent: readonly Block[] | undefined],
+    ) => Promise<InputId>;
+    /** Send a notification of `plugin`: the user sees `display`, and the model reads `text`. */
+    readonly sessionNotify: (
+      request: readonly [id: SessionId, plugin: string, display: string, text: string],
+    ) => Promise<InputId>;
+    readonly sessionSetSettings: (request: readonly [id: SessionId, settings: SessionSettings]) => Promise<null>;
+    readonly sessionStopJob: (request: readonly [id: SessionId, jobId: JobId]) => Promise<null>;
+    readonly sessionRemoveInput: (request: readonly [id: SessionId, inputId: InputId]) => Promise<boolean>;
+    readonly sessionRespond: (
+      request: readonly [id: SessionId, interactionId: InteractionId, response: InteractionResponse],
+    ) => Promise<void>;
+    /** Save `bytes` in the store of session `id`. */
+    readonly sessionPutBlob: (id: SessionId, bytes: Uint8Array) => Promise<Blob>;
+    readonly sessionIdle: (id: SessionId) => Promise<null>;
+    /** The bytes of `blob` in the store of the session `id`. */
+    readonly sessionGetBlob: (id: SessionId, blob: Blob) => Promise<Uint8Array>;
+    readonly sessionClose: (id: SessionId) => Promise<null>;
+    readonly sessionCancel: (id: SessionId) => void;
+    readonly sessionBackground: (id: SessionId) => void;
+    readonly mcpLogin: (request: readonly [id: SessionId, server: string]) => Promise<McpLoginResult>;
+    readonly mcpLogout: (request: readonly [id: SessionId, server: string]) => Promise<void>;
+    readonly pluginsList: (nothing: null) => Promise<ListPluginsResult>;
+    readonly pluginsSync: (nothing: null) => Operation<SyncPluginsResult>;
+    readonly pluginsRemove: (params: RemovePluginParams) => Promise<Record<string, never>>;
+    readonly mcpCompleteLogin: (request: readonly [id: LoginId, redirectUrl: string]) => Promise<void>;
+    readonly pluginsCheck: (params: CheckPluginsParams) => Operation<CheckPluginsResult>;
+    readonly pluginsFind: (params: FindPluginsParams) => Operation<FindPluginsResult>;
+    readonly mcpCancelLogin: (id: LoginId) => void;
+    readonly pluginsApply: (params: ApplyPluginsParams) => Promise<null>;
+    readonly catalogList: (all: boolean) => Promise<ListCatalogResult>;
+    /** Send a request to the server part of a plugin. The cancel aborts its handler. */
+    readonly extensionRequest: (params: RequestExtensionParams) => Operation<unknown>;
+    readonly pluginsAdd: (params: AddPluginsParams) => Operation<AddPluginsResult>;
+    readonly authLogin: (provider: string) => Promise<LoginResult>;
+    readonly authWaitForLogin: (id: LoginId) => Promise<LoginOutcome>;
+    readonly authSetApiKey: (params: SetApiKeyParams) => Promise<void>;
+    readonly authCancelLogin: (id: LoginId) => void;
+    readonly authLogout: (provider: string) => Promise<void>;
+  }
+  /** The functions of the server parts: they call the app. */
+  export const serverSessions: SessionNatives;
+  /** The functions of the terminal parts: they go through the client of the server. */
+  export const clientSessions: SessionNatives;
   /** Settles after the listeners of the views and of the facts got each event so far. */
   export function delivered(): Promise<void>;
   /** Deliver the events of the views of this runtime to `deliver` with each view key. Call it once. */
   export function sessionsListen(deliver: (key: number, event: ViewEvent) => void): void;
-  /** Open the session `id` when it is not open, hold it, and watch it as the view `key` with its last `tail` events. */
-  export function sessionsOpen(request: readonly [key: number, id: SessionId, tail: number]): Promise<void>;
-  /** End the hold and the view `key`. */
-  export function sessionsRelease(key: number): void;
   /** One fact of `ctx.addListener`: its event and its data. The terminal interface sends `theme.changed`, not the host. */
   export type Fact = {
     [K in Exclude<keyof HostEvents, "theme.changed">]: { readonly event: K; readonly data: HostEvents[K] };
   }[Exclude<keyof HostEvents, "theme.changed">];
   /** Deliver the facts of this runtime to `deliver` with each watch key. Call it once. */
   export function factsListen(deliver: (key: number, fact: Fact) => void): void;
-  /** Watch the facts of `event` as the watch `key`. The open sessions come first, as `session.opened` facts. */
-  export function factsWatch(key: number, event: string): void;
-  /** End the watch `key`. */
-  export function factsRelease(key: number): void;
-  export function sessionsCreate(
-    request: readonly [settings: SessionSettings, parent: SessionId | undefined],
-  ): Promise<SessionId>;
-  export function sessionsFork(request: readonly [id: SessionId, through: EventNumber | undefined]): Promise<SessionId>;
-  export function sessionsList(params: ListSessionsParams): Promise<ListSessionsResult>;
-  export function sessionsGet(id: SessionId): Promise<SessionRow>;
-  export function sessionsRemove(id: SessionId): Promise<null>;
-  export function sessionsRename(request: readonly [id: SessionId, title: SessionTitle]): Promise<null>;
-  export function sessionsEvents(
-    request: readonly [id: SessionId, before: EventNumber | undefined, limit: number],
-  ): Promise<StoredEvent[]>;
-  /** Send `content` as a message of the user. The model reads `modelContent` in place of `content` when it is set. */
-  export function sessionInput(
-    request: readonly [id: SessionId, content: readonly Block[], modelContent: readonly Block[] | undefined],
-  ): Promise<InputId>;
-  /** Send a notification of `plugin`: the user sees `display`, and the model reads `text`. */
-  export function sessionNotify(
-    request: readonly [id: SessionId, plugin: string, display: string, text: string],
-  ): Promise<InputId>;
-  export function sessionIdle(id: SessionId): Promise<null>;
-  export function sessionSetSettings(request: readonly [id: SessionId, settings: SessionSettings]): Promise<null>;
-  export function sessionRemoveInput(request: readonly [id: SessionId, inputId: InputId]): Promise<boolean>;
-  /** Save `bytes` in the store of session `id`. */
-  export function sessionPutBlob(id: SessionId, bytes: Uint8Array): Promise<Blob>;
-  /** The bytes of `blob` in the store of the session `id`. */
-  export function sessionGetBlob(id: SessionId, blob: Blob): Promise<Uint8Array>;
-  export function sessionStopJob(request: readonly [id: SessionId, jobId: JobId]): Promise<null>;
-  export function sessionClose(id: SessionId): Promise<null>;
-  export function sessionCancel(id: SessionId): void;
-  export function sessionBackground(id: SessionId): void;
-  export function sessionRespond(
-    request: readonly [id: SessionId, interactionId: InteractionId, response: InteractionResponse],
-  ): Promise<void>;
-  export function catalogList(all: boolean): Promise<ListCatalogResult>;
-  /** Send a request to the server part of a plugin. The cancel aborts its handler. */
-  export function extensionRequest(params: RequestExtensionParams): Operation<unknown>;
-  export function authLogin(provider: string): Promise<LoginResult>;
-  export function authWaitForLogin(id: LoginId): Promise<LoginOutcome>;
-  export function authCancelLogin(id: LoginId): void;
-  export function authSetApiKey(params: SetApiKeyParams): Promise<void>;
-  export function authLogout(provider: string): Promise<void>;
-  export function mcpLogin(request: readonly [id: SessionId, server: string]): Promise<McpLoginResult>;
-  export function mcpCompleteLogin(request: readonly [id: LoginId, redirectUrl: string]): Promise<void>;
-  export function mcpCancelLogin(id: LoginId): void;
-  export function mcpLogout(request: readonly [id: SessionId, server: string]): Promise<void>;
-  export function pluginsList(nothing: null): Promise<ListPluginsResult>;
-  export function pluginsSync(nothing: null): Operation<SyncPluginsResult>;
-  export function pluginsCheck(params: CheckPluginsParams): Operation<CheckPluginsResult>;
-  export function pluginsApply(params: ApplyPluginsParams): Promise<null>;
-  export function pluginsFind(params: FindPluginsParams): Operation<FindPluginsResult>;
-  export function pluginsAdd(params: AddPluginsParams): Operation<AddPluginsResult>;
-  export function pluginsRemove(params: RemovePluginParams): Promise<Record<string, never>>;
 
   /** What the host of a test recorded. */
   export interface HostRecord {

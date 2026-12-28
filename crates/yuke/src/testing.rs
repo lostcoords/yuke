@@ -75,6 +75,7 @@ impl Place {
                 "yuke-test",
             ))),
             interface: None,
+            client: None,
             internal_imports: false,
             test: None,
         }

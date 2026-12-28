@@ -25,6 +25,7 @@ use super::sessions::SessionService;
 use super::{App, Machine, Observer, Profile, RunMode, Shared};
 use crate::paths::Paths;
 use crate::plugins::{bundled_plugin, check_conflicts, create_data_folders, load_order, manifest_parts, valid_name};
+use crate::rpc::local::{LocalTasks, local};
 
 /// What the app of a test needs beyond production. It holds the TypeScript cache of the run and the internal imports
 /// of the tests of yuke. It also holds the test host of the runtime and the sender of the raw reports to the runner.
@@ -415,6 +416,8 @@ impl TestHost for AppTestHost {
 /// The app of one test, and the owner of its runtime for the runner.
 pub(crate) struct TestPlace {
     app: App,
+    /// The server of the terminal parts.
+    server: LocalTasks,
     host: Rc<AppTestHost>,
 }
 
@@ -435,6 +438,7 @@ impl TestRuntime for TestPlace {
             _ = self.host.check_script();
         }
         self.app.shutdown().await;
+        drop(self.server);
         Ok(())
     }
 }
@@ -457,6 +461,7 @@ impl TestPlace {
         std::fs::write(config.join("providers.json"), include_str!("test_host/providers.json"))?;
         let (reports, report_receiver) = mpsc::unbounded_channel();
         let host = Rc::new(AppTestHost::new(reports.clone()));
+        let (client, server) = local();
         let http = Arc::new(yuke_http::Client::new(yuke_http::http::HeaderValue::from_static(
             "yuke-test",
         )));
@@ -473,6 +478,7 @@ impl TestPlace {
             exchange: Arc::clone(&http) as _,
             http,
             interface: None,
+            client: Some(client),
             internal_imports,
             test: Some(TestSetup {
                 cache: cache.to_owned(),
@@ -481,7 +487,7 @@ impl TestPlace {
                 reports,
             }),
         };
-        let observer = Rc::clone(&host) as Rc<dyn Observer>;
+        let observer = server.observer(Rc::clone(&host) as Rc<dyn Observer>);
         // The plugins under test come from `createHost`, so the bundled plugins do not load.
         let (app, _bundled) = App::prepare(
             machine,
@@ -498,6 +504,7 @@ impl TestPlace {
         {
             unreachable!("a new host has no app");
         }
-        Ok((TestPlace { app, host }, report_receiver))
+        let server = server.start(&app);
+        Ok((TestPlace { app, server, host }, report_receiver))
     }
 }

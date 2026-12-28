@@ -52,7 +52,8 @@ struct State {
 
 struct Client {
     writer: Writer,
-    written: JoinHandle<()>,
+    /// The task that writes to the stream of the client. A client in this process has none.
+    written: Option<JoinHandle<()>>,
     /// Whether the client gets the messages of the whole process.
     initialized: bool,
     /// The plugins whose requests the client answers.
@@ -109,9 +110,9 @@ impl Hub {
         }
     }
 
-    /// Add a client that `writer` reaches. `written` ends after the last message of `writer`. A client that is not
+    /// Add a client that `writer` reaches. `written` ends after the last message of a stream. A client that is not
     /// `initialized` gets no message of the whole process yet.
-    pub(super) fn connect(&self, writer: Writer, written: JoinHandle<()>, initialized: bool) -> ClientId {
+    pub(super) fn connect(&self, writer: Writer, written: Option<JoinHandle<()>>, initialized: bool) -> ClientId {
         let mut state = self.state.borrow_mut();
         state.last_client += 1;
         let id = ClientId(state.last_client);
@@ -139,19 +140,7 @@ impl Hub {
     /// Remove `client`, and give it `drain_limit` to read its last messages. The sessions that it held stay open while
     /// another client or a plugin holds them, or while they have work.
     pub(super) async fn disconnect(&self, client: ClientId, drain_limit: Duration) {
-        self.release(client);
-        let removed = self.state.borrow_mut().clients.remove(&client);
-        let Some(Client {
-            writer,
-            mut written,
-            subscriptions,
-            ..
-        }) = removed
-        else {
-            return;
-        };
-        // The writer ends when its last sender drops, and each view holds one.
-        drop((writer, subscriptions));
+        let Some(mut written) = self.remove(client) else { return };
         // A client that stops reading can block the last write forever, so the wait has a limit.
         let ended = if let Ok(ended) = tokio::time::timeout(drain_limit, &mut written).await {
             ended
@@ -166,6 +155,15 @@ impl Hub {
         {
             warn(&format!("the output task failed: {error}"));
         }
+    }
+
+    /// Remove `client`, and give the task that writes its last messages.
+    pub(super) fn remove(&self, client: ClientId) -> Option<JoinHandle<()>> {
+        self.release(client);
+        let removed = self.state.borrow_mut().clients.remove(&client);
+        // The writer ends when its last sender drops, and each view holds one. The drop of a view calls its session, so
+        // the borrow ends first.
+        removed?.written
     }
 
     /// Disconnect every client.
@@ -470,6 +468,11 @@ impl Hub {
         }))
     }
 
+    /// Send `notice` to its clients. Return whether a client got it.
+    pub(super) fn tell(&self, notice: NoticeParams) -> bool {
+        self.send(notice.session_id, &ServerNotification::Notice(notice))
+    }
+
     /// Send `notification` to the clients of `session`, or to every client for the whole process. Return whether a client
     /// got it.
     fn send(&self, session: Option<SessionId>, notification: &ServerNotification) -> bool {
@@ -495,7 +498,7 @@ impl Hub {
 impl Observer for Hub {
     fn notice(&self, notice: NoticeParams) {
         let text = format!("{}: {}", notice.source, notice.text);
-        if !self.send(notice.session_id, &ServerNotification::Notice(notice)) {
+        if !self.tell(notice) {
             warn(&text);
         }
     }

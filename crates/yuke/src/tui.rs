@@ -14,6 +14,7 @@ use yuke_term::{Input, Terminal};
 
 use crate::app::{App, Machine, Observer, RunMode, SOURCE, TokioTimer, open_store, warn};
 use crate::print::{SessionChoice, newest_session};
+use crate::rpc::local::{LocalTasks, local};
 
 /// Gives each notice to the display.
 struct Notices(Arc<Display>);
@@ -97,16 +98,7 @@ async fn serve(
     startup: Startup,
     shutdown: &CancellationToken,
 ) -> Result<Option<String>, String> {
-    let machine = Machine {
-        interface: Some(Interface {
-            display: Arc::clone(&host.display),
-            startup,
-        }),
-        ..machine
-    };
-    let observer = Rc::new(Notices(Arc::clone(&host.display)));
-    let (mut app, plugins) = App::prepare(machine, RunMode::Server, observer, store, Rc::new(TokioTimer)).await?;
-    app.show(None);
+    let (mut app, plugins, server) = prepare(&host.display, machine, store, startup).await?;
     // The host answers quit and suspend while the plugins load. A quit drops the load, so a slow plugin does not hold
     // the terminal, and the app shuts down before the terminal restores.
     let ended = tokio::select! {
@@ -118,7 +110,33 @@ async fn serve(
         ended = host.serve(shutdown, None) => ended,
     };
     app.shutdown().await;
+    // The cleanups of the terminal parts can still send requests.
+    drop(server);
     ended
+}
+
+/// Start the app on `display` with `store` and `startup`, and show its first frame. The terminal parts of its plugins are
+/// a client of the server in the last result, which lives as long as the app. The plugins still have to load.
+async fn prepare(
+    display: &Arc<Display>,
+    machine: Machine,
+    store: Arc<dyn Store>,
+    startup: Startup,
+) -> Result<(App, Vec<yuke_js::Plugin>, LocalTasks), String> {
+    let (client, server) = local();
+    let machine = Machine {
+        interface: Some(Interface {
+            display: Arc::clone(display),
+            startup,
+        }),
+        client: Some(client),
+        ..machine
+    };
+    let observer = server.observer(Rc::new(Notices(Arc::clone(display))));
+    let (mut app, plugins) = App::prepare(machine, RunMode::Server, observer, store, Rc::new(TokioTimer)).await?;
+    let server = server.start(&app);
+    app.show(None);
+    Ok((app, plugins, server))
 }
 
 /// The terminal, its display, and the things that the loop of the host waits for.

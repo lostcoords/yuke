@@ -77,7 +77,7 @@ struct Open {
 }
 
 /// The wait of a session with no holder, no turn, and no running job before it closes.
-const GRACE: Duration = Duration::from_secs(30);
+pub(crate) const GRACE: Duration = Duration::from_secs(30);
 
 /// A holder of an open session: the session does not close by itself while an attachment exists. After the drop of the
 /// last attachment, the countdown starts when the task of the session runs no turn.

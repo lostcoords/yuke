@@ -50,12 +50,14 @@ impl Serialize for ViewEvent {
     }
 }
 
-/// Add the session functions to `object`, the export object of the native module. Each request runs as a local task,
-/// so a request that JavaScript stops awaiting still ends.
-pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn Sessions>) -> rquickjs::Result<()> {
-    // The hold and the view of each open handle, by its key. The drop of an entry ends both.
-    let held: Rc<RefCell<HashMap<u32, Box<dyn Any>>>> = Rc::default();
-
+/// Add `delivered()`, and the session functions of each part of the plugins to `object`, the export object of the native
+/// module: `serverSessions` with `sessions`, and `clientSessions` with `client`, or with `sessions` without one.
+pub(super) fn add<'js>(
+    ctx: &Ctx<'js>,
+    object: &Object<'js>,
+    sessions: &Rc<dyn Sessions>,
+    client: Option<&Rc<dyn Sessions>>,
+) -> rquickjs::Result<()> {
     object.set(
         "delivered",
         Function::new(ctx.clone(), |ctx: Ctx<'js>| {
@@ -63,8 +65,18 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn S
             Ok::<_, rquickjs::Error>(promise)
         })?,
     )?;
+    object.set("serverSessions", functions(ctx, sessions)?)?;
+    object.set("clientSessions", functions(ctx, client.unwrap_or(sessions))?)
+}
 
-    add_facts(ctx, object, sessions)?;
+/// The session functions for `sessions`. Each request runs as a local task, so a request that JavaScript stops awaiting
+/// still ends.
+fn functions<'js>(ctx: &Ctx<'js>, sessions: &Rc<dyn Sessions>) -> rquickjs::Result<Object<'js>> {
+    let object = Object::new(ctx.clone())?;
+    // The hold and the view of each open handle, by its key. The drop of an entry ends both.
+    let held: Rc<RefCell<HashMap<u32, Box<dyn Any>>>> = Rc::default();
+
+    add_facts(ctx, &object, sessions)?;
 
     let (open_sessions, open_held) = (Rc::clone(sessions), Rc::clone(&held));
     object.set(
@@ -101,8 +113,9 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn S
         })?,
     )?;
 
-    add_requests(object, sessions)?;
-    add_calls(ctx, object, sessions)
+    add_requests(&object, sessions)?;
+    add_calls(ctx, &object, sessions)?;
+    Ok(object)
 }
 
 /// Add `factsWatch(key, event)` and `factsRelease(key)` for the facts of `ctx.addListener`. Each key is one watch that

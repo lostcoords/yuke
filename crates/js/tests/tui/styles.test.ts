@@ -12,8 +12,8 @@ test("theme.changed tells each new theme and each new background", () => {
   const core = new Core(fakeTerminal().driver);
   const stop = new AbortController();
   const seen: unknown[] = [];
-  addListener("author", stop.signal, "theme.changed", (data) => seen.push([data.name, data.background]));
-  addListener("author", stop.signal, "notice", () => seen.push("a notice"));
+  addListener("tui", "author", stop.signal, "theme.changed", (data) => seen.push([data.name, data.background]));
+  addListener("tui", "author", stop.signal, "notice", () => seen.push("a notice"));
   core.styles.setTheme("nord");
   core.styles.setTheme("nord");
   core.event({ type: "background", background: "light" });
@@ -51,11 +51,11 @@ test("the abort of a plugin that owns the active theme and listens gives that pl
   const other = new AbortController();
   const seen: string[] = [];
   let own = 0;
-  addListener("pack", stop.signal, "theme.changed", () => {
+  addListener("tui", "pack", stop.signal, "theme.changed", () => {
     own += 1;
     return tui.styles.theme;
   });
-  addListener("other", other.signal, "theme.changed", (data) => seen.push(data.name));
+  addListener("tui", "other", other.signal, "theme.changed", (data) => seen.push(data.name));
   tui.styles.addTheme("nord", {});
   tui.styles.setTheme("nord");
   const before = own;
@@ -91,7 +91,7 @@ test("a plugin supports a theme for now, and the theme wins once it names the gr
     undo();
     undo = tui.styles.theme === "nord" ? tui.styles.add({ "b.title": { fg: 3 } }) : () => {};
   };
-  addListener("b", stop.signal, "theme.changed", look);
+  addListener("tui", "b", stop.signal, "theme.changed", look);
   const color = (): unknown => {
     tui.wrapRoot(() => ({ draw: (canvas) => canvas.text(0, 0, "x", "b.title") }));
     return frame.draw().cells[0]?.[0]?.style;

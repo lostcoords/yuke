@@ -435,27 +435,42 @@ async fn the_native_module_declares_the_names_that_it_exports() {
     let folder = folder("the_native_module_declares_the_names_that_it_exports");
     let (runtime, _reports) = start(&folder).await;
     let declarations = include_str!("../../types/native.d.ts");
-    let mut declared: Vec<String> = declarations
-        .lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            line.strip_prefix("export function ")
-                .or_else(|| line.strip_prefix("export class "))
-        })
-        .map(|line| line.split(['(', '<', ' ']).next().unwrap_or_default().to_owned())
-        .collect();
-    declared.sort_unstable();
-    // Each overload declares its name again.
-    declared.dedup();
+    let names = |text: &str, starts: &[&str]| -> Vec<String> {
+        let mut names: Vec<String> = text
+            .lines()
+            .filter_map(|line| starts.iter().find_map(|start| line.trim().strip_prefix(start)))
+            .map(|line| line.split(['(', '<', ' ', ':']).next().unwrap_or_default().to_owned())
+            .collect();
+        names.sort_unstable();
+        // Each overload declares its name again.
+        names.dedup();
+        names
+    };
+    let declared = names(declarations, &["export function ", "export class ", "export const "]);
+    let sessions = declarations.split("export interface SessionNatives {").nth(1).unwrap();
+    let declared_sessions = names(sessions.split("\n  }\n").next().unwrap(), &["readonly "]);
 
-    let mut exported = runtime
+    let (mut exported, server, client) = runtime
         .access()
-        .run(async |ctx: rquickjs::Ctx<'_>, _registry| Ok(native::names(&ctx).unwrap()))
+        .run(async |ctx: rquickjs::Ctx<'_>, _registry| {
+            let sessions = |name: &str| {
+                let object: rquickjs::Object<'_> = native::value(&ctx, name).unwrap();
+                let mut names: Vec<String> = object.keys().collect::<rquickjs::Result<_>>().unwrap();
+                names.sort_unstable();
+                names
+            };
+            Ok((
+                native::names(&ctx).unwrap(),
+                sessions("serverSessions"),
+                sessions("clientSessions"),
+            ))
+        })
         .await
         .unwrap();
     exported.sort_unstable();
 
     assert_eq!(declared, exported);
+    assert_eq!((&server, &client), (&declared_sessions, &declared_sessions));
 }
 
 #[tokio::test(flavor = "local")]

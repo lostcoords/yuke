@@ -6,7 +6,7 @@ import { addListener } from "yuke:internal/facts";
 import { setResponder } from "yuke:internal/hooks";
 import {
   type Operation,
-  sessionRespond,
+  serverSessions,
   testHostCall,
   testHostClose,
   testHostCreate,
@@ -99,7 +99,7 @@ export async function createHost(options: HostOptions): Promise<Host> {
       return surface.tui;
     });
     // The terminal shows each notice of the host, so the frame gets each one too.
-    addListener("test", stop.signal, "notice", (notice) => frame.notice(notice));
+    addListener("server", "test", stop.signal, "notice", (notice) => frame.notice(notice));
   }
   // A plugin can send a request while the host loads it.
   if (options.onClientRequest !== undefined) setResponder(responderOf(options.onClientRequest));
@@ -110,7 +110,7 @@ export async function createHost(options: HostOptions): Promise<Host> {
   }).promise;
   await testWaitForSettled();
 
-  const sessions = sessionsOf("test", stop.signal);
+  const sessions = sessionsOf("server", "test", stop.signal);
   const questions: TestQuestion[] = [];
   /** The sessions that the test closed. */
   const closed = new Set<SessionId>();
@@ -128,7 +128,7 @@ export async function createHost(options: HostOptions): Promise<Host> {
       try {
         const answers = await options.onQuestion?.(question);
         if (open()) {
-          await sessionRespond([
+          await serverSessions.sessionRespond([
             id,
             update.interactionId,
             answers === undefined ? { kind: "cancelled" } : { kind: "questions", answers: [...answers] },
@@ -137,7 +137,7 @@ export async function createHost(options: HostOptions): Promise<Host> {
       } catch (error) {
         if (!open()) return;
         // The cancel ends the operation that asked.
-        await sessionRespond([id, update.interactionId, { kind: "cancelled" }]);
+        await serverSessions.sessionRespond([id, update.interactionId, { kind: "cancelled" }]);
         throw error;
       }
     })();

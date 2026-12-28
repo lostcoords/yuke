@@ -1,9 +1,9 @@
 // The facts of `ctx.addListener`: the opens, the updates, and the closes of the sessions, and the notices.
 
 import { auth } from "yuke:internal/sessions";
-import type { HostEvents, PluginContext, PluginSession, SessionContext } from "yuke:plugins";
+import type { HostEvents, PluginContext, PluginSession, SessionContext, Sessions } from "yuke:plugins";
 import type { QuestionAnswer } from "yuke:protocol";
-import { assertEquals, createHost, reply, test, waitForSettled } from "yuke:test";
+import { assertEquals, assertRejects, createFrame, createHost, reply, test, waitForSettled } from "yuke:test";
 
 /** A plugin that keeps its context for the test. */
 function watcher(): { readonly apply: (ctx: PluginContext) => undefined; readonly ctx: () => PluginContext } {
@@ -285,4 +285,43 @@ test("a removal ends the watch of its listener only, and a listener gets the fac
   await waitForSettled();
 
   assertEquals([opened, closed], [[], [`closed ${session.id}`]]);
+});
+
+test("a terminal part hears only the sessions that it opened and the ones that work for them, and it cannot notify the model", async () => {
+  const heard: { server: string[]; tui: string[] } = { server: [], tui: [] };
+  const parts: { server?: Sessions; tui?: Sessions } = {};
+  using frame = createFrame({ width: 20, height: 2 });
+  await using host = await createHost({
+    frame,
+    plugins: [
+      {
+        name: "ears",
+        server: {
+          apply(ctx) {
+            parts.server = ctx.get("sessions");
+            ctx.addListener("session.opened", (data) => heard.server.push(data.sessionId));
+          },
+        },
+        tui: {
+          apply(ctx) {
+            parts.tui = ctx.get("sessions");
+            ctx.addListener("session.opened", (data) => heard.tui.push(data.sessionId));
+          },
+        },
+      },
+    ],
+  });
+  const { server, tui } = parts;
+  if (server === undefined || tui === undefined) throw new Error("the parts did not load");
+  const foreign = await host.openSession();
+  const own = await host.openSession();
+
+  const handle = await tui.open(own.id, { tail: 0, onEvent() {} });
+  const child = await server.create(own.settings, { parent: own.id });
+  await waitForSettled();
+  const refused = await assertRejects(() => handle.notifyModel({ display: "d", text: "t" }));
+
+  assertEquals(heard.server, [foreign.id, own.id, child]);
+  assertEquals(heard.tui, [own.id, child]);
+  assertEquals(String(refused), "Error: only the server part of a plugin can notify the model");
 });

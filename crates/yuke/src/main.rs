@@ -586,6 +586,7 @@ fn machine() -> Result<Machine, String> {
         exchange: Arc::clone(&http) as Arc<dyn yuke_ai::transport::Exchange>,
         http,
         interface: None,
+        client: None,
         internal_imports: false,
         test: None,
     })

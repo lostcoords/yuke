@@ -4,7 +4,7 @@ import { addListener } from "yuke:internal/facts";
 import { failureOf } from "yuke:internal/failure";
 import { addSessionExport, setProcessHandler } from "yuke:internal/hooks";
 import { emit, notify } from "yuke:internal/native";
-import { catalog, serverOf, sessionsOf } from "yuke:internal/sessions";
+import { catalogOf, serverOf, sessionsOf } from "yuke:internal/sessions";
 import { surfaceOf } from "yuke:internal/tui/host";
 import { frozen } from "yuke:internal/values";
 import type {
@@ -120,17 +120,17 @@ export async function load(spec: PluginSpec): Promise<void> {
       },
       get<K extends keyof Services & string>(name: K): ServiceOf<K> {
         if (name === "sessions") {
-          sessions ??= sessionsOf(spec.name, signal);
+          sessions ??= sessionsOf(spec.part, spec.name, signal);
           return sessions as unknown as ServiceOf<K>;
         }
-        if (name === "catalog") return catalog as unknown as ServiceOf<K>;
+        if (name === "catalog") return catalogOf(spec.part) as unknown as ServiceOf<K>;
         return services[spec.part].get(name) as ServiceOf<K>;
       },
       notify(level: NoticeLevel, text: string): void {
         notify(spec.name, level, text, undefined);
       },
       addListener<K extends keyof HostEvents>(event: K, listener: (data: HostEvents[K]) => void): () => void {
-        return addListener(spec.name, signal, event, listener);
+        return addListener(spec.part, spec.name, signal, event, listener);
       },
     };
     if (spec.part === "tui") {

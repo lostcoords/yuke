@@ -7,7 +7,10 @@
 //! The requests of one client for one session run in their order, and so do its logins and its plugin requests. The
 //! others run at the same time, so a slow request holds up no other session and no other client.
 
+mod client;
 mod hub;
+pub(crate) mod local;
+mod mirror;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -24,7 +27,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use yuke_agent::{EventPage, StoreError};
 use yuke_protocol::{
@@ -233,20 +236,16 @@ pub(crate) async fn serve(
 /// ended, but it can still read, so its requests end first.
 async fn read(mut connection: Connection, server: Rc<Server>, running: Rc<Running>) -> ClientId {
     loop {
-        let line = tokio::select! {
-            line = async {
+        let message = tokio::select! {
+            message = async {
                 connection.in_flight.fall_below(REQUEST_LIMIT).await;
-                connection.lines.next_line().await
-            } => line,
+                connection.source.next().await
+            } => message,
             () = connection.writer.closed() => break,
         };
-        match line {
-            Ok(Some(line)) => server.handle(&mut connection, &running, &line),
-            Ok(None) => break,
-            Err(error) => {
-                warn(&format!("the input broke: {error}"));
-                break;
-            }
+        match message {
+            Some(message) => server.handle(&mut connection, &running, message),
+            None => break,
         }
     }
     server.hub.release(connection.client);
@@ -403,10 +402,10 @@ struct Server {
 }
 
 impl Server {
-    /// Start what one line of `connection` asks. A request gets a response. A notification, and an answer to a request
+    /// Start what one message of `connection` asks. A request gets a response. A notification, and an answer to a request
     /// of a plugin, get none.
-    fn handle(self: &Rc<Self>, connection: &mut Connection, running: &Running, line: &str) {
-        match wire::read(line) {
+    fn handle(self: &Rc<Self>, connection: &mut Connection, running: &Running, message: Result<ClientMessage, Unread>) {
+        match message {
             Ok(ClientMessage::Request(id, call)) => self.requested(connection, running, id, call),
             // The shutdown ends each turn itself.
             Ok(ClientMessage::Notification(_)) if self.stopping.get() => {}
@@ -786,10 +785,34 @@ impl Turn {
     }
 }
 
+/// Where the messages of one client come from.
+enum Source {
+    /// One JSON-RPC message per line.
+    Lines(Lines<BufReader<Box<dyn AsyncRead + Unpin>>>),
+    /// The messages of a client in this process.
+    Local(mpsc::UnboundedReceiver<ClientMessage>),
+}
+
+impl Source {
+    /// The next message, or `None` after the last one.
+    async fn next(&mut self) -> Option<Result<ClientMessage, Unread>> {
+        match self {
+            Source::Lines(lines) => match lines.next_line().await {
+                Ok(line) => line.map(|line| wire::read(&line)),
+                Err(error) => {
+                    warn(&format!("the input broke: {error}"));
+                    None
+                }
+            },
+            Source::Local(messages) => messages.recv().await.map(Ok),
+        }
+    }
+}
+
 /// The input of one client, and the writer of its output.
 struct Connection {
     client: ClientId,
-    lines: Lines<BufReader<Box<dyn AsyncRead + Unpin>>>,
+    source: Source,
     writer: Writer,
     lanes: Lanes,
     in_flight: InFlight,
@@ -804,8 +827,8 @@ impl Connection {
     fn open(stream: Stream, hub: &Hub, only: bool) -> Connection {
         let (writer, written) = Writer::start(stream.output);
         Connection {
-            client: hub.connect(writer.clone(), written, only),
-            lines: BufReader::new(stream.input).lines(),
+            client: hub.connect(writer.clone(), Some(written), only),
+            source: Source::Lines(BufReader::new(stream.input).lines()),
             writer,
             lanes: Lanes::default(),
             in_flight: InFlight::default(),

@@ -1,18 +1,18 @@
 //! The interface host on a test display: notices in the core, the chat, and `/reload` with its snapshot.
 
 use std::io::Write;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use yuke_agent::{Session, Store};
 use yuke_ai::scripted::ScriptedTransport;
-use yuke_js::{Display, DisplayInput, Interface, Startup};
+use yuke_js::{Display, DisplayInput, Startup};
 use yuke_protocol::{ModelReference, SessionId, SessionSettings, SessionState, SessionTitle};
 use yuke_term::{Capabilities, Code, Event, Key, Size};
 
-use super::{Notices, reload};
-use crate::app::{App, RunMode};
+use super::{prepare, reload};
+use crate::app::App;
+use crate::rpc::local::LocalTasks;
 use crate::testing::{Place, with_key};
 
 /// An output that keeps what the frames write.
@@ -112,38 +112,22 @@ fn display() -> (Arc<Display>, Output) {
 }
 
 /// Start the app of `place` on `display` as the interface does: show the runtime, then load the plugins.
-async fn started(place: &Place, display: &Arc<Display>) -> App {
+async fn started(place: &Place, display: &Arc<Display>) -> (App, LocalTasks) {
     started_on(place, display, None).await
 }
 
 /// [`started`] with `session` as the session of the startup.
-async fn started_on(place: &Place, display: &Arc<Display>, session: Option<SessionId>) -> App {
+async fn started_on(place: &Place, display: &Arc<Display>, session: Option<SessionId>) -> (App, LocalTasks) {
     let startup = Startup {
         folder: "/work".to_owned(),
         session_id: session,
         version: env!("YUKE_VERSION").to_owned(),
     };
-    let machine = crate::app::Machine {
-        interface: Some(Interface {
-            display: Arc::clone(display),
-            startup,
-        }),
-        ..place.machine(Box::new(with_key), Box::new(ScriptedTransport::new([])))
-    };
+    let machine = place.machine(Box::new(with_key), Box::new(ScriptedTransport::new([])));
     let store = crate::app::open_store(&place.paths.data).await.unwrap();
-    let observer = Rc::new(Notices(Arc::clone(display)));
-    let (mut app, plugins) = App::prepare(
-        machine,
-        RunMode::Server,
-        observer,
-        store,
-        Rc::new(crate::app::TokioTimer),
-    )
-    .await
-    .unwrap();
-    app.show(None);
+    let (app, plugins, server) = prepare(display, machine, store, startup).await.unwrap();
     app.load_plugins(&plugins).await;
-    app
+    (app, server)
 }
 
 /// A test plugin whose root view draws the newest notice on the first row and the root below it. The views of yuke
@@ -174,7 +158,7 @@ async fn the_console_of_a_plugin_reaches_the_screen_as_a_notice() {
     .unwrap();
     let (display, output) = display();
 
-    let app = started(&place, &display).await;
+    let (app, _server) = started(&place, &display).await;
 
     output.shows("info console: hello from a plugin").await;
     app.shutdown().await;
@@ -195,7 +179,7 @@ async fn a_plugin_main_view_gets_its_saved_value_after_a_reload() {
     place.tui_plugin("notes", NOTES);
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["notes"] }"#).unwrap();
     let (display, output) = display();
-    let mut app = started(&place, &display).await;
+    let (mut app, _server) = started(&place, &display).await;
     // The plugin loads after the bundled chat, so its main view wins.
     output.shows("note new").await;
 
@@ -230,7 +214,7 @@ async fn the_load_of_a_terminal_part_waits_for_its_new_server_part_at_the_start_
     write("the first answer");
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["asker"] }"#).unwrap();
     let (display, output) = display();
-    let mut app = started(&place, &display).await;
+    let (mut app, _server) = started(&place, &display).await;
     output.contains("the first answer").await;
     write("the second answer");
 
@@ -253,7 +237,7 @@ async fn a_notice_of_a_new_plugin_during_a_reload_shows_in_the_new_interface() {
     );
     std::fs::write(place.paths.config.join("config.json"), "{}").unwrap();
     let (display, output) = display();
-    let mut app = started(&place, &display).await;
+    let (mut app, _server) = started(&place, &display).await;
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["talker"] }"#).unwrap();
 
     reload(Some(&mut app), &display, r"{}".to_owned()).await;
@@ -288,7 +272,7 @@ async fn a_dropped_reload_loses_no_cleanup_of_the_old_and_the_new_plugins() {
     write("old", "");
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["closer"] }"#).unwrap();
     let (display, _output) = display();
-    let mut app = started(&place, &display).await;
+    let (mut app, _server) = started(&place, &display).await;
     write("new", "await undefined;");
 
     let dropped = tokio::time::timeout(
@@ -315,7 +299,7 @@ async fn the_bundled_sessions_list_opens_through_the_service_of_the_bundled_chat
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["opener"] }"#).unwrap();
     let (display, output) = display();
 
-    let app = started(&place, &display).await;
+    let (app, _server) = started(&place, &display).await;
 
     // The screen of the test reads bytes, so it matches the ASCII start of the head row: the folder of the list.
     // The footer of the sessions dialog names the other scope.
@@ -339,7 +323,7 @@ async fn a_bundled_plugin_checks_its_options_at_the_start_and_at_a_reload() {
     };
     config(r#""no""#);
     let (display, output) = display();
-    let mut app = started(&place, &display).await;
+    let (mut app, _server) = started(&place, &display).await;
     output.contains("Plugin bar did not load").await;
     assert!(
         output.rows().iter().all(|row| !row.contains("marked")),
@@ -389,7 +373,7 @@ async fn the_chat_opens_the_session_of_the_startup() {
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["opened"] }"#).unwrap();
     let (display, output) = display();
 
-    let app = started_on(&place, &display, Some(id)).await;
+    let (app, _server) = started_on(&place, &display, Some(id)).await;
 
     output.contains(&format!("opened {id}")).await;
     assert_eq!(app.sessions().get(id).await.unwrap().state, SessionState::Idle);
@@ -409,7 +393,7 @@ async fn the_startup_gives_the_folder_the_session_and_the_version_of_the_start()
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["startup"] }"#).unwrap();
     let id = saved_session(&place).await;
     let (display, output) = display();
-    let app = started_on(&place, &display, Some(id)).await;
+    let (app, _server) = started_on(&place, &display, Some(id)).await;
     let version = env!("YUKE_VERSION");
     output
         .shows(&format!(
@@ -434,7 +418,7 @@ async fn a_title_renamed_through_the_terminal_appears_in_the_picker_after_a_rest
     let place = Place::new("tui", "rename_session_title");
     let id = saved_session(&place).await;
     let (display, output) = display();
-    let app = started_on(&place, &display, Some(id)).await;
+    let (app, _server) = started_on(&place, &display, Some(id)).await;
     app.sessions()
         .rename(id, SessionTitle::new("Before rename").unwrap())
         .await
@@ -463,7 +447,7 @@ async fn a_title_renamed_through_the_terminal_appears_in_the_picker_after_a_rest
     app.shutdown().await;
 
     let (restarted_display, restarted_output) = self::display();
-    let restarted = started_on(&place, &restarted_display, Some(id)).await;
+    let (restarted, _server) = started_on(&place, &restarted_display, Some(id)).await;
     restarted_output.shows("Message").await;
     restarted_display.send(DisplayInput::Event(Event::Paste("/sessions".to_owned())));
     restarted_display.send(DisplayInput::Event(Event::Key(Key::new(Code::Enter))));

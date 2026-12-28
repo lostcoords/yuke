@@ -356,6 +356,7 @@ async fn turn(client: &mut Client, session: &Value, text: &str) {
 }
 
 mod auth;
+mod client;
 mod clients;
 mod extensions;
 mod jobs;

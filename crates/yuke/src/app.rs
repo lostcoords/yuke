@@ -47,7 +47,7 @@ use yuke_store::FileStore;
 pub(crate) use self::live::{Audience, View};
 use self::models::PluginModels;
 use self::plugin_sessions::PluginSessions;
-pub(crate) use self::sessions::{Attachment, SessionService};
+pub(crate) use self::sessions::{Attachment, GRACE, SessionService};
 pub(crate) use self::test_host::{TestPlace, TestSetup};
 use crate::auth::{LoginSource, Pushed, StoredKind};
 use crate::config::{Config, read_json};
@@ -80,6 +80,8 @@ pub(crate) struct Machine {
     /// The terminal interface, or `None` with no view.
     /// Each runtime of a reload draws on its display.
     pub(crate) interface: Option<yuke_js::Interface>,
+    /// The client of the server in this process, for the terminal parts of the plugins, or `None` with no view.
+    pub(crate) client: Option<Rc<dyn yuke_js::Sessions>>,
     /// Every module can import the `yuke:internal/` modules, as in the tests of yuke. It is `false` in production.
     pub(crate) internal_imports: bool,
     /// What the app of a test needs beyond production, or `None` outside a test.
@@ -1061,6 +1063,7 @@ async fn start_runtime(shared: &Rc<Shared>, sessions: &Rc<SessionService>) -> Re
             service: Rc::downgrade(sessions),
             shared: Rc::clone(shared),
         }),
+        client: shared.machine.client.clone(),
         http: Arc::clone(&shared.machine.http),
         interface: shared.machine.interface.clone(),
         internal_imports: shared.machine.internal_imports,

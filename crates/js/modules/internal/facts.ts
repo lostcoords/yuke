@@ -2,7 +2,8 @@
 // while no such listener exists.
 
 import { failureOf } from "yuke:internal/failure";
-import { type Fact, factsListen, factsRelease, factsWatch, notify } from "yuke:internal/native";
+import { clientSessions, type Fact, factsListen, notify, serverSessions } from "yuke:internal/native";
+import type { Part } from "yuke:internal/sessions";
 import { frozen } from "yuke:internal/values";
 import type { HostEvents } from "yuke:plugins";
 
@@ -50,14 +51,16 @@ export function announce<K extends Event>(event: K, data: HostEvents[K]): void {
   }
 }
 
-/** Add `listener` of the plugin `plugin` for `event`, until the remover runs or `signal` aborts. */
+/** Add `listener` of the part `part` of the plugin `plugin` for `event`, until the remover runs or `signal` aborts. */
 export function addListener<K extends Event>(
+  part: Part,
   plugin: string,
   signal: AbortSignal,
   event: K,
   listener: (data: HostEvents[K]) => void,
 ): () => void {
   if (signal.aborted) return () => {};
+  const natives = part === "server" ? serverSessions : clientSessions;
   lastKey += 1;
   const key = lastKey;
   listeners.set(key, { plugin, event, signal, call: listener as (data: never) => void });
@@ -67,11 +70,11 @@ export function addListener<K extends Event>(
       listening = true;
     }
     // The watch gives the open sessions as `session.opened` facts, so a late listener sees them.
-    factsWatch(key, event);
+    natives.factsWatch(key, event);
   }
   const stop = (): void => {
     signal.removeEventListener("abort", stop);
-    if (listeners.delete(key) && event !== LOCAL) factsRelease(key);
+    if (listeners.delete(key) && event !== LOCAL) natives.factsRelease(key);
   };
   signal.addEventListener("abort", stop, { once: true });
   return stop;

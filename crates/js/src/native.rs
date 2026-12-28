@@ -22,7 +22,7 @@ mod url;
 use std::rc::Rc;
 
 use rquickjs::module::{Declarations, Declared, Exports, ModuleDef};
-use rquickjs::{Ctx, Function, IntoJs, Module, Object};
+use rquickjs::{Ctx, Function, IntoJs, Module, Object, Value};
 
 use tokio::sync::mpsc;
 use yuke_engine::CancellationToken;
@@ -76,8 +76,8 @@ impl<'js> Operation<'js> {
 /// The name of the native module.
 const NAME: &str = "yuke:internal/native";
 
-/// The module definition of the native module. Its exports are the functions of the object that the engine built, so
-/// one place names each function.
+/// The module definition of the native module. Its exports are the values of the object that the engine built, so one
+/// place names each of them.
 struct Native;
 
 impl ModuleDef for Native {
@@ -91,8 +91,8 @@ impl ModuleDef for Native {
     fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> rquickjs::Result<()> {
         let object = exports_object(ctx)?;
         for name in names(ctx)? {
-            let function = object.get::<_, Function<'js>>(name.as_str())?;
-            exports.export(name, function)?;
+            let value = object.get::<_, Value<'js>>(name.as_str())?;
+            exports.export(name, value)?;
         }
         Ok(())
     }
@@ -110,7 +110,13 @@ fn exports_object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         .ok_or_else(|| throw(ctx, ErrorClass::Error, "the native module has no exports"))
 }
 
-/// The names of the functions of the native module.
+/// The value of the native module with the name `name`.
+#[cfg(test)]
+pub(crate) fn value<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, name: &str) -> rquickjs::Result<T> {
+    exports_object(ctx)?.get(name)
+}
+
+/// The names of the values of the native module.
 pub(crate) fn names(ctx: &Ctx<'_>) -> rquickjs::Result<Vec<String>> {
     exports_object(ctx)?.keys::<String>().collect()
 }
@@ -130,7 +136,7 @@ pub(crate) fn install(
 ) -> rquickjs::Result<()> {
     let object = Object::new(ctx.clone())?;
     let queue = delivery::Queue::new(ctx, &object, reports.clone())?;
-    sessions::add(ctx, &object, &options.sessions)?;
+    sessions::add(ctx, &object, &options.sessions, options.client.as_ref())?;
     term::add(ctx, &object, frames)?;
     ai::add(ctx, &object, &options.models)?;
     fs::add(ctx, &object)?;

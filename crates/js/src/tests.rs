@@ -267,6 +267,7 @@ fn options(folder: &Path, processes: Rc<Processes>) -> Options {
         processes,
         models: Rc::new(NoModels),
         sessions: Rc::new(NoSessions),
+        client: None,
         http: Arc::new(yuke_http::Client::new(yuke_http::http::HeaderValue::from_static(
             "yuke-js-test",
         ))),

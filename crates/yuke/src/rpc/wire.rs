@@ -1,4 +1,5 @@
-//! The messages of a client and of the server, and their form on a stream: one JSON-RPC message per line.
+//! The messages of a client and of the server, and their form on a stream: one JSON-RPC message per line. A client in this
+//! process gets the messages as they are.
 
 use std::io;
 
@@ -83,12 +84,17 @@ pub(super) enum ServerMessage {
     Snapshot(SessionId, Vec<SessionUpdate>),
 }
 
-/// Writes the messages to the client from a bounded queue. The connection ends when the task ends: the output broke, or
-/// an abort stopped it.
+/// Sends the messages to the client.
 #[derive(Clone)]
-pub(super) struct Writer {
-    sender: mpsc::Sender<ServerMessage>,
-    task: AbortHandle,
+pub(super) enum Writer {
+    /// A bounded queue, and the task that writes it to the stream. The connection ends when the task ends: the output
+    /// broke, or an abort stopped it.
+    Stream {
+        sender: mpsc::Sender<ServerMessage>,
+        task: AbortHandle,
+    },
+    /// A client in this process. It has no limit, because its reader never waits for a slow device.
+    Local(mpsc::UnboundedSender<ServerMessage>),
 }
 
 impl Writer {
@@ -100,7 +106,7 @@ impl Writer {
                 warn(&format!("the output broke: {error}"));
             }
         });
-        let writer = Writer {
+        let writer = Writer::Stream {
             sender,
             task: task.abort_handle(),
         };
@@ -113,14 +119,23 @@ impl Writer {
 
     /// Queue `message`. A full queue ends the connection, because the client fell behind and a write can block forever.
     pub(super) fn send(&self, message: ServerMessage) {
-        if self.sender.try_send(message).is_err() {
-            self.task.abort();
+        match self {
+            Writer::Stream { sender, task } => {
+                if sender.try_send(message).is_err() {
+                    task.abort();
+                }
+            }
+            // The client has gone.
+            Writer::Local(sender) => _ = sender.send(message),
         }
     }
 
     /// Wait until the connection ends.
     pub(super) async fn closed(&self) {
-        self.sender.closed().await;
+        match self {
+            Writer::Stream { sender, .. } => sender.closed().await,
+            Writer::Local(sender) => sender.closed().await,
+        }
     }
 }
 
