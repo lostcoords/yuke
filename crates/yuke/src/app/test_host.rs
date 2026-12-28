@@ -26,7 +26,7 @@ use super::sessions::SessionService;
 use super::{App, Machine, Observer, Profile, RunMode, Shared};
 use crate::paths::Paths;
 use crate::plugins::{bundled_plugin, check_conflicts, create_data_folders, load_order, manifest_parts, valid_name};
-use crate::rpc::local::{LocalTasks, local};
+use crate::rpc::local::{Client, LocalTasks, local};
 
 /// What the app of a test needs beyond production. It holds the TypeScript cache of the run and the internal imports
 /// of the tests of yuke. It also holds the test host of the runtime and the sender of the raw reports to the runner.
@@ -383,7 +383,7 @@ impl TestHost for AppTestHost {
         // folder still share no module.
         let mut server = handle.load_server_parts(&plugins).await;
         if request.terminal {
-            let failures = handle.load_tui_parts(&plugins, &mut server).await;
+            let failures = handle.load_tui_parts(&plugins, &server).await;
             server.failures.extend(failures);
         }
         let failures = server.failures;
@@ -475,6 +475,7 @@ impl TestPlace {
         let (reports, report_receiver) = mpsc::unbounded_channel();
         let host = Rc::new(AppTestHost::new(reports.clone()));
         let (client, server) = local();
+        let client = Client::start(client);
         let http = Arc::new(yuke_http::Client::new(yuke_http::http::HeaderValue::from_static(
             "yuke-test",
         )));

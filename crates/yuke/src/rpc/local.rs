@@ -11,7 +11,7 @@ use yuke_protocol::{
     NoticeParams, SessionId,
 };
 
-use super::client::Client;
+pub(crate) use super::client::{Client, ClientEnd};
 use super::hub::{ClientId, Hub};
 use super::wire::Writer;
 use super::{Connection, InFlight, Lanes, Running, Server, Source, read};
@@ -39,8 +39,8 @@ impl Drop for LocalTasks {
     }
 }
 
-/// A client, and its server.
-pub(crate) fn local() -> (Rc<Client>, LocalServer) {
+/// The end of a client, and its server.
+pub(crate) fn local() -> (ClientEnd, LocalServer) {
     let (to_server, requests) = mpsc::unbounded_channel();
     let (to_client, messages) = mpsc::unbounded_channel();
     let hub = Hub::new();
@@ -54,7 +54,11 @@ pub(crate) fn local() -> (Rc<Client>, LocalServer) {
         calls: Rc::default(),
         initialized: true,
     };
-    (Client::start(to_server, messages), LocalServer { hub, connection })
+    let client = ClientEnd {
+        server: to_server,
+        messages,
+    };
+    (client, LocalServer { hub, connection })
 }
 
 impl LocalServer {

@@ -31,6 +31,12 @@ use super::mirror::Mirror;
 use super::wire::{ClientMessage, ServerMessage};
 use crate::app::GRACE;
 
+/// The end of a connection that a client uses. It can go to another thread before the client starts.
+pub(crate) struct ClientEnd {
+    pub(super) server: mpsc::UnboundedSender<ClientMessage>,
+    pub(super) messages: mpsc::UnboundedReceiver<ServerMessage>,
+}
+
 /// The client. Its drop ends its connection.
 pub(crate) struct Client {
     this: Weak<Client>,
@@ -201,11 +207,9 @@ macro_rules! answer {
 }
 
 impl Client {
-    /// The client that writes to `server` and reads `messages`.
-    pub(super) fn start(
-        server: mpsc::UnboundedSender<ClientMessage>,
-        mut messages: mpsc::UnboundedReceiver<ServerMessage>,
-    ) -> Rc<Client> {
+    /// The client of `end`, on this thread.
+    pub(crate) fn start(end: ClientEnd) -> Rc<Client> {
+        let ClientEnd { server, mut messages } = end;
         let client = Rc::new_cyclic(|this| Client {
             this: this.clone(),
             server,

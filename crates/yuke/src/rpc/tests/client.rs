@@ -8,7 +8,7 @@ use yuke_protocol::{
 
 use super::*;
 use crate::app::{Audience, GRACE};
-use crate::rpc::client::Client as LocalClient;
+use crate::rpc::client::{Client as LocalClient, ClientEnd};
 use crate::rpc::local::{LocalTasks, local};
 
 /// The answer of a provider that starts a device login.
@@ -39,6 +39,7 @@ impl Local {
             ..place.machine(Box::new(with_key), Box::new(transport))
         };
         let (client, server) = local();
+        let client = LocalClient::start(client);
         let store = open_store(&place.paths.data).await.unwrap();
         let observer = server.observer(Rc::new(Silent));
         let app = App::start(machine, RunMode::Server, observer, store, Rc::new(TokioTimer))
@@ -394,7 +395,10 @@ async fn the_drop_of_the_client_ends_its_holds() {
 async fn a_listener_hears_each_saved_event_once_and_before_a_handle_also_while_a_subagent_opens() {
     let (to_server, mut requests) = mpsc::unbounded_channel();
     let (to_client, messages) = mpsc::unbounded_channel();
-    let client = LocalClient::start(to_server, messages);
+    let client = LocalClient::start(ClientEnd {
+        server: to_server,
+        messages,
+    });
     let (parent, child) = (SessionId::generate(), SessionId::generate());
     let saved = |number: u64| {
         SessionUpdate::Saved(yuke_protocol::StoredEvent {

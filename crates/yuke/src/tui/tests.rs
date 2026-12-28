@@ -268,6 +268,67 @@ async fn the_parts_of_a_plugin_share_no_module_and_only_the_server_part_can_call
     app.shutdown().await;
 }
 
+/// A busy server part holds the thread of the app, and this test with it. So another thread types, and it tells what the
+/// screen showed while the server was busy.
+#[tokio::test(flavor = "local")]
+async fn the_interface_takes_keys_and_draws_while_a_server_part_is_busy() {
+    let place = Place::new("tui", "busy_server");
+    let go = place.work.join("go");
+    place.plugin(
+        "busy",
+        &format!(
+            "import {{ stat }} from 'yuke:fs';
+             export function apply() {{
+               const timer = setInterval(() => stat('{}').then(() => {{
+                 clearInterval(timer);
+                 const end = Date.now() + 2000;
+                 while (Date.now() < end) {{}}
+               }}, () => {{}}), 10);
+             }}",
+            go.display()
+        ),
+    );
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["busy"] }"#).unwrap();
+    let (display, output) = display();
+    let (app, _server) = started(&place, &display).await;
+    output.contains("Message").await;
+    let (keys, screen) = (Arc::clone(&display), output.clone());
+    std::fs::write(&go, "").unwrap();
+    let started = std::time::Instant::now();
+    let typist = std::thread::spawn(move || {
+        // The server is busy for two seconds from now.
+        std::thread::sleep(Duration::from_millis(500));
+        for character in "typed".chars() {
+            keys.send(DisplayInput::Event(Event::Key(Key {
+                text: character.to_string(),
+                ..Key::new(Code::Char(character))
+            })));
+        }
+        while !screen.rows().iter().any(|row| row.contains("typed")) {
+            if started.elapsed() > Duration::from_secs(5) {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Some(started.elapsed())
+    });
+
+    // The thread of the app is busy during this sleep.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let free = started.elapsed();
+    let shown = tokio::task::spawn_blocking(move || typist.join().unwrap())
+        .await
+        .unwrap();
+
+    assert!(
+        free > Duration::from_millis(1900),
+        "the server part was not busy: {free:?}"
+    );
+    let shown = shown.expect("the screen never showed the text");
+    assert!(shown < Duration::from_millis(1500), "the text came after {shown:?}");
+    app.shutdown().await;
+}
+
 #[tokio::test(flavor = "local")]
 async fn options_that_no_part_of_a_plugin_takes_give_a_notice_and_options_of_one_part_do_not() {
     let place = Place::new("tui", "unused_options");

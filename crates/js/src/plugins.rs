@@ -179,9 +179,7 @@ impl Handle {
     /// before it in `plugins`. The services of a part that does not run fail with it.
     pub async fn load_server_parts(&self, plugins: &[Plugin]) -> ServerLoad {
         self.loading.send_replace(true);
-        let mut load = ServerLoad::default();
-        let failures = self.load_parts(plugins, Part::Server, &mut load).await;
-        load.failures = failures;
+        let load = self.load_parts(plugins, Part::Server, &ServerLoad::default()).await;
         self.loading.send_replace(false);
         load
     }
@@ -192,16 +190,16 @@ impl Handle {
     ///
     /// Return each plugin whose terminal part did not load. The terminal part of a plugin whose server part failed does
     /// not run, and the result does not name that plugin again.
-    pub async fn load_tui_parts(&self, plugins: &[Plugin], server: &mut ServerLoad) -> Vec<PluginFailure> {
-        self.load_parts(plugins, Part::Tui, server).await
+    pub async fn load_tui_parts(&self, plugins: &[Plugin], server: &ServerLoad) -> Vec<PluginFailure> {
+        self.load_parts(plugins, Part::Tui, server).await.failures
     }
 
     /// Load each part `part` of `plugins`, without the plugins that failed in `server`. `plugins` holds the other parts
     /// too, because the loader checks the options of a plugin by its number of parts.
-    async fn load_parts(&self, plugins: &[Plugin], part: Part, server: &mut ServerLoad) -> Vec<PluginFailure> {
+    async fn load_parts(&self, plugins: &[Plugin], part: Part, server: &ServerLoad) -> ServerLoad {
         let mut provided: HashSet<&str> = HashSet::new();
         let mut failed: HashMap<&str, &str> = HashMap::new();
-        let mut failures: Vec<PluginFailure> = Vec::new();
+        let mut load = ServerLoad::default();
         for plugin in plugins.iter().filter(|plugin| plugin.part == part) {
             let services = || plugin.provides.iter().map(String::as_str);
             if server.failures.iter().any(|failure| failure.name == plugin.name) {
@@ -228,8 +226,8 @@ impl Handle {
                     .await
                 {
                     Ok(takes_options) => {
-                        if part == Part::Server && !takes_options {
-                            server.without_options.insert(plugin.name.clone());
+                        if !takes_options {
+                            load.without_options.insert(plugin.name.clone());
                         }
                         provided.extend(services());
                         continue;
@@ -238,13 +236,13 @@ impl Handle {
                 },
             };
             failed.extend(services().map(|service| (service, plugin.name.as_str())));
-            failures.push(PluginFailure {
+            load.failures.push(PluginFailure {
                 name: plugin.name.clone(),
                 terminal_only: part == Part::Tui && has_other_part(plugins, plugin),
                 reason,
             });
         }
-        failures
+        load
     }
 
     /// Load `plugin` on the engine task, and tell whether it exports an `optionsSchema`. With `takes_options`, no other part
@@ -290,12 +288,12 @@ fn must_take_options(plugins: &[Plugin], plugin: &Plugin, server: &ServerLoad) -
     !has_other_part(plugins, plugin) || server.without_options.contains(&plugin.name)
 }
 
-/// What the load of the server parts gives.
+/// What the load of the server parts gives. It can go to the thread of the terminal parts.
 #[derive(Debug, Default)]
 pub struct ServerLoad {
     /// Each plugin whose server part did not load.
     pub failures: Vec<PluginFailure>,
-    /// The plugins whose server part exports no `optionsSchema`.
+    /// The plugins whose part exports no `optionsSchema`.
     without_options: HashSet<String>,
 }
 
