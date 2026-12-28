@@ -44,6 +44,8 @@ pub(super) struct TestHost {
     pub(super) media: RefCell<Vec<Vec<u8>>>,
     /// Each start and end of a job, in order.
     pub(super) changed: RefCell<Vec<yuke_protocol::Job>>,
+    /// Each answer of the jobs whether a background request moves one.
+    pub(super) background: RefCell<Vec<bool>>,
     pub(super) job_ended: tokio::sync::Notify,
     pub(super) input_received: tokio::sync::Notify,
     /// Holds each input until a notify, when it is set.
@@ -64,6 +66,7 @@ impl TestHost {
             folder: RefCell::new(folder.to_owned()),
             media: RefCell::default(),
             changed: RefCell::default(),
+            background: RefCell::default(),
             job_ended: tokio::sync::Notify::new(),
             input_received: tokio::sync::Notify::new(),
             end_gate: None,
@@ -122,7 +125,9 @@ impl SessionHost for TestHost {
         }
     }
 
-    fn background_changed(&self, _available: bool) {}
+    fn background_changed(&self, available: bool) {
+        self.background.borrow_mut().push(available);
+    }
 
     async fn accept_input(&self, input: yuke_protocol::Input) {
         if let Some(gate) = &self.end_gate {

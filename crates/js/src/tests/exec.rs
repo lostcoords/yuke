@@ -68,6 +68,40 @@ async fn a_cancel_stops_the_command_and_the_tool_still_answers() {
 }
 
 #[tokio::test(flavor = "local")]
+async fn a_command_that_ignores_its_stop_cannot_move_while_its_call_still_waits() {
+    let folder = folder("a_command_that_ignores_its_stop_cannot_move_while_its_call_still_waits");
+    let (_runtime, host, tools) = tools_of(&folder, &["yuke:internal/builtins"]).await;
+    for (timeout, cancels) in [(30_000, true), (300, false)] {
+        host.background.borrow_mut().clear();
+        let token = CancellationToken::new();
+        let (output, mut texts) = tokio::sync::mpsc::unbounded_channel();
+        let arguments = format!(
+            r#"{{"command": "trap '' TERM; echo ready; while :; do sleep 0.1; done", "timeout_ms": {timeout}}}"#
+        );
+        let answer = tools["exec"].answer(&arguments, "call-1", token.clone(), output);
+        tokio::pin!(answer);
+        tokio::select! {
+            biased;
+            result = &mut answer => panic!("the command ended before readiness: {result:?}"),
+            text = tokio::time::timeout(WAIT, texts.recv()) => assert_eq!(text.unwrap().unwrap(), "ready\n"),
+        }
+        if cancels {
+            token.cancel();
+        }
+
+        // The group gets SIGKILL two seconds after the stop, so the call still waits here.
+        let told = tokio::select! {
+            biased;
+            result = &mut answer => panic!("the command ended at its stop: {result:?}"),
+            () = tokio::time::sleep(Duration::from_millis(900)) => host.background.borrow().clone(),
+        };
+
+        assert_eq!(told, [true, false]);
+        drop(tokio::time::timeout(WAIT, answer).await.unwrap());
+    }
+}
+
+#[tokio::test(flavor = "local")]
 async fn a_dropped_exec_call_stops_its_command() {
     let folder = folder("a_dropped_exec_call_stops_its_command");
     let (_runtime, _host, tools) = tools_of(&folder, &["yuke:internal/builtins"]).await;

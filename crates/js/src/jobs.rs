@@ -71,6 +71,8 @@ struct Job {
     silenced: bool,
     /// Cancelled after the job left the list.
     ended: CancellationToken,
+    /// The call stopped waiting for the end of the job, as at a timeout, so no request moves the job.
+    settled: bool,
     /// Cancelled when the job runs without a call. Until then a call waits for the job, and neither a list nor a stop
     /// finds it.
     moved: CancellationToken,
@@ -99,7 +101,7 @@ impl Job {
 
     /// Whether a background request of `session` moves the job. A stopped job ends with its call.
     fn movable(&self, session: SessionId) -> bool {
-        self.session == session && self.in_call() && !self.stop.is_cancelled()
+        self.session == session && self.in_call() && !self.settled && !self.stop.is_cancelled()
     }
 
     /// Whether the job counts as running: a stop finds it, and a list shows it.
@@ -213,6 +215,7 @@ impl Jobs {
             work,
             stop: stop.clone(),
             silenced: false,
+            settled: false,
             ended: ended.clone(),
             moved: moved.clone(),
         });
@@ -359,6 +362,23 @@ pub(crate) struct RunningJob {
 }
 
 impl RunningJob {
+    /// Tell that the call of the job no longer waits for its end, so no request moves the job.
+    pub(crate) fn settle(&self) {
+        let owner = self
+            .list
+            .borrow_mut()
+            .running
+            .iter_mut()
+            .find(|job| job.id == self.id && job.session == self.session)
+            .and_then(|job| {
+                job.settled = true;
+                job.owner.upgrade()
+            });
+        if let Some(owner) = owner {
+            tell_movable(&self.list, owner.as_ref());
+        }
+    }
+
     /// Set the process group of a process job. Return whether this job received a stop.
     pub(crate) fn set_group(&self, new: Option<Pid>) -> bool {
         let mut list = self.list.borrow_mut();

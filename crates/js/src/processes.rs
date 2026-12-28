@@ -299,7 +299,7 @@ impl CommandTask {
         let timeout = match mode {
             Mode::Job { timeout } => timeout,
             Mode::InCall { deadline, stop, .. } => {
-                let (status, stopped) = tokio::select! {
+                let ended = tokio::select! {
                     // The job list accepted a move, so the entry already counts as a job. Nothing else can win.
                     biased;
                     () = self.job.moved.cancelled() => {
@@ -308,16 +308,15 @@ impl CommandTask {
                         // A person moved this command because it runs long, so its timeout ends here.
                         return self.wait(running, None).await;
                     }
-                    status = running.child.wait() => (status, None),
-                    () = tokio::time::sleep_until(deadline) => {
-                        (stop_group(running.group, &mut running.child).await, Some(EndCause::Timeout))
-                    }
-                    () = stop.cancelled() => {
-                        (stop_group(running.group, &mut running.child).await, Some(EndCause::Cancelled))
-                    }
-                    () = self.job.stop.cancelled() => {
-                        (stop_group(running.group, &mut running.child).await, Some(EndCause::Cancelled))
-                    }
+                    status = running.child.wait() => Ok(status),
+                    () = tokio::time::sleep_until(deadline) => Err(EndCause::Timeout),
+                    () = stop.cancelled() => Err(EndCause::Cancelled),
+                    () = self.job.stop.cancelled() => Err(EndCause::Cancelled),
+                };
+                self.job.settle();
+                let (status, stopped) = match ended {
+                    Ok(status) => (status, None),
+                    Err(cause) => (stop_group(running.group, &mut running.child).await, Some(cause)),
                 };
                 reply(
                     answer,
