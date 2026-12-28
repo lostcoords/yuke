@@ -48,7 +48,7 @@ interface Fake {
   readonly changes?: readonly PluginChange[];
   /** The plugins that `check` could not check. */
   readonly failed?: readonly FailedPlugin[];
-  /** `check` waits until its signal aborts. */
+  /** `check` and `find` wait until their signal aborts. */
   readonly hold?: boolean;
   /** `check` and `sync` reject with this text. */
   readonly fail?: string;
@@ -90,8 +90,16 @@ function manager(fake: Fake = {}) {
     apply: async (entries) => {
       calls.push(`apply ${entries.map((entry) => `${entry.source.git} ${entry.commit.slice(0, 7)}`).join(", ")}`);
     },
-    find: async (params) => {
+    find: async (params, options) => {
       calls.push(`find ${params.git}`);
+      if (fake.hold === true) {
+        await new Promise((_, reject) => {
+          options?.signal?.addEventListener("abort", () => {
+            calls.push("find stopped");
+            reject(options.signal?.reason);
+          });
+        });
+      }
       return { plugins: [...(fake.found ?? [{ name: "news" }])] };
     },
     add: async (params) => {
@@ -245,6 +253,21 @@ test("a adds the one new plugin of a repository, and an empty URL says why", asy
   assertEquals(rowOf(empty, "type the URL"), " type the URL of a Git repository");
   assertEquals(fake.calls, ["list", "find https://h/news", 'add {"git":"https://h/news","names":["news"]}', "list"]);
   assertEquals(rowOf(added, "Plugins"), " Plugins · 6 · added news · r loads it");
+});
+
+test("esc while a repository loads closes the prompt, stops the read, and keeps the dashboard", async () => {
+  using frame = createFrame({ width: 100, height: 20 });
+  const fake = manager({ hold: true });
+  const notices = load(frame, fake.plugins);
+
+  await open(frame);
+  frame.key("a");
+  await submit(frame, "https://h/slow");
+  const closed = await press(frame, "esc");
+
+  assertEquals(fake.calls, ["list", "find https://h/slow", "find stopped"]);
+  assertEquals(rowOf(closed, "Plugins"), " Plugins · 6");
+  assertEquals(notices, []);
 });
 
 test("a repository of known plugins keeps the prompt open with its text and the reason", async () => {

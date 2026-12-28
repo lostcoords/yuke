@@ -310,6 +310,9 @@ async function open(ctx: TuiContext, tui: Tui, plugins: PluginManager): Promise<
   };
   const add = async (): Promise<void> => {
     let found: readonly FoundPlugin[] = [];
+    // The close of the prompt also stops the read of the repository.
+    const closed = new AbortController();
+    const signal = AbortSignal.any([dialog.signal, closed.signal]);
     // A URL that gives no new plugin keeps the prompt open with its text and the reason.
     const line = await tui.prompt({
       title: "Add a plugin",
@@ -319,12 +322,13 @@ async function open(ctx: TuiContext, tui: Tui, plugins: PluginManager): Promise<
         const git = text.trim();
         if (git === "") throw new Error("type the URL of a Git repository");
         const added = new Set(list.plugins.map(nameOf));
-        const all = (await plugins.find({ git }, { signal: dialog.signal })).plugins;
+        const all = (await plugins.find({ git }, { signal })).plugins;
         found = all.filter((plugin) => !added.has(plugin.name));
         if (all.length === 0) throw new Error("the repository has no plugin.json");
         if (found.length === 0) throw new Error("config.json has each plugin of the repository already");
       },
     });
+    closed.abort();
     if (line === undefined) return;
     const git = line.trim();
     const chosen =
