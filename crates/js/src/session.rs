@@ -38,7 +38,7 @@ use crate::tools::{
 /// the session and does not wait. That close runs only while the engine runs, so close each session before a shutdown.
 pub struct ScriptSession {
     access: EngineAccess,
-    /// True while the plugins load.
+    /// True while the server parts of the plugins load.
     loading: watch::Receiver<bool>,
     pub(crate) host: Rc<dyn SessionHost>,
     /// The open number of the registry. A new open of the same session gets a new number, so a late close of this
@@ -61,7 +61,7 @@ static NEXT_OWNER: AtomicU64 = AtomicU64::new(0);
 
 impl Handle {
     /// Give the request `request` with `data` to the part of the plugin `extension` for the whole process, after the
-    /// plugins loaded. When the caller cancels `token`, the call aborts the signal of the handler and returns at once.
+    /// server parts loaded. When the caller cancels `token`, the call aborts the signal of the handler and returns at once.
     ///
     /// # Errors
     ///
@@ -145,7 +145,7 @@ impl Handle {
 }
 
 impl ScriptSession {
-    /// Wait for the end of the plugin load and for each plugin's session setup, then return the effective tool
+    /// Wait for the load of the server parts and for each plugin's session setup, then return the effective tool
     /// definitions and their handles.
     /// The last definition or name removal wins. Each handle retains its original registration.
     /// A closed session has no tools. A drop of the wait leaves the plugins active.

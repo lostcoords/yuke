@@ -89,7 +89,7 @@ pub struct Runtime {
     access: EngineAccess,
     /// The models of the plugins.
     pub(crate) models: Rc<dyn Models>,
-    /// True while [`Handle::load_plugins`] runs. A turn waits for its end.
+    /// True while [`Handle::load_server_parts`] runs. A turn and a request of a client wait for its end.
     loading: watch::Sender<bool>,
     /// Its drop asks the drive task to stop. Handles can still exist.
     stop: oneshot::Sender<()>,

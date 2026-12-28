@@ -138,11 +138,6 @@ impl std::error::Error for PluginFailure {
 }
 
 impl Runtime {
-    /// Load `plugins` in their order, as [`Handle::load_plugins`] does.
-    pub async fn load_plugins(&self, plugins: &[Plugin]) -> Vec<PluginFailure> {
-        self.handle().load_plugins(plugins).await
-    }
-
     /// Close the loaded plugins, as [`Handle::close_plugins`] does.
     ///
     /// # Errors
@@ -171,37 +166,48 @@ impl Handle {
             .await
     }
 
-    /// Load `plugins` in their order. Run each `apply`, and run each `session` in each open session and each later one.
-    /// A turn waits until the load ends, so no request misses a plugin.
+    /// Load the server parts of `plugins` in their order. Run each `apply`, and run each `session` in each open session
+    /// and each later one. A turn and a request of a client wait until this load ends, so they miss no plugin.
     ///
-    /// Return each plugin that did not load. A failed plugin runs no `session`. A plugin runs only when each service
-    /// that it uses has a provider that loaded before it in `plugins`. The services of a plugin that does not run fail
-    /// with it. A failed server part leaves out the terminal part of its plugin, and the list names the plugin once.
-    pub async fn load_plugins(&self, plugins: &[Plugin]) -> Vec<PluginFailure> {
+    /// Return each plugin that did not load. A failed plugin runs no `session`. A part runs only when each service that
+    /// it uses has a provider that loaded before it in `plugins`. The services of a part that does not run fail with it.
+    pub async fn load_server_parts(&self, plugins: &[Plugin]) -> Vec<PluginFailure> {
         self.loading.send_replace(true);
-        let mut provided: HashSet<(Part, &str)> = HashSet::new();
-        let mut failed: HashMap<(Part, &str), &str> = HashMap::new();
+        let failures = self.load_parts(plugins, Part::Server, &[]).await;
+        self.loading.send_replace(false);
+        failures
+    }
+
+    /// Load the terminal parts of `plugins` in their order, after [`Handle::load_server_parts`] gave `failed`. Nothing
+    /// waits for this load, so an `apply` can send a request to its server part and wait for the answer.
+    ///
+    /// Return each plugin whose terminal part did not load. The terminal part of a plugin in `failed` does not run, and
+    /// the result does not name that plugin again.
+    pub async fn load_tui_parts(&self, plugins: &[Plugin], failed: &[PluginFailure]) -> Vec<PluginFailure> {
+        self.load_parts(plugins, Part::Tui, failed).await
+    }
+
+    /// Load each part `part` of `plugins`, without the plugins in `skipped`. `plugins` holds the other parts too, because
+    /// the loader checks the options of a plugin by its number of parts.
+    async fn load_parts(&self, plugins: &[Plugin], part: Part, skipped: &[PluginFailure]) -> Vec<PluginFailure> {
+        let mut provided: HashSet<&str> = HashSet::new();
+        let mut failed: HashMap<&str, &str> = HashMap::new();
         let mut failures: Vec<PluginFailure> = Vec::new();
-        for plugin in plugins {
-            let part = plugin.part;
-            if part == Part::Tui && failures.iter().any(|failure| failure.name == plugin.name) {
-                failed.extend(
-                    plugin
-                        .provides
-                        .iter()
-                        .map(|service| ((part, service.as_str()), plugin.name.as_str())),
-                );
+        for plugin in plugins.iter().filter(|plugin| plugin.part == part) {
+            let services = || plugin.provides.iter().map(String::as_str);
+            if skipped.iter().any(|failure| failure.name == plugin.name) {
+                failed.extend(services().map(|service| (service, plugin.name.as_str())));
                 continue;
             }
             let lost = plugin
                 .uses
                 .iter()
-                .find_map(|service| match failed.get(&(part, service.as_str())) {
+                .find_map(|service| match failed.get(service.as_str()) {
                     Some(provider) => Some(PluginError::Provider {
                         service: service.clone(),
                         provider: (*provider).to_owned(),
                     }),
-                    None if !provided.contains(&(part, service.as_str())) => Some(PluginError::Missing {
+                    None if !provided.contains(service.as_str()) => Some(PluginError::Missing {
                         service: service.clone(),
                     }),
                     None => None,
@@ -210,21 +216,18 @@ impl Handle {
                 Some(reason) => reason,
                 None => match self.load_plugin(plugin, alone(plugins, plugin)).await {
                     Ok(()) => {
-                        provided.extend(plugin.provides.iter().map(|service| (part, service.as_str())));
+                        provided.extend(services());
                         continue;
                     }
                     Err(error) => PluginError::Load(error),
                 },
             };
-            for service in &plugin.provides {
-                failed.insert((part, service), &plugin.name);
-            }
+            failed.extend(services().map(|service| (service, plugin.name.as_str())));
             failures.push(PluginFailure {
                 name: plugin.name.clone(),
                 reason,
             });
         }
-        self.loading.send_replace(false);
         failures
     }
 

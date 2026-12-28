@@ -364,13 +364,15 @@ impl TestHost for AppTestHost {
             }
             plugins.extend(parts);
         }
-        let mut plugins = load_order(plugins);
+        let plugins = load_order(plugins);
         create_data_folders(&plugins)?;
         // A session reads the skills of the folder plugins in load order, so the profile names their folders.
         shared.profile.borrow_mut().plugin_folders = Profile::plugin_folders(&plugins);
-        plugins.retain(|plugin| plugin.part == Part::Server || request.terminal);
         let handle = sessions.plugins().ok_or("the app of the test has no runtime")?;
-        let failures = handle.load_plugins(&plugins).await;
+        let mut failures = handle.load_server_parts(&plugins).await;
+        if request.terminal {
+            failures.extend(handle.load_tui_parts(&plugins, &failures).await);
+        }
         if !failures.is_empty() {
             let texts: Vec<String> = failures.iter().map(ToString::to_string).collect();
             return Err(texts.join("\n").into());

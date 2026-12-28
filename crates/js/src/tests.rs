@@ -834,7 +834,7 @@ async fn opened(name: &str, plugins: &[(&str, &str)]) -> (Runtime, ScriptSession
         .iter()
         .map(|(plugin_name, source)| plugin(&folder, plugin_name, Some(source), &[], &[]))
         .collect();
-    assert!(runtime.load_plugins(&specs).await.is_empty());
+    assert!(runtime.handle().load_server_parts(&specs).await.is_empty());
     let session = runtime
         .handle()
         .open_session(Rc::new(TestHost::new(&folder)))

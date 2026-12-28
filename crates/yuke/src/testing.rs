@@ -80,7 +80,7 @@ impl Place {
         }
     }
 
-    /// Write the plugin `name` in the profile folder: its manifest, and `source` as its entry `index.ts`.
+    /// Write the plugin `name` in the profile folder: its manifest, and `source` as its server part.
     pub(crate) fn plugin(&self, name: &str, source: &str) {
         self.plugin_part(name, "server", source);
     }
@@ -91,11 +91,22 @@ impl Place {
     }
 
     fn plugin_part(&self, name: &str, part: &str, source: &str) {
+        self.plugin_parts(name, &[(part, source)]);
+    }
+
+    /// Write the plugin `name` with the parts `parts`, each with its name and its source, to the config folder.
+    pub(crate) fn plugin_parts(&self, name: &str, parts: &[(&str, &str)]) {
         let folder = self.paths.config.join(name);
         std::fs::create_dir_all(&folder).unwrap();
-        let manifest = format!(r#"{{ "name": "{name}", "extensions": {{ "sh.yuke": {{ "{part}": "index.ts" }} }} }}"#);
-        std::fs::write(folder.join("plugin.json"), manifest).unwrap();
-        std::fs::write(folder.join("index.ts"), source).unwrap();
+        let entries: serde_json::Map<String, serde_json::Value> = parts
+            .iter()
+            .map(|(part, _)| ((*part).to_owned(), format!("{part}.ts").into()))
+            .collect();
+        let manifest = serde_json::json!({ "name": name, "extensions": { "sh.yuke": entries } });
+        std::fs::write(folder.join("plugin.json"), manifest.to_string()).unwrap();
+        for (part, source) in parts {
+            std::fs::write(folder.join(format!("{part}.ts")), source).unwrap();
+        }
     }
 
     /// The store of the place, opened again.

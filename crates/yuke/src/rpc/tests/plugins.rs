@@ -72,6 +72,30 @@ async fn a_plugin_that_does_not_load_at_the_start_lists_as_failed_with_its_reaso
 }
 
 #[tokio::test(flavor = "local")]
+async fn a_server_part_loads_without_a_terminal_when_only_the_terminal_part_takes_the_options() {
+    let place = Place::new("rpc", "plugins_terminal_options");
+    place.plugin_parts(
+        "themed",
+        &[
+            ("server", "export function apply() {}"),
+            (
+                "tui",
+                "export const optionsSchema = { type: 'object', properties: { color: { type: 'string' } } };
+                 export function apply() {}",
+            ),
+        ],
+    );
+    let config = json!({ "plugins": [{ "path": "themed", "options": { "color": "red" } }] });
+    std::fs::write(place.paths.config.join("config.json"), config.to_string()).unwrap();
+    let mut client = Client::initialized(&place, Box::new(ScriptedTransport::new([]))).await;
+
+    let listed = client.call("plugin/list", json!({})).await.unwrap();
+
+    assert_eq!(listed["plugins"][0]["load"], json!({ "kind": "loaded" }));
+    client.end().await;
+}
+
+#[tokio::test(flavor = "local")]
 async fn a_bad_plugin_request_is_invalid_params_and_a_failed_git_call_is_an_internal_error() {
     let place = Place::new("rpc", "plugins_error_codes");
     let missing = place.work.join("no-such-repository").to_string_lossy().into_owned();

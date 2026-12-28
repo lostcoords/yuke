@@ -32,7 +32,7 @@ use yuke_ai::catalog::Auth;
 use yuke_ai::oauth::Flow;
 use yuke_ai::transport::{Exchange, Transport};
 use yuke_engine::{CancellationToken, CredentialSource, ModelAccess, Timer, chain_text};
-use yuke_js::{Options, Part, PluginCode, Processes, Report, Runtime};
+use yuke_js::{Options, PluginCode, PluginFailure, Processes, Report, Runtime};
 use yuke_mcp::{LoginError, PendingLogin, Servers};
 use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult,
@@ -217,18 +217,13 @@ impl Profile {
     }
 }
 
-/// Whether the part `plugin` runs with `machine`. The terminal parts need the terminal interface.
-fn runs_in(plugin: &yuke_js::Plugin, machine: &Machine) -> bool {
-    plugin.part == Part::Server || machine.interface.is_some()
-}
-
 /// The default of `sessionIdleMinutes`.
 const SESSION_IDLE_MINUTES: u32 = 30;
 
 impl Shared {
     /// Add the runtime `failures` to the outcomes of the profile, and send one notice for the plugins that did not load.
     /// One failure gives its own text, and more give their names.
-    fn report_failures(&self, failures: Vec<yuke_js::PluginFailure>) {
+    fn report_failures(&self, failures: Vec<PluginFailure>) {
         let mut failed: Vec<(String, String)> = Vec::new();
         {
             let outcomes = &mut self.profile.borrow_mut().outcomes;
@@ -733,8 +728,7 @@ impl App {
             observer,
             facts: Rc::clone(&facts),
         });
-        let (profile, mut plugins) = Profile::load(&machine.paths)?;
-        plugins.retain(|plugin| runs_in(plugin, &machine));
+        let (profile, plugins) = Profile::load(&machine.paths)?;
         // The full outputs of the commands and the logs of the jobs go to a folder of this process, which the shutdown
         // removes. A test keeps the folder in its own place.
         let processes_folder = match &machine.test {
@@ -795,7 +789,18 @@ impl App {
 
     /// Load `plugins`. The plugins that do not load give one notice, and the other plugins load.
     pub(crate) async fn load_plugins(&self, plugins: &[yuke_js::Plugin]) {
-        self.shared.report_failures(self.runtime.load_plugins(plugins).await);
+        let mut failures = self.runtime.handle().load_server_parts(plugins).await;
+        failures.extend(self.load_tui_parts(plugins, &failures).await);
+        self.shared.report_failures(failures);
+    }
+
+    /// Load the terminal parts of `plugins` when the app has a terminal interface. `failed` holds the plugins whose
+    /// server part did not load.
+    async fn load_tui_parts(&self, plugins: &[yuke_js::Plugin], failed: &[PluginFailure]) -> Vec<PluginFailure> {
+        if self.shared.machine.interface.is_none() {
+            return Vec::new();
+        }
+        self.runtime.handle().load_tui_parts(plugins, failed).await
     }
 
     /// Load the plugins of `config.json` and the providers of `providers.json` again. Each open session stays open. Its
@@ -820,8 +825,7 @@ impl App {
             held.push(live.try_hold().ok_or(AppError::TurnRuns)?);
         }
         // The new plugins use the new providers, for example in a model request of their `apply`.
-        let (profile, mut plugins) = Profile::load(&self.shared.machine.paths).map_err(AppError::Invalid)?;
-        plugins.retain(|plugin| runs_in(plugin, &self.shared.machine));
+        let (profile, plugins) = Profile::load(&self.shared.machine.paths).map_err(AppError::Invalid)?;
         let old_profile = std::mem::replace(&mut *self.shared.profile.borrow_mut(), profile);
         // The new plugins load before the old plugins close. A runtime cannot load plugins after it closes its plugins.
         let (runtime, reporter) = match start_runtime(&self.shared, &self.sessions).await {
@@ -831,8 +835,8 @@ impl App {
                 return Err(AppError::Internal(chain_text(&error)));
             }
         };
-        let failures = runtime.load_plugins(&plugins).await;
         let handle = runtime.handle();
+        let mut failures = handle.load_server_parts(&plugins).await;
         let mut opened = Vec::with_capacity(reload.sessions.len());
         for live in &reload.sessions {
             match live.open_plugins(&handle).await {
@@ -854,9 +858,12 @@ impl App {
         self.sessions.set_runtime(handle);
         let old_runtime = std::mem::replace(&mut self.runtime, runtime);
         let old_reporter = std::mem::replace(&mut self.reporter, reporter);
-        stop_runtime(&self.shared, old_runtime, old_reporter).await;
         drop(held);
         drop(reload);
+        // The new server parts answer now, so a terminal part can use them during its load. The old runtime draws until
+        // the new terminal parts loaded.
+        failures.extend(self.load_tui_parts(&plugins, &failures).await);
+        stop_runtime(&self.shared, old_runtime, old_reporter).await;
         self.shared.report_failures(failures);
         Ok(())
     }

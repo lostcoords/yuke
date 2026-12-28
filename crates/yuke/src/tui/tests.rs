@@ -207,6 +207,40 @@ async fn a_plugin_main_view_gets_its_saved_value_after_a_reload() {
 }
 
 #[tokio::test(flavor = "local")]
+async fn the_load_of_a_terminal_part_waits_for_its_new_server_part_at_the_start_and_at_a_reload() {
+    let place = Place::new("tui", "load_request");
+    let write = |answer: &str| {
+        place.plugin_parts(
+            "asker",
+            &[
+                (
+                    "server",
+                    &format!("export function apply(ctx) {{ ctx.setRequestHandler('hello', () => '{answer}'); }}"),
+                ),
+                (
+                    "tui",
+                    "export async function apply(ctx) {
+                       const text = await ctx.server.request('hello');
+                       ctx.tui.wrapRoot(() => ({ draw: (canvas) => canvas.text(0, 0, text) }));
+                     }",
+                ),
+            ],
+        );
+    };
+    write("the first answer");
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["asker"] }"#).unwrap();
+    let (display, output) = display();
+    let mut app = started(&place, &display).await;
+    output.contains("the first answer").await;
+    write("the second answer");
+
+    reload(Some(&mut app), &display, r"{}".to_owned()).await;
+
+    output.contains("the second answer").await;
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
 async fn the_bundled_sessions_list_opens_through_the_service_of_the_bundled_chat() {
     let place = Place::new("tui", "sessions_list");
     place.tui_plugin(

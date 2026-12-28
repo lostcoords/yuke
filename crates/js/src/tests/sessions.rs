@@ -310,7 +310,7 @@ async fn the_tools_of_an_open_session_wait_for_the_end_of_the_plugin_load() {
     let handle = runtime.handle();
 
     // The load starts first, so the wait for the tools begins while the slow plugin loads.
-    let (failures, tools) = tokio::join!(handle.load_plugins(&plugins), session.tools());
+    let (failures, tools) = tokio::join!(handle.load_server_parts(&plugins), session.tools());
 
     let names: Vec<String> = tools
         .unwrap()
