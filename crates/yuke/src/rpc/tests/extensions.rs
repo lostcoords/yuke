@@ -122,7 +122,7 @@ async fn an_unknown_request_and_a_throw_give_their_error_codes() {
         .unwrap_err();
 
     assert_eq!(failed["code"], json!(ResponseError::EXTENSION_FAILED));
-    assert!(failed["message"].as_str().unwrap().contains("no luck"), "{failed}");
+    assert_eq!(failed["message"], json!("no luck"));
     for error in [unknown, removed, process, extension] {
         assert_eq!(error["code"], json!(ResponseError::METHOD_NOT_FOUND), "{error}");
     }

@@ -604,6 +604,7 @@ test("a terminal part gets no service of a server part, and both parts get the o
           provides: ["test.words.v1"],
           optionsSchema,
           apply: (ctx) => {
+            seen.push(ctx.options);
             ctx.provide("test.words.v1", { word: ctx.options.word });
             return undefined;
           },
@@ -619,5 +620,5 @@ test("a terminal part gets no service of a server part, and both parts get the o
   });
 
   // The terminal part exports no schema, so it gets no options.
-  assertEquals(seen, [{}, undefined]);
+  assertEquals(seen, [{ word: "shared" }, {}, undefined]);
 });

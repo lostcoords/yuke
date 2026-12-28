@@ -223,7 +223,8 @@ export function startExtensionRequest(call: ExtensionCall): Operation<ExtensionR
     try {
       return { kind: "result", value: jsonCopy((await handler(frozen(data), Object.freeze({ signal }))) ?? null) };
     } catch (error) {
-      return { kind: "failed", text: failureOf(error) };
+      // The client shows the text to a user, so it gets no frames.
+      return { kind: "failed", text: error instanceof Error ? error.message : String(error) };
     }
   }, "the client cancelled the request");
 }
