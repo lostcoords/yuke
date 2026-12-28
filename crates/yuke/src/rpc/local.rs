@@ -27,7 +27,7 @@ pub(crate) struct LocalServer {
 pub(crate) struct LocalTasks {
     hub: Rc<Hub>,
     client: ClientId,
-    reader: JoinHandle<ClientId>,
+    reader: JoinHandle<()>,
 }
 
 impl Drop for LocalTasks {
@@ -78,10 +78,15 @@ impl LocalServer {
             instance_id: InstanceId::generate(),
             stopping: Cell::new(false),
         });
+        let (hub, tasks) = (Rc::clone(&self.hub), Rc::new(Running::default()));
         LocalTasks {
             hub: self.hub,
             client: self.connection.client,
-            reader: tokio::task::spawn_local(read(self.connection, server, Rc::new(Running::default()))),
+            reader: tokio::task::spawn_local(async move {
+                let client = read(self.connection, server, tasks).await;
+                // The client dropped, and nothing reads its last messages.
+                _ = hub.remove(client);
+            }),
         }
     }
 }

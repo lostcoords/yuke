@@ -62,9 +62,13 @@ impl Mirror {
                 self.pending.retain(|pending| pending.input_id != *input_id);
             }
             LiveUpdate::Job(JobUpdate { job }) => {
-                self.jobs.retain(|known| known.id != job.id);
-                if job.state == JobState::Running {
-                    self.jobs.push(job.clone());
+                let known = self.jobs.iter().position(|known| known.id == job.id);
+                match (known, job.state == JobState::Running) {
+                    // The jobs keep the order of their starts.
+                    (Some(index), true) => self.jobs[index].clone_from(job),
+                    (Some(index), false) => drop(self.jobs.remove(index)),
+                    (None, true) => self.jobs.push(job.clone()),
+                    (None, false) => {}
                 }
             }
             LiveUpdate::Background(BackgroundUpdate { available }) => self.background = *available,

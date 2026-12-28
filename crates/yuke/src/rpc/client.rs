@@ -82,6 +82,8 @@ enum Login {
     Running,
     Waiting(oneshot::Sender<LoginOutcome>),
     Ended(LoginOutcome),
+    /// A login that ended while a login request waits for its answer. It can be the one of another client.
+    Early(LoginOutcome),
 }
 
 /// The events for sinks. They go out after the borrow of the state, because a sink can call the client.
@@ -173,7 +175,12 @@ struct StartingLogin<'a>(&'a Client);
 
 impl Drop for StartingLogin<'_> {
     fn drop(&mut self) {
-        self.0.state.borrow_mut().starting_logins -= 1;
+        let mut state = self.0.state.borrow_mut();
+        state.starting_logins -= 1;
+        if state.starting_logins == 0 {
+            // Each login of this client has its answer, so the rest belongs to other clients.
+            state.logins.retain(|_, login| !matches!(login, Login::Early(_)));
+        }
     }
 }
 
@@ -209,12 +216,33 @@ impl Client {
                 let Some(client) = reader.upgrade() else { return };
                 client.read(message);
             }
-            // The server has gone, so no answer comes.
             if let Some(client) = reader.upgrade() {
-                client.state.borrow_mut().waiting.clear();
+                client.end();
             }
         });
         client
+    }
+
+    /// The server has gone: fail each wait, and close each session.
+    fn end(&self) {
+        let mut outbox = Outbox::default();
+        let mut state = self.state.borrow_mut();
+        state.waiting.clear();
+        state.logins.clear();
+        for session in state.sessions.keys().copied().collect::<Vec<_>>() {
+            Self::close_session(&mut state, session, &mut outbox);
+        }
+        drop(state);
+        outbox.send();
+    }
+
+    /// Remove `session`, and tell its views and the watches that it closed.
+    fn close_session(state: &mut State, session: SessionId, outbox: &mut Outbox) {
+        if let Some(ended) = state.sessions.remove(&session) {
+            let views = ended.views.into_iter();
+            outbox.views.extend(views.map(|(_, sink)| (sink, ViewEvent::Closed)));
+            outbox.fact(state, &Fact::Closed { session_id: session });
+        }
     }
 
     /// Send `message`. Return whether the server still reads.
@@ -227,23 +255,30 @@ impl Client {
         _ = self.send(ClientMessage::Notification(notification));
     }
 
-    /// Send `call` without a wait for its answer, and give its id. `None` when the server has gone.
-    fn post(&self, call: ClientRequest) -> Option<i64> {
-        let id = {
-            let mut state = self.state.borrow_mut();
-            state.last_request += 1;
-            state.last_request
-        };
-        self.send(ClientMessage::Request(RequestId::Number(id), call))
-            .then_some(id)
+    /// The id of the next request.
+    fn next_request(&self) -> i64 {
+        let mut state = self.state.borrow_mut();
+        state.last_request += 1;
+        state.last_request
+    }
+
+    /// Send `call` without a wait for its answer.
+    fn post(&self, call: ClientRequest) {
+        let id = RequestId::Number(self.next_request());
+        // A server that has gone holds nothing for the client.
+        _ = self.send(ClientMessage::Request(id, call));
     }
 
     /// Send `call`, and wait for its result. A drop of the wait cancels the request.
     async fn request(&self, call: ClientRequest) -> Result<ServerResult, SessionsError> {
         let (answer, answered) = oneshot::channel();
-        let id = self.post(call).ok_or("the server ended the connection")?;
+        let id = self.next_request();
+        // The wait starts first, so the answer finds it.
         self.state.borrow_mut().waiting.insert(id, answer);
         let _waiting = Waiting { client: self, id };
+        if !self.send(ClientMessage::Request(RequestId::Number(id), call)) {
+            self.state.borrow_mut().waiting.remove(&id);
+        }
         match answered.await {
             Ok(result) => result.map_err(|error| error.message.into()),
             Err(_) => Err("the server ended the connection".into()),
@@ -319,11 +354,7 @@ impl Client {
             state: SessionState::Closed,
         })) = update
         {
-            if let Some(ended) = state.sessions.remove(&session) {
-                let views = ended.views.into_iter();
-                outbox.views.extend(views.map(|(_, sink)| (sink, ViewEvent::Closed)));
-                outbox.fact(&state, &Fact::Closed { session_id: session });
-            }
+            Self::close_session(&mut state, session, outbox);
             return;
         }
         let Some(known) = state.sessions.get_mut(&session) else {
@@ -379,14 +410,13 @@ impl Client {
             // As the server does: the sessions that only this one brings go with it.
             let mut left = vec![session];
             while let Some(session) = left.pop() {
-                state.sessions.remove(&session);
-                outbox.fact(&state, &Fact::Closed { session_id: session });
-                let children = state.sessions.iter();
-                left.extend(
-                    children
-                        .filter(|(_, child)| child.mirror.parent == Some(session) && !child.held)
-                        .map(|(id, _)| *id),
-                );
+                Self::close_session(&mut state, session, &mut outbox);
+                // A child that loads now gets its own hold.
+                let brought = |id: &SessionId, child: &Session| {
+                    child.mirror.parent == Some(session) && !child.held && !state.loading.contains_key(id)
+                };
+                let children = state.sessions.iter().filter(|(id, child)| brought(id, child));
+                left.extend(children.map(|(id, _)| *id));
             }
         }
         drop(state);
@@ -478,9 +508,11 @@ impl Client {
             // The caller stopped its wait.
             Some(Login::Waiting(waiting)) => _ = waiting.send(outcome),
             Some(Login::Running | Login::Ended(_)) => drop(state.logins.insert(id, Login::Ended(outcome))),
-            None if state.starting_logins > 0 => drop(state.logins.insert(id, Login::Ended(outcome))),
+            Some(Login::Early(_)) | None if state.starting_logins > 0 => {
+                state.logins.insert(id, Login::Early(outcome));
+            }
             // Another client started the login.
-            None => {}
+            Some(Login::Early(_)) | None => {}
         }
     }
 
@@ -491,7 +523,12 @@ impl Client {
 
     /// Keep the end of the login `id` for [`Sessions::wait_for_login`].
     fn login_started(&self, id: LoginId) {
-        self.state.borrow_mut().logins.entry(id).or_insert(Login::Running);
+        let mut state = self.state.borrow_mut();
+        let login = match state.logins.remove(&id) {
+            Some(Login::Early(outcome)) => Login::Ended(outcome),
+            _ => Login::Running,
+        };
+        state.logins.insert(id, login);
     }
 }
 
@@ -696,7 +733,9 @@ impl Sessions for Client {
                     state.logins.insert(id, Login::Waiting(end));
                     ended
                 }
-                Some(Login::Waiting(_)) | None => return Err(format!("no login {} is in progress", id.0).into()),
+                Some(Login::Waiting(_) | Login::Early(_)) | None => {
+                    return Err(format!("no login {} is in progress", id.0).into());
+                }
             }
         };
         ended.await.map_err(|_| "the server ended the connection".into())

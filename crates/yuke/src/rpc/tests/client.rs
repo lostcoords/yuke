@@ -7,9 +7,12 @@ use yuke_protocol::{
 };
 
 use super::*;
-use crate::app::GRACE;
+use crate::app::{Audience, GRACE};
 use crate::rpc::client::Client as LocalClient;
 use crate::rpc::local::{LocalTasks, local};
+
+/// The answer of a provider that starts a device login.
+const DEVICE: &str = r#"{"device_code":"d","user_code":"CODE","verification_uri":"https://example.com/device","expires_in":600,"interval":1}"#;
 
 /// A server with its client in this process.
 struct Local {
@@ -134,6 +137,15 @@ async fn a_second_handle_that_opens_during_a_turn_misses_and_repeats_no_event() 
 
     let (sink, second): (ViewSink, _) = kept();
     let second_handle = local.client.open(session, 100, sink).await.unwrap();
+    // The server gives a new view the same snapshot.
+    let (sink, direct): (ViewSink, _) = kept();
+    let page = EventPage::Before {
+        before: None,
+        limit: 100,
+    };
+    let sessions = local.app.sessions();
+    drop(sessions.view(session, page, Audience::Client, sink).await.unwrap());
+    assert_eq!(direct.borrow()[0], second.borrow()[0]);
     let (sink, tail): (ViewSink, _) = kept();
     let tail_handle = local.client.open(session, 1, sink).await.unwrap();
     std::fs::write(&go, "").unwrap();
@@ -296,10 +308,7 @@ async fn a_login_gives_its_end_to_its_wait_and_a_dropped_request_stops_its_work(
 
     let place = Place::new("rpc", "client_login");
     let exchange = ScriptedExchange::default();
-    exchange.push(
-        200,
-        r#"{"device_code":"d","user_code":"CODE","verification_uri":"https://example.com/device","expires_in":600,"interval":1}"#,
-    );
+    exchange.push(200, DEVICE);
     let local = Local::start_with(&place, ScriptedTransport::default(), exchange).await;
     let remote = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let git = format!("git://{}/slow", remote.local_addr().unwrap());
@@ -324,30 +333,59 @@ async fn a_login_gives_its_end_to_its_wait_and_a_dropped_request_stops_its_work(
 }
 
 #[tokio::test(flavor = "local")]
-async fn the_end_of_the_server_fails_each_request_that_waits() {
+async fn the_end_of_the_server_fails_each_wait_and_closes_each_session() {
     let place = Place::new("rpc", "client_end");
     let transport = ScriptedTransport::new([tool_reply(&[("c1", "exec", r#"{"command":"sleep 30"}"#)])]);
+    let exchange = ScriptedExchange::default();
+    exchange.push(200, DEVICE);
+    let local = Local::start_with(&place, transport, exchange).await;
+    let session = local.new_session(&place, None).await;
+    let (sink, events): (ViewSink, _) = kept();
+    let _handle = local.client.open(session, 10, sink).await.unwrap();
+    let (sink, facts): (FactSink, _) = kept();
+    let _watch = local.client.watch_facts(sink);
+    local.say(session, "hi").await;
+    let started = local.client.login("xai-grok".to_owned()).await.unwrap();
     let Local {
         client,
         app,
         _tasks: tasks,
-    } = Local::start(&place, transport).await;
-    let session = {
-        let settings = serde_json::from_value(settings(&place)).unwrap();
-        client.create(settings, None).await.unwrap()
-    };
-    let block = yuke_ai::Block::UserText { text: "hi".to_owned() };
-    let input = Input::new(InputSource::User, InputKind::Message, vec![block]).unwrap();
-    client.input(session, input).await.unwrap();
-    let waiting = Rc::clone(&client);
-    let wait = tokio::task::spawn_local(async move { waiting.idle(session).await.map_err(|error| error.to_string()) });
+    } = local;
+    let (idles, logs_in) = (Rc::clone(&client), Rc::clone(&client));
+    let idle = tokio::task::spawn_local(async move { idles.idle(session).await.is_err() });
+    let login = tokio::task::spawn_local(async move { logs_in.wait_for_login(started.login_id).await.is_err() });
     yuke_js::wait_for_settled().await;
 
     drop(tasks);
-    let waited = tokio::time::timeout(Duration::from_secs(5), wait).await;
-    let later = tokio::time::timeout(Duration::from_secs(5), client.catalog(false)).await;
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        let waits = (idle.await.unwrap(), login.await.unwrap());
+        (waits, client.catalog(false).await.is_err())
+    })
+    .await;
 
-    assert!(waited.expect("the wait goes on").unwrap().is_err());
-    assert!(later.expect("a later request waits").is_err());
+    assert_eq!(ended.expect("a wait goes on"), ((true, true), true));
+    assert_eq!(events.borrow().last(), Some(&ViewEvent::Closed));
+    assert_eq!(facts.borrow().last(), Some(&Fact::Closed { session_id: session }));
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local", start_paused = true)]
+async fn the_drop_of_the_client_ends_its_holds() {
+    let place = Place::new("rpc", "client_drop");
+    let local = Local::start(&place, ScriptedTransport::default()).await;
+    let session = local.new_session(&place, None).await;
+    let handle = local.client.open(session, 10, Rc::new(|_| {})).await.unwrap();
+    let Local {
+        client,
+        app,
+        _tasks: tasks,
+    } = local;
+
+    drop(client);
+    drop(handle);
+    tokio::time::sleep(GRACE * 3).await;
+
+    assert!(app.sessions().attach(session).is_err(), "the session stayed open");
+    drop(tasks);
     app.shutdown().await;
 }

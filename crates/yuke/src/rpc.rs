@@ -472,10 +472,13 @@ impl Server {
                 let turn = connection.lanes.enter(Lane::Session(params.session_id));
                 let (ends, token) = connection.cancellable(id, true);
                 tokio::task::spawn_local(async move {
-                    // The inputs of the earlier requests count. The later requests do not wait for the turn.
-                    drop(turn.wait().await);
+                    let idle = async {
+                        // The inputs of the earlier requests count. The later requests do not wait for the turn.
+                        drop(turn.wait().await);
+                        sessions.idle_for_client(params.session_id).await
+                    };
                     let idle = tokio::select! {
-                        idle = sessions.idle_for_client(params.session_id) => idle,
+                        idle = idle => idle,
                         () = token.cancelled() => Err(AppError::Cancelled),
                     };
                     drop(ends);
