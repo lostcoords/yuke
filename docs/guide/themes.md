@@ -15,7 +15,7 @@ A theme is a plugin. Create the file `~/.config/yuke/plugins/nord/plugin.json`:
 ```json
 {
   "name": "nord",
-  "extensions": { "sh.yuke": { "entry": "./index.ts" } }
+  "extensions": { "sh.yuke": { "tui": "./index.ts" } }
 }
 ```
 
@@ -31,7 +31,7 @@ Add the folder to `~/.config/yuke/config.json`:
 }
 ```
 
-Run `/reload`. Then select `nord` in `/themes`. Run `/reload` again after each change to the theme.
+Run `/reload`. Then select `nord` in `/themes`. Run `/reload tui` after each change to the theme.
 
 Set only the values that you want to change. All other values come from `default`. If you set only `dark` or only `light`, yuke uses the same values on the two backgrounds.
 
@@ -62,7 +62,7 @@ The fields are `fg`, `bg`, `underlineColor`, `bold`, `dim`, `italic`, `reverse`,
 ## Start from a different theme
 
 ```ts
-ctx.get("tui")?.styles.addTheme("my-nord", {
+ctx.tui.styles.addTheme("my-nord", {
   inherits: "nord",
   dark: { palette: { accent: "#a3be8c" } },
 });
@@ -75,7 +75,7 @@ The order in which the plugins load has no effect. If two plugins add a theme wi
 Use `styles.add` to set the style of the groups of your plugin. Use palette names or `inherits`, and your plugin follows each theme:
 
 ```ts
-ctx.get("tui")?.styles.add({
+ctx.tui.styles.add({
   "notes.title": { inherits: "chat.title" },
   "notes.count": { fg: "accent" },
 });

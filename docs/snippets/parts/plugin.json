@@ -1,0 +1,9 @@
+{
+  "name": "notes",
+  "extensions": {
+    "sh.yuke": {
+      "server": "./server.ts",
+      "tui": "./tui.ts"
+    }
+  }
+}

@@ -34,7 +34,7 @@ A flag and a command do not mix. Use a command alone. `yuke --help` and `yuke CO
 | `-r`, `--resume ID` | Resume the session `ID`, in any folder. It works with the TUI and with `-p`. It does not mix with `-c`. |
 | `-c`, `--continue` | Continue the session of the current folder with the newest event. It works with the TUI and with `-p`. |
 | `--rpc` | Serve the protocol on stdin and stdout. It does not mix with `-p`, `--json`, `--model`, `--reasoning`, `-r`, or `-c`. |
-| `--listen unix://PATH` | With `--rpc`: serve the clients of a Unix socket, one at a time. The sessions outlive each client. |
+| `--listen unix://PATH` | With `--rpc`: serve the clients of a Unix socket, many at a time. The sessions outlive each client. |
 | `--connect unix://PATH` | With `--rpc`: join stdin and stdout to the server of a Unix socket. It does not mix with `--listen`. |
 
 For the models and the credentials, see [Providers](providers.md). For the exit status of `-p`, see [One-shot tasks](one-shot.md#exit-status). For the socket and the protocol, see [Embed with RPC](rpc.md#transports).

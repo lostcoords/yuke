@@ -10,36 +10,49 @@ The messages take conventions of the Agent Client Protocol (ACP): `"jsonrpc": "2
 
 This guide is the reference of the protocol: the transports, the requests, the updates, and their fields. The TypeScript types of the messages are in `~/.local/lib/yuke/protocol/bindings/`. The source of the types and of the bindings is [`crates/protocol`](https://github.com/lostcoords/yuke/tree/main/crates/protocol).
 
-Plugins load in this mode without the `tui` service.
+The server parts of the plugins load in this mode, and their terminal parts do not. The TUI of yuke is a client of the same server: it uses the requests and the updates of this guide.
 
 ## Transports
 
 | Command | Behavior |
 |---|---|
 | `yuke --rpc` | Serve the protocol on stdin and stdout. |
-| `yuke --rpc --listen unix://PATH` | Serve the clients of a Unix socket, one at a time. The sessions outlive each client. |
+| `yuke --rpc --listen unix://PATH` | Serve the clients of a Unix socket, many at a time. The sessions outlive each client. |
 | `yuke --rpc --connect unix://PATH` | Join stdin and stdout to the server of a Unix socket. |
 
 - Each message is one line. The end of stdin ends the server.
 - A server on a socket keeps the sessions, turns, and jobs when a client leaves.
-- A new client of the socket replaces the active client. The socket has mode 0600, so each process of the user can connect. The server holds `PATH.lock`, so a second server on the path fails.
-- SIGINT, SIGTERM, and SIGHUP end the server. The active client gets the updates of the shutdown.
+- Many clients can use a socket at the same time. The socket has mode 0600, so each process of the user can connect. The server holds `PATH.lock`, so a second server on the path fails.
+- SIGINT, SIGTERM, and SIGHUP end the server. Each client gets the updates of the shutdown.
+- The end of the input of a client cancels its requests that can wait forever, such as `session/waitForIdle` and a waiting `profile/reload`. Its other requests end, and the client can still read their answers.
 - Each type holds one message. The protocol has no batches: a line that is no JSON object gets -32600.
-- A notice that comes while no client is connected goes to stderr. The server drops the session updates and the extension events of that interval. The store keeps the saved events, and `session/load` sends them again.
+- A notice that no client gets goes to stderr. The server drops the session updates and the extension events that no client gets. The store keeps the saved events, and `session/load` sends them again.
+
+## Many clients
+
+Each client chooses what it follows:
+
+- A client subscribes to a session with `session/new`, `session/fork`, or `session/load`, and also to each open session that works for it, such as a subagent. It gets the updates, the notices, and the plugin events of these sessions only.
+- `session/unsubscribe` ends the subscription. The session stays open for the other clients. `session/close` closes it for every client, and each subscriber gets a `state` update with `closed` last.
+- Two clients of one session both get its updates, and both can send input, answer a question, or stop the turn. The first answer to a question counts.
+- A notice or an event of the whole process goes to every client after its `initialize`.
+- The requests of one client for one session run in their order. The requests of two clients have no order.
 
 ## Messages
 
 - Each connection starts with `initialize`. Its `instanceId` is the id of the server process. A client that reconnects and gets another id talks to a new process, so the turns and jobs of the old process are gone. The client then loads each session again.
-- Requests: `initialize`, `session/new`, `session/fork`, `session/load`, `session/events`, `session/close`, `session/input`, `session/removeInput`, `session/setSettings`, `session/rename`, `session/list`, `session/get`, `session/remove`, `auth/login`, `auth/cancelLogin`, `auth/logout`, `auth/setApiKey`, `catalog/list`, `job/list`, `job/stop`, `credential/update`, `interaction/respond`, `mcp/list`, `mcp/login`, `mcp/completeLogin`, `mcp/cancelLogin`, `mcp/logout`, `plugin/list`, `plugin/sync`, `plugin/check`, `plugin/apply`, `plugin/find`, `plugin/add`, `plugin/remove`, `profile/reload`, `blob/put`, `blob/get`.
-- Notifications from a client: `session/cancel` and `session/background`. `session/background` moves each tool call of the session that waits for a job, such as a running command, to the background, and the turn goes on.
-- Notifications from the server: `session/update`, `notice`, `extension/event`, `extension/cancel`, `auth/loginFinished`, and `mcp/loginFinished`.
+- Requests: `initialize`, `session/new`, `session/fork`, `session/load`, `session/events`, `session/unsubscribe`, `session/close`, `session/input`, `session/waitForIdle`, `session/removeInput`, `session/setSettings`, `session/rename`, `session/list`, `session/get`, `session/remove`, `auth/login`, `auth/cancelLogin`, `auth/logout`, `auth/setApiKey`, `catalog/list`, `job/list`, `job/stop`, `credential/update`, `interaction/respond`, `extension/serve`, `extension/request`, `mcp/list`, `mcp/login`, `mcp/completeLogin`, `mcp/cancelLogin`, `mcp/logout`, `plugin/list`, `plugin/sync`, `plugin/check`, `plugin/apply`, `plugin/find`, `plugin/add`, `plugin/remove`, `profile/reload`, `blob/put`, `blob/get`.
+- Notifications from a client: `session/cancel`, `session/background`, and `request/cancel`. `session/background` moves each tool call of the session that waits for a job, such as a running command, to the background, and the turn goes on.
+- `request/cancel { requestId }` stops a request of the client: `extension/request`, `session/waitForIdle`, `job/stop`, `plugin/sync`, `plugin/check`, `plugin/find`, `plugin/add`, or a `profile/reload` that waits. The request still gets an answer: the error -32015, or its result when that came first. A cancel of another request does nothing. A cancelled `job/stop` ends only the wait.
+- Notifications from the server: `session/update`, `notice`, `extension/event`, `extension/taken`, `request/cancel`, `catalog/changed`, `profile/reloaded`, `auth/loginFinished`, and `mcp/loginFinished`.
+- `catalog/changed` tells that a login, a logout, or a credential changed the ready providers. Ask `catalog/list` again.
 - Server requests: `extension/request`. A client answers each one. It answers -32601 for a method or an extension that it does not know. The server numbers its requests from 1, apart from the ids of the client.
 - `notice` is text for the user, for the whole process or one session. It is not part of session history.
-- `profile/reload` loads the plugins of `config.json` and the providers of `providers.json` again. The open sessions stay open. Their process jobs go on, and their plugin jobs stop. It fails while a turn runs, or for a bad `config.json`, `plugins.lock`, or `providers.json`. A failure keeps the old plugins and providers. A plugin that does not load does not fail it, and a `notice` names it. The next request of an open session can miss the prompt cache when the reload changes its tools.
+- `profile/reload` loads the plugins of `config.json` and the providers of `providers.json` again. The open sessions stay open. Their process jobs go on, and their plugin jobs stop. It waits for the running turns and for the turns that follow at once, and a `notice` tells the wait. Each client gets `profile/reloaded` before the answer, and then reads the plugins, the commands, and the models again. It fails for a bad `config.json`, `plugins.lock`, or `providers.json`. A failure keeps the old plugins and providers. A plugin that does not load does not fail it, and a `notice` names it. The next request of an open session can miss the prompt cache when the reload changes its tools.
 
 ## Sessions
 
-- A session is open after `session/new`, `session/fork`, or `session/load`, until `session/close` or the shutdown of the server. Many sessions can be open at once. The requests that use a live session need an open session, and `session/load` opens a closed one. A plugin can open a session too. A session that no client and no plugin holds closes by itself when it runs no turn: after 30 seconds, or after `sessionIdleMinutes` of `config.json` while a job runs. That close stops its jobs.
+- A session is open after `session/new`, `session/fork`, or `session/load`, until `session/close` or the shutdown of the server. Many sessions can be open at once. The requests that use a live session need an open session, and `session/load` opens a closed one. A plugin can open a session too. A session that no client subscribes to and no plugin holds closes by itself when it runs no turn: after 30 seconds, or after `sessionIdleMinutes` of `config.json` while a job runs. That close stops its jobs.
 - A session of `session/new` is open at once, and the store gets it with its first `session/input`, `blob/put`, `session/rename`, `session/fork`, or `session/new` of a child. Until then `session/list` does not show it, `session/get` gives its row only while it is open, and its close leaves nothing. The idle close after 30 seconds applies too, so a client holds the session or sends to it in that time. A settings change before the save keeps its event number.
 - A session row holds the facts of the session (`sessionId`, `model`, `folder`, `title?`, `createdAt`, `updatedAt`, `forkOf?`, `parent?`) and its `state` now: `closed`, `idle`, or `running`. `session/get` gives the row of one session.
 - A text message or an explicit rename supplies the title. Initial message text normalizes whitespace and truncates the title to 200 Unicode scalar values. `session/rename { sessionId, title }` changes the title of an open or closed session and answers `{}` without a session update.
@@ -48,7 +61,8 @@ Plugins load in this mode without the `tui` service.
 - `session/remove` deletes a saved session with its events, pending inputs, and blobs. Its forks stay. It fails for an open session, so a client closes it first with `session/close`. That method stops the turn and the jobs. A removal fails with -32003 while another writer holds the session.
 - The settings of a session (model, request settings, folder) do not change during a turn: `session/setSettings` fails while a turn runs or input waits.
 - `blob/put { sessionId, data }` decodes the base64 `data` and saves the bytes in a saved session. It answers the blob `{ digest, len }` for a media block of an input. `blob/get { sessionId, blob }` answers the bytes as base64 `{ data }`, also for a closed session. It reads the blob by its digest, and fails with -32007 when the session has no such blob. `session/remove` deletes the blobs.
-- `session/load { sessionId, history }` sends the session as updates: a live `settings` update, the saved events of `history`, a `state` update, an `inputAccepted` for each pending input, a `job` update for each running job, an `interactionRequested` for each open question, and an `mcpServer` update for each MCP server. Then come the live updates of the load time that these do not hold, and the empty answer. A client applies the updates in order. It drops a saved event that it has (by `seq`), an `inputAccepted` that it has (by `inputId`), and an `interactionRequested` that it has (by `interactionId`). The server disconnects a client that falls behind. On stdin and stdout, that ends the server. On a socket, the client connects and loads again.
+- `session/load { sessionId, history }` sends the session as updates: an `opened` update, a live `settings` update, the saved events of `history`, a `state` update, an `inputAccepted` for each pending input, a `job` update for each running job, a `background` update when a tool call can move, an `mcpServer` update for each MCP server, an `extensionState` update for each plugin with a state, and an `interactionRequested` for each open question. Then come the live updates of the load time that these do not hold, and the empty answer. A client applies the updates in order. It drops a saved event that it has (by `seq`), an `inputAccepted` that it has (by `inputId`), and an `interactionRequested` that it has (by `interactionId`). The server disconnects a client that falls far behind. On stdin and stdout, that ends the server. On a socket, the client connects and loads again.
+- An `opened` update starts each snapshot. The client drops what it knows of the live state of that session, because the updates that follow hold it. `parent` names the session that this one works for. A client gets a snapshot without a request too: for each session that starts to work for one of its sessions. A snapshot holds no draft and no output of a running tool. The next saved commit has their result.
 - `history` is `{ kind: "tail", limit }` for the last `limit` saved events, or `{ kind: "after", after }` for the events after the last event that the client has, for example after a reconnect. A tail of 0 sends no saved event.
 - The live `settings` update holds the settings of the session, also when the sent events hold no `settings` event. It has no `seq`. A saved `settings` event after it replaces it.
 - `session/events { sessionId, before?, limit }` answers `{ events }`: at most `limit` saved events before the event `before`, or the last ones, in number order. The first event of a page is the `before` of the older page. A page that is empty or that starts at event 1 is the start of the session. The request reads a closed session too, and it does not open it. It sends no update.
@@ -56,6 +70,8 @@ Plugins load in this mode without the `tui` service.
 ## Turns and updates
 
 - `session/input` starts a turn when the session is idle. During a turn, an input joins the turn at its next round. A `state` update tells when a turn runs. `session/load` starts no turn.
+- `session/waitForIdle` answers when the session runs no turn and has handled each input that it accepted before the request, or when it closes. A failed turn counts as handled. The server sets no time limit.
+- A `background` update tells whether `session/background` can move a tool call now. Without one, it cannot.
 - During a turn, a client can add and remove inputs, cancel the turn, move its waiting tool calls to the background, close the session, and list and stop jobs.
 - `session/update` carries a saved event with its event number (`seq`), or a live update of a running turn.
 - The queue: `inputAccepted` and `inputRemoved` are live updates. A queued input leaves the queue when a saved commit names it in `consumed`, or when `inputRemoved` names it.
@@ -106,8 +122,17 @@ The background jobs of a session run while the session is open. `job/list` lists
 ## Plugin events and requests
 
 - `extension/event` is an event of a plugin, for the whole process or one session. `extension` is the name that the host gives the plugin. The plugin chooses `event` and `data`, and it puts a version in `data` when the shape changes. A client ignores an extension that it does not know. The event is not part of session history, and `session/load` does not send it again. The events and notices of the plugins keep their order, but they have no order against the session updates.
-- `extension/request { sessionId, extension, request, data }` is a request of a plugin to the active client. The plugin chooses `request` and `data`, and the client chooses the result or the error. With no client, the request fails at once in the plugin. A new client or a disconnect fails each request that waits, and no client gets it again. The server sets no time limit. The request has no order against the events, the notices, and the session updates.
-- `extension/cancel { requestId }` tells the client that the plugin stopped waiting: a cancel of the plugin or the close of its session. The client can stop its work. Its answer is optional, and the server ignores it. An answer and a cancel can cross, so a client ignores a cancel of a request that it answered.
+- An `extensionState` update of a session holds the whole state that a plugin shows for it, such as its running subagents. A client replaces its copy. Without `state`, the plugin has no state any more. `session/load` sends it again.
+
+A client asks a plugin:
+
+- `extension/request { sessionId?, extension, request, data }` sends a request to the server part of a plugin, as its terminal part does. With `sessionId`, the part for that open session answers. The result is the JSON value of the plugin. A plugin that does not run or does not know the request gives -32601, and a failure of the plugin gives -32014. The server sets no time limit, and `request/cancel` ends the wait.
+
+A plugin asks a client. A client says first which plugins it serves:
+
+- `extension/serve { extensions, takeover? }` names the plugins whose requests this client answers from now on. One client at a time serves a plugin, and a disconnect frees it. It fails with -32013 for a plugin that another client serves. With `takeover: true`, that client loses the plugin and gets `extension/taken { extensions }`.
+- `extension/request { sessionId, extension, request, data }` from the server is a request of a plugin to the client that serves it. The plugin chooses `request` and `data`, and the client chooses the result or the error. When no client serves the plugin, the request fails at once in the plugin. A disconnect fails each request that waits, and no client gets it again. The server sets no time limit. The request has no order against the events, the notices, and the session updates.
+- `request/cancel { requestId }` from the server tells the client that the plugin stopped waiting: a cancel of the plugin or the close of its session. The client can stop its work. Its answer is optional, and the server ignores it. An answer and a cancel can cross, so a client ignores a cancel of a request that it answered.
 
 ## MCP servers
 
@@ -156,6 +181,9 @@ A request fails with one of these codes. The `message` is text for a person, and
 | -32010 | `TRY_AGAIN`             | Another call opens or closes the session, or a reload runs. Send the request again after it ends. |
 | -32011 | `STOPPING`              | The server shuts down.                                                  |
 | -32012 | `NOT_INITIALIZED`       | The connection sent no `initialize` yet.                                |
+| -32013 | `EXTENSION_OWNED`       | Another client serves the plugin of `extension/serve`.                  |
+| -32014 | `EXTENSION_FAILED`      | The plugin failed to answer an `extension/request`.                     |
+| -32015 | `REQUEST_CANCELLED`     | A `request/cancel` of the client stopped the request.                   |
 
 ## Compatibility
 

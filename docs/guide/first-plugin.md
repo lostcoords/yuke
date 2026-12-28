@@ -28,7 +28,7 @@ Create `plugins/hello/plugin.json` in the profile:
   "name": "hello",
   "extensions": {
     "sh.yuke": {
-      "entry": "./index.js"
+      "tui": "./index.js"
     }
   }
 }
@@ -38,7 +38,9 @@ Copy this code into `plugins/hello/index.js`:
 
 <<< @/guide/examples/hello.js
 
-The entry exports a function named `apply`. It runs once per runtime. `ctx.get("tui")` returns `undefined` in `yuke -p` and `yuke --rpc`, so the early return skips TUI work in those modes. `ctx.notify` sends a notice with the plugin name as its source.
+The manifest names the module as the `tui` part, because the command belongs to the terminal interface. yuke loads this part only in the TUI, not in `yuke -p` and `yuke --rpc`. A plugin with model tools has a `server` part. See [The two parts](plugins.md#the-two-parts).
+
+The module exports a function named `apply`. It runs once per load. `ctx.tui` is the TUI of this plugin. `ctx.notify` sends a notice with the plugin name as its source.
 
 ## 3. List the plugin
 
@@ -98,7 +100,7 @@ Press `ctrl+g`. The command sends the notice **hi from hello**. You can also typ
 
 yuke adds the plugin prefix `hello:` to the bare command name `hi` and to the key binding. The `slash` field gives the word that the composer lists. yuke removes both registrations when the plugin stops.
 
-To change the notice, edit `index.js` and run `/reload` when work is idle. To remove the plugin, remove its path from `config.json` and run `/reload`.
+To change the notice, edit `index.js` and run `/reload tui`. It loads the terminal parts again, also while the model works. To remove the plugin, remove its path from `config.json` and run `/reload`.
 
 ## Next step
 

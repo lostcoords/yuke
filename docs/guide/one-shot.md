@@ -45,7 +45,7 @@ To continue a session by its ID, in any folder, use `--resume ID` (or `-r ID`) w
 
 ## Plugins without a terminal
 
-Plugins load in this mode. Their tools and engine hooks work as in the TUI. Commands, keys, and views of the TUI do not load. See [Plugins](plugins.md).
+The server parts of the plugins load in this mode. Their tools and engine hooks work as in the TUI. The terminal parts, with their commands, keys, and views, do not load. See [Plugins](plugins.md).
 
 No person can answer, so some actions do not work:
 

@@ -53,7 +53,7 @@ This example adds a gateway:
 
 yuke reads the key from `GATEWAY_API_KEY` or from `/login`.
 
-Use `/reload` to reload the profile after an edit. The reload fails while a turn runs. A failed reload keeps the previous providers and plugins.
+Use `/reload` to reload the profile after an edit. The reload waits for the running turns. A failed reload keeps the previous providers and plugins.
 
 To use a model of this provider, pass `--model gateway/big` to `yuke -p`, or choose it with `/model`.
 

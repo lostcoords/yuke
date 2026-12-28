@@ -6,7 +6,7 @@ description: Add model tools and engine hooks to a session, and change the promp
 
 A turn takes pending input, builds its system prompt, and requests a model answer. Each model request is a round. Tool results can lead to another round in the same turn.
 
-A plugin adds session behavior through its `session(s)` export. Tools and hooks work in the TUI and in headless modes. Use `s.tools.add` for model tools. See [Tools](tools.md).
+A plugin adds session behavior through the `session(s)` export of its [server part](plugins.md#the-two-parts). Tools and hooks work in the TUI and in headless modes. Use `s.tools.add` for model tools. See [Tools](tools.md).
 
 ## Engine hooks
 

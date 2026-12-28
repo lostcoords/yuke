@@ -28,7 +28,7 @@ yuke is a fast, hackable coding agent for your terminal. Its terminal user inter
 ## Extend
 
 - [Your first plugin](first-plugin.md): add a command and check it against the public API.
-- [Plugins](plugins.md): install plugins, the plugin manifest, entry points, cleanup, events, and services.
+- [Plugins](plugins.md): install plugins, the two parts of a plugin, the manifest, cleanup, events, and services.
 - [TUI plugin API](ui.md): commands, keys, status items, and styles.
 - [Tools](tools.md): define a model tool, and see the built-in tools.
 - [Engine](engine.md): engine hooks and the prompt.

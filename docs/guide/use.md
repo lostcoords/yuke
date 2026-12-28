@@ -62,7 +62,7 @@ Some commands take text after the word, such as `/login anthropic`. A draft that
 | `/plugins` | Manage your plugins. See [Plugins](plugins.md#install-plugins). |
 | `/themes` | Choose a theme. The arrow keys show a theme, `enter` keeps it, and `esc` goes back. See [Themes](themes.md). |
 | `/messages` | Show the last notices, newest first. |
-| `/reload` | Read the configuration, the providers, and the plugins again. Wait for active turns to end first. |
+| `/reload [tui]` | Read the configuration, the providers, and the plugins again. It waits for the running turns, and your draft stays. `/reload tui` loads only the terminal parts of the plugins, also during a turn. See [Reload](plugins.md#reload). |
 | `/quit` | Quit yuke. |
 
 A plugin can add more commands. See [TUI plugin API](ui.md#commands).
@@ -112,6 +112,14 @@ Press `ctrl+c` two times within one second, or type `/quit`. A `ctrl+c` that has
 If a turn or a job runs, yuke asks "Stop everything and quit?". `enter` stops the work and quits. `esc` or `ctrl+c` stays.
 
 `ctrl+z` suspends yuke to the shell.
+
+### When a plugin hangs
+
+A plugin with a loop that never ends does not lock you in:
+
+- `ctrl+c` stops a loop in the terminal part of a plugin after two seconds, and the keys work again.
+- A quit works while the server part of a plugin loops.
+- The cleanup of a plugin has five seconds. Then yuke quits without it, and it prints the name of the plugin.
 
 ## Keys
 

@@ -39,20 +39,18 @@ yuke reads `AGENTS.md` and your skills into the prompt of each new session.
 
 ## Your first plugin
 
-A plugin is a folder with a `plugin.json` and an entry module:
+A plugin is a folder with a `plugin.json`. A `server` part adds model tools and hooks, and a `tui` part adds to the
+terminal interface. This is a `tui` part:
 
 ```js
 export function apply(ctx) {
-  const tui = ctx.get("tui");
-  if (!tui) return undefined;
-
-  tui.commands.add({
+  ctx.tui.commands.add({
     name: "hi",
     description: "Say hi",
     slash: "hi",
     run: () => ctx.notify("info", "hi from hello"),
   });
-  tui.keys.add("ctrl+g", "hi");
+  ctx.tui.keys.add("ctrl+g", "hi");
   return undefined;
 }
 ```

@@ -6,7 +6,7 @@ description: Add commands, keys, status items, and styles to the TUI with the pu
 
 This page is for plugin authors. To use the TUI, see [Use the TUI](use.md).
 
-Use `ctx.get("tui")` in the `apply` export of a plugin. It returns a `Tui` from `yuke:tui`, or `undefined` outside the TUI, so check it before TUI work. It needs no `uses` entry. Imports from `yuke:tui` start no terminal work in any mode.
+Use `ctx.tui` in the `apply` export of the terminal part of a plugin: the module that `tui` names in `plugin.json`. It is a `Tui` from `yuke:tui`. yuke loads a terminal part only in the TUI. For data of the server, such as files and logins, ask the [server part](plugins.md#talk-between-the-parts) of the plugin.
 
 This page covers commands, keys, status items, and styles. For dialogs (`tui.dialog`, `tui.prompt`, and `tui.confirm`), views, the main view, and the `chat` service, read `types/tui.d.ts` and `types/chat.d.ts`. See [Find the API](plugins.md#find-the-api).
 

@@ -4,13 +4,13 @@ description: Define session tools with checked arguments, model results, cancell
 
 # Tools
 
-A model tool is an operation that the model can call. Register it with `s.tools.add` in the `session` export of a plugin. Each session gets its own registrations, in the TUI and in headless modes.
+A model tool is an operation that the model can call. Register it with `s.tools.add` in the `session` export of the server part of a plugin: the module that `server` names in `plugin.json`. Each session gets its own registrations, in the TUI and in headless modes.
 
 yuke has built-in tools too. See [Built-in tools](#built-in-tools).
 
 ## Definition
 
-This entry module defines `count_words` in each session:
+This server part defines `count_words` in each session:
 
 <<< @/guide/examples/plugin.js
 
@@ -78,7 +78,7 @@ Use `s.jobs.start({ id, label }, work)` to start a session job without a tool ca
 
 In `yuke -p`, each job start that runs without a call rejects. This covers `s.jobs.start`, `context.jobs.run` with `background: true`, and `exec` with `background: true`. A job that its call waits for still works.
 
-The built-in `stop` tool and the `stopJob(id)` method of a session handle stop a job and await its work. A stopped job sends no report. Session close and reload also stop plugin jobs.
+The built-in `stop` tool and the `stopJob(id)` method of a session handle stop a job and await its work. A stopped job sends no report. Session close and reload also stop plugin jobs. A job that ignores its signal holds them for at most 5 seconds.
 
 ## Built-in tools
 

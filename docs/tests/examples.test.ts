@@ -43,3 +43,17 @@ test("the documented event listener reports the session that opens", async () =>
     [["lifecycle", `Opened ${session.id}`]],
   );
 });
+
+test("the documented parts work together: the terminal part shows what the server part saves", async () => {
+  using frame = createFrame({ width: 60, height: 3 });
+  const tui = frame.surface("observer").tui;
+  await using _host = await createHost({
+    frame,
+    plugins: [{ folder: `${import.meta.dirname}/../snippets/parts` }],
+  });
+  const shown = () => tui.status.list().map((item) => item.text);
+  assertEquals(shown(), ["notes: 0"]);
+  tui.commands.run("notes:add", "buy milk");
+  await waitForSettled();
+  assertEquals(shown(), ["notes: 1"]);
+});

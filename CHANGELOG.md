@@ -6,6 +6,22 @@ Each release has one section. The release job publishes the section of each tag 
 
 ### Breaking changes
 
+- A plugin has a server part and a terminal part. The manifest names each one:
+  `"sh.yuke": { "server": "./server.ts", "tui": { "entry": "./tui.ts", "uses": ["chat"] } }`. The field `entry` of
+  `sh.yuke` is an error now. Each part has its own JavaScript engine, so the parts share no variable. They talk with
+  `ctx.server.request`, `setRequestHandler`, and `setClientState`. See the guide "Plugins" to split a plugin.
+  - `ServerContext` and `TuiContext` replace `PluginContext` in the `apply` of each part. `ctx.tui` replaces
+    `ctx.get("tui")`, and it is always present in a terminal part.
+  - A terminal part hears only the sessions that its terminal opened and the ones that work for them. `notifyModel`
+    and `yuke:ai` work only in a server part. `SessionHandle.respond` returns a promise.
+  - `createHost` of `yuke:test` takes `{ name, server, tui }`, with the exports of each part.
+- A cleanup of a plugin has 5 seconds. Then yuke goes on without it, and a notice names the plugin.
+- RPC: many clients can use one socket at the same time. A client gets the updates of the sessions that it subscribes
+  to with `session/new`, `session/fork`, or `session/load`. `session/unsubscribe` leaves a session, and
+  `session/close` closes it for every client.
+- RPC: a client answers the requests of a plugin only after `extension/serve`. `request/cancel` replaces
+  `extension/cancel`.
+- RPC: `profile/reload` waits for the running turns. Before, it failed.
 - A model entry of `providers.json` with the ID of an earlier model changes only the fields that it writes, also
   each field of `limits` and `flags`. Before, it replaced the whole model, so an entry that set `contextWindow` lost the
   prices, the efforts, and the flags of the model. A `null` model field is now an error.
@@ -17,11 +33,25 @@ Each release has one section. The release job publishes the section of each tag 
 
 ### Features
 
+- The TUI runs on its own thread, as a client of the server. The keys and the screen work while a plugin or a session
+  is busy.
+- `/reload` waits for the running turns, and your draft stays. `/reload tui` loads only the terminal parts of the
+  plugins, also during a turn.
+- RPC: `session/waitForIdle`, `extension/request` from a client to a plugin, and the notifications `catalog/changed`
+  and `profile/reloaded`. New updates: `opened` starts each snapshot, `background` tells whether a tool call can move
+  to the background, and `extensionState` holds what a plugin shows for a session.
+- RPC: a client also gets the sessions that work for its sessions, such as subagents.
 - RPC: `session/events { sessionId, before?, limit }` gives a page of the saved events, also of a closed session.
 - A command of `yuke:tui` takes `aliases`, more slash words that run it. The list of slash commands shows one row,
   such as `/new (clear)`, and finds it by each word. `/clear` is an alias of `/new`.
 - The prompt leaves out a skill with `disable-model-invocation: true`, as Claude Code does. Load such a skill by name,
   such as with `$name`.
+
+### Fixes
+
+- A plugin that never ends no longer blocks a quit. `ctrl+c` stops a loop of a terminal part, and SIGTERM and
+  SIGHUP reach a yuke whose plugin loops.
+- The keys that you type while yuke starts go to the composer.
 
 ## 0.5.1
 

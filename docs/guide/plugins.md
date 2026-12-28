@@ -1,10 +1,10 @@
 ---
-description: Install plugins, and write them with entry points, cleanup, services, and host events.
+description: Install plugins, and write them with a server part, a terminal part, cleanup, services, and host events.
 ---
 
 # Plugins
 
-A plugin adds shared services, session behavior, or TUI parts. See [Your first plugin](first-plugin.md) for a small example.
+A plugin adds session behavior, a part of the TUI, or both. See [Your first plugin](first-plugin.md) for a small example.
 
 ## Install plugins
 
@@ -72,7 +72,7 @@ yuke loads these plugins before yours. A bundled plugin adds the slash commands 
 | `mcp` | Lists the MCP servers of the session and logs in to them. | — | `/mcp` |
 | `plugins` | Manages your plugins with the `/plugins` dashboard. | — | `/plugins` |
 
-The TUI core adds `/quit` and `/reload`. These two do not belong to a plugin.
+The TUI core adds `/quit` and `/reload [tui]`. These two do not belong to a plugin.
 
 Use `disable` to turn off a bundled plugin, and `bundled` to give it options:
 
@@ -87,6 +87,23 @@ A name in `disable` or `bundled` must be the name of a bundled plugin. Another n
 
 To replace a bundled plugin, disable its name and add your own plugin with the same name. Your plugin must provide the services that other plugins use from the old plugin. The bundled `sessions` and `files` plugins use the `chat` service. If you disable `chat`, provide a `chat` service, or disable `sessions` and `files` too.
 
+## The two parts
+
+yuke has a server and its clients. The server runs the sessions, the tools, and the logins. The TUI is a client: it shows them. So a plugin has up to two parts:
+
+| Part | Where it runs | What it does |
+|---|---|---|
+| `server` | Beside the sessions, in every mode | Model tools, engine hooks, session jobs, model requests, and files of the plugin |
+| `tui` | In the terminal interface only | Commands, keys, views, status items, and themes |
+
+Each part has its own JavaScript engine, and the TUI runs on its own thread. A slow server part does not stop the keys and the screen.
+
+- The parts share no variable, also when both import the same file. Each part gets its own copy of the module.
+- The parts talk with [requests and states](#talk-between-the-parts).
+- Put work on files, logins, and programs in the server part. The files of the user are on the machine of the server.
+
+A plugin with one job needs one part. A theme has only a `tui` part, and a plugin with a model tool has only a `server` part.
+
 ## Plugin manifest
 
 Each plugin folder has a `plugin.json`. yuke reads these fields:
@@ -96,9 +113,8 @@ Each plugin folder has a `plugin.json`. yuke reads these fields:
   "name": "notes",
   "extensions": {
     "sh.yuke": {
-      "entry": "./index.ts",
-      "uses": ["chat"],
-      "provides": ["acme.notes.v1"]
+      "server": "./server.ts",
+      "tui": { "entry": "./tui.ts", "uses": ["chat"] }
     }
   }
 }
@@ -107,15 +123,17 @@ Each plugin folder has a `plugin.json`. yuke reads these fields:
 | Field | Meaning |
 |---|---|
 | `name` | Required. One folder name: not empty, not `.` or `..`, and with no `/` or `\`. It is the source of the notices, the prefix of the commands, and the name of the data folder `plugins/<name>/`. |
-| `extensions["sh.yuke"]` | Optional. The fields of yuke, below. |
+| `extensions["sh.yuke"]` | Optional. The parts for yuke: `server`, `tui`, or both. |
 
-| Field of `sh.yuke` | Meaning |
+A part is the path of its entry module, or an object with these fields:
+
+| Field of a part | Meaning |
 |---|---|
-| `entry` | The entry module, as a path in the plugin folder. It is a `.ts` or a `.js` file. Without `entry`, the plugin has no code. |
-| `uses` | The services that the plugin reads with `ctx.get`. See [Services](#services). |
-| `provides` | The services that the plugin publishes with `ctx.provide`. |
+| `entry` | Required. The entry module, as a path in the plugin folder. It is a `.ts` or a `.js` file. |
+| `uses` | The services that the part reads with `ctx.get`. See [Services](#services). |
+| `provides` | The services that the part publishes with `ctx.provide`. |
 
-A plugin can ship only a `skills` folder. Leave out `entry`, and the plugin adds the skills of its folder. See [AGENTS.md and skills](instructions.md#skills).
+A plugin can ship only a `skills` folder. Leave out both parts, and the plugin adds the skills of its folder. See [AGENTS.md and skills](instructions.md#skills).
 
 yuke ignores the other fields of `plugin.json` and the other keys of `extensions`. A field of `sh.yuke` that yuke does not know is an error, and the plugin does not load.
 
@@ -123,44 +141,72 @@ These rules make a plugin fail to load:
 
 - The `name` is not a folder name.
 - Another plugin has the same name. A bundled plugin has the same name, and it is not in `disable`.
-- `provides` names `tui`, `sessions`, or `catalog`. These services belong to yuke.
-- Another plugin provides a service of `provides` already.
+- `provides` names `sessions` or `catalog`. These services belong to yuke.
+- The same part of another plugin provides a service of `provides` already.
+
+When only the terminal part fails, the server part still runs, and the notice reads "The terminal part of plugin NAME did not load: REASON".
 
 ## Entry points
 
-The entry module of a plugin exports `apply`, `session`, or both:
+The entry module of a part exports these names. All types are in `yuke:plugins`:
 
-| Export | Scope | Context |
+| Export | Part | Scope | Context |
+|---|---|---|---|
+| `apply(ctx)` | `server` | Once per load of the plugin | `ServerContext` |
+| `session(s)` | `server` | Once per open session | `SessionContext` |
+| `apply(ctx)` | `tui` | Once per load of the plugin | `TuiContext`, with `ctx.tui` and `ctx.server` |
+| `optionsSchema` | Both | The check of the plugin options | `ObjectSchema` from `yuke:tools` |
+
+Use `session` for model tools, engine hooks, and session jobs. Use `apply` for the rest.
+
+Without `optionsSchema`, a plugin accepts no options. With a schema, use `Infer<typeof optionsSchema>` from `yuke:tools` as the type parameter of the contexts. The host validates and freezes the options before setup. When both parts read options, export the schema from both entries. Each part with a schema gets the whole options of the plugin.
+
+Opening a session does not wait for `session`. The first request for its tools waits. A plugin that loads after a session opened runs its `session` in that session too, and a turn waits until each server part has loaded, so no model request misses a plugin. So the `apply` of a server part must not wait for a turn.
+
+The server parts load first. So the `apply` of a terminal part can send a request to its server part and wait for the answer.
+
+## Talk between the parts
+
+The server part answers requests with `setRequestHandler`. The terminal part sends them with `ctx.server.request`:
+
+<<< @/snippets/parts/server.ts
+
+<<< @/snippets/parts/tui.ts
+
+All data crosses as JSON, so `undefined` arrives as `null`, and a class instance arrives as a plain object. Export the types of the data from one module, and import them with `import type`.
+
+| Server part | Terminal part | Use |
 |---|---|---|
-| `apply(ctx)` | Once per runtime | `PluginContext` from `yuke:plugins` |
-| `session(s)` | Once per open session | `SessionContext` from `yuke:plugins` |
-| `optionsSchema` | Validates plugin options | `ObjectSchema` from `yuke:tools` |
+| `ctx.setRequestHandler(name, handler)` | `ctx.server.request(name, data)` | A question about the whole plugin |
+| `s.setRequestHandler(name, handler)` | `ctx.server.request(name, data, { sessionId })` | A question about one open session |
+| `s.setClientState(state)` | `ctx.server.state(sessionId)` and `ctx.server.addStateListener(listener)` | A value that a view shows, such as a counter of the session |
 
-Use `apply` for services, host listeners, and UI. Use `session` for model tools, engine hooks, and session jobs.
-
-Without `optionsSchema`, a plugin accepts no options. With a schema, use `Infer<typeof optionsSchema>` from `yuke:tools` as the type parameter of both contexts. The host validates and freezes the options before setup.
-
-Opening a session does not wait for `session`. The first request for its tools waits. A plugin that loads after a session opened runs its `session` in that session too, and a turn waits until each plugin has loaded, so no model request misses a plugin. So `apply` must not wait for a turn.
+- A handler that throws rejects the request with the message of the throw. The answer carries no other field of the error.
+- An abort of `options.signal` aborts the signal of the handler.
+- A state is the newest value only. `ctx.server.state` answers at once, so a view can read it in each frame.
+- Another client of `yuke --rpc` can use the same requests and states. See [Embed with RPC](rpc.md#plugin-events-and-requests).
 
 ## Lifecycle
 
-Both entry functions can return a cleanup function, or a promise for one. This entry module returns cleanup for a host listener:
+Each entry function can return a cleanup function, or a promise for one. This entry module returns cleanup for a host listener:
 
 <<< @/guide/examples/lifecycle.js
 
-`ctx.signal` aborts when the plugin fails to load or the runtime closes. `s.signal` aborts when the session closes or that plugin's `session` fails. Pass the signal to I/O, and stop timers in cleanup.
+`ctx.signal` aborts when the plugin fails to load or its part closes. `s.signal` aborts when the session closes or that plugin's `session` fails. Pass the signal to I/O, and stop timers in cleanup.
 
-Session close runs the `session` cleanups. Runtime close then runs the `apply` cleanups, last plugin first. A failed cleanup sends a notice and does not stop the others. A failed `session` setup removes only that plugin's tools and hooks from the session.
+Session close runs the `session` cleanups. The close of a part runs its `apply` cleanups, last plugin first. A failed cleanup sends a notice and does not stop the others.
 
-Module state lasts for one runtime. Use `ctx.dataDir` for files that must survive a reload.
+A cleanup has 5 seconds. Then yuke goes on without it, and a notice names the plugin. The same limit holds for a session job that ignores its signal. A failed `session` setup removes only that plugin's tools and hooks from the session.
+
+Module state lasts until the next reload. Use `ctx.dataDir` for files that must survive a reload. Both parts have the same `ctx.dataDir`, but only the server part should use it.
 
 ## Services
 
-A service shares a typed value between plugins.
+A service shares a typed value between the same parts of plugins: a server part gives a service to server parts, and a terminal part to terminal parts.
 
-- The provider names the service in `provides` in the `sh.yuke` extension of `plugin.json`.
+- The provider names the service in `provides` of its part in `plugin.json`.
 - The provider publishes the value with `ctx.provide(name, value)` during `apply`.
-- A consumer names the service in `uses`.
+- A consumer names the service in `uses` of its part.
 - The consumer reads the value with `ctx.get(name)`.
 - The provider adds the type of its service to the `Services` interface of `yuke:plugins`.
 
@@ -170,19 +216,20 @@ yuke orders the plugins itself: it loads each provider before the plugins that u
 - The provider of a service that it uses did not load.
 - The `uses` of some plugins form a cycle.
 
-Three services belong to yuke. No plugin can provide them, and a plugin must not list them in `uses`:
+Two services belong to yuke. No plugin can provide them, and a plugin must not list them in `uses`:
 
 | Service | Value |
 |---|---|
-| `tui` | The TUI of this plugin, or `undefined` outside the TUI. |
-| `sessions` | Session creation, queries, and handles in every mode. |
-| `catalog` | Provider and model queries in every mode. |
+| `sessions` | Session creation, queries, and handles. A terminal part has them too, but only a server part can call `notifyModel` of a handle. |
+| `catalog` | Provider and model queries. |
 
-The bundled `chat` plugin provides the `chat` service. A consumer of `chat` needs a `uses` entry.
+The terminal part of the bundled `chat` plugin provides the `chat` service. A consumer of `chat` needs a `uses` entry in its `tui` part.
 
 ## Events
 
 `ctx.addListener(event, listener)` observes a host fact and returns a remover. The plugin signal also removes the listener.
+
+A server part hears every session. A terminal part hears the sessions that its terminal opened, and the sessions that work for them, such as subagents.
 
 | Event | Data |
 |---|---|
@@ -191,7 +238,7 @@ The bundled `chat` plugin provides the `chat` service. A consumer of `chat` need
 | `session.closed` | `sessionId` |
 | `notice` | `level`, `source`, `text`, and `sessionId` |
 | `catalog.changed` | No data. A login, a logout, or a credential changed the ready providers. |
-| `theme.changed` | Theme `name` and terminal `background`. Only the TUI sends it. |
+| `theme.changed` | Theme `name` and terminal `background`. Only a terminal part gets it. |
 
 A `session.opened` listener first receives the sessions that are already open. A `session.update` has a `kind`, such as `state`.
 
@@ -205,7 +252,7 @@ The installer puts the public API of your release in `~/.local/lib/yuke`:
 
 | Path | Content |
 |---|---|
-| `modules/*.ts` | `yuke:plugins` (`PluginContext`, `SessionContext`, `SessionHooks`, `HostEvents`, `Sessions`), `yuke:tools`, and `yuke:protocol`. |
+| `modules/*.ts` | `yuke:plugins` (`ServerContext`, `TuiContext`, `SessionContext`, `SessionHooks`, `HostEvents`, `Sessions`), `yuke:tools`, and `yuke:protocol`. |
 | `types/*.d.ts` | The host modules: `yuke:tui`, `yuke:chat`, `yuke:ai`, `yuke:transcript`, `yuke:fs`, `yuke:net`, `yuke:process`, and `yuke:test`. |
 | `protocol/` | The RPC protocol reference and its types. |
 | `tsconfig.json` | The configuration that maps each `yuke:*` import to these files. |
@@ -226,7 +273,7 @@ yuke test [PATHS]...
 
 A test uses an isolated app and a fake model, and needs no provider credentials. `types/test.d.ts` has the test API.
 
-`createHost` loads only the plugins that the test names. Give it a frame from `createFrame`, and each plugin gets a terminal on that frame. A bundled plugin of yuke, such as the chat, loads by its name:
+`createHost` loads only the plugins that the test names. Give it a frame from `createFrame`, and the terminal part of each plugin runs on that frame. Without a frame, only the server parts run, as in `yuke --rpc`. A bundled plugin of yuke, such as the chat, loads by its name:
 
 ```ts
 import { assertEquals, createFrame, createHost, test } from "yuke:test";
@@ -238,8 +285,20 @@ test("the bar shows the mode of the plugin", async () => {
 });
 ```
 
+A test can also give the exports of the parts: `plugins: [{ name: "notes", server, tui }]` with `import * as server from "./server.ts"`.
+
 Create the frame before the host, so that the host closes first. A frame test draws into a grid of cells with the default theme and no real terminal: start a TUI session to check the look in your terminal.
 
-`/reload` reads the configuration, providers, and plugin files again. Wait for active turns to end first. A reload replaces the JavaScript runtime, so module state resets and plugin jobs stop. A bad `config.json`, `plugins.lock`, or `providers.json` fails the reload, and yuke keeps the previous plugins and providers.
+Console output becomes a `notice` from the source `console`. The TUI shows it as a notice. An RPC client gets the output of a server part in a `notice` JSON-RPC notification. CLI startup errors go to stderr.
 
-Console output becomes a `notice` from the source `console`. The TUI shows it as a notice. An RPC client gets it in a `notice` JSON-RPC notification. CLI startup errors go to stderr.
+## Reload
+
+`/reload` reads the configuration, the providers, and the plugin files again:
+
+1. It waits until no turn runs. A notice tells the wait, and you can go on to type and work.
+2. The new server parts load, and the open sessions use them from their next turn on.
+3. The new terminal parts load. The old ones draw until the new ones are ready, so the draft in the composer stays.
+
+`/reload tui` loads only the terminal parts again. It waits for nothing, so use it while you work on a view, also during a turn. It reads the files of the plugins that already run. For a change of `config.json`, use `/reload`.
+
+A reload starts new JavaScript engines, so module state resets and plugin jobs stop. The commands of `exec` in the background go on. A bad `config.json`, `plugins.lock`, or `providers.json` fails the reload, and yuke keeps the previous plugins and providers.
