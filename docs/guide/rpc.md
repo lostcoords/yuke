@@ -19,6 +19,7 @@ The server parts of the plugins load in this mode, and their terminal parts do n
 | `yuke --rpc` | Serve the protocol on stdin and stdout. |
 | `yuke --rpc --listen unix://PATH` | Serve the clients of a Unix socket, many at a time. The sessions outlive each client. |
 | `yuke --rpc --connect unix://PATH` | Join stdin and stdout to the server of a Unix socket. |
+| `yuke --connect unix://PATH` | Join the TUI to the server of a Unix socket. See [Use one server in many terminals](use.md#use-one-server-in-many-terminals). |
 
 - Each message is one line. The end of stdin ends the server.
 - A server on a socket keeps the sessions, turns, and jobs when a client leaves.

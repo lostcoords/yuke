@@ -18,6 +18,7 @@ A flag and a command do not mix. Use a command alone. `yuke --help` and `yuke CO
 | `yuke` | Start the TUI. See [Use the TUI](use.md). |
 | `yuke -c` | Start the TUI with the newest session of the current folder. |
 | `yuke -r ID` | Start the TUI with the session `ID`, in any folder. |
+| `yuke --connect unix://PATH` | Start the TUI with the sessions of a running server. `-c` and `-r ID` work too. See [Use one server in many terminals](use.md#use-one-server-in-many-terminals). |
 | `yuke -p PROMPT` | Run one task, print the last answer, and exit. See [One-shot tasks](one-shot.md). |
 | `yuke --rpc` | Serve the yuke protocol on stdin and stdout. See [Embed with RPC](rpc.md). |
 | `yuke --version` | Print the version. `-V` is the short form. |
@@ -35,7 +36,7 @@ A flag and a command do not mix. Use a command alone. `yuke --help` and `yuke CO
 | `-c`, `--continue` | Continue the session of the current folder with the newest event. It works with the TUI and with `-p`. |
 | `--rpc` | Serve the protocol on stdin and stdout. It does not mix with `-p`, `--json`, `--model`, `--reasoning`, `-r`, or `-c`. |
 | `--listen unix://PATH` | With `--rpc`: serve the clients of a Unix socket, many at a time. The sessions outlive each client. |
-| `--connect unix://PATH` | With `--rpc`: join stdin and stdout to the server of a Unix socket. It does not mix with `--listen`. |
+| `--connect unix://PATH` | Join the server of a Unix socket with the TUI. With `--rpc`, join stdin and stdout to it. It does not mix with `--listen` or `-p`. |
 
 For the models and the credentials, see [Providers](providers.md). For the exit status of `-p`, see [One-shot tasks](one-shot.md#exit-status). For the socket and the protocol, see [Embed with RPC](rpc.md#transports).
 

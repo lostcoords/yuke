@@ -355,6 +355,13 @@ async fn turn(client: &mut Client, session: &Value, text: &str) {
     client.until(is_idle).await;
 }
 
+/// A client of `listening` after `initialize`.
+async fn connected(listening: &Listening) -> Client {
+    let mut client = listening.client().await;
+    client.initialize().await;
+    client
+}
+
 mod auth;
 mod client;
 mod clients;
@@ -365,6 +372,7 @@ mod mcp_login;
 mod plugins;
 mod questions;
 mod reload;
+mod remote;
 mod requests;
 mod sessions;
 mod transport;

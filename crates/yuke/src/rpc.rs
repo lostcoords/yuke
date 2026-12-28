@@ -11,6 +11,7 @@ mod client;
 mod hub;
 pub(crate) mod local;
 mod mirror;
+pub(crate) mod remote;
 #[cfg(test)]
 mod tests;
 mod wire;

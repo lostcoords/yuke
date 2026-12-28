@@ -232,6 +232,15 @@ impl Profile {
 /// report of a subagent, and the reload stops such work.
 const RELOAD_QUIET: Duration = Duration::from_millis(300);
 
+/// The plugins of the profile of `paths`, for an interface whose server runs in another process.
+///
+/// # Errors
+///
+/// Returns a text for the user when a file of the profile does not read.
+pub(crate) fn profile_plugins(paths: &Paths) -> Result<Vec<yuke_js::Plugin>, String> {
+    Profile::load(paths).map(|(_, plugins)| plugins)
+}
+
 /// The default of `sessionIdleMinutes`.
 const SESSION_IDLE_MINUTES: u32 = 30;
 

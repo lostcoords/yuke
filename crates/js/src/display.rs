@@ -37,6 +37,9 @@ pub struct Startup {
     pub session_id: Option<SessionId>,
     /// The version of yuke.
     pub version: String,
+    /// The address of the server of another process, as `--connect` takes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
 }
 
 /// The time that the host has to take a quit before the interrupt stops the JavaScript of its thread.

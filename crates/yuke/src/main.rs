@@ -79,8 +79,9 @@ struct Cli {
     #[arg(long, value_name = "unix://PATH", value_parser = socket_path, requires = "rpc", conflicts_with = "connect")]
     listen: Option<PathBuf>,
 
-    /// Join stdin and stdout to the server of a Unix socket.
-    #[arg(long, value_name = "unix://PATH", value_parser = socket_path, requires = "rpc")]
+    /// Join the server of a Unix socket: the terminal interface with the sessions of that server, or stdin and stdout
+    /// with --rpc.
+    #[arg(long, value_name = "unix://PATH", value_parser = socket_path, conflicts_with = "prompt")]
     connect: Option<PathBuf>,
 
     /// Print one JSON object: the session id, the end of the turn, and the text of the last answer.
@@ -192,8 +193,12 @@ enum PluginCommand {
 /// What the program runs.
 #[derive(Debug, PartialEq)]
 enum Mode {
-    /// The terminal interface. Its chat shows the session of the choice.
-    Tui(SessionChoice),
+    /// The terminal interface. Its chat shows the session of `session`. With `server`, it joins the server of the Unix
+    /// socket at that path.
+    Tui {
+        server: Option<PathBuf>,
+        session: SessionChoice,
+    },
     /// The protocol server on the Unix socket at `listen`, or else on stdin and stdout.
     Rpc { listen: Option<PathBuf> },
     /// The bridge from stdin and stdout to the server of the Unix socket at this path.
@@ -205,7 +210,8 @@ enum Mode {
 /// The path of a `unix://PATH` value.
 fn socket_path(value: &str) -> Result<PathBuf, String> {
     match value.strip_prefix("unix://") {
-        Some(path) if !path.is_empty() => Ok(PathBuf::from(path)),
+        // A command to resume the session works in each folder.
+        Some(path) if !path.is_empty() => std::path::absolute(path).map_err(|error| error.to_string()),
         _ => Err("use unix://PATH".to_owned()),
     }
 }
@@ -226,7 +232,10 @@ impl Cli {
             (None, false) => SessionChoice::New,
         };
         let Some(prompt) = self.prompt else {
-            return Mode::Tui(session);
+            return Mode::Tui {
+                server: self.connect,
+                session,
+            };
         };
 
         let task = Task {
@@ -278,7 +287,7 @@ fn run() -> ExitCode {
                 update::update(version, channel, home_folder().as_deref()).await
             }
             None => match cli.into_mode() {
-                Mode::Tui(session) => run_tui(session).await,
+                Mode::Tui { server, session } => run_tui(server, session).await,
                 Mode::Rpc { listen } => serve_rpc(listen).await,
                 Mode::Connect(path) => rpc::connect(&path, tokio::io::stdin(), tokio::io::stdout())
                     .await
@@ -557,9 +566,9 @@ async fn serve_rpc(listen: Option<PathBuf>) -> Result<ExitCode, String> {
 }
 
 /// Run the terminal interface until a quit or a signal. Its chat shows the session of `session`.
-async fn run_tui(session: SessionChoice) -> Result<ExitCode, String> {
+async fn run_tui(server: Option<PathBuf>, session: SessionChoice) -> Result<ExitCode, String> {
     let (shutdown, interrupt) = (CancellationToken::new(), Interrupt::default());
-    let ran = tui::run(machine(interrupt.clone())?, session, shutdown.clone());
+    let ran = tui::run(machine(interrupt.clone())?, server, session, shutdown.clone());
     match run_until_signal(ran, &shutdown, interrupt).await? {
         Signaled::Ended(ended, signal_number) => {
             ended?;
@@ -805,7 +814,13 @@ mod tests {
 
     #[test]
     fn no_mode_flag_starts_the_terminal_interface_and_rpc_starts_the_server() {
-        assert_eq!(mode(&[]), Ok(Mode::Tui(SessionChoice::New)));
+        assert_eq!(
+            mode(&[]),
+            Ok(Mode::Tui {
+                server: None,
+                session: SessionChoice::New
+            })
+        );
         assert_eq!(mode(&["--rpc"]), Ok(Mode::Rpc { listen: None }));
     }
 
@@ -821,6 +836,17 @@ mod tests {
         assert_eq!(
             mode(&["--rpc", "--connect", "unix:///run/yuke.sock"]),
             Ok(Mode::Connect(path))
+        );
+        assert_eq!(
+            mode(&["--connect", "unix:///run/yuke.sock", "-c"]),
+            Ok(Mode::Tui {
+                server: Some(PathBuf::from("/run/yuke.sock")),
+                session: SessionChoice::Newest
+            })
+        );
+        assert_eq!(
+            mode(&["-p", "Hi.", "--connect", "unix:///run/yuke.sock"]),
+            Err(ErrorKind::ArgumentConflict)
         );
         for flag in ["--listen", "--connect"] {
             assert_eq!(mode(&["--rpc", flag, "/a"]), Err(ErrorKind::ValueValidation), "{flag}");
@@ -887,10 +913,19 @@ mod tests {
     #[test]
     fn continue_and_resume_choose_the_start_session_of_the_terminal_interface() {
         let id = SessionId::generate();
-        assert_eq!(mode(&["-c"]), Ok(Mode::Tui(SessionChoice::Newest)));
+        assert_eq!(
+            mode(&["-c"]),
+            Ok(Mode::Tui {
+                server: None,
+                session: SessionChoice::Newest
+            })
+        );
         assert_eq!(
             mode(&["--resume", &id.to_string()]),
-            Ok(Mode::Tui(SessionChoice::Id(id)))
+            Ok(Mode::Tui {
+                server: None,
+                session: SessionChoice::Id(id)
+            })
         );
     }
 }

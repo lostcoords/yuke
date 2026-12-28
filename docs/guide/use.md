@@ -105,6 +105,26 @@ The TUI shows one session and the sessions that work for it, such as subagents. 
 
 To work on more sessions at the same time, run yuke in more terminals, for example in tmux.
 
+## Use one server in many terminals
+
+A plain `yuke` runs its own server, and the server ends with it. To keep the sessions running after a quit, start a server, and join it from each terminal:
+
+```sh
+yuke --rpc --listen unix://$HOME/.yuke.sock &
+yuke --connect unix://$HOME/.yuke.sock
+```
+
+- Two terminals can show the same session. Both see each message, answer, and tool, and both can type. A terminal that joins during an answer sees its text so far.
+- `/quit` leaves at once, and the turn and the jobs go on in the server. `ctrl+c` stops a running turn first, as always.
+- `/new` and a choice in `/sessions` leave the old session, and its work goes on. A session that no terminal shows closes by itself after its work.
+- To come back, run the command that yuke prints at the quit, or `yuke --connect unix://PATH -c` for the newest session of the folder.
+- The model requests, the tools, and the server parts of the plugins run in the server, with its environment variables. The terminal reads the terminal parts of the plugins from its own profile, so use the same profile for both.
+- `/reload` in one terminal loads the plugins again in the server and in each terminal.
+- The server and the terminal need the same version of yuke. After an update, start the server again.
+- When the server ends, each terminal quits with a message. The sessions are saved.
+
+Only your own user can connect to the socket. The server and the terminal must be on the same computer.
+
 ## Quit
 
 Press `ctrl+c` two times within one second, or type `/quit`. A `ctrl+c` that has other work to do does not count: it clears the draft, closes a dialog, drops the selection, goes back to the main session, or stops the turn.

@@ -33,12 +33,15 @@ Each release has one section. The release job publishes the section of each tag 
 
 ### Features
 
+- `yuke --connect unix://PATH` joins the TUI to a running server of `yuke --rpc --listen`. The sessions go on after a
+  quit, and many terminals can show and use the same session. A terminal that joins during a turn sees the answer and
+  the tool output so far.
 - The TUI runs on its own thread, as a client of the server. The keys and the screen work while a plugin or a session
   is busy.
 - `/reload` waits for the running turns, and your draft stays. `/reload tui` loads only the terminal parts of the
   plugins, also during a turn.
 - RPC: `session/waitForIdle`, `extension/request` from a client to a plugin, and the notifications `catalog/changed`
-  and `profile/reloaded`. New updates: `opened` starts each snapshot, `background` tells whether a tool call can move
+  and `profile/reloaded`. New updates: `opened` starts each snapshot and `loaded` ends it, `background` tells whether a tool call can move
   to the background, and `extensionState` holds what a plugin shows for a session.
 - RPC: a client also gets the sessions that work for its sessions, such as subagents.
 - RPC: `session/events { sessionId, before?, limit }` gives a page of the saved events, also of a closed session.

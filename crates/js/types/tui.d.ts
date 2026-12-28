@@ -1060,9 +1060,14 @@ declare module "yuke:tui" {
     readonly sessionId?: SessionId | undefined;
     /** The version of yuke, such as `0.1.0`. */
     readonly version: string;
+    /**
+     * The address of the server, such as `unix:///tmp/yuke.sock`, when this terminal joined it with `--connect`. Other
+     * terminals can use the same sessions, and the sessions go on after a quit. Without it, the server ends with yuke.
+     */
+    readonly server?: string | undefined;
   }
 
-  /** The surface of one plugin: `ctx.get("tui")`. Each registration and mount belongs to the plugin. */
+  /** The surface of one plugin: `ctx.tui`. Each registration and mount belongs to the plugin. */
   export interface Tui {
     /** The size of the terminal now, in cells. */
     readonly size: Size;

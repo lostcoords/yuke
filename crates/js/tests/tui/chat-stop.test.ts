@@ -12,8 +12,8 @@ const RUNNING: SessionUpdate = { kind: "state", state: "running" };
 const RESUME = "To resume this session, run: yuke -r s1";
 
 /** A chat on the root `s1` with the running jobs `jobs`. The session `c1` is a child of `s1`, and `s2` is a root. */
-async function opened(jobs: readonly Job[] = []) {
-  const frame = createFrame({ width: 50, height: 12 }, undefined, { folder: "/w", sessionId: "s1" });
+async function opened(jobs: readonly Job[] = [], server?: string) {
+  const frame = createFrame({ width: 50, height: 12 }, undefined, { folder: "/w", sessionId: "s1", server });
   const sessions = fakeSessions(replies(3));
   sessions.rows.push(row("s1"), row("c1", { parent: "s1" }), row("s2"));
   const chat = await loadChat(frame, sessions);
@@ -49,6 +49,19 @@ test("a quit with no work ends at once and writes the resume command", async () 
   frame.key("ctrl+c ctrl+c");
 
   assertEquals(frame.quits, [RESUME]);
+});
+
+test("with a server of another process, a quit and /new stop no work and leave the session open", async () => {
+  const { frame, sessions, chat } = await opened([JOB], "unix:///run/yuke.sock");
+  using _frame = frame;
+
+  frame.key("ctrl+c ctrl+c");
+  const quits = [...frame.quits];
+  chat.tui.commands.run("chat:new");
+  await waitForSettled();
+
+  assertEquals(quits, ["To resume this session, run: yuke --connect unix:///run/yuke.sock -r s1"]);
+  assertEquals([chat.chat.sessionId(), sessions.closes], [undefined, []]);
 });
 
 test("a chat with a saved choice opens its root at the start, and a quit before a message writes no resume command", async () => {

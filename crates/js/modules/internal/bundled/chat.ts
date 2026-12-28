@@ -157,6 +157,8 @@ interface ViewWatcher {
 
 export async function apply(ctx: TuiContext<Options>): Promise<void> {
   const tui = ctx.tui;
+  // Other terminals can use the sessions of such a server, so this chat leaves a session and does not close it.
+  const shared = tui.startup.server !== undefined;
   const listeners = new Listeners<[]>();
   // A disposer can run after this plugin stops, and a stopped `tui` throws.
   const repaint = (): void => {
@@ -271,6 +273,7 @@ export async function apply(ctx: TuiContext<Options>): Promise<void> {
       }
       return undefined;
     },
+    shared,
     confirmStop: (root, kind) => confirmStop(root, kind),
     composerViews: (place) => [...composerViews].filter((entry) => entry.place === place),
     moved: () => listeners.call(),
@@ -337,7 +340,8 @@ export async function apply(ctx: TuiContext<Options>): Promise<void> {
    * `false` after a stay.
    */
   const confirmStop = (root: SessionId | undefined, kind: "quit" | "switch"): Promise<boolean> => {
-    const text = runningIn(root);
+    // The work goes on in the server of another process.
+    const text = shared ? undefined : runningIn(root);
     if (text === undefined) return Promise.resolve(true);
     const { promise, resolve } = Promise.withResolvers<boolean>();
     const answer = (stop: boolean) => (): void => {
@@ -458,9 +462,10 @@ export async function apply(ctx: TuiContext<Options>): Promise<void> {
   tui.addQuitGuard((quit) => {
     const root = current?.view.rootId;
     // The host writes this text after it restores the terminal, so the user can open the root again.
-    const resume = current?.resumable() ? `To resume this session, run: yuke -r ${root}` : undefined;
-    // A quit with no work goes at once.
-    if (runningIn(root) === undefined) {
+    const flags = shared ? `--connect ${tui.startup.server} -r` : "-r";
+    const resume = current?.resumable() ? `To resume this session, run: yuke ${flags} ${root}` : undefined;
+    // A quit that stops no work goes at once.
+    if (shared || runningIn(root) === undefined) {
       quit(resume);
       return;
     }

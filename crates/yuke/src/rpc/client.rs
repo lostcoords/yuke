@@ -47,6 +47,8 @@ pub(crate) struct Client {
 #[derive(Default)]
 struct State {
     last_request: i64,
+    /// The server has gone, so no request gets an answer.
+    ended: bool,
     /// The requests without an answer yet.
     waiting: HashMap<i64, oneshot::Sender<Result<ServerResult, ResponseError>>>,
     sessions: BTreeMap<SessionId, Session>,
@@ -251,6 +253,7 @@ impl Client {
     fn end(&self) {
         let mut outbox = Outbox::default();
         let mut state = self.state.borrow_mut();
+        state.ended = true;
         state.waiting.clear();
         state.logins.clear();
         for session in state.sessions.keys().copied().collect::<Vec<_>>() {
@@ -300,7 +303,7 @@ impl Client {
         // The wait starts first, so the answer finds it.
         self.state.borrow_mut().waiting.insert(id, answer);
         let _waiting = Waiting { client: self, id };
-        if !self.send(ClientMessage::Request(RequestId::Number(id), call)) {
+        if self.state.borrow().ended || !self.send(ClientMessage::Request(RequestId::Number(id), call)) {
             self.state.borrow_mut().waiting.remove(&id);
         }
         match answered.await {

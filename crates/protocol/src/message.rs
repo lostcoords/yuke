@@ -74,6 +74,14 @@ macro_rules! client_requests {
         impl ClientRequest {
             /// The method of each request. A server tells an unknown method from bad params with it.
             pub const METHODS: &[&str] = &[$($method),*];
+
+            /// Reads the JSON of the result of this request. The JSON of a result does not name its method.
+            #[must_use]
+            pub fn result_reader(&self) -> fn(serde_json::Value) -> serde_json::Result<ServerResult> {
+                match self {
+                    $(Self::$variant(_) => |value| serde_json::from_value(value).map(ServerResult::$variant),)*
+                }
+            }
         }
 
         /// The result of a client request, one variant for each method. Its JSON is the JSON of the result type.

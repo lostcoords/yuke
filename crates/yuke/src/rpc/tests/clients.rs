@@ -11,13 +11,6 @@ fn updates<'a>(messages: &'a [Value], session: &Value) -> Vec<&'a Value> {
         .collect()
 }
 
-/// A client of `listening` after `initialize`.
-async fn connected(listening: &Listening) -> Client {
-    let mut client = listening.client().await;
-    client.initialize().await;
-    client
-}
-
 /// A new session of `client`.
 async fn new_session(client: &mut Client, place: &Place) -> Value {
     client.call("session/new", settings(place)).await.unwrap()["sessionId"].clone()

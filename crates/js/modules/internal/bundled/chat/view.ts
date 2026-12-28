@@ -153,6 +153,8 @@ export interface Chat {
    * nothing runs, and `false` after a stay or while another confirmation shows.
    */
   readonly confirmStop: (root: SessionId | undefined, kind: "quit" | "switch") => Promise<boolean>;
+  /** The server runs in another process, so a session that the chat leaves goes on there. */
+  readonly shared: boolean;
   /** The factory of the `chat` service for the look of the transcript. Without one, the chat uses `ChatDocument`. */
   readonly presenter: () => ((options: ChatPresentationOptions) => ChatPresentation) | undefined;
   /** The views of the `chat` service at `place`, in add order. */
@@ -778,8 +780,12 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
       };
     },
   };
-  /** Close the session `id` for each holder, so its jobs and subagents stop. A failure gives a notice. */
+  /**
+   * Close the session `id`, which the chat left, for each holder, so its jobs and subagents stop. A failure gives a
+   * notice. A session of a shared server stays open for the others, and it closes by itself after its work.
+   */
   const close = (id: SessionId): void => {
+    if (chat.shared) return;
     sessions.closeForAll(id).catch((error: unknown) => fail(`The session ${id} did not close`, error));
   };
   const show = async (id: SessionId): Promise<void> => {

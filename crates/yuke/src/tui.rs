@@ -1,9 +1,11 @@
 //! The terminal interface: `yuke` with no `-p`. The terminal, its display, and the server live on the main thread. The
 //! terminal parts of the plugins have a thread of their own, and they are a client of the server.
 
+mod remote;
 mod terminal;
 
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -11,12 +13,13 @@ use tokio::sync::mpsc;
 use yuke_agent::Store;
 use yuke_engine::{CancellationToken, chain_text};
 use yuke_js::{Display, DisplayInput, DisplayRequest, Interface, Startup};
-use yuke_protocol::NoticeParams;
+use yuke_protocol::{NoticeParams, SessionId};
 use yuke_term::{Input, Terminal};
 
 use crate::app::{App, Machine, Observer, RunMode, TokioTimer, open_store, warn};
 use crate::print::{SessionChoice, newest_session};
 use crate::rpc::local::{LocalTasks, local};
+use crate::rpc::remote::Connection;
 
 /// Gives each notice to the display.
 struct Notices(Arc<Display>);
@@ -28,25 +31,36 @@ impl Observer for Notices {
 }
 
 /// Run the interface on the terminal of the process until a quit or `shutdown`. The chat shows the session of
-/// `choice`. The drop of the terminal restores the device, also after an error. Then each unread notice goes to stderr,
+/// `choice`. With `server`, the sessions run in the server of the Unix socket at that path, else in this process. The drop of the terminal restores the device, also after an error. Then each unread notice goes to stderr,
 /// and the quit text goes to stdout.
-pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: CancellationToken) -> Result<(), String> {
+pub(crate) async fn run(
+    machine: Machine,
+    server: Option<PathBuf>,
+    choice: SessionChoice,
+    shutdown: CancellationToken,
+) -> Result<(), String> {
     let failed = |what: &'static str| move |error: io::Error| format!("{what}: {error}");
     // A bad choice fails before the terminal opens, so its error is the only output.
     let cwd = std::env::current_dir()
         .and_then(std::fs::canonicalize)
         .map_err(failed("the current folder"))?;
-    let store = open_store(&machine.paths.data).await?;
-    let session = match choice {
-        SessionChoice::New => None,
-        SessionChoice::Id(id) => {
-            store
-                .session_summary(id)
-                .await
-                .map_err(|error| format!("--resume {id}: {}", chain_text(&error)))?;
-            Some(id)
-        }
-        SessionChoice::Newest => Some(newest_session(store.as_ref(), &cwd).await?),
+    let address = server.as_ref().map(|path| format!("unix://{}", path.display()));
+    let (server, session) = if let Some(path) = server {
+        let mut connection = Connection::open(&path).await?;
+        let session = match choice {
+            SessionChoice::New => None,
+            SessionChoice::Id(id) => {
+                let checked = connection.check_session(id).await;
+                checked.map_err(|text| format!("--resume {id}: {text}"))?;
+                Some(id)
+            }
+            SessionChoice::Newest => Some(connection.newest_session(&cwd).await?),
+        };
+        (Server::Remote(connection), session)
+    } else {
+        let store = open_store(&machine.paths.data).await?;
+        let session = start_session(choice, store.as_ref(), &cwd).await?;
+        (Server::Own(store), session)
     };
     let cwd = cwd
         .into_os_string()
@@ -80,8 +94,12 @@ pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: Cance
         folder: cwd,
         session_id: session,
         version: env!("YUKE_VERSION").to_owned(),
+        server: address,
     };
-    let ended = serve(&mut host, machine, store, startup, &shutdown).await;
+    let ended = match server {
+        Server::Own(store) => serve(&mut host, machine, store, startup, &shutdown).await,
+        Server::Remote(connection) => remote::serve(&mut host, machine, connection, startup, &shutdown).await,
+    };
     // The last frames reach the terminal before the drop leaves the alternate screen.
     display.hold(|| drop(host));
     for notice in display.take_notices() {
@@ -91,6 +109,27 @@ pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: Cance
         writeln!(io::stdout(), "{text}").map_err(failed("yuke could not write the output"))?;
     }
     Ok(())
+}
+
+/// The server of the interface.
+enum Server {
+    /// It runs in this process, with this store.
+    Own(Arc<dyn Store>),
+    /// It runs in another process.
+    Remote(Connection),
+}
+
+/// The session of `choice` in `store`, for the chat of a yuke that starts in `cwd`.
+async fn start_session(choice: SessionChoice, store: &dyn Store, cwd: &Path) -> Result<Option<SessionId>, String> {
+    match choice {
+        SessionChoice::New => Ok(None),
+        SessionChoice::Id(id) => {
+            let found = store.session_summary(id).await;
+            found.map_err(|error| format!("--resume {id}: {}", chain_text(&error)))?;
+            Ok(Some(id))
+        }
+        SessionChoice::Newest => newest_session(store, cwd).await.map(Some),
+    }
 }
 
 /// Start the app on the display of `host` with `store` and `startup`, and serve the host until a quit or `shutdown`.

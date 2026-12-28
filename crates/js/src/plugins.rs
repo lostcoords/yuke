@@ -308,6 +308,18 @@ pub struct ServerParts {
     without_options: HashSet<String>,
 }
 
+impl ServerParts {
+    /// The server parts of a server in another process, which does not run the ones of the plugins `missing`.
+    #[must_use]
+    pub fn without(missing: HashSet<String>) -> ServerParts {
+        ServerParts {
+            failed: missing,
+            // That server told its clients about options that no part takes.
+            without_options: HashSet::new(),
+        }
+    }
+}
+
 /// One plugin as `load` of the loader gets it.
 #[derive(IntoJs)]
 #[qjs(rename_all = "camelCase")]

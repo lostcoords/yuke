@@ -139,6 +139,7 @@ async fn started_with(
     transport: Box<dyn Transport>,
 ) -> Running {
     let startup = Startup {
+        server: None,
         folder: "/work".to_owned(),
         session_id: session,
         version: env!("YUKE_VERSION").to_owned(),

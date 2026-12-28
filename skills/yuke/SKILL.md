@@ -10,7 +10,7 @@ description: Configures and extends the yuke coding agent. Use when the user wan
 The installed release keeps its guides and its API in `~/.local/lib/yuke/`. They match the installed binary, so read them and not the web.
 
 - `docs/guide/index.md` lists the guides. Read the guide of the task before you edit a file.
-- `docs/guide/use.md` lists the slash commands and the default keys of the TUI. `docs/guide/cli.md` lists each command and flag of `yuke`.
+- `docs/guide/use.md` lists the slash commands and the default keys of the TUI, and tells how to use one server in many terminals (`--connect`). `docs/guide/cli.md` lists each command and flag of `yuke`.
 - `docs/guide/first-plugin.md` has a complete plugin: the manifest, the `config.json` entry, and the step "Check the types".
 - `docs/guide/plugins.md` tells what goes in the server part and in the terminal part of a plugin (section "The two parts"), how they talk, and the `plugin.json` reference (section "Plugin manifest"). It also has the bundled plugins with their options and commands, and the rules of services.
 - `docs/guide/tools.md` lists the built-in model tools. `docs/guide/instructions.md` has the rules of `AGENTS.md` and of skills.

@@ -1,5 +1,5 @@
 /**
- * The surface of one plugin: the `Tui` of `ctx.get("tui")`. Each registration and mount of the surface belongs
+ * The surface of one plugin: the `Tui` of `ctx.tui`. Each registration and mount of the surface belongs
  * to the plugin; the abort of its signal removes the rest, and later calls throw. A bare name gets the plugin prefix.
  */
 import type { Core } from "yuke:internal/tui/core";
