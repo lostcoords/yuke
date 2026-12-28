@@ -98,7 +98,10 @@ async fn a_load_sends_the_saved_events_then_the_state_then_an_empty_answer() {
         .filter_map(|message| message["params"]["update"].get("seq"))
         .collect();
     assert_eq!(numbers, [&json!(1), &json!(2), &json!(3), &json!(4)]);
-    let state = &loaded.messages[loaded.messages.len() - 2];
+    let [.., state, loaded_update, _] = loaded.messages.as_slice() else {
+        panic!("{:?}", loaded.messages);
+    };
+    assert_eq!(label(loaded_update).unwrap(), "loaded");
     assert_eq!(label(state).unwrap(), "state idle");
     assert_eq!((loaded.pending, loaded.jobs), (Vec::new(), Vec::new()));
     client.end().await;
@@ -383,7 +386,7 @@ async fn a_tail_load_sends_the_current_settings_first_and_only_the_last_events()
     assert_eq!(reloaded[1]["folder"], json!(place.work.join("other")));
     assert_eq!(numbers(&reloaded), [4, 5]);
     let labels: Vec<String> = empty.messages.iter().filter_map(label).collect();
-    assert_eq!(labels, ["opened", "live settings", "state idle", "response"]);
+    assert_eq!(labels, ["opened", "live settings", "state idle", "loaded", "response"]);
 }
 
 #[tokio::test(flavor = "local")]
@@ -449,6 +452,7 @@ async fn a_load_only_reads_and_waiting_input_blocks_new_settings() {
             "settings",
             "state idle",
             "inputAccepted",
+            "loaded",
             "response"
         ]
     );

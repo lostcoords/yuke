@@ -10,6 +10,7 @@ mod plugin_sessions;
 mod sessions;
 mod test_host;
 mod trust;
+mod unsaved;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -51,6 +52,7 @@ pub(crate) use self::models::ServerOnly;
 use self::plugin_sessions::PluginSessions;
 pub(crate) use self::sessions::{Attachment, GRACE, SessionService};
 pub(crate) use self::test_host::{TestPlace, TestSetup};
+pub(crate) use self::unsaved::Unsaved;
 use crate::auth::{LoginSource, Pushed, StoredKind};
 use crate::config::{Config, read_json};
 use crate::paths::Paths;

@@ -493,6 +493,7 @@ fn queue_updates_and_an_empty_result_read_and_write_their_json() {
             session_id: session(),
             update: SessionUpdate::Live(LiveUpdate::State(StateUpdate {
                 state: yuke_protocol::SessionState::Idle,
+                started_at: None,
             })),
         },
     );

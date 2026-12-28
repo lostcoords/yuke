@@ -149,6 +149,7 @@ test("a turn calls the presentation again each second only while a tool runs", a
     kind: "toolStarted",
     position: { eventNumber: called.seq, blockIndex: 0 },
     call: toolCall(called),
+    startedAt: Date.now(),
   });
   frame.draw();
   const running = nextSecond();

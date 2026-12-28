@@ -713,9 +713,9 @@ nextCursor?: string, };
 
 /**
  * A live fact of a session. Saved events remain authoritative after reconnect. Each variant holds a type of the same
- * name, apart from `settings`, `state`, `job`, `background`, and `model`.
+ * name, apart from `settings`, `loaded`, `state`, `job`, `background`, and `model`.
  */
-export type LiveUpdate = { "kind": "opened" } & SessionOpened | { "kind": "settings" } & SessionSettings | { "kind": "state" } & StateUpdate | { "kind": "job" } & JobUpdate | { "kind": "background" } & BackgroundUpdate | { "kind": "extensionState" } & ExtensionState | { "kind": "inputAccepted" } & InputAccepted | { "kind": "interactionRequested" } & InteractionRequested | { "kind": "interactionClosed" } & InteractionClosed | { "kind": "mcpServer" } & McpServer | { "kind": "inputRemoved" } & InputRemoved | { "kind": "turnUnconfirmed" } | { "kind": "draftStarted" } & DraftStarted | { "kind": "model" } & DraftModelUpdate | { "kind": "draftCommitted" } & DraftCommitted | { "kind": "draftDiscarded" } & DraftDiscarded | { "kind": "toolStarted" } & ToolStarted | { "kind": "toolOutput" } & ToolOutput | { "kind": "toolFinished" } & ToolFinished | { "kind": "retryScheduled" } & RetryScheduled | { "kind": "roundFailed" } & RoundFailed;
+export type LiveUpdate = { "kind": "opened" } & SessionOpened | { "kind": "loaded" } | { "kind": "settings" } & SessionSettings | { "kind": "state" } & StateUpdate | { "kind": "job" } & JobUpdate | { "kind": "background" } & BackgroundUpdate | { "kind": "extensionState" } & ExtensionState | { "kind": "inputAccepted" } & InputAccepted | { "kind": "interactionRequested" } & InteractionRequested | { "kind": "interactionClosed" } & InteractionClosed | { "kind": "mcpServer" } & McpServer | { "kind": "inputRemoved" } & InputRemoved | { "kind": "turnUnconfirmed" } | { "kind": "draftStarted" } & DraftStarted | { "kind": "model" } & DraftModelUpdate | { "kind": "draftCommitted" } & DraftCommitted | { "kind": "draftDiscarded" } & DraftDiscarded | { "kind": "toolStarted" } & ToolStarted | { "kind": "toolOutput" } & ToolOutput | { "kind": "toolFinished" } & ToolFinished | { "kind": "retryScheduled" } & RetryScheduled | { "kind": "roundFailed" } & RoundFailed;
 
 /**
  * A Git plugin and its commit in `plugins.lock`.
@@ -1571,7 +1571,11 @@ export type StateUpdate = {
 /**
  * Whether a turn runs.
  */
-state: SessionState, };
+state: SessionState, 
+/**
+ * The start of the running turn, in milliseconds since the Unix epoch. An idle session has none.
+ */
+startedAt?: number, };
 
 /**
  * One saved event of a session, with its event number. Its JSON holds the number as `seq` beside the fields of the
@@ -1793,7 +1797,11 @@ position: BlockPosition,
 /**
  * The call after yuke resolves a deferred tool. Its call id stays the id of the provider.
  */
-call: ToolCall, };
+call: ToolCall, 
+/**
+ * The start of the tool, in milliseconds since the Unix epoch.
+ */
+startedAt: number, };
 
 /**
  * Token counts of one attempt, in the convention of OpenAI: a total includes the parts named after it. A provider can

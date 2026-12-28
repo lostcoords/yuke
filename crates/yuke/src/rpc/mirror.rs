@@ -9,6 +9,8 @@ use yuke_protocol::{
     SessionOpened, SessionSettings, SessionSnapshot, SessionState, SessionUpdate, StateUpdate, StoredEvent,
 };
 
+use crate::app::Unsaved;
+
 /// The live state of an open session.
 #[derive(Default)]
 pub(super) struct Mirror {
@@ -18,6 +20,10 @@ pub(super) struct Mirror {
     pub(super) last: Option<EventNumber>,
     settings: Option<SessionSettings>,
     running: bool,
+    /// The start of the running turn.
+    started_at: Option<u64>,
+    /// The work of the running turn that no event holds yet.
+    unsaved: Unsaved,
     /// The pending inputs in the order of their acceptance.
     pending: Vec<InputAccepted>,
     /// The running jobs, oldest first.
@@ -40,6 +46,7 @@ impl Mirror {
 
     /// Keep what `update` changes.
     pub(super) fn apply(&mut self, update: &SessionUpdate) {
+        self.unsaved.apply(update);
         let live = match update {
             SessionUpdate::Saved(event) => {
                 self.last = self.last.max(Some(event.event_number));
@@ -56,7 +63,10 @@ impl Mirror {
         match live {
             LiveUpdate::Opened(SessionOpened { parent }) => self.parent = *parent,
             LiveUpdate::Settings(settings) => self.settings = Some(settings.clone()),
-            LiveUpdate::State(StateUpdate { state }) => self.running = *state == SessionState::Running,
+            LiveUpdate::State(StateUpdate { state, started_at }) => {
+                self.running = *state == SessionState::Running;
+                self.started_at = *started_at;
+            }
             LiveUpdate::InputAccepted(accepted) => self.pending.push(accepted.clone()),
             LiveUpdate::InputRemoved(InputRemoved { input_id }) => {
                 self.pending.retain(|pending| pending.input_id != *input_id);
@@ -86,8 +96,9 @@ impl Mirror {
             LiveUpdate::InteractionClosed(InteractionClosed { interaction_id }) => {
                 self.questions.remove(interaction_id);
             }
-            // A snapshot of the server holds no draft and no running tool either.
-            LiveUpdate::TurnUnconfirmed
+            // The unsaved work took the ones that a snapshot has.
+            LiveUpdate::Loaded
+            | LiveUpdate::TurnUnconfirmed
             | LiveUpdate::DraftStarted(_)
             | LiveUpdate::Model(_)
             | LiveUpdate::DraftCommitted(_)
@@ -115,7 +126,10 @@ impl Mirror {
         let mut updates: Vec<SessionUpdate> = live.into_iter().map(SessionUpdate::Live).collect();
         updates.extend(events.into_iter().map(SessionUpdate::Saved));
 
-        let mut live = vec![LiveUpdate::State(StateUpdate { state: self.state() })];
+        let mut live = vec![LiveUpdate::State(StateUpdate {
+            state: self.state(),
+            started_at: self.started_at,
+        })];
         live.extend(self.pending.iter().cloned().map(LiveUpdate::InputAccepted));
         live.extend(self.jobs.iter().cloned().map(|job| LiveUpdate::Job(JobUpdate { job })));
         if self.background {
@@ -130,6 +144,8 @@ impl Mirror {
         }));
         live.extend(self.questions.values().cloned().map(LiveUpdate::InteractionRequested));
         updates.extend(live.into_iter().map(SessionUpdate::Live));
+        updates.extend(self.unsaved.updates());
+        updates.push(SessionUpdate::Live(LiveUpdate::Loaded));
         SessionSnapshot { updates }
     }
 

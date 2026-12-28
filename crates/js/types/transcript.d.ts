@@ -125,6 +125,8 @@ declare module "yuke:transcript" {
     /** The running background jobs of the session, by id. A job leaves at its end. */
     readonly jobs: ReadonlyMap<JobId, Frozen<Job>>;
     get state(): SessionState;
+    /** The start of the running turn, in milliseconds since the Unix epoch, or `undefined` while no turn runs. */
+    get turnStartedAt(): number | undefined;
     get settings(): Frozen<SessionSettings> | undefined;
     /** The last failure of the running turn, until its next draft or its end. */
     get failure(): TurnFailure | undefined;

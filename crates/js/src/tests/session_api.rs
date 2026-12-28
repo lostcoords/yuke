@@ -161,7 +161,10 @@ fn git_server() -> SessionUpdate {
 }
 
 fn state(state: SessionState) -> SessionUpdate {
-    SessionUpdate::Live(LiveUpdate::State(StateUpdate { state }))
+    SessionUpdate::Live(LiveUpdate::State(StateUpdate {
+        state,
+        started_at: None,
+    }))
 }
 
 fn session() -> SessionId {

@@ -26,6 +26,11 @@ function phase(transcript: Transcript, now: number, retryAt: number | undefined)
   return "Working…";
 }
 
+/** The time since `startedAt`, so a chat that opens during a turn shows the whole time of the turn. */
+function runningFor(startedAt: number | undefined): number {
+  return startedAt === undefined ? 0 : Math.max(0, Date.now() - startedAt);
+}
+
 /** The elapsed time `ms` as `42s` or `3m 05s`. */
 export function elapsed(ms: number): string {
   const seconds = Math.floor(ms / 1000);
@@ -95,7 +100,7 @@ export class ChatWorking {
     // An ended handle gets no more events, so its last state does not count. An open shows its snapshot without a
     // handle, so another session starts its own count.
     const running = chat.handle !== undefined && transcript.state === "running";
-    if (running) this.#start ??= this.#now();
+    if (running) this.#start ??= this.#now() - runningFor(transcript.turnStartedAt);
     else {
       this.#start = undefined;
       // The retry failure of the transcript can outlive its turn, so the next turn shows no old countdown.

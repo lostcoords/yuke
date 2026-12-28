@@ -78,7 +78,7 @@ async fn a_new_session_starts_with_its_settings_and_its_state() {
         .iter()
         .map(|update| &update["kind"])
         .collect();
-    assert_eq!(kinds, ["opened", "settings", "state"]);
+    assert_eq!(kinds, ["opened", "settings", "state", "loaded"]);
     client.end().await;
 }
 

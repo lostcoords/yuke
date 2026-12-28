@@ -293,12 +293,14 @@ impl Watcher {
             }),
             SessionUpdate::Live(LiveUpdate::State(StateUpdate {
                 state: SessionState::Running,
+                ..
             })) => self.change(session_id, |watched| watched.ran = true),
             SessionUpdate::Live(LiveUpdate::InputRemoved(..)) => {
                 self.change(session_id, |watched| watched.removed = true);
             }
             SessionUpdate::Live(LiveUpdate::State(StateUpdate {
                 state: SessionState::Idle,
+                ..
             })) => {
                 self.change(session_id, |watched| watched.ended = true);
                 self.ended.notify_one();

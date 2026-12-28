@@ -161,6 +161,7 @@ impl Observer for Updates<'_> {
             TurnEvent::ToolStarted { block_index, call } => self.live(LiveUpdate::ToolStarted(ToolStarted {
                 position: self.position(*block_index),
                 call: (*call).clone(),
+                started_at: crate::memory::now_ms(),
             })),
             TurnEvent::ToolOutput { block_index, text } => self.live(LiveUpdate::ToolOutput(ToolOutput {
                 position: self.position(*block_index),

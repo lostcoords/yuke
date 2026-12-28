@@ -71,6 +71,7 @@ export class Transcript {
   readonly interactions = new Map<InteractionId, Interaction>();
   readonly jobs = new Map<JobId, Frozen<Job>>();
   #state: SessionState = "idle";
+  #turnStartedAt: number | undefined;
   #settings: Frozen<SessionSettings> | undefined;
   #status: TurnFailure | undefined;
   #usage: Frozen<Usage> | undefined;
@@ -92,6 +93,10 @@ export class Transcript {
 
   get state(): SessionState {
     return this.#state;
+  }
+
+  get turnStartedAt(): number | undefined {
+    return this.#turnStartedAt;
   }
 
   get settings(): Frozen<SessionSettings> | undefined {
@@ -128,6 +133,7 @@ export class Transcript {
     this.interactions.clear();
     this.jobs.clear();
     this.#state = "idle";
+    this.#turnStartedAt = undefined;
     this.#settings = undefined;
     this.#status = undefined;
     this.#usage = undefined;
@@ -202,6 +208,7 @@ export class Transcript {
         break;
       case "state":
         this.#state = update.state;
+        this.#turnStartedAt = update.startedAt;
         break;
       case "inputAccepted":
         this.pending.set(update.inputId, update.input);
@@ -306,7 +313,7 @@ export class Transcript {
       case "toolFinished": {
         const entry = this.#at(`${update.position.eventNumber}:${update.position.blockIndex}`);
         if (entry?.kind !== "tool" || entry.status === "done") break;
-        if (update.kind === "toolStarted") this.#set({ ...entry, status: "running", startedAt: Date.now() });
+        if (update.kind === "toolStarted") this.#set({ ...entry, status: "running", startedAt: update.startedAt });
         else if (update.kind === "toolOutput") this.#set({ ...entry, output: entry.output + update.text });
         else {
           const durationMs = update.durationMs;

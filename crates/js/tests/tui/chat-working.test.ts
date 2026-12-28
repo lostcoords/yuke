@@ -33,7 +33,7 @@ test("a running turn shows its phase and time above an empty row before the rule
   );
   const tool = phase();
   const pendingCommand = frame.rows().find((text) => text.includes("exec cargo test"));
-  sessions.push({ kind: "toolStarted", position: { eventNumber: 3, blockIndex: 0 }, call });
+  sessions.push({ kind: "toolStarted", position: { eventNumber: 3, blockIndex: 0 }, call, startedAt: Date.now() });
   const running = phase();
   const runningCommand = frame.rows().find((text) => text.includes("exec cargo test"));
   sessions.push(commit(4, [{ kind: "toolResult", callId: "c1", content: "ok", isError: false }]));
@@ -196,7 +196,7 @@ async function runningExec(width: number, command: string) {
     }),
   );
   const before = workingRow(frame);
-  sessions.push({ kind: "toolStarted", position: { eventNumber: 3, blockIndex: 0 }, call });
+  sessions.push({ kind: "toolStarted", position: { eventNumber: 3, blockIndex: 0 }, call, startedAt: Date.now() });
   sessions.state.movable = true;
   // A frame draws each spinner step, and the row counts the delay from the first draw of the movable work.
   frame.draw();

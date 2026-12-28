@@ -27,6 +27,7 @@ use yuke_mcp::{McpTool, OnChange, Servers, Services};
 use super::facts::Facts;
 use super::sessions::SessionService;
 use super::trust;
+use super::unsaved::Unsaved;
 use super::{AppError, Observer, RunMode, SOURCE, Shared, model_of, save_settings};
 use crate::config::read_json;
 use crate::prompt::deferred_tools;
@@ -415,6 +416,10 @@ struct LiveNow {
 struct Sent {
     /// Whether a turn runs, from the last published state, so a fact of the open agrees with the updates.
     running: bool,
+    /// The start of the running turn.
+    started_at: Option<u64>,
+    /// The work of the running turn that no event holds yet.
+    unsaved: Unsaved,
     /// The views and the facts of the session have ended. Nothing announces the session again.
     ended: bool,
     /// The inputs that a published commit consumed or a published removal named. An `inputAccepted` can come after
@@ -460,7 +465,7 @@ impl Sent {
     }
 
     /// The updates that show the session: its open, `settings`, the events and pending inputs of `loaded`, the live state of
-    /// `now`, and the open questions.
+    /// `now`, the open questions, and the unsaved work of the turn.
     fn snapshot(&self, settings: SessionSettings, loaded: Loaded, now: LiveNow) -> Vec<SessionUpdate> {
         let LiveNow {
             parent,
@@ -473,7 +478,10 @@ impl Sent {
             SessionUpdate::Live(LiveUpdate::Settings(settings)),
         ];
         updates.extend(loaded.events.into_iter().map(SessionUpdate::Saved));
-        updates.push(SessionUpdate::Live(LiveUpdate::State(StateUpdate { state })));
+        updates.push(SessionUpdate::Live(LiveUpdate::State(StateUpdate {
+            state,
+            started_at: self.started_at,
+        })));
         updates.extend(loaded.pending.into_iter().map(|pending| {
             SessionUpdate::Live(LiveUpdate::InputAccepted(InputAccepted {
                 input_id: pending.id,
@@ -507,6 +515,8 @@ impl Sent {
                 request: question.request.clone(),
             }))
         }));
+        updates.extend(self.unsaved.updates());
+        updates.push(SessionUpdate::Live(LiveUpdate::Loaded));
         updates
     }
 }
@@ -538,20 +548,33 @@ impl Drop for View {
     }
 }
 
-/// The updates that came during the read of a snapshot and that add to it: not a saved event that it holds, and not
-/// the acceptance of an input that it shows as pending or consumed.
-fn after(loaded: &Loaded, mut updates: Vec<SessionUpdate>) -> Vec<SessionUpdate> {
+/// Move the saved events of `updates`, which came during the read of `loaded`, to its end, because the unsaved work of the
+/// snapshot can belong to them. Give the updates that add to the snapshot: not the acceptance of an input that it shows as
+/// pending or consumed, and not an update of the unsaved work, which the snapshot has already.
+fn after(loaded: &mut Loaded, mut updates: Vec<SessionUpdate>) -> Vec<SessionUpdate> {
     let last = loaded.events.last().map(|event| event.event_number);
+    updates.retain(|update| match update {
+        SessionUpdate::Saved(event) => {
+            if last.is_none_or(|last| event.event_number > last) {
+                loaded.events.push(event.clone());
+            }
+            false
+        }
+        SessionUpdate::Live(_) => !Unsaved::covers(update),
+    });
     let mut known: HashSet<InputId> = loaded.pending.iter().map(|pending| pending.id).collect();
     for event in &loaded.events {
         if let SessionEvent::Commit(CommitEvent { consumed, .. }) = &event.event {
             known.extend(consumed.iter().map(|input| input.id));
+            // An event that came during the read can consume an input that the read still saw.
+            loaded
+                .pending
+                .retain(|pending| consumed.iter().all(|input| input.id != pending.id));
         }
     }
     updates.retain(|update| match update {
-        SessionUpdate::Saved(event) => last.is_none_or(|last| event.event_number > last),
         SessionUpdate::Live(LiveUpdate::InputAccepted(InputAccepted { input_id, .. })) => !known.contains(input_id),
-        SessionUpdate::Live(_) => true,
+        _ => true,
     });
     updates
 }
@@ -573,6 +596,8 @@ impl Output {
             facts,
             sent: RefCell::new(Sent {
                 running: false,
+                started_at: None,
+                unsaved: Unsaved::default(),
                 ended: false,
                 gone: HashSet::new(),
                 questions: BTreeMap::new(),
@@ -592,9 +617,11 @@ impl Output {
             if !sent.admit(&update) {
                 return;
             }
-            if let SessionUpdate::Live(LiveUpdate::State(StateUpdate { state })) = &update {
+            if let SessionUpdate::Live(LiveUpdate::State(StateUpdate { state, started_at })) = &update {
                 sent.running = *state == SessionState::Running;
+                sent.started_at = *started_at;
             }
+            sent.unsaved.apply(&update);
             sent.listeners
                 .iter_mut()
                 .filter_map(|listener| {
@@ -635,13 +662,13 @@ impl Output {
 
     /// Send the listener `id` its snapshot of `settings`, `loaded` and `now`, then the kept updates that add to it.
     /// `now` gives the live state for the snapshot.
-    fn show(&self, id: u64, settings: SessionSettings, loaded: Loaded, now: impl FnOnce() -> LiveNow) {
+    fn show(&self, id: u64, settings: SessionSettings, mut loaded: Loaded, now: impl FnOnce() -> LiveNow) {
         let mut sent = self.sent.borrow_mut();
         let Some(listener) = sent.listeners.iter_mut().find(|listener| listener.id == id) else {
             return;
         };
         let (sink, waiting) = (Rc::clone(&listener.sink), listener.waiting.take().unwrap_or_default());
-        let kept = after(&loaded, waiting);
+        let kept = after(&mut loaded, waiting);
         let updates = sent.snapshot(settings, loaded, now());
         drop(sent);
         sink(ViewEvent::Snapshot(SessionSnapshot { updates }));
@@ -854,6 +881,7 @@ impl Parts {
             .output
             .publish(SessionUpdate::Live(LiveUpdate::State(StateUpdate {
                 state: SessionState::Running,
+                started_at: Some(crate::auth::millis(std::time::SystemTime::now())),
             })));
         Some(token)
     }
@@ -865,6 +893,7 @@ impl Parts {
             .output
             .publish(SessionUpdate::Live(LiveUpdate::State(StateUpdate {
                 state: SessionState::Idle,
+                started_at: None,
             })));
     }
 
@@ -1490,8 +1519,10 @@ mod tests {
                         SessionUpdate::Live(LiveUpdate::Opened(SessionOpened { parent: None })),
                         SessionUpdate::Live(LiveUpdate::Settings(settings())),
                         SessionUpdate::Live(LiveUpdate::State(StateUpdate {
-                            state: SessionState::Idle
+                            state: SessionState::Idle,
+                            started_at: None
                         })),
+                        SessionUpdate::Live(LiveUpdate::Loaded),
                     ],
                 }),
                 ViewEvent::Update(requested(id.0, confirm())),
@@ -1534,9 +1565,11 @@ mod tests {
                         saved(4),
                         saved(5),
                         SessionUpdate::Live(LiveUpdate::State(StateUpdate {
-                            state: SessionState::Idle
+                            state: SessionState::Idle,
+                            started_at: None
                         })),
                         accepted(7),
+                        SessionUpdate::Live(LiveUpdate::Loaded),
                     ],
                 }),
                 ViewEvent::Update(accepted(9)),
@@ -1580,16 +1613,71 @@ mod tests {
                         SessionUpdate::Live(LiveUpdate::Settings(settings())),
                         saved(4),
                         SessionUpdate::Saved(consuming(5, 8)),
+                        saved(6),
                         SessionUpdate::Live(LiveUpdate::State(StateUpdate {
-                            state: SessionState::Running
+                            state: SessionState::Running,
+                            started_at: None
                         })),
                         job(),
+                        SessionUpdate::Live(LiveUpdate::Loaded),
                     ],
                 }),
-                ViewEvent::Update(saved(6)),
                 ViewEvent::Update(job()),
             ]
         );
+    }
+
+    fn answer(text: &str) -> SessionUpdate {
+        SessionUpdate::Live(LiveUpdate::Model(yuke_protocol::DraftModelUpdate {
+            draft_id: DRAFT.with(|draft| *draft),
+            event: yuke_protocol::ModelUpdate::TextDelta(yuke_protocol::TextDelta {
+                block_id: 0,
+                text: text.to_owned(),
+            }),
+        }))
+    }
+
+    thread_local! {
+        static DRAFT: yuke_protocol::DraftId = yuke_protocol::DraftId::generate();
+    }
+
+    #[test]
+    fn a_view_that_joins_during_an_answer_gets_its_text_once_after_the_event_that_came_during_the_read() {
+        let output = output();
+        let started = SessionUpdate::Live(LiveUpdate::DraftStarted(yuke_protocol::DraftStarted {
+            draft_id: DRAFT.with(|draft| *draft),
+        }));
+        let (sink, events) = collector();
+
+        let view = output.watch(Audience::Client, sink);
+        output.publish(SessionUpdate::Saved(consuming(5, 8)));
+        output.publish(started.clone());
+        output.publish(answer("Hello"));
+        output.publish(answer(", you"));
+        // The read saw the session before the event 5, with the input 8 still pending.
+        let loaded = Loaded {
+            events: vec![stored(4)],
+            pending: vec![yuke_protocol::PendingInput {
+                id: InputId(8),
+                input: input(),
+            }],
+        };
+        output.show(view.id, settings(), loaded, idle);
+        output.publish(answer("!"));
+
+        let events = events.borrow();
+        let [ViewEvent::Snapshot(snapshot), ViewEvent::Update(later)] = events.as_slice() else {
+            panic!("{events:?}");
+        };
+        assert_eq!(
+            snapshot.updates[2..4],
+            [saved(4), SessionUpdate::Saved(consuming(5, 8))]
+        );
+        assert_eq!(
+            snapshot.updates[5..],
+            [started, answer("Hello, you"), SessionUpdate::Live(LiveUpdate::Loaded)]
+        );
+        assert_eq!(*later, answer("!"));
     }
 
     #[test]
@@ -1786,10 +1874,12 @@ mod tests {
                         SessionUpdate::Live(LiveUpdate::Opened(SessionOpened { parent: None })),
                         SessionUpdate::Live(LiveUpdate::Settings(settings())),
                         SessionUpdate::Live(LiveUpdate::State(StateUpdate {
-                            state: SessionState::Idle
+                            state: SessionState::Idle,
+                            started_at: None
                         })),
                         requested(1, confirm()),
                         requested(2, confirm()),
+                        SessionUpdate::Live(LiveUpdate::Loaded),
                     ],
                 }),
                 // A client drops the second copy of question 2.

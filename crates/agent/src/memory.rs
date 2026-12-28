@@ -69,7 +69,7 @@ struct Saved {
 }
 
 /// The time now, in milliseconds since the Unix epoch.
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     // A clock before 1970 gives 0, as the times of a store need no more.
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

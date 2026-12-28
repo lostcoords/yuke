@@ -460,6 +460,7 @@ impl Hub {
             ViewEvent::Closed => {
                 send(SessionUpdate::Live(LiveUpdate::State(StateUpdate {
                     state: SessionState::Closed,
+                    started_at: None,
                 })));
                 if let Some(hub) = hub.upgrade() {
                     drop(hub.forget(client, session));

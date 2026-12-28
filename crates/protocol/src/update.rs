@@ -78,14 +78,17 @@ pub enum SessionState {
 }
 
 /// A live fact of a session. Saved events remain authoritative after reconnect. Each variant holds a type of the same
-/// name, apart from `settings`, `state`, `job`, `background`, and `model`.
+/// name, apart from `settings`, `loaded`, `state`, `job`, `background`, and `model`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum LiveUpdate {
-    /// A snapshot of the session starts. Drop what is known of its live state: the updates that follow hold it. A draft and
-    /// the output of a running tool are not in it, and the next saved commit has their result.
+    /// A snapshot of the session starts. Drop what is known of its live state: the updates that follow hold it, up to
+    /// `loaded`. They also hold the draft and the running tools of the turn that runs, with the text and the end of the
+    /// output so far.
     Opened(SessionOpened),
+    /// The snapshot that `opened` started is complete. The updates after it are new.
+    Loaded,
     /// The settings of the session from here on. Each snapshot has it, so a client has the settings also when its
     /// saved events hold no `settings` event. A later change comes as a saved `settings` event.
     Settings(SessionSettings),
@@ -145,11 +148,15 @@ pub struct SessionOpened {
 
 /// A `state` update: the session starts or ends a turn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct StateUpdate {
     /// Whether a turn runs.
     pub state: SessionState,
+    /// The start of the running turn, in milliseconds since the Unix epoch. An idle session has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(type = "number"))]
+    pub started_at: Option<u64>,
 }
 
 /// An `extensionState` update: the state of one plugin for one session. It is not part of session history. A client
@@ -284,6 +291,9 @@ pub struct ToolStarted {
     pub position: BlockPosition,
     /// The call after yuke resolves a deferred tool. Its call id stays the id of the provider.
     pub call: yuke_ai::ToolCall,
+    /// The start of the tool, in milliseconds since the Unix epoch.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub started_at: u64,
 }
 
 /// A tool emits temporary output that the model does not receive.

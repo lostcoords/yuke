@@ -13,4 +13,8 @@ position: BlockPosition,
 /**
  * The call after yuke resolves a deferred tool. Its call id stays the id of the provider.
  */
-call: ToolCall, };
+call: ToolCall, 
+/**
+ * The start of the tool, in milliseconds since the Unix epoch.
+ */
+startedAt: number, };

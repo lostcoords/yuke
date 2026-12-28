@@ -390,6 +390,7 @@ impl Client {
         let mut state = self.state.borrow_mut();
         if let SessionUpdate::Live(LiveUpdate::State(StateUpdate {
             state: SessionState::Closed,
+            ..
         })) = update
         {
             Self::close_session(&mut state, session, outbox);

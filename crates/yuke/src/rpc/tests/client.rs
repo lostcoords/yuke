@@ -175,7 +175,8 @@ async fn a_second_handle_that_opens_during_a_turn_misses_and_repeats_no_event() 
         live(|live| matches!(
             live,
             LiveUpdate::State(StateUpdate {
-                state: SessionState::Running
+                state: SessionState::Running,
+                ..
             })
         )),
         1

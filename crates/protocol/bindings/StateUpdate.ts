@@ -8,4 +8,8 @@ export type StateUpdate = {
 /**
  * Whether a turn runs.
  */
-state: SessionState, };
+state: SessionState, 
+/**
+ * The start of the running turn, in milliseconds since the Unix epoch. An idle session has none.
+ */
+startedAt?: number, };

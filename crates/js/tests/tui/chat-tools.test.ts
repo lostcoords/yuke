@@ -375,7 +375,7 @@ test("the live output of a call gives way to its result at once", async () => {
   frame.start();
   using _clock = fixedClock();
   const position = { eventNumber: 2, blockIndex: 0 };
-  sessions.push({ kind: "toolStarted", position, call });
+  sessions.push({ kind: "toolStarted", position, call, startedAt: Date.now() });
   sessions.push({ kind: "toolOutput", position, text: "compiling" });
   frame.draw();
   assertEquals(transcriptRows(frame).slice(0, 4), ["", " exec make · running", " compiling", ""]);
@@ -418,7 +418,7 @@ test("a silent running call counts up on its own, and its end shows the measured
   using clock = fixedClock();
   const position = { eventNumber: 2, blockIndex: 0 };
   sessions.push({ kind: "state", state: "running" });
-  sessions.push({ kind: "toolStarted", position, call });
+  sessions.push({ kind: "toolStarted", position, call, startedAt: Date.now() });
   frame.draw();
   assertEquals(transcriptRows(frame)[1], " exec make · running");
   clock.now += 12_000;
@@ -444,7 +444,7 @@ test("a copy of live output gives its lines", async () => {
   await loadChat(frame, sessions);
   frame.start();
   const position = { eventNumber: 2, blockIndex: 0 };
-  sessions.push({ kind: "toolStarted", position, call });
+  sessions.push({ kind: "toolStarted", position, call, startedAt: Date.now() });
   sessions.push({ kind: "toolOutput", position, text: "one\ntwo" });
   frame.draw();
   frame.drag({ column: 1, row: 2 }, { column: 4, row: 3 });
@@ -464,7 +464,7 @@ test("a folded call gives no count of the lines that its live output leaves out,
   await loadChat(frame, sessions);
   frame.start();
   const position = { eventNumber: 2, blockIndex: 0 };
-  sessions.push({ kind: "toolStarted", position, call });
+  sessions.push({ kind: "toolStarted", position, call, startedAt: Date.now() });
   sessions.push({ kind: "toolOutput", position, text: lines("out", 8) });
   frame.draw();
   const live = transcriptRows(frame).slice(2, 8);
@@ -847,7 +847,7 @@ test("a running call has a band until its result comes, and a copy leaves the ba
   frame.start();
   using _clock = fixedClock();
   const position = { eventNumber: 2, blockIndex: 0 };
-  sessions.push({ kind: "toolStarted", position, call });
+  sessions.push({ kind: "toolStarted", position, call, startedAt: Date.now() });
   sessions.push({ kind: "toolOutput", position, text: "compiling" });
   frame.draw();
   const band = themeStyle("chat.tool.pending").bg;

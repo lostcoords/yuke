@@ -255,7 +255,7 @@ test("inserting older and gap events preserves a live group and tool state", () 
   });
   const transcript = opened([newer]);
   fed(transcript, [
-    { kind: "toolStarted", position: { eventNumber: 3, blockIndex: 2 }, call },
+    { kind: "toolStarted", position: { eventNumber: 3, blockIndex: 2 }, call, startedAt: Date.now() },
     { kind: "toolOutput", position: { eventNumber: 3, blockIndex: 2 }, text: "running" },
     { kind: "draftStarted", draftId: "live" },
     model("live", { kind: "blockStarted", blockId: 0, content: { kind: "reasoning" } }),

@@ -62,7 +62,7 @@ const turn: SessionUpdate[] = [
     display: { calls: [{ blockIndex: 2, hints, folder: "/w" }], results: [] },
   }),
   { kind: "draftCommitted", draftId: "d1", eventNumber: 3, blocks: [0, 1, 2] },
-  { kind: "toolStarted", position: position(3, 2), call },
+  { kind: "toolStarted", position: position(3, 2), call, startedAt: 1000 },
   { kind: "toolOutput", position: position(3, 2), text: "running 1 test\n" },
   { kind: "toolFinished", position: position(3, 2), result, display: shown, durationMs: 40_000 },
   commit(4, {
@@ -177,7 +177,7 @@ test("tool updates reach their call by position when call ids repeat", () => {
   const transcript = fed(opened(saved.slice(0, 3)), [
     commit(4, { blocks: [{ kind: "toolResult", ...result }] }),
     commit(5, { blocks: [{ kind: "toolCall", ...read }], answer: answer("toolCalls") }),
-    { kind: "toolStarted", position: position(5, 0), call: read },
+    { kind: "toolStarted", position: position(5, 0), call: read, startedAt: Date.now() },
     { kind: "toolOutput", position: position(5, 0), text: "lib.rs" },
   ]);
   const tools = transcript.entries.filter((entry) => entry.kind === "tool");
@@ -349,10 +349,8 @@ test("an unconfirmed turn drops its draft and the live state of its tools", () =
 });
 
 test("a running tool has its start timestamp, and a finished tool has its duration", () => {
-  const before = Date.now();
   const transcript = fed(opened(), turn.slice(0, 20));
-  const running = tool(transcript, 3);
-  assert(running.startedAt !== undefined && running.startedAt >= before, `${running.startedAt}`);
+  assertEquals(tool(transcript, 3).startedAt, 1000);
   fed(transcript, [{ kind: "toolFinished", position: position(3, 2), result, display: [], durationMs: 40_000 }]);
   assertEquals([tool(transcript, 3).startedAt, tool(transcript, 3).durationMs], [undefined, 40_000]);
 });
@@ -377,7 +375,7 @@ test("a gap fill keeps the start timestamp of a running tool", () => {
   fed(transcript, saved.slice(2, 3));
   // The output makes the tool differ from its saved form, so only the rule for a waiting tool keeps it.
   fed(transcript, [
-    { kind: "toolStarted", position: position(3, 2), call },
+    { kind: "toolStarted", position: position(3, 2), call, startedAt: Date.now() },
     { kind: "toolOutput", position: position(3, 2), text: "running" },
   ]);
   const started = tool(transcript, 2).startedAt;

@@ -191,6 +191,7 @@ mod tests {
         let session = SessionId::generate();
         let update = SessionUpdate::Live(LiveUpdate::State(StateUpdate {
             state: SessionState::Running,
+            started_at: None,
         }));
         let notice = NoticeParams {
             session_id: None,

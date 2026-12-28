@@ -873,6 +873,7 @@ fn the_end_of_another_session_does_not_end_the_run() {
     let idle = || {
         SessionUpdate::Live(LiveUpdate::State(StateUpdate {
             state: SessionState::Idle,
+            started_at: None,
         }))
     };
 

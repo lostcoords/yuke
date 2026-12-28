@@ -227,6 +227,7 @@ async fn written(messages: impl IntoIterator<Item = ServerMessage>) -> Vec<Value
 fn running() -> SessionUpdate {
     SessionUpdate::Live(LiveUpdate::State(StateUpdate {
         state: SessionState::Running,
+        started_at: None,
     }))
 }
 
@@ -313,6 +314,7 @@ async fn a_client_that_ends_its_input_still_gets_its_answers() {
             "settings",
             "state idle",
             "inputAccepted",
+            "loaded",
             "response"
         ]
     );
