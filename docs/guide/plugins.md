@@ -198,7 +198,7 @@ Session close runs the `session` cleanups. The close of a part runs its `apply` 
 
 A cleanup has 5 seconds. Then yuke goes on without it, and a notice names the plugin. The same limit holds for a session job that ignores its signal. A failed `session` setup removes only that plugin's tools and hooks from the session.
 
-Module state lasts until the next reload. Use `ctx.dataDir` for files that must survive a reload. Both parts have the same `ctx.dataDir`, but only the server part should use it.
+Module state lasts until the next reload. Use `ctx.dataDir` for files that must survive a reload. Only the server part should use it: with `yuke --connect`, the terminal part has the data folder of its own yuke.
 
 ## Services
 
@@ -275,15 +275,7 @@ A test uses an isolated app and a fake model, and needs no provider credentials.
 
 `createHost` loads only the plugins that the test names. Give it a frame from `createFrame`, and the terminal part of each plugin runs on that frame. Without a frame, only the server parts run, as in `yuke --rpc`. A bundled plugin of yuke, such as the chat, loads by its name:
 
-```ts
-import { assertEquals, createFrame, createHost, test } from "yuke:test";
-
-test("the bar shows the mode of the plugin", async () => {
-  using frame = createFrame({ width: 40, height: 3 });
-  await using _host = await createHost({ frame, plugins: [{ bundled: "bar" }, { folder: "." }] });
-  assertEquals(frame.rows().at(-1), "NORMAL");
-});
-```
+<<< @/tests/bar.test.ts
 
 A test can also give the exports of the parts: `plugins: [{ name: "notes", server, tui }]` with `import * as server from "./server.ts"`.
 
@@ -301,4 +293,4 @@ Console output becomes a `notice` from the source `console`. The TUI shows it as
 
 `/reload tui` loads only the terminal parts again. It waits for nothing, so use it while you work on a view, also during a turn. It reads the files of the plugins that already run. For a change of `config.json`, use `/reload`.
 
-A reload starts new JavaScript engines, so module state resets and plugin jobs stop. The commands of `exec` in the background go on. A bad `config.json`, `plugins.lock`, or `providers.json` fails the reload, and yuke keeps the previous plugins and providers.
+`/reload` starts new JavaScript engines for both parts, so module state resets and plugin jobs stop. `/reload tui` starts a new one only for the terminal parts, so the server parts and their jobs go on. The commands of `exec` in the background go on after each reload. A bad `config.json`, `plugins.lock`, or `providers.json` fails the reload, and yuke keeps the previous plugins and providers.

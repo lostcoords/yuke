@@ -34,7 +34,7 @@ The server parts of the plugins load in this mode, and their terminal parts do n
 Each client chooses what it follows:
 
 - A client subscribes to a session with `session/new`, `session/fork`, or `session/load`, and also to each open session that works for it, such as a subagent. It gets the updates, the notices, and the plugin events of these sessions only.
-- `session/unsubscribe` ends the subscription. The session stays open for the other clients. `session/close` closes it for every client, and each subscriber gets a `state` update with `closed` last.
+- `session/unsubscribe` ends the subscription. The session stays open for the other clients. A session that works for another one keeps its updates while the client subscribes to that one. `session/close` closes it for every client, and each subscriber gets a `state` update with `closed` last.
 - Two clients of one session both get its updates, and both can send input, answer a question, or stop the turn. The first answer to a question counts.
 - A notice or an event of the whole process goes to every client after its `initialize`.
 - The requests of one client for one session run in their order. The requests of two clients have no order.

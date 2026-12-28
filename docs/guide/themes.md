@@ -68,7 +68,7 @@ ctx.tui.styles.addTheme("my-nord", {
 });
 ```
 
-The order in which the plugins load has no effect. If two plugins add a theme with the same name, yuke uses the newest theme. The name `default` is reserved: `addTheme("default", ...)` throws a `TypeError`.
+A theme can inherit from a theme that a later plugin adds. If two plugins add a theme with the same name, yuke uses the one that it adds last. The name `default` is reserved: `addTheme("default", ...)` throws a `TypeError`.
 
 ## Plugins and themes
 
