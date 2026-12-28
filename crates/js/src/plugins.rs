@@ -169,33 +169,36 @@ impl Handle {
     /// Load the server parts of `plugins` in their order. Run each `apply`, and run each `session` in each open session
     /// and each later one. A turn and a request of a client wait until this load ends, so they miss no plugin.
     ///
-    /// Return each plugin that did not load. A failed plugin runs no `session`. A part runs only when each service that
-    /// it uses has a provider that loaded before it in `plugins`. The services of a part that does not run fail with it.
-    pub async fn load_server_parts(&self, plugins: &[Plugin]) -> Vec<PluginFailure> {
+    /// A failed plugin runs no `session`. A part runs only when each service that it uses has a provider that loaded
+    /// before it in `plugins`. The services of a part that does not run fail with it.
+    pub async fn load_server_parts(&self, plugins: &[Plugin]) -> ServerLoad {
         self.loading.send_replace(true);
-        let failures = self.load_parts(plugins, Part::Server, &[]).await;
+        let mut load = ServerLoad::default();
+        let failures = self.load_parts(plugins, Part::Server, &mut load).await;
+        load.failures = failures;
         self.loading.send_replace(false);
-        failures
+        load
     }
 
-    /// Load the terminal parts of `plugins` in their order, after [`Handle::load_server_parts`] gave `failed`. Nothing
-    /// waits for this load, so an `apply` can send a request to its server part and wait for the answer.
+    /// Load the terminal parts of `plugins` in their order, after [`Handle::load_server_parts`] gave `server`, also of
+    /// another runtime. Nothing waits for this load, so an `apply` can send a request to its server part and wait for the
+    /// answer.
     ///
-    /// Return each plugin whose terminal part did not load. The terminal part of a plugin in `failed` does not run, and
-    /// the result does not name that plugin again.
-    pub async fn load_tui_parts(&self, plugins: &[Plugin], failed: &[PluginFailure]) -> Vec<PluginFailure> {
-        self.load_parts(plugins, Part::Tui, failed).await
+    /// Return each plugin whose terminal part did not load. The terminal part of a plugin whose server part failed does
+    /// not run, and the result does not name that plugin again.
+    pub async fn load_tui_parts(&self, plugins: &[Plugin], server: &mut ServerLoad) -> Vec<PluginFailure> {
+        self.load_parts(plugins, Part::Tui, server).await
     }
 
-    /// Load each part `part` of `plugins`, without the plugins in `skipped`. `plugins` holds the other parts too, because
-    /// the loader checks the options of a plugin by its number of parts.
-    async fn load_parts(&self, plugins: &[Plugin], part: Part, skipped: &[PluginFailure]) -> Vec<PluginFailure> {
+    /// Load each part `part` of `plugins`, without the plugins that failed in `server`. `plugins` holds the other parts
+    /// too, because the loader checks the options of a plugin by its number of parts.
+    async fn load_parts(&self, plugins: &[Plugin], part: Part, server: &mut ServerLoad) -> Vec<PluginFailure> {
         let mut provided: HashSet<&str> = HashSet::new();
         let mut failed: HashMap<&str, &str> = HashMap::new();
         let mut failures: Vec<PluginFailure> = Vec::new();
         for plugin in plugins.iter().filter(|plugin| plugin.part == part) {
             let services = || plugin.provides.iter().map(String::as_str);
-            if skipped.iter().any(|failure| failure.name == plugin.name) {
+            if server.failures.iter().any(|failure| failure.name == plugin.name) {
                 failed.extend(services().map(|service| (service, plugin.name.as_str())));
                 continue;
             }
@@ -214,8 +217,14 @@ impl Handle {
                 });
             let reason = match lost {
                 Some(reason) => reason,
-                None => match self.load_plugin(plugin, alone(plugins, plugin)).await {
-                    Ok(()) => {
+                None => match self
+                    .load_plugin(plugin, must_take_options(plugins, plugin, server))
+                    .await
+                {
+                    Ok(takes_options) => {
+                        if part == Part::Server && !takes_options {
+                            server.without_options.insert(plugin.name.clone());
+                        }
                         provided.extend(services());
                         continue;
                     }
@@ -231,8 +240,9 @@ impl Handle {
         failures
     }
 
-    /// Load `plugin` on the engine task. `alone` tells that the plugin has no other part, so its options are for this one.
-    pub(crate) async fn load_plugin(&self, plugin: &Plugin, alone: bool) -> Result<(), Error> {
+    /// Load `plugin` on the engine task, and tell whether it exports an `optionsSchema`. With `takes_options`, no other part
+    /// takes the options, so a part without the schema fails when options come.
+    pub(crate) async fn load_plugin(&self, plugin: &Plugin, takes_options: bool) -> Result<bool, Error> {
         let plugin = plugin.clone();
         self.access
             .run(async move |ctx: Ctx<'_>, _registry| {
@@ -246,7 +256,7 @@ impl Handle {
                 let spec = PluginSpec {
                     name: plugin.name,
                     part: plugin.part.name(),
-                    alone,
+                    takes_options,
                     data_dir: path(&plugin.data_dir),
                     options: Json(plugin.options),
                     given: matches!(plugin.origin, PluginCode::Given),
@@ -254,17 +264,26 @@ impl Handle {
                     provides: plugin.provides,
                 };
                 let promise: Promise<'_> = caught(&ctx, load.call((spec,)))?;
-                caught(&ctx, promise.into_future::<()>().await)
+                caught(&ctx, promise.into_future::<bool>().await)
             })
             .await
     }
 }
 
-/// Whether `plugin` is the only part of its plugin in `plugins`.
-fn alone(plugins: &[Plugin], plugin: &Plugin) -> bool {
-    !plugins
-        .iter()
-        .any(|other| other.name == plugin.name && other.part != plugin.part)
+/// Whether no other part of the plugin of `plugin` can take its options. A server part loads first, so it cannot know what
+/// the terminal part takes. A terminal part knows what its server part did not take.
+fn must_take_options(plugins: &[Plugin], plugin: &Plugin, server: &ServerLoad) -> bool {
+    let other = |other: &Plugin| other.name == plugin.name && other.part != plugin.part;
+    !plugins.iter().any(other) || server.without_options.contains(&plugin.name)
+}
+
+/// What the load of the server parts gives.
+#[derive(Debug, Default)]
+pub struct ServerLoad {
+    /// Each plugin whose server part did not load.
+    pub failures: Vec<PluginFailure>,
+    /// The plugins whose server part exports no `optionsSchema`.
+    without_options: HashSet<String>,
 }
 
 /// One plugin as `load` of the loader gets it.
@@ -274,7 +293,7 @@ struct PluginSpec {
     name: String,
     /// `server` or `tui`.
     part: &'static str,
-    alone: bool,
+    takes_options: bool,
     data_dir: String,
     options: Json<serde_json::Map<String, serde_json::Value>>,
     entry: Option<String>,

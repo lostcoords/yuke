@@ -26,8 +26,8 @@ import type { ObjectSchema } from "yuke:tools";
 interface PluginSpec {
   readonly name: string;
   readonly part: Part;
-  /** The plugin has no other part. */
-  readonly alone: boolean;
+  /** No other part takes the options. */
+  readonly takesOptions: boolean;
   readonly dataDir: string;
   /** The options of `config.json`, or of `createHost` in a test. They are `{}` when none come. */
   readonly options: Readonly<Record<string, unknown>>;
@@ -49,9 +49,9 @@ export type Options = Readonly<Record<string, unknown>>;
  * Check the options `given` against `schema`, the `optionsSchema` export, and return them frozen. A part without a schema
  * gets no options. They are an error when no other part can take them.
  */
-function optionsOf(given: Options, schema: ObjectSchema | undefined, alone: boolean): Options {
+function optionsOf(given: Options, schema: ObjectSchema | undefined, takesOptions: boolean): Options {
   if (schema === undefined) {
-    if (alone && Object.keys(given).length > 0) {
+    if (takesOptions && Object.keys(given).length > 0) {
       throw new TypeError("the plugin gets options, and it exports no optionsSchema");
     }
     return Object.freeze({});
@@ -87,9 +87,9 @@ export function give(name: string, parts: GivenParts): void {
 
 /**
  * Load the plugin `spec`: import its entry and await `apply(ctx)`. A failure aborts the signal of
- * the plugin and throws. Only a loaded plugin runs `session`.
+ * the plugin and throws. Only a loaded plugin runs `session`. Tell whether the part exports an `optionsSchema`.
  */
-export async function load(spec: PluginSpec): Promise<void> {
+export async function load(spec: PluginSpec): Promise<boolean> {
   const { signal, abort } = hostSignal();
   const pending = new Map<string, unknown>();
   let sessions: Sessions | undefined;
@@ -106,7 +106,7 @@ export async function load(spec: PluginSpec): Promise<void> {
       readonly session?: PluginSession<Options>;
       readonly optionsSchema?: ObjectSchema;
     };
-    const options = optionsOf(spec.options, optionsSchema, spec.alone);
+    const options = optionsOf(spec.options, optionsSchema, spec.takesOptions);
     const shared: PluginContext<Options> = {
       name: spec.name,
       dataDir: spec.dataDir,
@@ -152,6 +152,7 @@ export async function load(spec: PluginSpec): Promise<void> {
     for (const [name, value] of pending) services[spec.part].set(name, value);
     if (spec.part === "server" && session !== undefined) addSessionExport({ plugin: spec.name, session, options });
     loaded.push({ plugin: spec.name, abort, cleanup });
+    return optionsSchema !== undefined;
   } catch (error) {
     abort(`Plugin ${spec.name} did not load`);
     if (cleanup !== undefined) await clean(spec.name, cleanup);

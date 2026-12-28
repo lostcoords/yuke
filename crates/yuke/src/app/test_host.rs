@@ -36,6 +36,8 @@ pub(crate) struct TestSetup {
     pub(super) processes: PathBuf,
     pub(super) host: Rc<AppTestHost>,
     pub(super) reports: mpsc::UnboundedSender<Report>,
+    /// The client of the terminal parts under test. They run in the engine of the test.
+    pub(super) client: Rc<dyn yuke_js::Sessions>,
 }
 
 /// The host of one test: its scripted model, what it recorded, and the app that it reaches after the start.
@@ -370,10 +372,13 @@ impl TestHost for AppTestHost {
         // A session reads the skills of the folder plugins in load order, so the profile names their folders.
         shared.profile.borrow_mut().plugin_folders = Profile::plugin_folders(&plugins);
         let handle = sessions.plugins().ok_or("the app of the test has no runtime")?;
-        let mut failures = handle.load_server_parts(&plugins).await;
+        // The exports of the parts under test live in the engine of the test, so both parts load there.
+        let mut server = handle.load_server_parts(&plugins).await;
         if request.terminal {
-            failures.extend(handle.load_tui_parts(&plugins, &failures).await);
+            let failures = handle.load_tui_parts(&plugins, &mut server).await;
+            server.failures.extend(failures);
         }
+        let failures = server.failures;
         if !failures.is_empty() {
             let texts: Vec<String> = failures.iter().map(ToString::to_string).collect();
             return Err(texts.join("\n").into());
@@ -423,13 +428,13 @@ pub(crate) struct TestPlace {
 
 impl TestRuntime for TestPlace {
     fn runtime(&self) -> &Runtime {
-        &self.app.engine.runtime
+        &self.app.server.engine.runtime
     }
 
     async fn shutdown(self, timed_out: bool) -> Result<(), TestError> {
         // A test past its time limit can still loop, and the close of the sessions would wait for it.
         if timed_out {
-            self.app.engine.runtime.interrupt();
+            self.app.server.engine.runtime.interrupt();
         }
         // A host that the test did not close checks its script here, so an unused reply still fails the test.
         let unchecked = self.host.created.get() && !self.host.closed.get();
@@ -477,14 +482,14 @@ impl TestPlace {
             transport: Arc::new(host.transport.clone()),
             exchange: Arc::clone(&http) as _,
             http,
-            interface: None,
-            client: Some(client),
+            terminal: None,
             internal_imports,
             test: Some(TestSetup {
                 cache: cache.to_owned(),
                 processes: place.join("processes"),
                 host: Rc::clone(&host),
                 reports,
+                client,
             }),
         };
         let observer = server.observer(Rc::clone(&host) as Rc<dyn Observer>);

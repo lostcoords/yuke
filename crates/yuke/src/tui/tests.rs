@@ -225,6 +225,69 @@ async fn the_load_of_a_terminal_part_waits_for_its_new_server_part_at_the_start_
 }
 
 #[tokio::test(flavor = "local")]
+async fn the_parts_of_a_plugin_share_no_module_and_only_the_server_part_can_call_a_model() {
+    let place = Place::new("tui", "own_engines");
+    place.plugin_parts(
+        "halves",
+        &[
+            (
+                "server",
+                "import { seen } from './shared.ts';
+                 export function apply(ctx) {
+                   seen.push('server');
+                   ctx.setRequestHandler('seen', () => seen);
+                 }",
+            ),
+            (
+                "tui",
+                "import { generateText } from 'yuke:ai';
+                 import { seen } from './shared.ts';
+                 export async function apply(ctx) {
+                   seen.push('tui');
+                   const model = { provider: 'minimax', model: 'MiniMax-M3' };
+                   const failure = await generateText({ model, prompt: 'hi' }).catch(String);
+                   const lines = [JSON.stringify([seen, await ctx.server.request('seen')]), failure];
+                   ctx.tui.wrapRoot(() => ({
+                     draw: (canvas) => lines.forEach((line, row) => canvas.text(0, row, line)),
+                   }));
+                 }",
+            ),
+        ],
+    );
+    let shared = place.paths.config.join("halves/shared.ts");
+    std::fs::write(shared, "export const seen: string[] = [];").unwrap();
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["halves"] }"#).unwrap();
+    let (display, output) = display();
+
+    let (app, _server) = started(&place, &display).await;
+
+    output.shows(r#"[["tui"],["server"]]"#).await;
+    output
+        .shows("Error: only the server part of a plugin can call a model")
+        .await;
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn options_that_no_part_of_a_plugin_takes_give_a_notice_and_options_of_one_part_do_not() {
+    let place = Place::new("tui", "unused_options");
+    let takes = "export const optionsSchema = { type: 'object', properties: { color: { type: 'string' } } };";
+    let plain = "export function apply() {}";
+    place.plugin_parts("lost", &[("server", plain), ("tui", plain)]);
+    place.plugin_parts("above", &[("server", &format!("{takes}{plain}")), ("tui", plain)]);
+    place.plugin_parts("below", &[("server", plain), ("tui", &format!("{takes}{plain}"))]);
+    let item = |name: &str| serde_json::json!({ "path": name, "options": { "color": "red" } });
+    let config = serde_json::json!({ "plugins": [item("lost"), item("above"), item("below")] });
+    std::fs::write(place.paths.config.join("config.json"), config.to_string()).unwrap();
+    let (display, output) = display();
+
+    let (app, _server) = started(&place, &display).await;
+
+    output.contains("Plugin lost did not load").await;
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
 async fn a_notice_of_a_new_plugin_during_a_reload_shows_in_the_new_interface() {
     let place = Place::new("tui", "reload_notice");
     place.plugin(

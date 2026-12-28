@@ -307,7 +307,7 @@ fn descriptor(
 async fn load_entry(runtime: &Runtime, path: &Path) -> Result<(), Error> {
     let root = path.parent().unwrap().to_owned();
     let plugin = descriptor("test", root.clone(), root.join("data"), Some(path.to_owned()), &[], &[]);
-    runtime.handle().load_plugin(&plugin, true).await
+    runtime.handle().load_plugin(&plugin, true).await.map(drop)
 }
 
 /// Run the body of an async function, and return the value of its promise.
@@ -826,7 +826,7 @@ async fn opened(name: &str, plugins: &[(&str, &str)]) -> (Runtime, ScriptSession
         .iter()
         .map(|(plugin_name, source)| plugin(&folder, plugin_name, Some(source), &[], &[]))
         .collect();
-    assert!(runtime.handle().load_server_parts(&specs).await.is_empty());
+    assert!(runtime.handle().load_server_parts(&specs).await.failures.is_empty());
     let session = runtime
         .handle()
         .open_session(Rc::new(TestHost::new(&folder)))

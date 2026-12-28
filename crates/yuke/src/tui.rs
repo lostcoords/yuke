@@ -12,7 +12,7 @@ use yuke_js::{Display, DisplayInput, DisplayRequest, Interface, Startup};
 use yuke_protocol::{NoticeLevel, NoticeParams};
 use yuke_term::{Input, Terminal};
 
-use crate::app::{App, Machine, Observer, RunMode, SOURCE, TokioTimer, open_store, warn};
+use crate::app::{App, Machine, Observer, RunMode, SOURCE, TerminalParts, TokioTimer, open_store, warn};
 use crate::print::{SessionChoice, newest_session};
 use crate::rpc::local::{LocalTasks, local};
 
@@ -125,11 +125,13 @@ async fn prepare(
 ) -> Result<(App, Vec<yuke_js::Plugin>, LocalTasks), String> {
     let (client, server) = local();
     let machine = Machine {
-        interface: Some(Interface {
-            display: Arc::clone(display),
-            startup,
+        terminal: Some(TerminalParts {
+            interface: Interface {
+                display: Arc::clone(display),
+                startup,
+            },
+            client,
         }),
-        client: Some(client),
         ..machine
     };
     let observer = server.observer(Rc::new(Notices(Arc::clone(display))));

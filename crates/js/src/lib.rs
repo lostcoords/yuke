@@ -47,7 +47,7 @@ pub use display::{Display, DisplayInput, DisplayRequest, HeldNotices, Interface,
 pub use error::{Error, Report, ScriptError};
 pub use jobs::Jobs;
 pub use models::{Attachment, CompleteAnswer, CompleteRequest, Models, SideRequest};
-pub use plugins::{Part, Plugin, PluginCode, PluginFailure};
+pub use plugins::{Part, Plugin, PluginCode, PluginFailure, ServerLoad};
 pub use processes::{Processes, shell};
 pub use runtime::{Handle, Options, Runtime, THREAD_STACK};
 pub use session::{ScriptHooks, ScriptSession};

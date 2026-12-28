@@ -74,7 +74,7 @@ async fn a_failed_apply_aborts_its_signal_and_its_session_never_runs() {
         &[],
     );
 
-    let failures = runtime.handle().load_server_parts(&[bad, good]).await;
+    let failures = runtime.handle().load_server_parts(&[bad, good]).await.failures;
 
     assert_eq!(
         texts(&failures),
@@ -118,7 +118,7 @@ async fn a_bundled_plugin_runs_from_its_module_and_its_context_has_no_root() {
         provides: Vec::new(),
     };
 
-    let failures = runtime.handle().load_server_parts(&[bundled]).await;
+    let failures = runtime.handle().load_server_parts(&[bundled]).await.failures;
     let tools = tool_names(&runtime, &folder).await;
 
     assert!(failures.is_empty(), "{failures:?}");

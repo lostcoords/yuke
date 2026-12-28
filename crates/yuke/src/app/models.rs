@@ -15,6 +15,30 @@ use yuke_protocol::SessionId;
 
 use super::{Shared, model_of};
 
+/// The models of the terminal parts: none. The server holds the credentials, and the terminal can be on another machine.
+pub(super) struct ServerOnly;
+
+const SERVER_ONLY: &str = "only the server part of a plugin can call a model";
+
+#[async_trait(?Send)]
+impl Models for ServerOnly {
+    async fn complete(
+        &self,
+        _: CompleteRequest,
+        _: CancellationToken,
+    ) -> Result<CompleteAnswer, Box<dyn Error + Send + Sync>> {
+        Err(SERVER_ONLY.into())
+    }
+
+    async fn side_request(
+        &self,
+        _: SideRequest,
+        _: CancellationToken,
+    ) -> Result<CompleteAnswer, Box<dyn Error + Send + Sync>> {
+        Err(SERVER_ONLY.into())
+    }
+}
+
 /// The models of the app for the plugins. A request is one request to the model: no tool runs, no hook sees it, and
 /// the store keeps nothing of it.
 pub(super) struct PluginModels(pub(super) Rc<Shared>);
