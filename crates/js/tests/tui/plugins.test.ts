@@ -15,9 +15,9 @@ const LISTED: readonly ManagedPlugin[] = [
     source: { git: "https://h/r", folder: "plugins/clock" },
     name: "clock",
     state: { kind: "installed", commit: OLD },
-    load: { kind: "loaded" },
+    load: { kind: "loaded", ignoresOptions: false },
   },
-  { source: "./notes", name: "notes", state: { kind: "local" }, load: { kind: "loaded" } },
+  { source: "./notes", name: "notes", state: { kind: "local" }, load: { kind: "loaded", ignoresOptions: false } },
   {
     source: { git: "https://h/tools" },
     name: "tools",

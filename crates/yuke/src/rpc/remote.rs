@@ -1,6 +1,7 @@
 //! The connection of a client to the server of another process, over a Unix socket. It joins the typed messages of a
 //! [`Client`](super::client::Client) to the lines of the protocol.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ use super::wire::{ClientMessage, ServerMessage};
 use crate::app::{Observer, warn};
 use yuke_protocol::ResponseError;
 
-/// The time that the last messages of the client have to reach the server.
+/// The time that the last messages of the client have to go into the socket.
 const FLUSH_LIMIT: Duration = Duration::from_secs(2);
 
 /// Reads the JSON result of one request.
@@ -50,9 +51,9 @@ impl Connection {
     pub(crate) async fn open(path: &Path) -> Result<Connection, String> {
         let stream = UnixStream::connect(path).await.map_err(|error| {
             format!(
-                "no server answers at {}: {error}. Start one with: yuke --rpc --listen unix://{}",
+                "no server answers at {}: {error}. Start one with: yuke --rpc --listen {}",
                 path.display(),
-                path.display()
+                shell_word(&format!("unix://{}", path.display()))
             )
         })?;
         let (input, output) = stream.into_split();
@@ -255,6 +256,17 @@ impl Remote {
     }
 }
 
+/// `text` as one word of a shell command: in quotes when it holds a character that a shell can read in another way.
+fn shell_word(text: &str) -> Cow<'_, str> {
+    if text
+        .chars()
+        .all(|part| part.is_alphanumeric() || "_@%+=:,./-".contains(part))
+    {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(format!("'{}'", text.replace('\'', r"'\''")))
+}
+
 /// The line of `message`.
 fn line_of(message: &impl serde::Serialize) -> Vec<u8> {
     match serde_json::to_vec(message) {
@@ -324,7 +336,8 @@ async fn read(
         }
     };
     ended.send_replace(Some(format!(
-        "the server at {} ended the connection{cause}. The sessions are saved",
+        "the server at {} ended the connection{cause}. It stopped, or this terminal fell too far behind. The sessions are \
+         saved",
         path.display()
     )));
     // Each request that waits fails with the drop of its sender.

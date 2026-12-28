@@ -3,7 +3,11 @@
 /**
  * Whether the running plugins hold one plugin of `plugin/list`.
  */
-export type PluginLoad = { "kind": "loaded" } | { "kind": "pending" } | { "kind": "failed", 
+export type PluginLoad = { "kind": "loaded", 
+/**
+ * Its server part does not take the options of `config.json`, so its terminal part must take them.
+ */
+ignoresOptions: boolean, } | { "kind": "pending" } | { "kind": "failed", 
 /**
  * Why, with the name of the plugin.
  */

@@ -44,6 +44,11 @@ declare module "yuke:chat" {
     get id(): SessionId | undefined;
     /** The handle of the shown session, until its end, as by a close of another client. */
     get handle(): SessionHandle | undefined;
+    /**
+     * The handle of the shown session ended, as by a close of another client, and no open came after it. The transcript
+     * gets no more events until the next open.
+     */
+    get closed(): boolean;
     /** The transcript of the shown session. Each open and each `leave` gives a new one. */
     get transcript(): Transcript;
     /** The transcript holds the first saved event. */

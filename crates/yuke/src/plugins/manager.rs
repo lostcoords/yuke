@@ -72,11 +72,25 @@ pub(crate) fn list(paths: &Paths, running: &[Outcome]) -> Result<Vec<ManagedPlug
                 (PluginOrigin::Git(_), _) => PluginState::NotInstalled,
             };
             // A problem on disk shows first, and a failure of the code shows until the next load.
-            let load = match (&outcome.failure, last.map(|last| &last.failure)) {
-                (Some(Failure::Invalid(error)), _) | (_, Some(Some(Failure::Invalid(error)))) => {
-                    PluginLoad::Failed { error: error.clone() }
-                }
-                (None, Some(None)) => PluginLoad::Loaded,
+            let load = match (&outcome.failure, last) {
+                (Some(Failure::Invalid(error)), _)
+                | (
+                    _,
+                    Some(Outcome {
+                        failure: Some(Failure::Invalid(error)),
+                        ..
+                    }),
+                ) => PluginLoad::Failed { error: error.clone() },
+                (
+                    None,
+                    Some(Outcome {
+                        failure: None,
+                        ignores_options,
+                        ..
+                    }),
+                ) => PluginLoad::Loaded {
+                    ignores_options: *ignores_options,
+                },
                 _ => PluginLoad::Pending,
             };
             ManagedPlugin {

@@ -88,10 +88,13 @@ pub enum PluginState {
 /// Whether the running plugins hold one plugin of `plugin/list`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PluginLoad {
     /// The plugin runs. It runs the commit of the last load until `profile/reload`.
-    Loaded,
+    Loaded {
+        /// Its server part does not take the options of `config.json`, so its terminal part must take them.
+        ignores_options: bool,
+    },
     /// The plugin does not run yet, for example after `plugin/add` or a sync. `profile/reload` loads it.
     Pending,
     /// The plugin does not load.

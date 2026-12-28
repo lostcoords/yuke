@@ -41,8 +41,9 @@ Each release has one section. The release job publishes the section of each tag 
 - `/reload` waits for the running turns, and your draft stays. `/reload tui` loads only the terminal parts of the
   plugins, also during a turn.
 - RPC: `session/waitForIdle`, `extension/request` from a client to a plugin, and the notifications `catalog/changed`
-  and `profile/reloaded`. New updates: `opened` starts each snapshot and `loaded` ends it, `background` tells whether a tool call can move
-  to the background, and `extensionState` holds what a plugin shows for a session.
+  and `profile/reloaded`. New updates: `opened` starts each snapshot and `loaded` ends it,
+  `background` tells whether a tool call can move to the background, and `extensionState` holds what a plugin shows for
+  a session. `state` and `toolStarted` have `startedAt`.
 - RPC: a client also gets the sessions that work for its sessions, such as subagents.
 - RPC: `session/events { sessionId, before?, limit }` gives a page of the saved events, also of a closed session.
 - A command of `yuke:tui` takes `aliases`, more slash words that run it. The list of slash commands shows one row,

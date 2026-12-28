@@ -106,7 +106,7 @@ async fn the_host_of_a_connection_hears_a_reload_and_reads_the_plugins_of_the_se
     let loads: Vec<bool> = listed
         .plugins
         .iter()
-        .map(|plugin| plugin.load == PluginLoad::Loaded)
+        .map(|plugin| matches!(plugin.load, PluginLoad::Loaded { .. }))
         .collect();
     assert_eq!((loads, host.reloads.get()), (vec![true, false], 1));
     assert!(
@@ -181,6 +181,14 @@ async fn a_server_of_another_version_and_a_missing_server_are_errors_with_the_ne
     let path = socket_path();
     let missing = Connection::open(&path).await.err().unwrap();
     assert!(missing.contains("yuke --rpc --listen unix://"), "{missing}");
+    let spaced = Connection::open(Path::new("/no such folder/y's.sock"))
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        spaced.ends_with(r"yuke --rpc --listen 'unix:///no such folder/y'\''s.sock'"),
+        "{spaced}"
+    );
 
     let listener = UnixListener::bind(&path).unwrap();
     let server = tokio::task::spawn_local(async move {

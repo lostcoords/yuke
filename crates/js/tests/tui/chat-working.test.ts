@@ -69,6 +69,31 @@ test("a running turn shows its phase and time above an empty row before the rule
   );
 });
 
+test("a chat that opens during the wait of a retry counts down the rest of the wait", async () => {
+  using _clock = fixedClock();
+  const sessions = fakeSessions(replies(2));
+  sessions.state.live = [
+    { kind: "state", state: "running", startedAt: Date.now() - 2000 },
+    { kind: "retryScheduled", afterMs: 3000, error: "overloaded" },
+  ];
+  const store = {
+    ...sessions,
+    // As the host does, an update can come between the snapshot and the handle.
+    open(...params: Parameters<typeof sessions.open>) {
+      const handle = sessions.open(...params);
+      params[1].onEvent({ kind: "update", update: { kind: "background", available: true } });
+      return handle;
+    },
+  };
+  using ready = await openChat({ width: 50, height: 10 }, store);
+  await waitForSettled();
+  ready.frame.draw();
+  assertEquals(
+    [ready.frame.find("Retrying in 3s… (2s") !== undefined, ready.frame.find("overloaded") !== undefined],
+    [true, true],
+  );
+});
+
 test("the elapsed time of a long turn shows minutes", async () => {
   const sessions = fakeSessions(replies(2));
   using ready = await openChat({ width: 50, height: 8 }, sessions);

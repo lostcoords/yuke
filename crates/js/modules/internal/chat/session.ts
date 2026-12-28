@@ -31,6 +31,8 @@ export class ChatSession {
   #ensuring: Promise<SessionHandle | undefined> | undefined;
   #loading = false;
   #historyError: unknown;
+  // The handle of the shown session ended, and no open came after it.
+  #closed = false;
 
   constructor(sessions: Sessions, options: ChatSessionOptions) {
     this.#sessions = sessions;
@@ -57,6 +59,10 @@ export class ChatSession {
 
   get historyError(): unknown {
     return this.#historyError;
+  }
+
+  get closed(): boolean {
+    return this.#closed;
   }
 
   open(id: SessionId): Promise<void> {
@@ -98,6 +104,8 @@ export class ChatSession {
         release.abort();
         // An end after the snapshot, as by a close of another client, leaves the target shown without a handle.
         if (!current || this.#signal.aborted) throw error;
+        this.#closed = true;
+        this.#changed();
         return;
       }
       if (held.aborted) throw this.#signal.reason;
@@ -109,6 +117,7 @@ export class ChatSession {
           // A later open ends the handle too, and then the shown handle is another one.
           if (this.#handle !== handle) return;
           this.#handle = undefined;
+          this.#closed = true;
           if (!this.#signal.aborted) this.#changed();
         },
         { once: true },
@@ -201,6 +210,7 @@ export class ChatSession {
     this.#release = release;
     this.#loading = false;
     this.#historyError = undefined;
+    this.#closed = false;
     old?.abort();
   }
 

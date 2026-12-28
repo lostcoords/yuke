@@ -232,13 +232,24 @@ impl Profile {
 /// report of a subagent, and the reload stops such work.
 const RELOAD_QUIET: Duration = Duration::from_millis(300);
 
-/// The plugins of the profile of `paths`, for an interface whose server runs in another process.
+/// The name and the text of the failure of each plugin that does not load.
+type FailedPlugins = Vec<(String, String)>;
+
+/// The plugins of the profile of `paths`, for an interface whose server runs in another process, and the name and the
+/// failure of each plugin that cannot load.
 ///
 /// # Errors
 ///
 /// Returns a text for the user when a file of the profile does not read.
-pub(crate) fn profile_plugins(paths: &Paths) -> Result<Vec<yuke_js::Plugin>, String> {
-    Profile::load(paths).map(|(_, plugins)| plugins)
+pub(crate) fn profile_plugins(paths: &Paths) -> Result<(Vec<yuke_js::Plugin>, FailedPlugins), String> {
+    let (profile, plugins) = Profile::load(paths)?;
+    Ok((plugins, failed_plugins(&profile.outcomes)))
+}
+
+/// The name and the failure of each plugin of `outcomes` that does not load.
+fn failed_plugins(outcomes: &[Outcome]) -> FailedPlugins {
+    let failed = |outcome: &Outcome| Some((outcome.label().to_owned(), outcome.failure_text()?));
+    outcomes.iter().filter_map(failed).collect()
 }
 
 /// The default of `sessionIdleMinutes`.
@@ -261,11 +272,7 @@ impl Shared {
                     None => failed.push((failure.name().to_owned(), text)),
                 }
             }
-            for outcome in outcomes.iter() {
-                if let Some(text) = outcome.failure_text() {
-                    failed.push((outcome.label().to_owned(), text));
-                }
-            }
+            failed.extend(failed_plugins(outcomes));
         }
         if let Some(notice) = failures_notice(&failed) {
             self.observer.notice(notice);
@@ -858,6 +865,9 @@ impl App {
 
     /// Report the failures of `load`, and give the load to the terminal parts.
     fn finish_load(&self, plugins: Vec<yuke_js::Plugin>, load: ServerLoad) {
+        for outcome in &mut self.shared.profile.borrow_mut().outcomes {
+            outcome.ignores_options = (outcome.name.as_deref()).is_some_and(|name| load.parts.ignores_options(name));
+        }
         self.shared.report_failures(load.failures);
         self.loaded.send_replace(Some(Loaded {
             plugins,

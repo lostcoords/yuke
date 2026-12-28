@@ -309,14 +309,20 @@ pub struct ServerParts {
 }
 
 impl ServerParts {
-    /// The server parts of a server in another process, which does not run the ones of the plugins `missing`.
+    /// The server parts of a server in another process. It does not run the ones of the plugins `failed`, and the ones of
+    /// the plugins `without_options` do not take their options.
     #[must_use]
-    pub fn without(missing: HashSet<String>) -> ServerParts {
+    pub fn new(failed: HashSet<String>, without_options: HashSet<String>) -> ServerParts {
         ServerParts {
-            failed: missing,
-            // That server told its clients about options that no part takes.
-            without_options: HashSet::new(),
+            failed,
+            without_options,
         }
+    }
+
+    /// Whether the server part of `plugin` runs and does not take its options.
+    #[must_use]
+    pub fn ignores_options(&self, plugin: &str) -> bool {
+        self.without_options.contains(plugin)
     }
 }
 

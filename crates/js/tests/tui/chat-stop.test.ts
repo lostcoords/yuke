@@ -64,6 +64,15 @@ test("with a server of another process, a quit and /new stop no work and leave t
   assertEquals([chat.chat.sessionId(), sessions.closes], [undefined, []]);
 });
 
+test("the resume command quotes a socket path that a shell would split", async () => {
+  const { frame } = await opened([], "unix:///my run/y's.sock");
+  using _frame = frame;
+
+  frame.key("ctrl+c ctrl+c");
+
+  assertEquals(frame.quits, ["To resume this session, run: yuke --connect 'unix:///my run/y'\\''s.sock' -r s1"]);
+});
+
 test("a chat with a saved choice opens its root at the start, and a quit before a message writes no resume command", async () => {
   await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', { folder: folder() });
   using frame = createFrame({ width: 50, height: 12 }, undefined, { folder: "/w" });

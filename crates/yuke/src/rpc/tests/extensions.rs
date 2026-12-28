@@ -274,6 +274,6 @@ async fn the_server_runs_no_terminal_part() {
         messages.iter().all(|message| message["method"] != "notice"),
         "{messages:?}"
     );
-    assert_eq!(listed[0]["load"], json!({ "kind": "loaded" }));
+    assert_eq!(listed[0]["load"], json!({ "kind": "loaded", "ignoresOptions": false }));
     client.end().await;
 }

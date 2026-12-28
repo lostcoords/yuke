@@ -212,6 +212,8 @@ pub(crate) struct Outcome {
     pub(crate) commit: Option<String>,
     /// Why the plugin does not load. `None` for a plugin that loads.
     pub(crate) failure: Option<Failure>,
+    /// Its server part runs and does not take the options of `config.json`.
+    pub(crate) ignores_options: bool,
 }
 
 /// Why a plugin of `config.json` does not load.
@@ -306,6 +308,7 @@ fn with_bundled(bundled: &[Bundled], config_folder: &Path, config: &Config, data
             name: None,
             commit,
             failure: Some(Failure::NotInstalled),
+            ignores_options: false,
         };
         if let Some(root) = root {
             let checked = (root.canonicalize().map_err(|error| error.to_string()))

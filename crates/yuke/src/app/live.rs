@@ -1681,6 +1681,37 @@ mod tests {
     }
 
     #[test]
+    fn a_view_whose_read_starts_before_a_turn_gets_the_state_and_a_retry_only_in_its_snapshot() {
+        let output = output();
+        let running = SessionUpdate::Live(LiveUpdate::State(StateUpdate {
+            state: SessionState::Running,
+            started_at: Some(5),
+        }));
+        let failed = SessionUpdate::Live(LiveUpdate::RoundFailed(yuke_protocol::RoundFailed {
+            error: "overloaded".to_owned(),
+        }));
+        let (sink, events) = collector();
+
+        let view = output.watch(Audience::Client, sink);
+        output.publish(running.clone());
+        output.publish(failed.clone());
+        output.show(view.id, settings(), nothing(), || LiveNow {
+            state: SessionState::Running,
+            ..idle()
+        });
+
+        // A state after the snapshot would end the unsaved work that a client keeps of it.
+        let events = events.borrow();
+        let [ViewEvent::Snapshot(snapshot)] = events.as_slice() else {
+            panic!("{events:?}");
+        };
+        assert_eq!(
+            snapshot.updates[2..],
+            [running, failed, SessionUpdate::Live(LiveUpdate::Loaded)]
+        );
+    }
+
+    #[test]
     fn a_client_view_gets_the_updates_between_the_end_of_the_plugin_views_and_its_own_end() {
         let output = output();
         let (plugin_sink, plugin) = collector();

@@ -44,43 +44,60 @@ impl Follower {
     }
 
     /// Read the plugins of the profile, and what the server runs of them. A terminal part does not run without its server
-    /// part.
-    async fn load(&self, paths: &Paths, remote: &Remote) -> Result<Loaded, String> {
-        let plugins = profile_plugins(paths)?;
-        let listed = remote.list_plugins().await?;
-        let (mut runs, mut failed) = (HashSet::new(), Vec::new());
-        for plugin in listed.plugins {
+    /// part. The server tells each reload what failed in it, so only the `first` load tells the failures of the server.
+    async fn load(&self, paths: &Paths, remote: &Remote, first: bool) -> Result<Loaded, String> {
+        let (plugins, mut failed) = profile_plugins(paths)?;
+        let (mut runs, mut without_options) = (HashSet::new(), HashSet::new());
+        let (mut pending, mut failed_there) = (HashSet::new(), Vec::new());
+        for plugin in remote.list_plugins().await?.plugins {
             let name = plugin.name.unwrap_or(match plugin.source {
                 PluginOrigin::Folder(folder) => folder,
                 PluginOrigin::Git(git) => git.git,
             });
             match plugin.load {
-                PluginLoad::Loaded => drop(runs.insert(name)),
-                PluginLoad::Failed { error } => failed.push((name, error)),
-                PluginLoad::Pending => {}
+                PluginLoad::Loaded { ignores_options } => {
+                    if ignores_options {
+                        without_options.insert(name.clone());
+                    }
+                    runs.insert(name);
+                }
+                PluginLoad::Failed { error } => failed_there.push((name, error)),
+                PluginLoad::Pending => drop(pending.insert(name)),
             }
         }
-        if let Some(notice) = failures_notice(&failed) {
-            self.notice(notice);
-        }
+        failed.retain(|(name, _)| failed_there.iter().all(|(there, _)| there != name));
         let missing: HashSet<String> = plugins
             .iter()
             .filter(|plugin| plugin.part == Part::Server && matches!(plugin.origin, PluginCode::Folder { .. }))
             .filter(|plugin| !runs.contains(&plugin.name))
             .map(|plugin| plugin.name.clone())
             .collect();
-        let mut pending: Vec<&str> = missing.iter().map(String::as_str).collect();
-        pending.retain(|name| failed.iter().all(|(failed, _)| failed != name));
-        if !pending.is_empty() {
-            pending.sort_unstable();
+        let mut waiting: Vec<&str> = Vec::new();
+        for name in &missing {
+            if pending.contains(name) {
+                waiting.push(name);
+            } else if failed_there.iter().all(|(there, _)| there != name) {
+                let text = format!("Plugin {name} did not load: the profile of the server does not have it");
+                failed.push((name.clone(), text));
+            }
+        }
+        if !waiting.is_empty() {
+            waiting.sort_unstable();
             self.tell(
                 NoticeLevel::Warn,
-                format!("The server does not run {} yet · /reload loads it", pending.join(", ")),
+                format!("The server does not run {} yet · /reload loads it", waiting.join(", ")),
             );
+        }
+        if first {
+            failed.extend(failed_there);
+        }
+        failed.sort_unstable();
+        if let Some(notice) = failures_notice(&failed) {
+            self.notice(notice);
         }
         Ok(Loaded {
             plugins,
-            parts: ServerParts::without(missing),
+            parts: ServerParts::new(missing, without_options),
         })
     }
 }
@@ -115,13 +132,13 @@ pub(super) async fn serve(
     .await?;
     let load = async {
         // The first load must work, because the interface has no chat without it.
-        match follower.load(&machine.paths, &remote).await {
+        match follower.load(&machine.paths, &remote, true).await {
             Ok(first) => _ = loaded.send_replace(Some(first)),
             Err(text) => return text,
         }
         loop {
             follower.reloads.notified().await;
-            match follower.load(&machine.paths, &remote).await {
+            match follower.load(&machine.paths, &remote, false).await {
                 Ok(next) => _ = loaded.send_replace(Some(next)),
                 Err(text) => follower.tell(NoticeLevel::Error, format!("The terminal parts did not reload: {text}")),
             }

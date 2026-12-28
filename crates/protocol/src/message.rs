@@ -112,9 +112,9 @@ client_requests!(
     "session/fork" => ForkSession(ForkSessionParams) -> SessionResult,
     /// Open a session, subscribe to it, and send it as `session/update` notifications: an `opened` update, a `settings` update, the saved events of
     /// `history`, a `state` update, an `inputAccepted` update for each pending input, a `job` update for each running
-    /// job, a `background` update when a tool call can move, an `mcpServer` update for each MCP server, and an `interactionRequested` update for each open question. The
-    /// live updates that come during the load and that these updates do not hold follow them. The result comes last. A
-    /// load starts no turn, also when input waits.
+    /// job, a `background` update when a tool call can move, an `mcpServer` update for each MCP server, an `interactionRequested` update for each open question, the unsaved work
+    /// of the running turn, and `loaded`. The live updates that come during the load and that these updates do not hold
+    /// follow them. The result comes last. A load starts no turn, also when input waits.
     "session/load" => LoadSession(LoadSessionParams) -> EmptyResult,
     /// At most `limit` saved events of a session before the event `before`, or its last ones, in number order. The
     /// session can be closed, and an open session can be unsaved. The request does not open the session.

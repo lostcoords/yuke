@@ -826,7 +826,7 @@ impl Sessions for Client {
         for plugin in &mut listed.plugins {
             let failure = plugin.name.as_ref().and_then(|name| state.failed_parts.get(name));
             if let Some(error) = failure
-                && plugin.load == PluginLoad::Loaded
+                && matches!(plugin.load, PluginLoad::Loaded { .. })
             {
                 plugin.load = PluginLoad::Failed { error: error.clone() };
             }

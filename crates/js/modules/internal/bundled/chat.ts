@@ -1,9 +1,9 @@
 /**
  * The bundled plugin `chat`: the main view of the terminal interface. It shows one session tree: a root session, and
  * its child sessions read-only. It starts on the session of `tui.startup`, and `/new` empties it. A switch to another
- * root, `/new`, and a quit ask before they stop the work of the tree, and the old root closes. A reload keeps the root,
- * the draft, the folds, the scroll place, and the folder of the next root. The service `chat` shows a session for other
- * plugins.
+ * root, `/new`, and a quit ask before they stop the work of the tree, and the old root closes. With the server of
+ * another process, they ask nothing, and the old root goes on there. A reload keeps the root, the draft, the folds, the
+ * scroll place, and the folder of the next root. The service `chat` shows a session for other plugins.
  */
 
 import type { ChatPresentation, ChatPresentationOptions, ChatView, CompletionProvider, ComposerFrame } from "yuke:chat";
@@ -462,7 +462,10 @@ export async function apply(ctx: TuiContext<Options>): Promise<void> {
   tui.addQuitGuard((quit) => {
     const root = current?.view.rootId;
     // The host writes this text after it restores the terminal, so the user can open the root again.
-    const flags = shared ? `--connect ${tui.startup.server} -r` : "-r";
+    const server = tui.startup.server ?? "";
+    // A shell splits a path with a space and other special characters.
+    const address = /[^\p{L}\p{N}_@%+=:,./-]/u.test(server) ? `'${server.replaceAll("'", "'\\''")}'` : server;
+    const flags = shared ? `--connect ${address} -r` : "-r";
     const resume = current?.resumable() ? `To resume this session, run: yuke ${flags} ${root}` : undefined;
     // A quit that stops no work goes at once.
     if (shared || runningIn(root) === undefined) {

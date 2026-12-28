@@ -101,11 +101,10 @@ export class ChatWorking {
     // handle, so another session starts its own count.
     const running = chat.handle !== undefined && transcript.state === "running";
     if (running) this.#start ??= this.#now() - runningFor(transcript.turnStartedAt);
-    else {
-      this.#start = undefined;
-      // The retry failure of the transcript can outlive its turn, so the next turn shows no old countdown.
-      this.#retryAt = undefined;
-    }
+    else this.#start = undefined;
+    // The retry failure of the transcript can outlive its turn, so the next turn shows no old countdown. A snapshot can
+    // hold a retry and comes before the handle, so the missing handle does not count here.
+    if (transcript.state !== "running") this.#retryAt = undefined;
     const failure = transcript.failure;
     if (failure !== this.#failure && failure?.kind === "retryScheduled") this.#retryAt = this.#now() + failure.afterMs;
     this.#failure = failure;

@@ -31,8 +31,9 @@ impl Observer for Notices {
 }
 
 /// Run the interface on the terminal of the process until a quit or `shutdown`. The chat shows the session of
-/// `choice`. With `server`, the sessions run in the server of the Unix socket at that path, else in this process. The drop of the terminal restores the device, also after an error. Then each unread notice goes to stderr,
-/// and the quit text goes to stdout.
+/// `choice`. With `server`, the sessions run in the server of the Unix socket at that path, else in this process. The
+/// drop of the terminal restores the device, also after an error. Then each unread notice goes to stderr, and the quit
+/// text goes to stdout.
 pub(crate) async fn run(
     machine: Machine,
     server: Option<PathBuf>,
@@ -46,15 +47,10 @@ pub(crate) async fn run(
         .map_err(failed("the current folder"))?;
     let address = server.as_ref().map(|path| format!("unix://{}", path.display()));
     let (server, session) = if let Some(path) = server {
-        let mut connection = Connection::open(&path).await?;
-        let session = match choice {
-            SessionChoice::New => None,
-            SessionChoice::Id(id) => {
-                let checked = connection.check_session(id).await;
-                checked.map_err(|text| format!("--resume {id}: {text}"))?;
-                Some(id)
-            }
-            SessionChoice::Newest => Some(connection.newest_session(&cwd).await?),
+        // A server that hangs gives no answer, and the user can still stop the wait.
+        let (connection, session) = tokio::select! {
+            () = shutdown.cancelled() => return Ok(()),
+            joined = join(&path, choice, &cwd) => joined?,
         };
         (Server::Remote(connection), session)
     } else {
@@ -117,6 +113,21 @@ enum Server {
     Own(Arc<dyn Store>),
     /// It runs in another process.
     Remote(Connection),
+}
+
+/// Connect to the server of the socket at `path`, and find the session of `choice` there, for a chat that starts in `cwd`.
+async fn join(path: &Path, choice: SessionChoice, cwd: &Path) -> Result<(Connection, Option<SessionId>), String> {
+    let mut connection = Connection::open(path).await?;
+    let session = match choice {
+        SessionChoice::New => None,
+        SessionChoice::Id(id) => {
+            let checked = connection.check_session(id).await;
+            checked.map_err(|text| format!("--resume {id}: {text}"))?;
+            Some(id)
+        }
+        SessionChoice::Newest => Some(connection.newest_session(cwd).await?),
+    };
+    Ok((connection, session))
 }
 
 /// The session of `choice` in `store`, for the chat of a yuke that starts in `cwd`.

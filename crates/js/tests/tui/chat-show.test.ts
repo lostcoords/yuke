@@ -105,6 +105,22 @@ test("a show of the shown session opens it again after a close by another client
   );
 });
 
+test("a close by another client shows a line until the next open", async () => {
+  const sessions = fakeSessions(replies(2));
+  using ready = await openChat({ width: 60, height: 8 }, sessions);
+  const { frame, chat } = ready;
+  await waitForSettled();
+  const told = (): boolean => {
+    frame.draw();
+    return frame.find("The session closed · the next message opens it again") !== undefined;
+  };
+  const before = told();
+  sessions.close("s1");
+  const closed = told();
+  await chat.chat.show("s1");
+  assertEquals([before, closed, told()], [false, true, false]);
+});
+
 test("the commands of the chat exist and run while the chat shows, and come back after another main view goes away", async () => {
   const sessions = fakeSessions(replies(2));
   using ready = await openChat({ width: 30, height: 6 }, sessions);

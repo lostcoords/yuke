@@ -92,7 +92,8 @@ export function fakeSessions(saved: StoredEvent[] = []) {
    * `failing` fails each page. `accept` holds each input until it settles, and a rejection refuses the input.
    * `cancels` counts the cancels of the handles. `removal` holds each removal until it settles, and `removed` is its
    * answer. `refuseAnswer` makes each answer throw, as for a question that another client answered. `store` holds each
-   * put of a blob until it settles, and a rejection refuses the blob. `jobs` are the running jobs of each handle.
+   * put of a blob until it settles, and a rejection refuses the blob. `jobs` are the running jobs of each handle, and
+   * `live` are the other live updates of each snapshot.
    */
   const state: {
     failing: boolean;
@@ -108,6 +109,7 @@ export function fakeSessions(saved: StoredEvent[] = []) {
     refuseAnswer: boolean;
     store: Promise<void> | undefined;
     jobs: readonly Job[];
+    live: readonly SessionUpdate[];
     /** The MCP servers that each handle gives. */
     mcpServers: readonly McpServer[];
   } = {
@@ -123,6 +125,7 @@ export function fakeSessions(saved: StoredEvent[] = []) {
     removed: true,
     refuseAnswer: false,
     jobs: [],
+    live: [],
     store: undefined,
     mcpServers: [],
   };
@@ -191,7 +194,7 @@ export function fakeSessions(saved: StoredEvent[] = []) {
       open.onEvent({
         kind: "snapshot",
         snapshot: {
-          updates: [{ kind: "settings", ...(fresh ?? SETTINGS) }, ...events.slice(-open.tail), ...jobs],
+          updates: [{ kind: "settings", ...(fresh ?? SETTINGS) }, ...events.slice(-open.tail), ...jobs, ...state.live],
         },
       });
       return Promise.resolve({

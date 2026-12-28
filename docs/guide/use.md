@@ -121,7 +121,8 @@ yuke --connect unix://$HOME/.yuke.sock
 - The model requests, the tools, and the server parts of the plugins run in the server, with its environment variables. The terminal reads the terminal parts of the plugins from its own profile, so use the same profile for both.
 - `/reload` in one terminal loads the plugins again in the server and in each terminal.
 - The server and the terminal need the same version of yuke. After an update, start the server again.
-- When the server ends, each terminal quits with a message. The sessions are saved.
+- When the server ends, each terminal quits with a message. The sessions are saved. A terminal that falls far behind the server, for example after a long `ctrl+z`, quits in the same way: join again, and nothing is lost.
+- When another client closes the session that a terminal shows, a line above the composer tells it. The next message opens the session again.
 
 Only your own user can connect to the socket. The server and the terminal must be on the same computer.
 

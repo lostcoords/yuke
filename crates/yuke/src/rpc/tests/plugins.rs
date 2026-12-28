@@ -44,7 +44,7 @@ async fn a_server_starts_without_a_missing_git_plugin_and_a_sync_and_a_reload_lo
     assert_eq!(
         loaded,
         Ok(
-            json!({ "plugins": [{ "source": source, "name": "clock", "state": { "kind": "installed", "commit": commit }, "load": { "kind": "loaded" } }] })
+            json!({ "plugins": [{ "source": source, "name": "clock", "state": { "kind": "installed", "commit": commit }, "load": { "kind": "loaded", "ignoresOptions": true } }] })
         )
     );
     client.end().await;
@@ -64,7 +64,10 @@ async fn a_plugin_that_does_not_load_at_the_start_lists_as_failed_with_its_reaso
 
     let listed = client.call("plugin/list", json!({})).await.unwrap();
 
-    assert_eq!(listed["plugins"][1]["load"], json!({ "kind": "loaded" }));
+    assert_eq!(
+        listed["plugins"][1]["load"],
+        json!({ "kind": "loaded", "ignoresOptions": true })
+    );
     assert_eq!(listed["plugins"][0]["load"]["kind"], "failed");
     let error = listed["plugins"][0]["load"]["error"].as_str().unwrap();
     assert!(error.starts_with("Plugin broken did not load: Error: no"), "{error}");
@@ -91,7 +94,10 @@ async fn a_server_part_loads_without_a_terminal_when_only_the_terminal_part_take
 
     let listed = client.call("plugin/list", json!({})).await.unwrap();
 
-    assert_eq!(listed["plugins"][0]["load"], json!({ "kind": "loaded" }));
+    assert_eq!(
+        listed["plugins"][0]["load"],
+        json!({ "kind": "loaded", "ignoresOptions": true })
+    );
     client.end().await;
 }
 

@@ -114,7 +114,8 @@ export interface ChatActions {
   readonly resumable: () => boolean;
   /**
    * Show the session `id`: a child of the root read-only, else as the new root. A new root asks before it stops the
-   * work of the tree, then closes the old root and clears the draft. It rejects when the open fails or the chat is busy.
+   * work of the tree, then closes the old root and clears the draft. With a shared server, it asks nothing and leaves
+   * the old root open. It rejects when the open fails or the chat is busy.
    */
   readonly show: (id: SessionId) => Promise<void>;
   /**
@@ -150,7 +151,7 @@ export interface Chat {
   readonly childLabel: (session: SessionId) => string | undefined;
   /**
    * Ask whether to stop the turn and the jobs of the tree of `root` before a quit or a switch. `true` at once when
-   * nothing runs, and `false` after a stay or while another confirmation shows.
+   * nothing runs or the server is shared, and `false` after a stay or while another confirmation shows.
    */
   readonly confirmStop: (root: SessionId | undefined, kind: "quit" | "switch") => Promise<boolean>;
   /** The server runs in another process, so a session that the chat leaves goes on there. */
@@ -757,11 +758,14 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
         canvas.text(0, listRow - workingRows, row.spinner, STYLE.hint);
         canvas.text(2, listRow - workingRows, truncate(row.text, Math.max(0, canvas.width - 2)), STYLE.meta);
       }
-      // The empty row below the transcript shows a failed history load, so the text stays in sight at any scroll place.
+      // The empty row below the transcript shows a failed history load and a closed session, so the text stays in sight at
+      // any scroll place.
       if (noticeRow < 0) return;
       const historyError = shown().historyError;
       if (historyError !== undefined) {
         canvas.text(1, noticeRow, `the history did not load: ${String(historyError)}`, STYLE.error);
+      } else if (child.id === undefined && root.closed) {
+        canvas.text(1, noticeRow, "The session closed · the next message opens it again", STYLE.hint);
       } else if (view.scroll.state.changedBelow) canvas.text(1, noticeRow, "new output ↓", STYLE.hint);
     },
     get initialFocus(): View {
@@ -816,9 +820,9 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     }
   };
   /**
-   * Show no session, with an empty composer. It asks before it stops the work of the tree, then closes the root. A new
-   * root opens at once with the saved choice, else at the next message, in the folder of the root before. A busy chat
-   * does nothing.
+   * Show no session, with an empty composer. It asks before it stops the work of the tree, then closes the root. With a
+   * shared server, it asks nothing and leaves the root open. A new root opens at once with the saved choice, else at
+   * the next message, in the folder of the root before. A busy chat does nothing.
    */
   const newSession = async (): Promise<void> => {
     const before = root.id;
