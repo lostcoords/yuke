@@ -187,10 +187,10 @@ async fn a_close_ends_the_running_jobs_and_their_updates_come_first() {
 
     assert!(runs_before_close);
     let labels: Vec<String> = closed.iter().filter_map(label).collect();
-    assert_eq!(labels, ["job", "response"]);
+    assert_eq!(labels, ["job", "state closed", "response"]);
     let ended = &closed[0]["params"]["update"]["job"];
     assert_eq!((&ended["id"], &ended["state"]), (&job, &json!("stopped")));
-    assert_eq!(closed[1]["result"], json!({}));
+    assert_eq!(closed[2]["result"], json!({}));
     // The close waits for the end of the job, so its process is gone.
     assert!(!job_runs(&place));
     assert_eq!((loaded.state, loaded.jobs), (json!("idle"), Vec::new()));
@@ -239,8 +239,11 @@ async fn job_stop_waits_for_the_end_and_its_job_update_comes_first() {
     assert_eq!(ended["id"], job);
     assert_eq!(ended["state"], "stopped");
     assert_eq!(again.unwrap_err()["code"], json!(ResponseError::JOB_NOT_FOUND));
-    assert_eq!(closed.iter().filter_map(label).collect::<Vec<_>>(), ["response"]);
-    assert_eq!(closed[0]["result"], json!({}));
+    assert_eq!(
+        closed.iter().filter_map(label).collect::<Vec<_>>(),
+        ["state closed", "response"]
+    );
+    assert_eq!(closed[1]["result"], json!({}));
     client.end().await;
 }
 

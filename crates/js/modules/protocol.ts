@@ -1470,8 +1470,8 @@ export type SessionSnapshot = {
 updates: Array<SessionUpdate>, };
 
 /**
- * Whether a session is open in the server, and whether a turn runs in it. A `state` update of an open session is
- * `idle` or `running`.
+ * Whether a session is open in the server, and whether a turn runs in it. A `state` update with `closed` is the last
+ * update of a session until its next load.
  */
 export type SessionState = "closed" | "idle" | "running";
 

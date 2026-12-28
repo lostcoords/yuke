@@ -130,18 +130,18 @@ mod tests {
     use yuke_ai::transport::Transport;
     use yuke_ai::{FinishReason, ToolDefinition, Usage};
     use yuke_js::Attachment;
-    use yuke_protocol::{ModelReference, ServerNotification};
+    use yuke_protocol::{ModelReference, NoticeParams};
     use yuke_testing::assert_in_order;
 
     use super::*;
     use crate::app::{App, Observer, RunMode};
     use crate::testing::{CountedWaits, Place, with_key};
 
-    /// Drops each notification.
+    /// Drops each notice.
     struct Silent;
 
     impl Observer for Silent {
-        fn notify(&self, _notification: ServerNotification) {}
+        fn notice(&self, _notice: NoticeParams) {}
     }
 
     /// An app of the test `name` that sends the requests of the model through `transport`.

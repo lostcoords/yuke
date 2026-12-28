@@ -95,12 +95,20 @@ impl Client {
 
     /// Send `initialize`, and answer the result.
     async fn initialize(&mut self) -> Value {
+        self.serve(&[]).await.unwrap()
+    }
+
+    /// Send `initialize` as the client that answers the requests of the plugins `extensions`.
+    async fn serve(&mut self, extensions: &[&str]) -> Result<Value, Value> {
         self.call(
             "initialize",
-            json!({ "protocolVersion": 1, "clientInfo": { "name": "test", "version": "1" } }),
+            json!({
+                "protocolVersion": 1,
+                "clientInfo": { "name": "test", "version": "1" },
+                "extensions": extensions,
+            }),
         )
         .await
-        .unwrap()
     }
 
     async fn write(&mut self, line: &str) {
@@ -292,6 +300,35 @@ fn label(message: &Value) -> Option<String> {
     }
 }
 
+/// Save a session of `model` with one waiting input in the store of `place`, before a server runs.
+async fn saved_session(place: &Place, provider: &str, model: &str) -> SessionId {
+    let store: Arc<dyn Store> = Arc::new(place.store().await);
+    let settings = SessionSettings {
+        model: ModelReference {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+        },
+        settings: yuke_ai::RequestSettings::new(),
+        folder: place.work.clone(),
+    };
+    let mut session = Session::new(
+        Arc::clone(&store),
+        settings,
+        vec![PromptSection::new("base", "the prompt")],
+        None,
+    );
+    session.save().await.unwrap();
+    let input = Input::new(
+        InputSource::User,
+        InputKind::Message,
+        vec![yuke_ai::Block::user_text("waiting")],
+    )
+    .unwrap();
+    let id = session.id();
+    store.accept_input(id, input).await.unwrap();
+    id
+}
+
 /// Whether `message` answers the request `id` of the client. A request of the server has an id too, and a method.
 fn is_response(message: &Value, id: i64) -> bool {
     message["id"] == json!(id) && message.get("method").is_none()
@@ -312,6 +349,7 @@ async fn turn(client: &mut Client, session: &Value, text: &str) {
 }
 
 mod auth;
+mod clients;
 mod jobs;
 mod mcp;
 mod mcp_login;

@@ -12,11 +12,11 @@ use crate::app::{App, Observer, RunMode, TokioTimer, open_store};
 use crate::testing::{CountedWaits, Place, with_key};
 use yuke_agent::StoreError;
 
-/// Drops each notification.
+/// Drops each notice.
 struct Silent;
 
 impl Observer for Silent {
-    fn notify(&self, _notification: ServerNotification) {}
+    fn notice(&self, _notice: NoticeParams) {}
 }
 
 async fn started(place: &Place) -> App {
@@ -37,6 +37,11 @@ fn deadline(sessions: &SessionService, id: SessionId) -> Option<tokio::time::Ins
         Some(Slot::Open(open)) => open.deadline,
         _ => panic!("the session {id} is not open"),
     }
+}
+
+/// The page of the last `limit` saved events.
+fn tail(limit: usize) -> EventPage {
+    EventPage::Before { before: None, limit }
 }
 
 /// The longest real wait for work outside the runtime: the store thread and the job processes.
@@ -147,10 +152,10 @@ async fn a_reserved_session_refuses_other_calls_until_the_reservation_drops() {
     sessions.close(id).await.unwrap();
 
     let opening = sessions.reserve(id).unwrap();
-    let second = sessions.load(id, EventPage::After(None)).await;
+    let second = sessions.hold(id).await;
     let input = sessions.input(id, said("Hi.")).await;
     drop(opening);
-    let after = sessions.load(id, EventPage::After(None)).await;
+    let after = sessions.hold(id).await;
 
     assert!(matches!(second, Err(AppError::Changing(changing)) if changing == id));
     assert!(matches!(input, Err(AppError::NotOpen(_))));
@@ -169,7 +174,7 @@ async fn no_session_opens_or_closes_during_a_reload() {
 
     let reload = sessions.start_reload().unwrap();
     let close = sessions.close(id).await;
-    let load = sessions.load(closed, EventPage::After(None)).await;
+    let load = sessions.hold(closed).await;
     let create = sessions.create(settings(&place), None).await;
     let during = saved(sessions).await;
     drop(reload);
@@ -207,7 +212,7 @@ async fn after_the_shutdown_starts_no_session_opens() {
     sessions.close_all().await;
     let closed = sessions.jobs(id);
     let create = sessions.create(settings(&place), None).await;
-    let load = sessions.load(id, EventPage::After(None)).await;
+    let load = sessions.hold(id).await;
 
     assert!(matches!(closed, Err(AppError::NotOpen(_))));
     assert!(matches!(create, Err(AppError::Stopped)));
@@ -287,7 +292,12 @@ async fn a_view_ends_at_the_close_of_its_session_and_a_new_open_does_not_reach_i
     let events = Rc::new(RefCell::new(Vec::new()));
     let kept = Rc::clone(&events);
     let view = sessions
-        .view(id, 1, Rc::new(move |event| kept.borrow_mut().push(event)))
+        .view(
+            id,
+            tail(1),
+            Audience::Plugin,
+            Rc::new(move |event| kept.borrow_mut().push(event)),
+        )
         .await
         .unwrap();
 
@@ -363,7 +373,7 @@ async fn an_attachment_of_an_earlier_open_does_not_release_a_later_open() {
     let id = saved_session(sessions, &place, None).await;
     let earlier = sessions.attach(id).unwrap();
     sessions.close(id).await.unwrap();
-    sessions.load(id, EventPage::After(None)).await.unwrap();
+    sessions.hold(id).await.unwrap();
     let later = sessions.attach(id).unwrap();
     tokio::time::pause();
 
@@ -543,7 +553,12 @@ async fn a_view_gets_the_last_events_and_the_next_turn_and_older_events_come_in_
     let kept = Rc::clone(&events);
 
     let view = sessions
-        .view(id, 1, Rc::new(move |event| kept.borrow_mut().push(event)))
+        .view(
+            id,
+            tail(1),
+            Audience::Plugin,
+            Rc::new(move |event| kept.borrow_mut().push(event)),
+        )
         .await
         .unwrap();
     sessions.input(id, said("Three?")).await.unwrap();
@@ -648,7 +663,12 @@ async fn a_view_and_a_page_of_a_new_session_give_its_settings_events_from_memory
     let kept = Rc::clone(&events);
 
     let view = sessions
-        .view(id, 10, Rc::new(move |event| kept.borrow_mut().push(event)))
+        .view(
+            id,
+            tail(10),
+            Audience::Plugin,
+            Rc::new(move |event| kept.borrow_mut().push(event)),
+        )
         .await
         .unwrap();
     drop(view);

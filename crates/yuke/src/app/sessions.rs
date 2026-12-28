@@ -14,12 +14,12 @@ use yuke_engine::chain_text;
 use yuke_js::{FactSink, Handle, ViewSink};
 use yuke_protocol::{
     EventNumber, Input, InputId, InteractionId, InteractionResponse, Job, JobId, ListSessionsParams,
-    ListSessionsResult, LoginOutcome, McpLoginResult, NoticeLevel, NoticeParams, ServerNotification, SessionId,
-    SessionRow, SessionSettings, SessionState, SessionSummary, SessionTitle, StoredEvent,
+    ListSessionsResult, LoginOutcome, McpLoginResult, NoticeLevel, NoticeParams, SessionId, SessionRow,
+    SessionSettings, SessionState, SessionSummary, SessionTitle, StoredEvent,
 };
 
 use super::facts::Watch;
-use super::live::{LiveSession, View};
+use super::live::{Audience, LiveSession, View};
 use super::{AppError, SOURCE, Shared, canonical, model_of, save_settings, system_prompt};
 use crate::providers::Providers;
 
@@ -122,8 +122,9 @@ impl Transition<'_> {
                 }),
             );
         }
-        // A fact sink can call the service, so the registry borrow must end first.
+        // A fact sink and the observer can call the service, so the registry borrow must end first.
         announced.announce(None);
+        self.service.shared.observer.session_opened(self.id, announced.parent());
         Ok(())
     }
 }
@@ -180,7 +181,7 @@ impl SessionService {
         })
     }
 
-    /// Release `attachment`. The last one wakes the task of the session, which reports when the session has no work.
+    /// Release `attachment`. After the last one, the task of the session reports when the session has no work.
     fn detach(&self, attachment: &Attachment) {
         let mut registry = self.registry.borrow_mut();
         if let Some(Slot::Open(open)) = registry.slots.get_mut(&attachment.id)
@@ -188,7 +189,7 @@ impl SessionService {
         {
             open.attachments -= 1;
             if open.attachments == 0 {
-                open.live.wake();
+                open.live.release();
             }
         }
     }
@@ -368,12 +369,12 @@ impl SessionService {
         let session = Session::new(Arc::clone(&self.shared.store), settings, prompt.sections, parent);
         let id = self.start_new(session).await?;
         for warning in prompt.warnings {
-            self.shared.observer.notify(ServerNotification::Notice(NoticeParams {
+            self.shared.observer.notice(NoticeParams {
                 session_id: Some(id),
                 level: NoticeLevel::Warn,
                 source: SOURCE.to_owned(),
                 text: warning,
-            }));
+            });
         }
         Ok(id)
     }
@@ -523,7 +524,7 @@ impl SessionService {
 
     /// Open session `id`, which is not open. `change` gets the saved settings and the providers, and it can return new
     /// settings. The app saves them before the session starts, so a waiting input runs with them. An open runs no turn
-    /// and sends no update. [`SessionService::load`] sends the saved events.
+    /// and sends no update. [`SessionService::view`] gives the saved events.
     ///
     /// # Errors
     ///
@@ -536,15 +537,6 @@ impl SessionService {
         id: SessionId,
         change: impl FnOnce(&SessionSettings, &Providers) -> Result<Option<SessionSettings>, AppError>,
     ) -> Result<(), AppError> {
-        self.open_live(id, change).await.map(drop)
-    }
-
-    /// [`SessionService::open`], which gives the open session.
-    async fn open_live(
-        &self,
-        id: SessionId,
-        change: impl FnOnce(&SessionSettings, &Providers) -> Result<Option<SessionSettings>, AppError>,
-    ) -> Result<Rc<LiveSession>, AppError> {
         let transition = self.reserve(id)?;
         let mut session = Session::open(Arc::clone(&self.shared.store), id).await?;
         match change(session.settings(), &self.shared.providers())? {
@@ -554,31 +546,63 @@ impl SessionService {
         self.start_session(transition, session).await
     }
 
-    /// Open session `id` when it is not open, and send it as updates: its settings, its saved events of `page`, its
-    /// state, its pending inputs, its running jobs, its MCP servers, and its open questions. The live updates that come
-    /// during the load and that the snapshot does not hold follow them.
+    /// Open session `id` when it is not open, and hold it.
     ///
     /// # Errors
     ///
-    /// Returns [`AppError::Store`] when the store fails, [`AppError::Invalid`] for a model that cannot run, and
-    /// [`AppError::Changing`] while another call opens or closes the session. An open also returns the errors of
-    /// [`SessionService::open`].
-    pub(crate) async fn load(&self, id: SessionId, page: EventPage) -> Result<(), AppError> {
-        let live = match self.live(id) {
-            Ok(live) => live,
-            Err(_) => self.open_live(id, |_, _| Ok(None)).await?,
-        };
-        live.load(page).await
+    /// Returns the errors of [`SessionService::open`], apart from the one for an open session.
+    pub(crate) async fn hold(&self, id: SessionId) -> Result<Attachment, AppError> {
+        if self.live(id).is_err() {
+            self.open(id, |_, _| Ok(None)).await?;
+        }
+        self.attach(id)
     }
 
-    /// Watch the open session `id`: `sink` receives its snapshot with its last `tail` saved events, then each later
-    /// update that the snapshot does not hold, until the drop of the result. The other listeners get no snapshot.
+    /// Watch the open session `id` for `audience`: `sink` receives a snapshot, then each later update that the snapshot
+    /// does not hold, until the drop of the result. The snapshot holds the settings, the saved events of `page`, the
+    /// state, the pending inputs, the running jobs, the MCP servers, and the open questions. The other views get no
+    /// snapshot.
     ///
     /// # Errors
     ///
-    /// Returns [`AppError::NotOpen`], and [`AppError::Store`] when the store fails.
-    pub(crate) async fn view(&self, id: SessionId, tail: usize, sink: ViewSink) -> Result<View, AppError> {
-        self.live(id)?.view(tail, sink).await
+    /// Returns [`AppError::NotOpen`], also when the session closes during the read, and [`AppError::Store`] when the
+    /// store fails.
+    pub(crate) async fn view(
+        &self,
+        id: SessionId,
+        page: EventPage,
+        audience: Audience,
+        sink: ViewSink,
+    ) -> Result<View, AppError> {
+        let view = self.live(id)?.view(page, audience, sink).await?;
+        self.live(id)?;
+        Ok(view)
+    }
+
+    /// Watch the open session `id` for a client from now on, as [`SessionService::view`] does. The snapshot comes at
+    /// once, and it holds no saved event and no pending input.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NotOpen`].
+    pub(crate) fn view_from_now(&self, id: SessionId, sink: ViewSink) -> Result<View, AppError> {
+        Ok(self.live(id)?.view_from_now(sink))
+    }
+
+    /// The session that the open session `id` works for. `None` also when `id` is not open.
+    pub(crate) fn parent(&self, id: SessionId) -> Option<SessionId> {
+        self.live(id).ok()?.parent()
+    }
+
+    /// The open sessions that work for `parent`.
+    pub(crate) fn open_children(&self, parent: SessionId) -> Vec<SessionId> {
+        self.registry
+            .borrow()
+            .slots
+            .iter()
+            .filter(|(_, slot)| matches!(slot, Slot::Open(open) if open.live.parent() == Some(parent)))
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     /// At most `limit` events of session `id` with a number below `before`, or its last `limit` events, in number
@@ -804,7 +828,7 @@ impl SessionService {
     }
 
     /// Start the task of `session`, and make its slot `Open`.
-    async fn start_session(&self, transition: Transition<'_>, session: Session) -> Result<Rc<LiveSession>, AppError> {
+    async fn start_session(&self, transition: Transition<'_>, session: Session) -> Result<(), AppError> {
         let id = session.id();
         let runtime = self
             .runtime
@@ -819,7 +843,7 @@ impl SessionService {
         }
         // A session that nobody attaches counts down too. A saved input still waits for a wake.
         self.report_idle(id);
-        Ok(live)
+        Ok(())
     }
 
     /// The open session `id`.

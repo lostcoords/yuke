@@ -9,26 +9,18 @@ use tokio::sync::mpsc;
 use yuke_agent::Store;
 use yuke_engine::{CancellationToken, chain_text};
 use yuke_js::{Display, DisplayInput, DisplayRequest, Interface, Startup};
-use yuke_protocol::{NoticeLevel, NoticeParams, ServerNotification};
+use yuke_protocol::{NoticeLevel, NoticeParams};
 use yuke_term::{Input, Terminal};
 
 use crate::app::{App, Machine, Observer, RunMode, SOURCE, TokioTimer, open_store, warn};
 use crate::print::{SessionChoice, newest_session};
 
-/// Gives each notice to the display. The chat reads session updates through the session service, and plugins share data
-/// through services, so this observer drops the other notifications.
+/// Gives each notice to the display.
 struct Notices(Arc<Display>);
 
 impl Observer for Notices {
-    fn notify(&self, notification: ServerNotification) {
-        match notification {
-            ServerNotification::Notice(notice) => self.0.send(DisplayInput::Notice(notice)),
-            ServerNotification::SessionUpdate(_)
-            | ServerNotification::ExtensionEvent(_)
-            | ServerNotification::ExtensionCancel(_)
-            | ServerNotification::LoginFinished(_)
-            | ServerNotification::McpLoginFinished(_) => {}
-        }
+    fn notice(&self, notice: NoticeParams) {
+        self.0.send(DisplayInput::Notice(notice));
     }
 }
 

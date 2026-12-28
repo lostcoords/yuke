@@ -62,8 +62,8 @@ pub enum DraftDiscardReason {
     Unconfirmed,
 }
 
-/// Whether a session is open in the server, and whether a turn runs in it. A `state` update of an open session is
-/// `idle` or `running`.
+/// Whether a session is open in the server, and whether a turn runs in it. A `state` update with `closed` is the last
+/// update of a session until its next load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]

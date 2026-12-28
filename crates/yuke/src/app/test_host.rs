@@ -17,7 +17,7 @@ use yuke_ai::scripted::{Call, ScriptedAnswer, ScriptedTransport, Sent};
 use yuke_ai::{Blob, Protocol};
 use yuke_engine::NoWait;
 use yuke_js::{Plugin, PluginCode, Report, Runtime, ScriptError, ScriptSession, TestError, TestHost, TestRuntime};
-use yuke_protocol::{ExtensionEventParams, NoticeParams, ServerNotification, SessionId};
+use yuke_protocol::{ExtensionEventParams, NoticeParams, SessionId};
 
 use super::sessions::SessionService;
 use super::{App, Machine, Observer, Profile, RunMode, Shared};
@@ -57,12 +57,12 @@ struct Recorded {
 }
 
 impl Observer for AppTestHost {
-    fn notify(&self, notification: ServerNotification) {
-        match notification {
-            ServerNotification::Notice(notice) => self.recorded.borrow_mut().notices.push(notice),
-            ServerNotification::ExtensionEvent(event) => self.recorded.borrow_mut().events.push(event),
-            _ => {}
-        }
+    fn notice(&self, notice: NoticeParams) {
+        self.recorded.borrow_mut().notices.push(notice);
+    }
+
+    fn event(&self, event: ExtensionEventParams) {
+        self.recorded.borrow_mut().events.push(event);
     }
 }
 

@@ -847,22 +847,20 @@ async fn a_rejected_credential_ends_the_turn_with_its_text_once() {
 fn only_an_error_notice_of_yuke_fails_the_run() {
     let watcher = Watcher::default();
     let id = SessionId::generate();
-    let notice = |source: &str| {
-        ServerNotification::Notice(NoticeParams {
-            session_id: Some(id),
-            level: NoticeLevel::Error,
-            source: source.to_owned(),
-            text: format!("from {source}"),
-        })
+    let notice = |source: &str| NoticeParams {
+        session_id: Some(id),
+        level: NoticeLevel::Error,
+        source: source.to_owned(),
+        text: format!("from {source}"),
     };
 
-    watcher.notify(notice("loud"));
+    watcher.notice(notice("loud"));
     let after_plugin = watcher
         .watched
         .borrow()
         .get(&id)
         .and_then(|watched| watched.failure.clone());
-    watcher.notify(notice(SOURCE));
+    watcher.notice(notice(SOURCE));
 
     assert_eq!(after_plugin, None);
     assert_eq!(watcher.watched.borrow()[&id].failure.as_deref(), Some("from host:yuke"));
@@ -872,18 +870,15 @@ fn only_an_error_notice_of_yuke_fails_the_run() {
 fn the_end_of_another_session_does_not_end_the_run() {
     let watcher = Watcher::default();
     let (id, other) = (SessionId::generate(), SessionId::generate());
-    let idle = |session_id| {
-        ServerNotification::SessionUpdate(Box::new(SessionUpdateParams {
-            session_id,
-            update: SessionUpdate::Live(LiveUpdate::State(StateUpdate {
-                state: SessionState::Idle,
-            })),
+    let idle = || {
+        SessionUpdate::Live(LiveUpdate::State(StateUpdate {
+            state: SessionState::Idle,
         }))
     };
 
-    watcher.notify(idle(other));
+    watcher.update(other, idle());
     let after_other = watcher.has_ended(id);
-    watcher.notify(idle(id));
+    watcher.update(id, idle());
 
     assert!(!after_other);
     assert!(watcher.has_ended(id));

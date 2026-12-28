@@ -85,22 +85,6 @@ async fn a_turn_outlives_its_socket_client_and_the_next_client_takes_it_over() {
 }
 
 #[tokio::test(flavor = "local")]
-async fn a_new_socket_client_replaces_the_active_client() {
-    let place = Place::new("rpc", "new_client_replaces");
-    let listening = Listening::start(&place, Box::new(ScriptedTransport::default()));
-    let mut first = listening.client().await;
-    first.initialize().await;
-
-    let mut second = listening.client().await;
-    second.initialize().await;
-    let created = second.call("session/new", settings(&place)).await;
-
-    first.expect_closed().await;
-    assert!(created.is_ok(), "{created:?}");
-    listening.stop().await;
-}
-
-#[tokio::test(flavor = "local")]
 async fn a_socket_server_outlives_its_clients_and_its_shutdown_ends_the_turns_then_the_connection() {
     let place = Place::new("rpc", "socket_shutdown");
     let listening = Listening::start(&place, Box::new(Stalled));
@@ -176,7 +160,7 @@ async fn a_refused_bind_opens_no_connection_to_the_running_server() {
     let refused = Socket::bind(&path);
 
     assert!(refused.is_err());
-    // A connection would replace the active client of the server.
+    // A connection would be a client of the server.
     assert_eq!(listener.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
     for file in [path.with_added_extension("lock"), path] {
         std::fs::remove_file(file).unwrap();

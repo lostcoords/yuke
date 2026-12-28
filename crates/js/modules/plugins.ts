@@ -301,7 +301,8 @@ export interface HostEvents {
 }
 
 /**
- * Send the event `event` with `data` to the active client of `yuke --rpc`.
+ * Send the event `event` with `data` to the clients of `yuke --rpc`. An event of a session goes to the clients that
+ * subscribe to it, or to every client when none does.
  * - The extension of the event is the name of this plugin. A client ignores an extension that it does not know.
  * - `data` follows `JSON.stringify`. A value with no JSON form, such as `undefined`, sends `null`. Put a version in
  *   `data` when its shape changes.
@@ -773,12 +774,13 @@ export interface SessionContext<O = Record<string, never>> {
   /** Send an event of this session to the client. See {@link SendClientEvent}. */
   readonly sendClientEvent: SendClientEvent;
   /**
-   * Send the request `request` with `data` to the active client of `yuke --rpc`, and wait for the answer.
+   * Send the request `request` with `data` to the client of `yuke --rpc` that serves this plugin, and wait for the
+   * answer. A client names the plugins that it serves in `initialize`, and one client at a time serves a plugin.
    * - The extension of the request is the name of this plugin. A client answers an extension that it does not know
    *   with the code -32601.
    * - `data` follows `JSON.stringify`, as for `sendClientEvent`. The promise gives the result of the client.
    * - An error answer of the client rejects with a `ClientRequestError`.
-   * - With no client, as in `yuke -p` and in the interface, the request rejects with an `Error` at once. A disconnect of
+   * - With no such client, as in `yuke -p` and in the interface, the request rejects with an `Error` at once. A disconnect of
    *   the client rejects with an `Error` too.
    * - An abort of the signal or the close of the session rejects with the abort reason. A request that the client got
    *   and did not answer sends a cancel to the client.

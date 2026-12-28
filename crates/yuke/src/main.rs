@@ -73,7 +73,7 @@ struct Cli {
     #[arg(long, conflicts_with_all = ["prompt", "json", "model", "reasoning", "resume", "continue_newest"])]
     rpc: bool,
 
-    /// Serve the clients of a Unix socket, one at a time. The sessions outlive each client.
+    /// Serve the clients of a Unix socket, many at a time. A running turn outlives its client.
     #[arg(long, value_name = "unix://PATH", value_parser = socket_path, requires = "rpc", conflicts_with = "connect")]
     listen: Option<PathBuf>,
 

@@ -1,6 +1,6 @@
 //! The core that the modes of yuke share: the store, the JavaScript runtime, the jobs, and the open sessions. `yuke -p`
-//! and `yuke --rpc` drive their sessions through an [`App`], and the app tells them what happens with the notifications
-//! of the protocol.
+//! and `yuke --rpc` drive their sessions through an [`App`]. The views of a session give its updates, and an [`Observer`]
+//! gets the rest.
 
 mod catalog;
 mod facts;
@@ -36,13 +36,15 @@ use yuke_js::{Options, PluginCode, Processes, Report, Runtime};
 use yuke_mcp::{LoginError, PendingLogin, Servers};
 use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult,
-    ExtensionRequestParams, FindPluginsParams, FindPluginsResult, InteractionId, JobId, ListCatalogResult,
-    ListPluginsResult, LoginFinishedParams, LoginId, LoginOutcome, LoginResult, McpLoginFinishedParams, McpLoginResult,
-    ModelReference, NoticeLevel, NoticeParams, ProviderCredential, ProviderState, ResponseError, ServerNotification,
-    SessionEvent, SessionId, SessionSettings, StoredEvent, SyncPluginsResult, UpdateCredentialParams,
+    ExtensionEventParams, ExtensionRequestParams, FindPluginsParams, FindPluginsResult, InteractionId, JobId,
+    ListCatalogResult, ListPluginsResult, LoginFinishedParams, LoginId, LoginOutcome, LoginResult,
+    McpLoginFinishedParams, McpLoginResult, ModelReference, NoticeLevel, NoticeParams, ProviderCredential,
+    ProviderState, ResponseError, SessionEvent, SessionId, SessionSettings, StoredEvent, SyncPluginsResult,
+    UpdateCredentialParams,
 };
 use yuke_store::FileStore;
 
+pub(crate) use self::live::{Audience, View};
 use self::models::PluginModels;
 use self::plugin_sessions::PluginSessions;
 pub(crate) use self::sessions::{Attachment, SessionService};
@@ -94,14 +96,26 @@ pub(crate) enum RunMode {
     Print,
 }
 
-/// Receives the notifications of the app: the updates of each open session, and the notices. It also sends the
-/// requests of the plugins to the client.
+/// Receives what the app tells outside the updates of a session, which go to the views of [`SessionService`]. It also
+/// sends the requests of the plugins to their clients. A call must not block, because a turn can wait for it.
 pub(crate) trait Observer {
-    /// Receive one notification. A call must not block, because a turn waits for it.
-    fn notify(&self, notification: ServerNotification);
+    /// Receive a notice of yuke or of a plugin.
+    fn notice(&self, notice: NoticeParams);
 
-    /// Send `params` to the client as a request, and give its id and the receiver of the answer. Give `None` when no
-    /// client can answer. The receiver fails when the client disconnects first. A call must not block.
+    /// Receive an event of a plugin for the clients.
+    fn event(&self, _event: ExtensionEventParams) {}
+
+    /// Receive the end of a login of `auth/login`.
+    fn login_finished(&self, _params: LoginFinishedParams) {}
+
+    /// Receive the end of a login of `mcp/login`.
+    fn mcp_login_finished(&self, _params: McpLoginFinishedParams) {}
+
+    /// The session `session` is open now, and no update of it went out. `parent` is the session that it works for.
+    fn session_opened(&self, _session: SessionId, _parent: Option<SessionId>) {}
+
+    /// Send `params` to the client of its extension as a request, and give its id and the receiver of the answer. Give
+    /// `None` when no client serves the extension. The receiver fails when the client disconnects first.
     fn request(&self, _params: ExtensionRequestParams) -> Option<(i64, oneshot::Receiver<Answer>)> {
         None
     }
@@ -236,22 +250,22 @@ impl Shared {
                 )
             }
         };
-        self.observer.notify(ServerNotification::Notice(NoticeParams {
+        self.observer.notice(NoticeParams {
             session_id: None,
             level: NoticeLevel::Error,
             source: SOURCE.to_owned(),
             text,
-        }));
+        });
     }
 
     /// Send `text` to the observer as a warning of yuke.
     fn warn(&self, text: &str) {
-        self.observer.notify(ServerNotification::Notice(NoticeParams {
+        self.observer.notice(NoticeParams {
             session_id: None,
             level: NoticeLevel::Warn,
             source: SOURCE.to_owned(),
             text: text.to_owned(),
-        }));
+        });
     }
 
     /// The providers now.
@@ -322,6 +336,27 @@ impl Shared {
         LoginId(self.last_login.get())
     }
 
+    /// Use the token of `params` for each model request of its provider from the next attempt on, in place of the
+    /// stored login. Each open session of the provider takes it, also during a turn.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::Invalid`] for a provider without a login flow and for a bad field. A refused update changes
+    /// nothing.
+    pub(crate) fn update_credential(self: &Rc<Self>, params: UpdateCredentialParams) -> Result<(), AppError> {
+        let providers = self.providers();
+        let Ok((provider, flow)) = providers.login(&params.provider) else {
+            return Err(AppError::Invalid(format!(
+                "provider: {} has no login flow, so it takes no credential/update",
+                params.provider
+            )));
+        };
+        let source = login_source(self, &provider.id, flow);
+        source.push(Pushed::new(params).map_err(AppError::Invalid)?);
+        self.facts.catalog_changed();
+        Ok(())
+    }
+
     /// Start a device login of `provider`, and give its code and a receiver of its end. A login in progress of the
     /// provider ends as cancelled first. A task polls the provider, saves the login in `auth.json`, and sends
     /// `auth/loginFinished`.
@@ -389,13 +424,11 @@ impl Shared {
                     pending.remove(&provider);
                 }
             }
-            shared
-                .observer
-                .notify(ServerNotification::LoginFinished(LoginFinishedParams {
-                    login_id,
-                    provider,
-                    outcome,
-                }));
+            shared.observer.login_finished(LoginFinishedParams {
+                login_id,
+                provider,
+                outcome,
+            });
         });
         // The first poll waits one interval, so the task cannot end before its entry is there.
         let in_progress = InProgress {
@@ -458,14 +491,12 @@ impl Shared {
             // A plugin learns the end from the receiver, and a client from the notification.
             _ = end.send(outcome.clone());
             shared.mcp_logins.borrow_mut().remove(&login_id);
-            shared
-                .observer
-                .notify(ServerNotification::McpLoginFinished(McpLoginFinishedParams {
-                    login_id,
-                    session_id: session,
-                    server: finished_server,
-                    outcome,
-                }));
+            shared.observer.mcp_login_finished(McpLoginFinishedParams {
+                login_id,
+                session_id: session,
+                server: finished_server,
+                outcome,
+            });
         });
         // No await lies between the spawn and the insert, so the task cannot end before its entry is there.
         self.mcp_logins.borrow_mut().insert(
@@ -653,7 +684,7 @@ pub(crate) struct App {
 impl App {
     /// Start the JavaScript runtime with the built-in tools, and load the bundled plugins and the plugins of
     /// `config.json`. The sessions keep their events in `store`. Before each retry of a model request, the app waits
-    /// with `timer`. The app sends its notices, the updates of its sessions, and the plugin events to `observer`.
+    /// with `timer`. The app sends its notices and the plugin events to `observer`.
     ///
     /// # Errors
     ///
@@ -832,27 +863,6 @@ impl App {
     /// The parts that the open sessions share: the logins, the credentials, and the plugin manager calls.
     pub(crate) fn shared(&self) -> &Rc<Shared> {
         &self.shared
-    }
-
-    /// Use the token of `params` for each model request of its provider from the next attempt on, in place of the
-    /// stored login. Each open session of the provider takes it, also during a turn.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AppError::Invalid`] for a provider without a login flow and for a bad field. A refused update changes
-    /// nothing.
-    pub(crate) fn update_credential(&self, params: UpdateCredentialParams) -> Result<(), AppError> {
-        let providers = self.shared.providers();
-        let Ok((provider, flow)) = providers.login(&params.provider) else {
-            return Err(AppError::Invalid(format!(
-                "provider: {} has no login flow, so it takes no credential/update",
-                params.provider
-            )));
-        };
-        let source = login_source(&self.shared, &provider.id, flow);
-        source.push(Pushed::new(params).map_err(AppError::Invalid)?);
-        self.shared.facts.catalog_changed();
-        Ok(())
     }
 
     /// Close each session, close the plugins, stop the runtime, and stop the jobs.
@@ -1157,23 +1167,22 @@ async fn report(
         {
             // The runner of the test has left.
         }
-        let notification = match report {
-            Report::Fault(fault) => ServerNotification::Notice(NoticeParams {
+        match report {
+            Report::Fault(fault) => observer.notice(NoticeParams {
                 session_id: None,
                 level: NoticeLevel::Warn,
                 source: SOURCE.to_owned(),
                 text: format!("A script failed: {fault}"),
             }),
-            Report::Notice(notice) => ServerNotification::Notice(notice),
-            Report::Event(event) => ServerNotification::ExtensionEvent(event),
-            Report::Console { level, text } => ServerNotification::Notice(NoticeParams {
+            Report::Notice(notice) => observer.notice(notice),
+            Report::Event(event) => observer.event(event),
+            Report::Console { level, text } => observer.notice(NoticeParams {
                 session_id: None,
                 level,
                 source: "console".to_owned(),
                 text,
             }),
-        };
-        observer.notify(notification);
+        }
     }
 }
 
@@ -1219,13 +1228,13 @@ impl Timer for TokioTimer {
 mod tests {
     use super::*;
 
-    /// Keeps each notification that it receives.
+    /// Keeps each notice that it receives.
     #[derive(Default)]
-    struct Recorder(RefCell<Vec<ServerNotification>>);
+    struct Recorder(RefCell<Vec<NoticeParams>>);
 
     impl Observer for Recorder {
-        fn notify(&self, notification: ServerNotification) {
-            self.0.borrow_mut().push(notification);
+        fn notice(&self, notice: NoticeParams) {
+            self.0.borrow_mut().push(notice);
         }
     }
 
@@ -1254,16 +1263,7 @@ mod tests {
             .0
             .borrow_mut()
             .iter()
-            .map(|notification| match notification {
-                ServerNotification::Notice(notice) => (notice.level, notice.source.clone(), notice.text.clone()),
-                other @ (ServerNotification::SessionUpdate(_)
-                | ServerNotification::ExtensionEvent(_)
-                | ServerNotification::ExtensionCancel(_)
-                | ServerNotification::LoginFinished(_)
-                | ServerNotification::McpLoginFinished(_)) => {
-                    panic!("expected a notice, got {other:?}")
-                }
-            })
+            .map(|notice| (notice.level, notice.source.clone(), notice.text.clone()))
             .collect();
         assert_eq!(
             notices,

@@ -29,16 +29,16 @@ export type ClientRequestResults = {
  */
 initialize: InitializeResult, 
 /**
- * Create a session with these settings, and open it. Each field of the settings is required. The server builds the
+ * Create a session with these settings, open it, and subscribe to it. Each field of the settings is required. The server builds the
  * system prompt of the session from its folder. The store gets the session with its first input, blob, or rename.
  */
 "session/new": SessionResult, 
 /**
- * Fork a session at the end of a completed turn.
+ * Fork a session at the end of a completed turn, open the fork, and subscribe to it.
  */
 "session/fork": SessionResult, 
 /**
- * Open a session, and send it as `session/update` notifications: a `settings` update, the saved events of
+ * Open a session, subscribe to it, and send it as `session/update` notifications: a `settings` update, the saved events of
  * `history`, a `state` update, an `inputAccepted` update for each pending input, a `job` update for each running
  * job, an `mcpServer` update for each MCP server, and an `interactionRequested` update for each open question. The
  * live updates that come during the load and that these updates do not hold follow them. The result comes last. A
@@ -51,8 +51,17 @@ initialize: InitializeResult,
  */
 "session/events": ListEventsResult, 
 /**
- * Stop the running turn and the background jobs of a session, and free the session. The session stays saved, and
- * a load opens it again.
+ * End the subscription of this client to a session, and to the sessions that work for it. The session stays open
+ * for the other clients. It closes by itself when nothing holds it and it has no work.
+ * - A session that the client loaded itself keeps its subscription when that of its parent ends.
+ * - A session keeps sending its updates while the client subscribes to its parent. End that subscription to stop
+ *   them.
+ * - A session without a subscription changes nothing.
+ */
+"session/unsubscribe": EmptyResult, 
+/**
+ * Stop the running turn and the background jobs of a session, and free the session, for every client. Each client
+ * that subscribes to it gets a `state` update with `closed` last. The session stays saved, and a load opens it again.
  */
 "session/close": EmptyResult, 
 /**

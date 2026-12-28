@@ -77,6 +77,7 @@ fn each_request_reads_and_writes_its_json() {
                         title: Some("Yuke".to_owned()),
                         version: "0.1.0".to_owned(),
                     },
+                    extensions: Vec::new(),
                 }),
             ),
         ),

@@ -12,4 +12,9 @@ protocolVersion: number,
 /**
  * The client.
  */
-clientInfo: Implementation, };
+clientInfo: Implementation, 
+/**
+ * The names of the plugins whose `extension/request` this client answers. One client at a time serves a plugin. A
+ * disconnect frees them.
+ */
+extensions?: Array<string>, };

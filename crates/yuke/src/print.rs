@@ -8,8 +8,8 @@ use std::path::Path;
 use std::rc::Rc;
 use yuke_protocol::{
     CommitEvent, Input, InputKind, InputSource, LiveUpdate, ModelReference, NoticeLevel, NoticeParams,
-    ReasoningSelection, ServerNotification, SessionEvent, SessionId, SessionSettings, SessionState, SessionUpdate,
-    SessionUpdateParams, StateUpdate, StoredEvent,
+    ReasoningSelection, SessionEvent, SessionId, SessionSettings, SessionState, SessionUpdate, StateUpdate,
+    StoredEvent,
 };
 
 use serde::Serialize;
@@ -17,6 +17,7 @@ use tokio::sync::Notify;
 use yuke_agent::{Store, StoreError};
 use yuke_ai::Block;
 use yuke_engine::{CancellationToken, TurnEnd, answer_text, chain_text};
+use yuke_js::ViewEvent;
 
 use crate::app::{App, AppError, Machine, Observer, RunMode, SOURCE, TokioTimer, open_store, warn};
 use crate::providers::Providers;
@@ -103,7 +104,7 @@ async fn run_turn(
     task: &Task,
     app: &App,
     cwd: &Path,
-    watcher: &Watcher,
+    watcher: &Rc<Watcher>,
     cancellation_token: &CancellationToken,
 ) -> Result<Finished, String> {
     let id = match task.session {
@@ -120,6 +121,17 @@ async fn run_turn(
         SessionChoice::Newest => existing_session(task, newest_session(app.store(), cwd).await?, app).await?,
     };
 
+    let watched = Rc::clone(watcher);
+    let sink = move |event| {
+        // The snapshot shows the session before the turn.
+        if let ViewEvent::Update(update) = event {
+            watched.update(id, update);
+        }
+    };
+    let _view = app
+        .sessions()
+        .view_from_now(id, Rc::new(sink))
+        .map_err(|error| chain_text(&error))?;
     let input_id = app
         .sessions()
         .input(
@@ -133,7 +145,7 @@ async fn run_turn(
         )
         .await
         .map_err(|error| chain_text(&error))?;
-    // A wake can come from another session, for example a session of a plugin, so the run checks its own.
+    // An error notice of another session wakes the run too, so the run checks its own.
     while !watcher.has_ended(id) {
         tokio::select! {
             () = watcher.ended.notified() => {}
@@ -243,8 +255,8 @@ fn choose(
     Ok((model, reasoning))
 }
 
-/// Keeps what a run needs from the notifications of each session: the saved blocks of the turn, its end, and a
-/// failure: an error notice of yuke for the session. Other notices, also those of plugins, go to stderr.
+/// Keeps what a run needs of its session: the saved blocks of the turn, its end, and a failure: an error notice of yuke
+/// for the session. Other notices, also those of plugins, go to stderr.
 #[derive(Default)]
 struct Watcher {
     watched: RefCell<HashMap<SessionId, Watched>>,
@@ -262,6 +274,38 @@ impl Watcher {
     fn change(&self, id: SessionId, change: impl FnOnce(&mut Watched)) {
         change(self.watched.borrow_mut().entry(id).or_default());
     }
+
+    /// Keep what `update` tells about session `session_id`.
+    fn update(&self, session_id: SessionId, update: SessionUpdate) {
+        match update {
+            SessionUpdate::Saved(StoredEvent {
+                event: SessionEvent::Commit(CommitEvent { commit, .. }),
+                ..
+            }) => self.change(session_id, |watched| {
+                // A replacement starts the context again, and the answer comes after it.
+                if commit.replaced.is_some() {
+                    watched.blocks.clear();
+                }
+                watched.blocks.extend(commit.blocks.into_owned());
+                if let Some(ended) = commit.end {
+                    watched.end = Some(ended.end);
+                }
+            }),
+            SessionUpdate::Live(LiveUpdate::State(StateUpdate {
+                state: SessionState::Running,
+            })) => self.change(session_id, |watched| watched.ran = true),
+            SessionUpdate::Live(LiveUpdate::InputRemoved(..)) => {
+                self.change(session_id, |watched| watched.removed = true);
+            }
+            SessionUpdate::Live(LiveUpdate::State(StateUpdate {
+                state: SessionState::Idle,
+            })) => {
+                self.change(session_id, |watched| watched.ended = true);
+                self.ended.notify_one();
+            }
+            _ => {}
+        }
+    }
 }
 
 #[derive(Default)]
@@ -278,57 +322,21 @@ struct Watched {
 }
 
 impl Observer for Watcher {
-    fn notify(&self, notification: ServerNotification) {
-        match notification {
-            ServerNotification::SessionUpdate(params) => {
-                let SessionUpdateParams { session_id, update } = *params;
-                match update {
-                    SessionUpdate::Saved(StoredEvent {
-                        event: SessionEvent::Commit(CommitEvent { commit, .. }),
-                        ..
-                    }) => self.change(session_id, |watched| {
-                        // A replacement starts the context again, and the answer comes after it.
-                        if commit.replaced.is_some() {
-                            watched.blocks.clear();
-                        }
-                        watched.blocks.extend(commit.blocks.into_owned());
-                        if let Some(ended) = commit.end {
-                            watched.end = Some(ended.end);
-                        }
-                    }),
-                    SessionUpdate::Live(LiveUpdate::State(StateUpdate {
-                        state: SessionState::Running,
-                    })) => self.change(session_id, |watched| watched.ran = true),
-                    SessionUpdate::Live(LiveUpdate::InputRemoved(..)) => {
-                        self.change(session_id, |watched| watched.removed = true);
-                    }
-                    SessionUpdate::Live(LiveUpdate::State(StateUpdate {
-                        state: SessionState::Idle,
-                    })) => {
-                        self.change(session_id, |watched| watched.ended = true);
-                        self.ended.notify_one();
-                    }
-                    _ => {}
-                }
-            }
-            ServerNotification::Notice(NoticeParams {
+    fn notice(&self, notice: NoticeParams) {
+        match notice {
+            NoticeParams {
                 session_id: Some(session_id),
                 level: NoticeLevel::Error,
                 source,
                 text,
-            }) if source == SOURCE => {
+            } if source == SOURCE => {
                 self.change(session_id, |watched| {
                     watched.failure = Some(text);
                     watched.ended = true;
                 });
                 self.ended.notify_one();
             }
-            ServerNotification::Notice(notice) => warn(&format!("{}: {}", notice.source, notice.text)),
-            // A run has no client for the events of plugins, and it starts no login of `auth/login` or `mcp/login`.
-            ServerNotification::ExtensionEvent(_)
-            | ServerNotification::ExtensionCancel(_)
-            | ServerNotification::LoginFinished(_)
-            | ServerNotification::McpLoginFinished(_) => {}
+            notice => warn(&format!("{}: {}", notice.source, notice.text)),
         }
     }
 }

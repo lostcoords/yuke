@@ -6,7 +6,8 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 use yuke_protocol::{
-    ExtensionRequestParams, InteractionId, Job, NoticeParams, ServerNotification, SessionId, SessionState,
+    ExtensionEventParams, ExtensionRequestParams, InteractionId, Job, LoginFinishedParams, McpLoginFinishedParams,
+    NoticeParams, SessionId, SessionState,
 };
 
 use tokio::sync::oneshot;
@@ -132,11 +133,25 @@ pub(super) struct Noticed {
 }
 
 impl Observer for Noticed {
-    fn notify(&self, notification: ServerNotification) {
-        if let ServerNotification::Notice(notice) = &notification {
-            self.facts.notice(notice);
-        }
-        self.observer.notify(notification);
+    fn notice(&self, notice: NoticeParams) {
+        self.facts.notice(&notice);
+        self.observer.notice(notice);
+    }
+
+    fn event(&self, event: ExtensionEventParams) {
+        self.observer.event(event);
+    }
+
+    fn login_finished(&self, params: LoginFinishedParams) {
+        self.observer.login_finished(params);
+    }
+
+    fn mcp_login_finished(&self, params: McpLoginFinishedParams) {
+        self.observer.mcp_login_finished(params);
+    }
+
+    fn session_opened(&self, session: SessionId, parent: Option<SessionId>) {
+        self.observer.session_opened(session, parent);
     }
 
     fn request(&self, params: ExtensionRequestParams) -> Option<(i64, oneshot::Receiver<Answer>)> {

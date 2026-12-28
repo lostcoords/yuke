@@ -327,35 +327,6 @@ async fn each_bad_message_gets_the_error_code_of_its_fault() {
     client.end().await;
 }
 
-/// Save a session of `model` with one waiting input in the store of `place`, before a server runs.
-async fn saved_session(place: &Place, provider: &str, model: &str) -> SessionId {
-    let store: Arc<dyn Store> = Arc::new(place.store().await);
-    let settings = SessionSettings {
-        model: ModelReference {
-            provider: provider.to_owned(),
-            model: model.to_owned(),
-        },
-        settings: yuke_ai::RequestSettings::new(),
-        folder: place.work.clone(),
-    };
-    let mut session = Session::new(
-        Arc::clone(&store),
-        settings,
-        vec![PromptSection::new("base", "the prompt")],
-        None,
-    );
-    session.save().await.unwrap();
-    let input = Input::new(
-        InputSource::User,
-        InputKind::Message,
-        vec![yuke_ai::Block::user_text("waiting")],
-    )
-    .unwrap();
-    let id = session.id();
-    store.accept_input(id, input).await.unwrap();
-    id
-}
-
 /// A saved and closed session with the settings events 1 (folder `work`) and 2 (folder `other`), and the commits 3 to
 /// 5 of one turn.
 async fn closed_session_with_new_settings(place: &Place, client: &mut Client) -> Value {

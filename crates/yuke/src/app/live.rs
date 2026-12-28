@@ -10,9 +10,8 @@ use std::sync::Arc;
 use yuke_protocol::{
     CommitEvent, ExtensionRequestParams, Input, InputAccepted, InputId, InputRemoved, InteractionClosed, InteractionId,
     InteractionRequest, InteractionRequested, InteractionResponse, Job, JobUpdate, LiveUpdate, McpServer,
-    McpServerState, ModelReference, NoticeLevel, NoticeParams, ServerNotification, SessionEvent, SessionId,
-    SessionSettings, SessionSnapshot, SessionState, SessionSummary, SessionUpdate, SessionUpdateParams, StateUpdate,
-    StoredEvent,
+    McpServerState, ModelReference, NoticeLevel, NoticeParams, SessionEvent, SessionId, SessionSettings,
+    SessionSnapshot, SessionState, SessionSummary, SessionUpdate, StateUpdate, StoredEvent,
 };
 
 use async_trait::async_trait;
@@ -81,6 +80,7 @@ impl LiveSession {
             shared,
             service,
             wake: Notify::new(),
+            released: Notify::new(),
             accepted: Cell::new(0),
             handled: watch::Sender::new(0),
             closed: CancellationToken::new(),
@@ -104,7 +104,7 @@ impl LiveSession {
         })
     }
 
-    /// Save `input`, show it to the observer, and wake the task. The task runs a turn when the session is idle.
+    /// Save `input`, show it to the views, and wake the task. The task runs a turn when the session is idle.
     pub(super) async fn accept(&self, input: Input) -> Result<InputId, StoreError> {
         self.parts.host.accept(input).await
     }
@@ -142,7 +142,7 @@ impl LiveSession {
         }
     }
 
-    /// Remove the pending input `input_id`, and tell the observer. Return `false` when the input is not pending. An
+    /// Remove the pending input `input_id`, and tell the views. Return `false` when the input is not pending. An
     /// unsaved session has no input.
     // A removal between the take of a turn and the commit of its input fails that commit. The window is a few store
     // reads, or an `input.before` hook of a later input, so the session recovers instead of a lock.
@@ -179,9 +179,9 @@ impl LiveSession {
         }
     }
 
-    /// Wake the task, so it runs the waiting input, or reports that the session has no work.
-    pub(super) fn wake(&self) {
-        self.parts.host.wake.notify_one();
+    /// Tell the task that the last holder left, so it reports when the session has no work. The waiting input stays.
+    pub(super) fn release(&self) {
+        self.parts.host.released.notify_one();
     }
 
     /// The MCP servers of the session.
@@ -248,34 +248,44 @@ impl LiveSession {
         }
     }
 
-    /// Send the observer a snapshot with the saved events of `page`, then the updates that the snapshot does not hold.
-    pub(super) async fn load(&self, page: EventPage) -> Result<(), AppError> {
-        let _hold = Hold::start(&self.parts.host.output);
-        self.show(OBSERVER, page).await
-    }
-
-    /// Watch the session: `sink` receives its snapshot with its last `tail` events, then each later update that the
+    /// Watch the session: `sink` receives its snapshot with the saved events of `page`, then each later update that the
     /// snapshot does not hold, until the drop of the result.
-    pub(super) async fn view(&self, tail: usize, sink: ViewSink) -> Result<View, AppError> {
-        // The drop of the view removes its listener, also after a failed read.
-        let view = self.parts.host.output.watch(sink);
-        let page = EventPage::Before {
-            before: None,
-            limit: tail,
-        };
-        self.show(view.id, page).await?;
-        Ok(view)
-    }
-
-    /// Send the listener `id` a snapshot with the saved events of `page`.
-    async fn show(&self, id: u64, page: EventPage) -> Result<(), AppError> {
+    pub(super) async fn view(&self, page: EventPage, audience: Audience, sink: ViewSink) -> Result<View, AppError> {
         let host = &self.parts.host;
+        // The drop of the view removes its listener, also after a failed read.
+        let view = host.output.watch(audience, sink);
         // Before the read, so a later change of the settings comes as a saved event in the page or after it.
         let settings = host.settings.borrow().clone();
         let loaded = host.load(page).await?;
-        host.output
+        self.show(view.id, settings, loaded);
+        Ok(view)
+    }
+
+    /// Watch the session from now on, with a snapshot of its live state. The snapshot holds no saved event and no
+    /// pending input, because it does not wait for the store.
+    pub(super) fn view_from_now(&self, sink: ViewSink) -> View {
+        let host = &self.parts.host;
+        let view = host.output.watch(Audience::Client, sink);
+        let settings = host.settings.borrow().clone();
+        let nothing = Loaded {
+            events: Vec::new(),
+            pending: Vec::new(),
+        };
+        self.show(view.id, settings, nothing);
+        view
+    }
+
+    /// Send the listener `id` a snapshot of `settings`, `loaded`, and the live state.
+    fn show(&self, id: u64, settings: SessionSettings, loaded: Loaded) {
+        self.parts
+            .host
+            .output
             .show(id, settings, loaded, || (self.state(), self.jobs(), self.mcp_servers()));
-        Ok(())
+    }
+
+    /// The session that this session works for.
+    pub(super) fn parent(&self) -> Option<SessionId> {
+        self.parts.host.parent
     }
 
     /// Save `settings`. It fails while a turn runs or input waits, and it never waits for a turn. The session keeps its
@@ -312,8 +322,8 @@ impl LiveSession {
         self.parts.host.closed.cancel();
     }
 
-    /// Stop the running turn, wait for the task to end, end the views, and stop the jobs. Waiting input stays saved and
-    /// starts no turn.
+    /// Stop the running turn, wait for the task to end, end the views of the plugins, stop the jobs, and end the views
+    /// of the clients. Waiting input stays saved and starts no turn.
     pub(super) async fn close(&self) {
         self.stop();
         let task = self.task.borrow_mut().take();
@@ -339,6 +349,8 @@ impl LiveSession {
             .shared
             .cancel_mcp_logins(self.parts.host.output.session, None);
         self.parts.servers.close().await;
+        // The clients also get the ends of the jobs.
+        self.parts.host.output.end_clients();
     }
 }
 
@@ -356,11 +368,12 @@ pub(super) async fn close_plugins(shared: &Shared, script: &ScriptSession) {
 impl Drop for LiveSession {
     fn drop(&mut self) {
         self.parts.host.output.end_views();
+        self.parts.host.output.end_clients();
         self.parts.host.closed.cancel();
     }
 }
 
-/// The updates of one session on their way to the observer.
+/// The updates of one session on their way to its views.
 struct Output {
     session: SessionId,
     observer: Rc<dyn Observer>,
@@ -381,14 +394,19 @@ struct Sent {
     gone: HashSet<InputId>,
     /// The open questions that appear in snapshots and live updates.
     questions: BTreeMap<InteractionId, Question>,
-    /// The listeners of the session: the observer of the app first, then the private views.
+    /// The listener of each view.
     listeners: Vec<Listener>,
     /// The id of the last view.
     last_view: u64,
 }
 
-/// The id of the listener that gives the updates to the observer of the app. It lives as long as the output.
-const OBSERVER: u64 = 0;
+/// Who reads a view. The close of a session ends the views of the plugins first, because the cleanup of a plugin can
+/// wait for the end of its handle. The views of the clients also get the ends of the jobs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Audience {
+    Plugin,
+    Client,
+}
 
 impl Sent {
     /// Whether `update` goes out. A late `inputAccepted` of an input that left does not.
@@ -407,11 +425,6 @@ impl Sent {
             _ => {}
         }
         true
-    }
-
-    /// The listener of the observer of the app.
-    fn observer(&mut self) -> &mut Listener {
-        &mut self.listeners[0]
     }
 
     /// The updates that show the session: `settings`, the events and pending inputs of `loaded`, the live state of
@@ -452,15 +465,16 @@ impl Sent {
     }
 }
 
-/// A listener of a session: the observer of the app, or a private view.
+/// The listener of a view of a session.
 struct Listener {
     id: u64,
+    audience: Audience,
     sink: ViewSink,
     /// The updates that wait for the snapshot of a read, or `None` while no read runs.
     waiting: Option<Vec<SessionUpdate>>,
 }
 
-/// A private listener of an open session. Its drop ends it.
+/// A view of an open session. Its drop ends it.
 pub(crate) struct View {
     output: Weak<Output>,
     id: u64,
@@ -505,26 +519,8 @@ struct Question {
 }
 
 impl Output {
-    /// The output of the session `session`. The observer gets each update as its first listener.
+    /// The output of the session `session`. The observer gets its notices and the requests of its plugins.
     fn new(session: SessionId, observer: Rc<dyn Observer>, last_question: Rc<Cell<u64>>, facts: Rc<Facts>) -> Self {
-        let notified = Rc::clone(&observer);
-        let send = move |update: SessionUpdate| {
-            notified.notify(ServerNotification::SessionUpdate(Box::new(SessionUpdateParams {
-                session_id: session,
-                update,
-            })));
-        };
-        // The observer reads a snapshot as its updates.
-        let sink: ViewSink = Rc::new(move |event| match event {
-            ViewEvent::Snapshot(snapshot) => snapshot.updates.into_iter().for_each(&send),
-            ViewEvent::Update(update) => send(update),
-            ViewEvent::Closed => {}
-        });
-        let observer_listener = Listener {
-            id: OBSERVER,
-            sink,
-            waiting: None,
-        };
         Output {
             session,
             observer,
@@ -534,7 +530,7 @@ impl Output {
                 ended: false,
                 gone: HashSet::new(),
                 questions: BTreeMap::new(),
-                listeners: vec![observer_listener],
+                listeners: Vec::new(),
                 last_view: 0,
             }),
             last_question,
@@ -573,12 +569,13 @@ impl Output {
     }
 
     /// Add a listener with `sink`. It keeps the updates until [`Output::show`] sends its snapshot.
-    fn watch(self: &Rc<Self>, sink: ViewSink) -> View {
+    fn watch(self: &Rc<Self>, audience: Audience, sink: ViewSink) -> View {
         let mut sent = self.sent.borrow_mut();
         sent.last_view += 1;
         let id = sent.last_view;
         sent.listeners.push(Listener {
             id,
+            audience,
             sink,
             waiting: Some(Vec::new()),
         });
@@ -611,17 +608,26 @@ impl Output {
         }
     }
 
-    /// Send each view its end, and remove the views. Tell each watch of the facts that the session closed. A later open
-    /// of the session starts new views. The observer stays.
+    /// End the views of the plugins, and tell each watch of the facts that the session closed.
     fn end_views(&self) {
-        let views: Vec<_> = {
-            let mut sent = self.sent.borrow_mut();
-            sent.ended = true;
-            sent.listeners
-                .extract_if(.., |listener| listener.id != OBSERVER)
-                .collect()
-        };
+        self.sent.borrow_mut().ended = true;
         self.facts.closed(self.session);
+        self.end(Audience::Plugin);
+    }
+
+    /// End the views of the clients.
+    fn end_clients(&self) {
+        self.end(Audience::Client);
+    }
+
+    /// Send each view of `audience` its end, and remove it. A later open of the session starts new views.
+    fn end(&self, audience: Audience) {
+        let views: Vec<_> = self
+            .sent
+            .borrow_mut()
+            .listeners
+            .extract_if(.., |listener| listener.audience == audience)
+            .collect();
         for view in views {
             (view.sink)(ViewEvent::Closed);
         }
@@ -697,47 +703,21 @@ impl Output {
         Ok(())
     }
 
-    /// Tell the observer about the session.
+    /// Send a notice of yuke about the session.
     fn notice(&self, level: NoticeLevel, text: &str) {
-        self.observer.notify(ServerNotification::Notice(NoticeParams {
+        self.observer.notice(NoticeParams {
             session_id: Some(self.session),
             level,
             source: SOURCE.to_owned(),
             text: text.to_owned(),
-        }));
+        });
     }
 }
 
-// A turn sends its updates through the output, so they wait while a load runs.
+// A turn sends its updates through the output, so they wait while a view reads its snapshot.
 impl SessionObserver for Output {
     fn update(&self, update: SessionUpdate) {
         self.publish(update);
-    }
-}
-
-/// Keeps the updates of a session for the observer while a load reads its saved events. Its drop sends the kept updates
-/// that no snapshot took.
-struct Hold<'a> {
-    output: &'a Output,
-}
-
-impl<'a> Hold<'a> {
-    fn start(output: &'a Output) -> Self {
-        output.sent.borrow_mut().observer().waiting.get_or_insert_with(Vec::new);
-        Hold { output }
-    }
-}
-
-impl Drop for Hold<'_> {
-    fn drop(&mut self) {
-        let (sink, waiting) = {
-            let mut sent = self.output.sent.borrow_mut();
-            let observer = sent.observer();
-            (Rc::clone(&observer.sink), observer.waiting.take().unwrap_or_default())
-        };
-        for update in waiting {
-            sink(ViewEvent::Update(update));
-        }
     }
 }
 
@@ -753,6 +733,11 @@ impl Parts {
                     self.host.handled.send_replace(accepted);
                     // A failure leaves its input saved for the next wake. A session with no holder gets no wake, so
                     // the countdown starts after a failure too.
+                    if let Some(service) = self.host.service.upgrade() {
+                        service.report_idle(self.host.output.session);
+                    }
+                }
+                () = self.host.released.notified() => {
                     if let Some(service) = self.host.service.upgrade() {
                         service.report_idle(self.host.output.session);
                     }
@@ -775,7 +760,7 @@ impl Parts {
         }
     }
 
-    /// Mark a turn as running, tell the observer, and give the token of the turn. `None` after the close.
+    /// Mark a turn as running, tell the views, and give the token of the turn. `None` after the close.
     fn start_turn(&self) -> Option<CancellationToken> {
         let token = {
             let mut turn = self.turn.borrow_mut();
@@ -797,7 +782,7 @@ impl Parts {
         Some(token)
     }
 
-    /// Mark the session as idle, and tell the observer.
+    /// Mark the session as idle, and tell the views.
     fn finish_turn(&self) {
         *self.turn.borrow_mut() = None;
         self.host
@@ -1069,6 +1054,8 @@ struct Host {
     output: Rc<Output>,
     /// Wakes the task to run the waiting input. Many wakes before the task runs count as one.
     wake: Notify,
+    /// Tells the task that the last holder of the session left.
+    released: Notify,
     /// The inputs that the session accepted.
     accepted: Cell<u64>,
     /// The accepted inputs at the start of the last run of the turns that ended.
@@ -1107,7 +1094,7 @@ impl Host {
         self.shared.store.load(self.output.session, page).await
     }
 
-    /// Save `input`, show it to the observer, and wake the task. The task runs a turn when the session is idle. The
+    /// Save `input`, show it to the views, and wake the task. The task runs a turn when the session is idle. The
     /// first input saves the session.
     async fn accept(&self, input: Input) -> Result<InputId, StoreError> {
         self.save().await?;
@@ -1245,25 +1232,56 @@ mod tests {
     use crate::app::App;
     use crate::testing::{Place, with_key};
 
-    /// Keeps each session update that it receives.
-    #[derive(Default)]
-    struct Recorder(RefCell<Vec<SessionUpdate>>);
+    /// Drops each notice.
+    struct Silent;
 
-    impl Observer for Recorder {
-        fn notify(&self, notification: ServerNotification) {
-            if let ServerNotification::SessionUpdate(params) = notification {
-                self.0.borrow_mut().push(params.update);
-            }
+    impl Observer for Silent {
+        fn notice(&self, _notice: NoticeParams) {}
+    }
+
+    fn output() -> Rc<Output> {
+        Rc::new(Output::new(
+            SessionId::generate(),
+            Rc::new(Silent),
+            Rc::default(),
+            Rc::default(),
+        ))
+    }
+
+    /// Keeps each update of a client view of one output, without the updates of its snapshot.
+    struct Recorder {
+        updates: Rc<RefCell<Vec<SessionUpdate>>>,
+        _view: View,
+    }
+
+    impl Recorder {
+        fn start(output: &Rc<Output>) -> Recorder {
+            let updates = Rc::new(RefCell::new(Vec::new()));
+            let kept = Rc::clone(&updates);
+            let view = output.watch(
+                Audience::Client,
+                Rc::new(move |event| {
+                    if let ViewEvent::Update(update) = event {
+                        kept.borrow_mut().push(update);
+                    }
+                }),
+            );
+            output.show(view.id, settings(), nothing(), idle);
+            Recorder { updates, _view: view }
         }
     }
 
-    fn output(recorder: &Rc<Recorder>) -> Output {
-        Output::new(
-            SessionId::generate(),
-            Rc::clone(recorder) as Rc<dyn Observer>,
-            Rc::default(),
-            Rc::default(),
-        )
+    /// The read of a session without events and pending inputs.
+    fn nothing() -> Loaded {
+        Loaded {
+            events: Vec::new(),
+            pending: Vec::new(),
+        }
+    }
+
+    /// The live state of an idle session without jobs and MCP servers.
+    fn idle() -> (SessionState, Vec<Job>, Vec<McpServer>) {
+        (SessionState::Idle, Vec::new(), Vec::new())
     }
 
     fn settings() -> SessionSettings {
@@ -1346,14 +1364,13 @@ mod tests {
 
     #[test]
     fn a_view_can_change_output_and_answer_a_question_in_its_callback() {
-        let recorder = Rc::new(Recorder::default());
-        let output = Rc::new(output(&recorder));
+        let output = output();
         let weak = Rc::downgrade(&output);
         let events = Rc::new(RefCell::new(Vec::new()));
         let kept = Rc::clone(&events);
-        let view = output.watch(Rc::new(move |event| {
+        let sink: ViewSink = Rc::new(move |event| {
             let output = weak.upgrade().unwrap();
-            drop(output.watch(Rc::new(|_| {})));
+            drop(output.watch(Audience::Plugin, Rc::new(|_| {})));
             kept.borrow_mut().push(event.clone());
             if let ViewEvent::Update(SessionUpdate::Live(LiveUpdate::InteractionRequested(InteractionRequested {
                 interaction_id,
@@ -1364,16 +1381,9 @@ mod tests {
                     .answer_question(interaction_id, InteractionResponse::Cancelled)
                     .unwrap();
             }
-        }));
-        output.show(
-            view.id,
-            settings(),
-            Loaded {
-                events: Vec::new(),
-                pending: Vec::new(),
-            },
-            || (SessionState::Idle, Vec::new(), Vec::new()),
-        );
+        });
+        let view = output.watch(Audience::Plugin, sink);
+        output.show(view.id, settings(), nothing(), idle);
         let (id, mut answered) = output.open_question("guard", confirm());
         output.end_views();
 
@@ -1398,11 +1408,11 @@ mod tests {
 
     #[test]
     fn a_view_gets_its_snapshot_then_only_the_kept_updates_that_it_does_not_hold() {
-        let recorder = Rc::new(Recorder::default());
-        let output = Rc::new(output(&recorder));
+        let output = output();
+        let recorder = Recorder::start(&output);
         let (sink, events) = collector();
 
-        let view = output.watch(sink);
+        let view = output.watch(Audience::Plugin, sink);
         // The read holds the event 5 and the pending input 7.
         output.publish(accepted(7));
         output.publish(saved(5));
@@ -1414,9 +1424,7 @@ mod tests {
                 input: input(),
             }],
         };
-        output.show(view.id, settings(), loaded, || {
-            (SessionState::Idle, Vec::new(), Vec::new())
-        });
+        output.show(view.id, settings(), loaded, idle);
         output.publish(saved(6));
         drop(view);
         output.publish(saved(7));
@@ -1439,65 +1447,77 @@ mod tests {
                 ViewEvent::Update(saved(6)),
             ]
         );
-        // The observer gets each update as it comes, and no snapshot of the view.
+        // The other view gets each update as it comes, and no snapshot of this one.
         assert_eq!(
-            *recorder.0.borrow_mut(),
+            *recorder.updates.borrow_mut(),
             [accepted(7), saved(5), accepted(9), saved(6), saved(7)]
         );
     }
 
     #[test]
-    fn a_load_sends_its_snapshot_then_only_the_kept_updates_that_the_snapshot_does_not_hold() {
-        let recorder = Rc::new(Recorder::default());
-        let output = output(&recorder);
+    fn a_view_drops_the_kept_acceptance_of_an_input_that_its_snapshot_shows_as_consumed() {
+        let output = output();
+        let (sink, events) = collector();
 
-        output.publish(removed(1));
-        let hold = Hold::start(&output);
-        // The read holds the commit 5, which consumed the input 8, and the pending input 7.
-        output.publish(accepted(7));
+        let view = output.watch(Audience::Client, sink);
+        // The read holds the commit 5, which consumed the input 8.
         output.publish(accepted(8));
         output.publish(saved(5));
-        output.publish(accepted(9));
         output.publish(saved(6));
         output.publish(job());
         let loaded = Loaded {
             events: vec![stored(4), consuming(5, 8)],
-            pending: vec![yuke_protocol::PendingInput {
-                id: InputId(7),
-                input: input(),
-            }],
+            pending: Vec::new(),
         };
-        output.show(OBSERVER, settings(), loaded, || {
+        output.show(view.id, settings(), loaded, || {
             (SessionState::Running, vec![running_job()], Vec::new())
         });
-        drop(hold);
-        output.publish(removed(3));
 
         assert_eq!(
-            *recorder.0.borrow_mut(),
+            *events.borrow_mut(),
             [
-                removed(1),
-                SessionUpdate::Live(LiveUpdate::Settings(settings())),
-                saved(4),
-                SessionUpdate::Saved(consuming(5, 8)),
-                SessionUpdate::Live(LiveUpdate::State(StateUpdate {
-                    state: SessionState::Running
-                })),
-                accepted(7),
-                job(),
-                // The snapshot shows input 7 as pending and input 8 as consumed, so their kept copies are gone.
-                accepted(9),
-                saved(6),
-                job(),
-                removed(3),
+                ViewEvent::Snapshot(SessionSnapshot {
+                    updates: vec![
+                        SessionUpdate::Live(LiveUpdate::Settings(settings())),
+                        saved(4),
+                        SessionUpdate::Saved(consuming(5, 8)),
+                        SessionUpdate::Live(LiveUpdate::State(StateUpdate {
+                            state: SessionState::Running
+                        })),
+                        job(),
+                    ],
+                }),
+                ViewEvent::Update(saved(6)),
+                ViewEvent::Update(job()),
             ]
         );
     }
 
     #[test]
+    fn a_client_view_gets_the_updates_between_the_end_of_the_plugin_views_and_its_own_end() {
+        let output = output();
+        let (plugin_sink, plugin) = collector();
+        let (client_sink, client) = collector();
+        let plugin_view = output.watch(Audience::Plugin, plugin_sink);
+        let client_view = output.watch(Audience::Client, client_sink);
+        for view in [&plugin_view, &client_view] {
+            output.show(view.id, settings(), nothing(), idle);
+        }
+        plugin.borrow_mut().clear();
+        client.borrow_mut().clear();
+
+        output.end_views();
+        output.publish(job());
+        output.end_clients();
+
+        assert_eq!(*plugin.borrow_mut(), [ViewEvent::Closed]);
+        assert_eq!(*client.borrow_mut(), [ViewEvent::Update(job()), ViewEvent::Closed]);
+    }
+
+    #[test]
     fn an_input_accepted_that_comes_after_its_consumption_or_removal_is_dropped() {
-        let recorder = Rc::new(Recorder::default());
-        let output = output(&recorder);
+        let output = output();
+        let recorder = Recorder::start(&output);
 
         output.publish(SessionUpdate::Saved(consuming(5, 8)));
         output.publish(accepted(8));
@@ -1506,22 +1526,9 @@ mod tests {
         output.publish(accepted(10));
 
         assert_eq!(
-            *recorder.0.borrow_mut(),
+            *recorder.updates.borrow_mut(),
             [SessionUpdate::Saved(consuming(5, 8)), removed(9), accepted(10)]
         );
-    }
-
-    #[test]
-    fn a_load_that_fails_sends_the_kept_updates() {
-        let recorder = Rc::new(Recorder::default());
-        let output = output(&recorder);
-
-        let hold = Hold::start(&output);
-        output.publish(saved(5));
-        drop(hold);
-        output.publish(removed(1));
-
-        assert_eq!(*recorder.0.borrow_mut(), [saved(5), removed(1)]);
     }
 
     /// A question with the options `labels`.
@@ -1579,8 +1586,8 @@ mod tests {
 
     #[test]
     fn an_answer_closes_its_question_and_reaches_the_asker_once() {
-        let recorder = Rc::new(Recorder::default());
-        let output = output(&recorder);
+        let output = output();
+        let recorder = Recorder::start(&output);
 
         let (id, mut answered) = output.open_question("guard", confirm());
         let first = output.answer_question(id, answers(&[("go", &["Yes"], None)]));
@@ -1592,13 +1599,12 @@ mod tests {
             "{second:?}"
         );
         assert_eq!(answered.try_recv(), Ok(answers(&[("go", &["Yes"], None)])));
-        assert_eq!(*recorder.0.borrow_mut(), [requested(1, confirm()), closed(1)]);
+        assert_eq!(*recorder.updates.borrow_mut(), [requested(1, confirm()), closed(1)]);
     }
 
     #[test]
     fn an_answer_that_does_not_fit_its_questions_leaves_them_open() {
-        let recorder = Rc::new(Recorder::default());
-        let output = output(&recorder);
+        let output = output();
         let request = InteractionRequest::Questions {
             questions: vec![
                 question("db", &["SQLite", "Postgres"], true, true),
@@ -1648,53 +1654,49 @@ mod tests {
 
     #[test]
     fn a_dropped_wait_closes_its_question_and_a_later_answer_finds_none() {
-        let recorder = Rc::new(Recorder::default());
-        let output = output(&recorder);
+        let output = output();
+        let recorder = Recorder::start(&output);
 
         let (id, _answered) = output.open_question("guard", confirm());
         drop(OpenQuestion { output: &output, id });
         let late = output.answer_question(id, InteractionResponse::Cancelled);
 
         assert!(matches!(late, Err(AppError::NoInteraction(_))), "{late:?}");
-        assert_eq!(*recorder.0.borrow_mut(), [requested(1, confirm()), closed(1)]);
+        assert_eq!(*recorder.updates.borrow_mut(), [requested(1, confirm()), closed(1)]);
     }
 
     #[test]
-    fn a_load_sends_each_open_question() {
-        let recorder = Rc::new(Recorder::default());
-        let output = output(&recorder);
+    fn a_snapshot_holds_each_open_question() {
+        let output = output();
+        let (sink, events) = collector();
 
         let (first, _first) = output.open_question("guard", confirm());
-        let hold = Hold::start(&output);
-        // The second question opens during the load, and the third opens and closes during it.
+        let view = output.watch(Audience::Client, sink);
+        // The second question opens during the read, and the third opens and closes during it.
         let (_second, _second_answer) = output.open_question("guard", confirm());
         let (third, _third_answer) = output.open_question("guard", confirm());
         output.close_question(third);
-        let loaded = Loaded {
-            events: Vec::new(),
-            pending: Vec::new(),
-        };
-        output.show(OBSERVER, settings(), loaded, || {
-            (SessionState::Idle, Vec::new(), Vec::new())
-        });
-        drop(hold);
+        output.show(view.id, settings(), nothing(), idle);
         output.close_question(first);
 
         assert_eq!(
-            *recorder.0.borrow_mut(),
+            *events.borrow_mut(),
             [
-                requested(1, confirm()),
-                SessionUpdate::Live(LiveUpdate::Settings(settings())),
-                SessionUpdate::Live(LiveUpdate::State(StateUpdate {
-                    state: SessionState::Idle
-                })),
-                requested(1, confirm()),
-                requested(2, confirm()),
+                ViewEvent::Snapshot(SessionSnapshot {
+                    updates: vec![
+                        SessionUpdate::Live(LiveUpdate::Settings(settings())),
+                        SessionUpdate::Live(LiveUpdate::State(StateUpdate {
+                            state: SessionState::Idle
+                        })),
+                        requested(1, confirm()),
+                        requested(2, confirm()),
+                    ],
+                }),
                 // A client drops the second copy of question 2.
-                requested(2, confirm()),
-                requested(3, confirm()),
-                closed(3),
-                closed(1),
+                ViewEvent::Update(requested(2, confirm())),
+                ViewEvent::Update(requested(3, confirm())),
+                ViewEvent::Update(closed(3)),
+                ViewEvent::Update(closed(1)),
             ]
         );
     }
@@ -1707,15 +1709,9 @@ mod tests {
         );
         let machine = place.machine(Box::new(with_key), Box::new(ScriptedTransport::default()));
         let store = open_store(&place.paths.data).await.unwrap();
-        let app = App::start(
-            machine,
-            RunMode::Print,
-            Rc::new(Recorder::default()),
-            store,
-            Rc::new(TokioTimer),
-        )
-        .await
-        .unwrap();
+        let app = App::start(machine, RunMode::Print, Rc::new(Silent), store, Rc::new(TokioTimer))
+            .await
+            .unwrap();
         let first = SessionSettings {
             model: ModelReference {
                 provider: "minimax".to_owned(),

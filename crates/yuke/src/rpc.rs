@@ -1,13 +1,17 @@
 //! `yuke --rpc`: the protocol server. Each line is one JSON-RPC message. One process serves many sessions.
 //!
 //! Plain `--rpc` serves one client on stdin and stdout. The end of stdin ends the server. `--rpc --listen` serves the
-//! clients of a Unix socket, one at a time. The sessions, turns, and jobs outlive each client. `--rpc --connect` joins
-//! stdin and stdout to such a socket.
+//! clients of a Unix socket, many at a time. A turn and its jobs outlive their client. `--rpc --connect` joins stdin and
+//! stdout to such a socket.
+//!
+//! The requests of one client for one session run in their order, and so do its logins and its plugin requests. The
+//! others run at the same time, so a slow request holds up no other session and no other client.
 
+mod hub;
 #[cfg(test)]
 mod tests;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::future::Future;
@@ -21,17 +25,17 @@ use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot};
-use tokio::task::{AbortHandle, JoinHandle};
+use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 use yuke_agent::{EventPage, StoreError};
 use yuke_protocol::{
-    ClientNotification, ClientRequest, EmptyParams, EmptyResult, ExtensionCancelParams, ExtensionRequestParams,
-    GetBlobResult, Implementation, InitializeResult, Input, InputKind, InputResult, InputSource, InstanceId, JsonRpc,
-    ListEventsResult, ListJobsResult, ListMcpServersResult, LoadHistory, Notification, PROTOCOL_VERSION,
-    RemoveInputResult, Request, RequestId, Response, ResponseError, ResponseOutcome, ServerNotification, ServerRequest,
-    ServerResult, SessionId, SessionResult,
+    ClientNotification, ClientRequest, EmptyParams, EmptyResult, GetBlobResult, Implementation, InitializeParams,
+    InitializeResult, Input, InputKind, InputResult, InputSource, InstanceId, JsonRpc, ListEventsResult,
+    ListJobsResult, ListMcpServersResult, LoadHistory, Notification, PROTOCOL_VERSION, RemoveInputResult, Request,
+    RequestId, Response, ResponseError, ResponseOutcome, ServerResult, SessionId, SessionResult,
 };
 
-use crate::app::{Answer, App, AppError, Attachment, Machine, Observer, RunMode, TokioTimer, open_store, warn};
+use self::hub::{ClientId, Hub, Outlet};
+use crate::app::{App, AppError, Machine, RunMode, SessionService, Shared, TokioTimer, open_store, warn};
 use yuke_engine::chain_text;
 
 /// The most messages that wait in the queue to the client. A client that falls further behind loses its connection.
@@ -59,7 +63,7 @@ impl Stream {
 pub(crate) enum Clients {
     /// One client, such as stdin and stdout. The end of this client ends the server.
     One(Stream),
-    /// The clients of a Unix socket, one after another.
+    /// The clients of a Unix socket.
     Socket(Socket),
 }
 
@@ -88,7 +92,7 @@ impl Socket {
             .truncate(false)
             .open(path.with_added_extension("lock"))
             .map_err(failure)?;
-        // A check by a connection would be a client, and that client would replace the active one.
+        // A check by a connection would be a client of that server.
         match lock.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
@@ -131,9 +135,8 @@ impl Drop for Socket {
     }
 }
 
-/// Serve `clients` until `shutdown` comes, or until the one client ends. A new client of the socket replaces the
-/// active one. The connection that is open at the end gets the updates of the shutdown, and it has `drain_limit` to
-/// read the last messages.
+/// Serve `clients` until `shutdown` comes, or until the one client ends. The clients that are connected at the end get
+/// the updates of the shutdown, and each has `drain_limit` to read its last messages.
 ///
 /// # Errors
 ///
@@ -144,13 +147,13 @@ pub(crate) async fn serve(
     clients: Clients,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
-    let active = Rc::new(ActiveClient::default());
+    let hub = Rc::new(Hub::default());
     // The one client connects before the start, so it gets the notices of the start.
-    let (mut current, socket) = match clients {
-        Clients::One(stream) => (Some(Connection::open(stream, &active)), None),
+    let (only, socket) = match clients {
+        Clients::One(stream) => (Some(Connection::open(stream, &hub)), None),
         Clients::Socket(socket) => (None, Some(socket)),
     };
-    let observer = Rc::clone(&active) as Rc<dyn Observer>;
+    let observer = Rc::new(Outlet(Rc::clone(&hub)));
     let started = async {
         let store = open_store(&machine.paths.data).await?;
         App::start(machine, RunMode::Server, observer, store, Rc::new(TokioTimer)).await
@@ -158,57 +161,109 @@ pub(crate) async fn serve(
     let app = match started.await {
         Ok(app) => app,
         Err(error) => {
-            active.detach();
-            if let Some(connection) = current {
-                connection.close(drain_limit).await;
-            }
+            hub.disconnect_all(drain_limit).await;
             return Err(error);
         }
     };
-    let mut server = Server {
-        app,
-        active: Rc::clone(&active),
+    hub.set_sessions(app.sessions());
+    let server = Rc::new(Server {
+        sessions: Rc::clone(app.sessions()),
+        shared: Rc::clone(app.shared()),
+        app: tokio::sync::Mutex::new(Some(app)),
+        hub: Rc::clone(&hub),
         instance_id: InstanceId::generate(),
-        attachments: HashMap::new(),
-    };
+        stopping: Cell::new(false),
+    });
+    let running = Rc::new(Running::default());
+    // The drop of the set ends each reader, and the end of the readers ends the requests.
+    let mut readers = JoinSet::new();
+    if let Some(connection) = only {
+        readers.spawn_local(read(connection, Rc::clone(&server), Rc::clone(&running)));
+    }
     tokio::pin!(shutdown);
     let mut failure = None;
-    // Each request runs to its end before the next client or the shutdown, because the methods of the app are not cancel
-    // safe. The answers of the client wait behind it too, so a method must not wait for a plugin request.
     loop {
         tokio::select! {
             () = &mut shutdown => break,
             stream = accept(socket.as_ref()) => match stream {
                 Ok(stream) => {
-                    if let Some(old) = current.take() {
-                        old.retire(&active, drain_limit);
-                    }
-                    current = Some(Connection::open(stream, &active));
+                    let connection = Connection::open(stream, &hub);
+                    readers.spawn_local(read(connection, Rc::clone(&server), Rc::clone(&running)));
                 }
                 Err(error) => {
                     failure = Some(error);
                     break;
                 }
             },
-            line = next_line(&mut current) => match (line, current.as_mut()) {
-                (Some(line), Some(connection)) => server.handle(connection, &line).await,
-                _ if socket.is_none() => break,
-                _ => {
-                    if let Some(old) = current.take() {
-                        old.retire(&active, drain_limit);
-                    }
+            Some(ended) = readers.join_next() => match ended {
+                Ok(client) if socket.is_some() => {
+                    let hub = Rc::clone(&hub);
+                    tokio::task::spawn_local(async move { hub.disconnect(client, drain_limit).await });
                 }
+                // The one client still reads the updates of the shutdown.
+                Ok(_) => break,
+                Err(error) => warn(&format!("a connection failed: {error}")),
             },
         }
     }
-    // No client comes during the shutdown.
+    // No client comes during the shutdown. The connected ones can still answer a plugin that a running request waits for.
     drop(socket);
-    server.app.shutdown().await;
-    active.detach();
-    if let Some(connection) = current {
-        connection.close(drain_limit).await;
+    server.stopping.set(true);
+    running.wait().await;
+    if let Some(app) = server.app.lock().await.take() {
+        app.shutdown().await;
     }
+    drop(readers);
+    hub.disconnect_all(drain_limit).await;
     failure.map_or(Ok(()), Err)
+}
+
+/// Handle each line of `connection` until its end, and give its client. The client answers no request after it.
+async fn read(mut connection: Connection, server: Rc<Server>, running: Rc<Running>) -> ClientId {
+    loop {
+        let line = tokio::select! {
+            line = connection.lines.next_line() => line,
+            () = connection.writer.sender.closed() => break,
+        };
+        match line {
+            Ok(Some(line)) => server.handle(&mut connection, &running, &line),
+            Ok(None) => break,
+            Err(error) => {
+                warn(&format!("the input broke: {error}"));
+                break;
+            }
+        }
+    }
+    server.hub.release(connection.client);
+    connection.client
+}
+
+/// The requests that run now. The methods of the app are not cancel safe, so the shutdown waits for them.
+#[derive(Default)]
+struct Running(RefCell<JoinSet<()>>);
+
+impl Running {
+    fn start(&self, request: impl Future<Output = ()> + 'static) {
+        let mut tasks = self.0.borrow_mut();
+        while let Some(ended) = tasks.try_join_next() {
+            report(ended);
+        }
+        tasks.spawn_local(request);
+    }
+
+    /// Wait until no request runs.
+    async fn wait(&self) {
+        while let Some(ended) = std::future::poll_fn(|context| self.0.borrow_mut().poll_join_next(context)).await {
+            report(ended);
+        }
+    }
+}
+
+/// Warn about a request that panicked.
+fn report(ended: Result<(), tokio::task::JoinError>) {
+    if let Err(error) = ended {
+        warn(&format!("a request failed: {error}"));
+    }
 }
 
 /// The next client of `socket`. With no socket, it never comes.
@@ -216,23 +271,6 @@ async fn accept(socket: Option<&Socket>) -> Result<Stream, String> {
     match socket {
         Some(socket) => socket.accept().await,
         None => std::future::pending().await,
-    }
-}
-
-/// The next line of the active client, or `None` when its connection ends. With no active client, it never comes.
-async fn next_line(current: &mut Option<Connection>) -> Option<String> {
-    let Some(connection) = current else {
-        return std::future::pending().await;
-    };
-    tokio::select! {
-        line = connection.lines.next_line() => match line {
-            Ok(line) => line,
-            Err(error) => {
-                warn(&format!("the input broke: {error}"));
-                None
-            }
-        },
-        () = connection.writer.sender.closed() => None,
     }
 }
 
@@ -272,56 +310,44 @@ pub(crate) async fn connect(
 
 /// Answers the requests of the clients with the app.
 struct Server {
-    app: App,
-    /// Gets the answers of the client to the requests of the plugins.
-    active: Rc<ActiveClient>,
+    sessions: Rc<SessionService>,
+    shared: Rc<Shared>,
+    /// A reload changes the app, and the shutdown takes it.
+    app: tokio::sync::Mutex<Option<App>>,
+    hub: Rc<Hub>,
     instance_id: InstanceId,
-    /// The sessions that the clients created, forked, or loaded. A client holds each one until `session/close`, also
-    /// after it disconnects.
-    attachments: HashMap<SessionId, Attachment>,
+    /// The shutdown started, so each new request fails.
+    stopping: Cell<bool>,
 }
 
 impl Server {
-    /// Answer one line: a request gets a response. A notification, and an answer to a request of a plugin, get none.
-    async fn handle(&mut self, connection: &mut Connection, line: &str) {
+    /// Start what one line of `connection` asks. A request gets a response. A notification, and an answer to a request
+    /// of a plugin, get none.
+    fn handle(self: &Rc<Self>, connection: &mut Connection, running: &Running, line: &str) {
+        let refuse = |id, code, message: &str| connection.writer.respond(id, Err(error_with(code, message)));
         let value: serde_json::Value = match serde_json::from_str(line) {
             Ok(value) => value,
             Err(error) => {
-                return connection.respond(
-                    None,
-                    Err(error_with(
-                        ResponseError::PARSE_ERROR,
-                        &format!("the message is no JSON: {error}"),
-                    )),
-                );
+                let message = format!("the message is no JSON: {error}");
+                return refuse(None, ResponseError::PARSE_ERROR, &message);
             }
         };
         if !value.is_object() {
-            return connection.respond(
-                None,
-                Err(error_with(
-                    ResponseError::INVALID_REQUEST,
-                    "the message is no JSON object: the protocol has no batches",
-                )),
-            );
+            let message = "the message is no JSON object: the protocol has no batches";
+            return refuse(None, ResponseError::INVALID_REQUEST, message);
         }
         if value.get("id").is_none() {
             match serde_json::from_value::<Notification<ClientNotification>>(value) {
-                Ok(Notification {
-                    message: ClientNotification::Cancel(params),
-                    ..
-                }) => self.app.sessions().cancel(params.session_id),
-                Ok(Notification {
-                    message: ClientNotification::Background(params),
-                    ..
-                }) => self.app.sessions().background(params.session_id),
+                // The shutdown ends each turn itself.
+                Ok(_) if self.stopping.get() => {}
+                Ok(notification) => self.notified(connection, running, notification.message),
                 Err(error) => warn(&format!("a notification does not read: {error}")),
             }
             return;
         }
         if value.get("method").is_none() && (value.get("result").is_some() || value.get("error").is_some()) {
             match serde_json::from_value::<Response>(value) {
-                Ok(response) => self.active.answer(response),
+                Ok(response) => self.hub.answer(connection.client, response),
                 Err(error) => warn(&format!("an answer does not read: {error}")),
             }
             return;
@@ -340,55 +366,95 @@ impl Server {
         };
         let request = match serde_json::from_value::<Request<ClientRequest>>(value) {
             Ok(request) => request,
-            Err(error) => return connection.respond(id, Err(error_with(code, &error.to_string()))),
+            Err(error) => return refuse(id, code, &error.to_string()),
         };
-        let result = if !connection.initialized && !matches!(request.call, ClientRequest::Initialize(_)) {
-            Err(error_with(ResponseError::NOT_INITIALIZED, "send initialize first"))
-        } else if let ClientRequest::StopJob(params) = request.call {
-            // A plugin sets no limit on the end of its job, so this wait must leave the connection free to read.
-            let (sessions, writer) = (Rc::clone(self.app.sessions()), connection.writer.clone());
-            tokio::task::spawn_local(async move {
-                let stopped = sessions.stop_job(params.session_id, &params.job_id).await;
-                let answer = stopped
-                    .map(|()| ServerResult::StopJob(EmptyResult {}))
-                    .map_err(|error| response_error(&error));
-                writer.respond(Some(request.id), answer);
-            });
-            return;
-        } else {
-            connection.initialized = true;
-            self.dispatch(request.call)
-                .await
-                .map_err(|error| response_error(&error))
-        };
-        connection.respond(Some(request.id), result);
+        if self.stopping.get() {
+            return connection.writer.respond(id, Err(response_error(&AppError::Stopped)));
+        }
+        match request.call {
+            ClientRequest::Initialize(params) => {
+                let result = self.initialize(connection.client, params);
+                connection.initialized |= result.is_ok();
+                connection.writer.respond(id, result);
+            }
+            _ if !connection.initialized => {
+                refuse(id, ResponseError::NOT_INITIALIZED, "send initialize first");
+            }
+            // A plugin sets no limit on the end of its job. The shutdown stops the job, so it must not wait for this.
+            ClientRequest::StopJob(params) => {
+                let (sessions, writer) = (Rc::clone(&self.sessions), connection.writer.clone());
+                tokio::task::spawn_local(async move {
+                    let stopped = sessions.stop_job(params.session_id, &params.job_id).await;
+                    let answer = stopped
+                        .map(|()| ServerResult::StopJob(EmptyResult {}))
+                        .map_err(|error| response_error(&error));
+                    writer.respond(id, answer);
+                });
+            }
+            call => {
+                let turn = lane_of(&call).map(|lane| connection.lanes.enter(lane));
+                let (server, client, writer) = (Rc::clone(self), connection.client, connection.writer.clone());
+                running.start(async move {
+                    let _turn = match turn {
+                        Some(turn) => Some(turn.wait().await),
+                        None => None,
+                    };
+                    let result = server.dispatch(client, call).await;
+                    writer.respond(id, result.map_err(|error| response_error(&error)));
+                });
+            }
+        }
     }
 
-    /// Do what `call` asks of the app, and answer its result.
+    /// Do what `notification` asks after the earlier requests of `connection` for its session.
+    fn notified(&self, connection: &mut Connection, running: &Running, notification: ClientNotification) {
+        let (ClientNotification::Cancel(params) | ClientNotification::Background(params)) = &notification;
+        let turn = connection.lanes.enter(Lane::Session(params.session_id));
+        let sessions = Rc::clone(&self.sessions);
+        running.start(async move {
+            let _turn = turn.wait().await;
+            match notification {
+                ClientNotification::Cancel(params) => sessions.cancel(params.session_id),
+                ClientNotification::Background(params) => sessions.background(params.session_id),
+            }
+        });
+    }
+
+    fn initialize(&self, client: ClientId, params: InitializeParams) -> Result<ServerResult, ResponseError> {
+        self.hub
+            .serve_extensions(client, params.extensions)
+            .map_err(|extension| {
+                let message = format!("another client answers the requests of the plugin {extension}");
+                error_with(ResponseError::EXTENSION_OWNED, &message)
+            })?;
+        // The server speaks one version, so it answers that one.
+        Ok(ServerResult::Initialize(InitializeResult {
+            protocol_version: PROTOCOL_VERSION,
+            agent_info: Implementation {
+                name: "yuke".to_owned(),
+                title: None,
+                version: env!("YUKE_VERSION").to_owned(),
+            },
+            instance_id: self.instance_id,
+        }))
+    }
+
+    /// Do what `call` of `client` asks of the app, and answer its result.
     #[expect(clippy::too_many_lines, reason = "one short arm per method of the protocol")]
-    async fn dispatch(&mut self, call: ClientRequest) -> Result<ServerResult, AppError> {
-        let app = &self.app;
+    async fn dispatch(&self, client: ClientId, call: ClientRequest) -> Result<ServerResult, AppError> {
+        let (sessions, shared) = (&self.sessions, &self.shared);
         match call {
-            ClientRequest::Initialize(_) => {
-                // The server speaks one version, so it answers that one.
-                Ok(ServerResult::Initialize(InitializeResult {
-                    protocol_version: PROTOCOL_VERSION,
-                    agent_info: Implementation {
-                        name: "yuke".to_owned(),
-                        title: None,
-                        version: env!("YUKE_VERSION").to_owned(),
-                    },
-                    instance_id: self.instance_id,
-                }))
+            ClientRequest::Initialize(_) | ClientRequest::StopJob(_) => {
+                unreachable!("`handle` answers this request")
             }
             ClientRequest::NewSession(params) => {
-                let session_id = app.sessions().create(params.settings, params.parent).await?;
-                self.attachments.insert(session_id, app.sessions().attach(session_id)?);
+                let session_id = sessions.create(params.settings, params.parent).await?;
+                self.hub.hold(client, session_id)?;
                 Ok(ServerResult::NewSession(SessionResult { session_id }))
             }
             ClientRequest::ForkSession(params) => {
-                let session_id = app.sessions().fork(params.session_id, params.through).await?;
-                self.attachments.insert(session_id, app.sessions().attach(session_id)?);
+                let session_id = sessions.fork(params.session_id, params.through).await?;
+                self.hub.hold(client, session_id)?;
                 Ok(ServerResult::ForkSession(SessionResult { session_id }))
             }
             ClientRequest::LoadSession(params) => {
@@ -399,51 +465,45 @@ impl Server {
                     },
                     LoadHistory::After { after } => EventPage::After(Some(after)),
                 };
-                app.sessions().load(params.session_id, page).await?;
-                // A new attachment replaces the one of an earlier open of the same id.
-                let attachment = app.sessions().attach(params.session_id)?;
-                self.attachments.insert(params.session_id, attachment);
+                self.hub.load(client, params.session_id, page).await?;
                 Ok(ServerResult::LoadSession(EmptyResult {}))
             }
+            ClientRequest::UnsubscribeSession(params) => {
+                self.hub.unsubscribe(client, params.session_id);
+                Ok(ServerResult::UnsubscribeSession(EmptyResult {}))
+            }
             ClientRequest::ListEvents(params) => Ok(ServerResult::ListEvents(ListEventsResult {
-                events: app
-                    .sessions()
+                events: sessions
                     .events_before(params.session_id, params.before, params.limit as usize)
                     .await?,
             })),
             ClientRequest::CloseSession(params) => {
-                app.sessions().close(params.session_id).await?;
-                self.attachments.remove(&params.session_id);
+                sessions.close(params.session_id).await?;
                 Ok(ServerResult::CloseSession(EmptyResult {}))
             }
-            ClientRequest::ListSessions(params) => Ok(ServerResult::ListSessions(app.sessions().list(params).await?)),
-            ClientRequest::GetSession(params) => {
-                Ok(ServerResult::GetSession(app.sessions().get(params.session_id).await?))
-            }
-            ClientRequest::Login(params) => Ok(ServerResult::Login(app.shared().login(params.provider).await?.0)),
+            ClientRequest::ListSessions(params) => Ok(ServerResult::ListSessions(sessions.list(params).await?)),
+            ClientRequest::GetSession(params) => Ok(ServerResult::GetSession(sessions.get(params.session_id).await?)),
+            ClientRequest::Login(params) => Ok(ServerResult::Login(shared.login(params.provider).await?.0)),
             ClientRequest::CancelLogin(params) => {
-                app.shared().cancel_login(params.login_id)?;
+                shared.cancel_login(params.login_id)?;
                 Ok(ServerResult::CancelLogin(EmptyResult {}))
             }
             ClientRequest::Logout(params) => {
-                app.shared().logout(&params.provider).await?;
+                shared.logout(&params.provider).await?;
                 Ok(ServerResult::Logout(EmptyResult {}))
             }
             ClientRequest::SetApiKey(params) => {
-                app.shared().set_api_key(&params.provider, params.api_key).await?;
+                shared.set_api_key(&params.provider, params.api_key).await?;
                 Ok(ServerResult::SetApiKey(EmptyResult {}))
             }
-            ClientRequest::ListCatalog(params) => {
-                Ok(ServerResult::ListCatalog(app.shared().catalog(params.all).await?))
-            }
+            ClientRequest::ListCatalog(params) => Ok(ServerResult::ListCatalog(shared.catalog(params.all).await?)),
             ClientRequest::RemoveSession(params) => {
-                app.sessions().remove(params.session_id).await?;
+                sessions.remove(params.session_id).await?;
                 Ok(ServerResult::RemoveSession(EmptyResult {}))
             }
             ClientRequest::ListJobs(params) => Ok(ServerResult::ListJobs(ListJobsResult {
-                jobs: app.sessions().jobs(params.session_id)?,
+                jobs: sessions.jobs(params.session_id)?,
             })),
-            ClientRequest::StopJob(_) => unreachable!("`handle` answers this request"),
             ClientRequest::Input(params) => {
                 let input = Input::new(InputSource::User, InputKind::Message, params.content);
                 let input = match params.model_content {
@@ -452,231 +512,184 @@ impl Server {
                 }
                 .map_err(|error| AppError::Invalid(chain_text(&error)))?;
                 Ok(ServerResult::Input(InputResult {
-                    input_id: app.sessions().input(params.session_id, input).await?,
+                    input_id: sessions.input(params.session_id, input).await?,
                 }))
             }
             ClientRequest::ListMcpServers(params) => Ok(ServerResult::ListMcpServers(ListMcpServersResult {
-                servers: app.sessions().mcp_servers(params.session_id)?,
+                servers: sessions.mcp_servers(params.session_id)?,
             })),
             // The discovery of the OAuth metadata makes this future large.
             ClientRequest::McpLogin(params) => Ok(ServerResult::McpLogin(
-                Box::pin(app.sessions().mcp_login(params.session_id, &params.server))
-                    .await?
-                    .0,
+                Box::pin(sessions.mcp_login(params.session_id, &params.server)).await?.0,
             )),
             ClientRequest::McpCompleteLogin(params) => {
-                app.shared().complete_mcp_login(params.login_id, &params.redirect_url)?;
+                shared.complete_mcp_login(params.login_id, &params.redirect_url)?;
                 Ok(ServerResult::McpCompleteLogin(EmptyResult {}))
             }
             ClientRequest::McpCancelLogin(params) => {
-                app.shared().cancel_mcp_login(params.login_id)?;
+                shared.cancel_mcp_login(params.login_id)?;
                 Ok(ServerResult::McpCancelLogin(EmptyResult {}))
             }
             ClientRequest::McpLogout(params) => {
-                app.sessions().mcp_logout(params.session_id, &params.server).await?;
+                sessions.mcp_logout(params.session_id, &params.server).await?;
                 Ok(ServerResult::McpLogout(EmptyResult {}))
             }
             ClientRequest::InteractionRespond(params) => {
-                app.sessions()
-                    .respond(params.session_id, params.interaction_id, params.response)?;
+                sessions.respond(params.session_id, params.interaction_id, params.response)?;
                 Ok(ServerResult::InteractionRespond(EmptyResult {}))
             }
             ClientRequest::RemoveInput(params) => Ok(ServerResult::RemoveInput(RemoveInputResult {
-                removed: app.sessions().remove_input(params.session_id, params.input_id).await?,
+                removed: sessions.remove_input(params.session_id, params.input_id).await?,
             })),
             ClientRequest::SetSettings(params) => {
-                app.sessions().set_settings(params.session_id, params.settings).await?;
+                sessions.set_settings(params.session_id, params.settings).await?;
                 Ok(ServerResult::SetSettings(EmptyResult {}))
             }
             ClientRequest::RenameSession(params) => {
-                app.sessions().rename(params.session_id, params.title).await?;
+                sessions.rename(params.session_id, params.title).await?;
                 Ok(ServerResult::RenameSession(EmptyResult {}))
             }
             ClientRequest::UpdateCredential(params) => {
-                app.update_credential(params)?;
+                shared.update_credential(params)?;
                 Ok(ServerResult::UpdateCredential(EmptyResult {}))
             }
-            ClientRequest::ListPlugins(EmptyParams {}) => Ok(ServerResult::ListPlugins(app.shared().list_plugins()?)),
-            ClientRequest::SyncPlugins(EmptyParams {}) => {
-                Ok(ServerResult::SyncPlugins(app.shared().sync_plugins().await?))
-            }
-            ClientRequest::CheckPlugins(params) => {
-                Ok(ServerResult::CheckPlugins(app.shared().check_plugins(params).await?))
-            }
+            ClientRequest::ListPlugins(EmptyParams {}) => Ok(ServerResult::ListPlugins(shared.list_plugins()?)),
+            ClientRequest::SyncPlugins(EmptyParams {}) => Ok(ServerResult::SyncPlugins(shared.sync_plugins().await?)),
+            ClientRequest::CheckPlugins(params) => Ok(ServerResult::CheckPlugins(shared.check_plugins(params).await?)),
             ClientRequest::ApplyPlugins(params) => {
-                app.shared().apply_plugins(params).await?;
+                shared.apply_plugins(params).await?;
                 Ok(ServerResult::ApplyPlugins(EmptyResult {}))
             }
-            ClientRequest::FindPlugins(params) => {
-                Ok(ServerResult::FindPlugins(app.shared().find_plugins(params).await?))
-            }
-            ClientRequest::AddPlugins(params) => Ok(ServerResult::AddPlugins(app.shared().add_plugins(params).await?)),
+            ClientRequest::FindPlugins(params) => Ok(ServerResult::FindPlugins(shared.find_plugins(params).await?)),
+            ClientRequest::AddPlugins(params) => Ok(ServerResult::AddPlugins(shared.add_plugins(params).await?)),
             ClientRequest::RemovePlugin(params) => {
-                app.shared().remove_plugin(params).await?;
+                shared.remove_plugin(params).await?;
                 Ok(ServerResult::RemovePlugin(EmptyResult {}))
             }
             ClientRequest::ReloadProfile(EmptyParams {}) => {
-                self.app.reload().await?;
+                let mut app = self.app.lock().await;
+                app.as_mut().ok_or(AppError::Stopped)?.reload().await?;
                 Ok(ServerResult::ReloadProfile(EmptyResult {}))
             }
             ClientRequest::PutBlob(params) => Ok(ServerResult::PutBlob(
-                app.sessions().put_blob(params.session_id, params.data).await?,
+                sessions.put_blob(params.session_id, params.data).await?,
             )),
             ClientRequest::GetBlob(params) => Ok(ServerResult::GetBlob(GetBlobResult {
-                data: app.sessions().read_blob(params.session_id, params.blob).await?,
+                data: sessions.read_blob(params.session_id, params.blob).await?,
             })),
         }
     }
 }
 
-/// The connection of one client.
+/// What the requests of one client share when they run in their order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Lane {
+    Session(SessionId),
+    /// The stored credentials. A logout ends a login only after its start.
+    Logins,
+    /// The files of the profile. A reload reads what the plugin requests before it wrote.
+    Profile,
+}
+
+/// The lane of `call`, or `None` for a request that needs no order.
+fn lane_of(call: &ClientRequest) -> Option<Lane> {
+    let session = match call {
+        ClientRequest::Login(_)
+        | ClientRequest::Logout(_)
+        | ClientRequest::SetApiKey(_)
+        | ClientRequest::McpLogin(_)
+        | ClientRequest::McpLogout(_) => return Some(Lane::Logins),
+        ClientRequest::ListPlugins(_)
+        | ClientRequest::SyncPlugins(_)
+        | ClientRequest::CheckPlugins(_)
+        | ClientRequest::ApplyPlugins(_)
+        | ClientRequest::FindPlugins(_)
+        | ClientRequest::AddPlugins(_)
+        | ClientRequest::RemovePlugin(_)
+        | ClientRequest::ReloadProfile(_) => return Some(Lane::Profile),
+        ClientRequest::NewSession(params) => params.parent?,
+        ClientRequest::ForkSession(params) => params.session_id,
+        ClientRequest::LoadSession(params) => params.session_id,
+        ClientRequest::ListEvents(params) => params.session_id,
+        ClientRequest::UnsubscribeSession(params)
+        | ClientRequest::CloseSession(params)
+        | ClientRequest::ListJobs(params)
+        | ClientRequest::ListMcpServers(params) => params.session_id,
+        ClientRequest::Input(params) => params.session_id,
+        ClientRequest::RemoveInput(params) => params.session_id,
+        ClientRequest::SetSettings(params) => params.session_id,
+        ClientRequest::RenameSession(params) => params.session_id,
+        ClientRequest::GetSession(params) => params.session_id,
+        ClientRequest::RemoveSession(params) => params.session_id,
+        ClientRequest::PutBlob(params) => params.session_id,
+        ClientRequest::GetBlob(params) => params.session_id,
+        ClientRequest::Initialize(_)
+        | ClientRequest::StopJob(_)
+        | ClientRequest::ListSessions(_)
+        | ClientRequest::ListCatalog(_)
+        | ClientRequest::UpdateCredential(_)
+        | ClientRequest::InteractionRespond(_)
+        | ClientRequest::McpCompleteLogin(_)
+        | ClientRequest::McpCancelLogin(_)
+        | ClientRequest::CancelLogin(_) => return None,
+    };
+    Some(Lane::Session(session))
+}
+
+/// The order of the requests of one client: the end of the last request of each lane.
+#[derive(Default)]
+struct Lanes(HashMap<Lane, oneshot::Receiver<()>>);
+
+/// The place of one request in its lane. Its drop lets the next request run.
+struct Turn {
+    before: Option<oneshot::Receiver<()>>,
+    _done: oneshot::Sender<()>,
+}
+
+impl Lanes {
+    /// Take the place after the last request of `lane`.
+    fn enter(&mut self, lane: Lane) -> Turn {
+        // A closed channel belongs to a request that ended, so the lanes hold only the running ones.
+        self.0
+            .retain(|_, last| matches!(last.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+        let (done, last) = oneshot::channel();
+        Turn {
+            before: self.0.insert(lane, last),
+            _done: done,
+        }
+    }
+}
+
+impl Turn {
+    /// Wait for the end of the request before.
+    async fn wait(mut self) -> Turn {
+        if let Some(before) = self.before.take() {
+            // The sender only drops, so the end of the wait is always an error.
+            _ = before.await;
+        }
+        self
+    }
+}
+
+/// The input of one client, and the writer of its output.
 struct Connection {
+    client: ClientId,
     lines: Lines<BufReader<Box<dyn AsyncRead + Unpin>>>,
     writer: Writer,
-    written: JoinHandle<()>,
+    lanes: Lanes,
     initialized: bool,
 }
 
 impl Connection {
-    /// Start writing to the output of `stream`, and make it the connection of `active`.
-    fn open(stream: Stream, active: &ActiveClient) -> Connection {
+    /// Start writing to the output of `stream`, and add its client to `hub`.
+    fn open(stream: Stream, hub: &Hub) -> Connection {
         let (writer, written) = Writer::start(stream.output);
-        active.attach(writer.clone());
         Connection {
+            client: hub.connect(writer.clone(), written),
             lines: BufReader::new(stream.input).lines(),
             writer,
-            written,
+            lanes: Lanes::default(),
             initialized: false,
-        }
-    }
-
-    fn respond(&self, id: Option<RequestId>, result: Result<ServerResult, ResponseError>) {
-        self.writer.respond(id, result);
-    }
-
-    /// Take this connection from `active`, and close it in the background.
-    fn retire(self, active: &ActiveClient, drain_limit: Duration) {
-        active.detach();
-        tokio::task::spawn_local(self.close(drain_limit));
-    }
-
-    /// Write the messages that wait, and end the connection. The active client must not hold its writer.
-    async fn close(self, drain_limit: Duration) {
-        let Connection {
-            writer, mut written, ..
-        } = self;
-        drop(writer);
-        // A client that stops reading can block the last write forever, so the wait has a limit.
-        let ended = if let Ok(ended) = tokio::time::timeout(drain_limit, &mut written).await {
-            ended
-        } else {
-            warn("the client did not read the last messages");
-            written.abort();
-            written.await
-        };
-        // A full queue and the drain limit abort the task, so only a panic is a failure.
-        if let Err(error) = ended
-            && !error.is_cancelled()
-        {
-            warn(&format!("the output task failed: {error}"));
-        }
-    }
-}
-
-/// The active client: the writer of its connection, and the requests of the plugins that wait for its answer. With no
-/// active client, a notice goes to stderr, and a request fails at once. A session update, an extension event, or a
-/// login end is dropped. `session/load` sends the saved events again, and `catalog/list` gives the state of a login.
-#[derive(Default)]
-struct ActiveClient {
-    state: RefCell<ClientState>,
-}
-
-/// The writer and the pending requests of the active client.
-#[derive(Default)]
-struct ClientState {
-    writer: Option<Writer>,
-    /// The sender of the answer of each waiting request, by its id.
-    pending: HashMap<i64, oneshot::Sender<Answer>>,
-    /// The id of the last request. The ids go on across clients, so a late answer never names a new request.
-    last_request: i64,
-}
-
-impl ActiveClient {
-    fn attach(&self, writer: Writer) {
-        self.state.borrow_mut().writer = Some(writer);
-    }
-
-    /// Forget the writer, and fail each waiting request: the drop of its sender fails its receiver.
-    fn detach(&self) {
-        let mut state = self.state.borrow_mut();
-        state.writer = None;
-        state.pending.clear();
-    }
-
-    /// Give `response` to its waiting request. A late answer after a cancel, or an unknown id, gets no response.
-    fn answer(&self, response: Response) {
-        let Some(RequestId::Number(id)) = response.id else {
-            return;
-        };
-        let Some(sender) = self.state.borrow_mut().pending.remove(&id) else {
-            return;
-        };
-        let answer = match response.outcome {
-            ResponseOutcome::Result(value) => Ok(value),
-            ResponseOutcome::Error(error) => Err(error),
-        };
-        // The plugin stopped waiting, and its cancel comes next.
-        _ = sender.send(answer);
-    }
-}
-
-impl Observer for ActiveClient {
-    fn notify(&self, notification: ServerNotification) {
-        let writer = self.state.borrow_mut().writer.clone();
-        match (writer, notification) {
-            (Some(writer), notification) => writer.send(&Notification {
-                jsonrpc: JsonRpc::V2,
-                message: notification,
-            }),
-            (None, ServerNotification::Notice(notice)) => warn(&format!("{}: {}", notice.source, notice.text)),
-            (
-                None,
-                ServerNotification::SessionUpdate(_)
-                | ServerNotification::ExtensionEvent(_)
-                | ServerNotification::ExtensionCancel(_)
-                | ServerNotification::LoginFinished(_)
-                | ServerNotification::McpLoginFinished(_),
-            ) => {}
-        }
-    }
-
-    fn request(&self, params: ExtensionRequestParams) -> Option<(i64, oneshot::Receiver<Answer>)> {
-        let mut state = self.state.borrow_mut();
-        let writer = state.writer.clone()?;
-        state.last_request += 1;
-        let id = state.last_request;
-        let (sender, receiver) = oneshot::channel();
-        state.pending.insert(id, sender);
-        writer.send(&Request {
-            jsonrpc: JsonRpc::V2,
-            id: RequestId::Number(id),
-            call: ServerRequest::ExtensionRequest(params),
-        });
-        Some((id, receiver))
-    }
-
-    fn cancel_request(&self, id: i64) {
-        let mut state = self.state.borrow_mut();
-        if state.pending.remove(&id).is_none() {
-            return;
-        }
-        if let Some(writer) = &state.writer {
-            writer.send(&Notification {
-                jsonrpc: JsonRpc::V2,
-                message: ServerNotification::ExtensionCancel(ExtensionCancelParams {
-                    request_id: RequestId::Number(id),
-                }),
-            });
         }
     }
 }

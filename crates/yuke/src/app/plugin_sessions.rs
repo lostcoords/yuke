@@ -8,6 +8,7 @@ use std::rc::{Rc, Weak};
 
 use async_trait::async_trait;
 use tokio::sync::oneshot;
+use yuke_agent::EventPage;
 use yuke_js::{FactSink, Sessions, SessionsError, ViewSink};
 use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult, EventNumber,
@@ -17,6 +18,7 @@ use yuke_protocol::{
     SyncPluginsResult,
 };
 
+use super::live::Audience;
 use super::sessions::SessionService;
 use super::{AppError, Shared};
 
@@ -60,13 +62,12 @@ impl Sessions for PluginSessions {
     async fn open(&self, id: SessionId, tail: usize, sink: ViewSink) -> Result<Box<dyn Any>, SessionsError> {
         let service = self.service()?;
         // The hold comes before the view, so the session does not count down while the view reads.
-        let attachment = if let Ok(attachment) = service.attach(id) {
-            attachment
-        } else {
-            service.open(id, |_, _| Ok(None)).await?;
-            service.attach(id)?
+        let attachment = service.hold(id).await?;
+        let page = EventPage::Before {
+            before: None,
+            limit: tail,
         };
-        let view = service.view(id, tail, sink).await?;
+        let view = service.view(id, page, Audience::Plugin, sink).await?;
         Ok(Box::new((attachment, view)))
     }
 

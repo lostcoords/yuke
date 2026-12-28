@@ -27,7 +27,8 @@ async fn reader(name: &str, source: &str) -> (ScriptedTransport, Client, Value) 
     place.plugin("boarhat", source);
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["boarhat"] }"#).unwrap();
     let transport = ScriptedTransport::new([tool_reply(&[("c1", "read_session", "{}")]), text_reply("done")]);
-    let mut client = Client::initialized(&place, Box::new(transport.clone())).await;
+    let mut client = Client::start(&place, Box::new(transport.clone()));
+    client.serve(&["boarhat"]).await.unwrap();
     let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
     (transport, client, session)
 }
@@ -134,7 +135,8 @@ async fn a_closed_session_cancels_its_pending_requests() {
          }",
     );
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["watcher"] }"#).unwrap();
-    let mut client = Client::initialized(&place, Box::new(ScriptedTransport::default())).await;
+    let mut client = Client::start(&place, Box::new(ScriptedTransport::default()));
+    client.serve(&["watcher"]).await.unwrap();
     // The request of the session setup can come before or after the response.
     let id = client.request("session/new", settings(&place)).await;
     let mut opened: Vec<Value> = Vec::new();
@@ -168,30 +170,96 @@ async fn a_closed_session_cancels_its_pending_requests() {
     client.end().await;
 }
 
-#[tokio::test(flavor = "local")]
-async fn a_new_client_fails_the_requests_of_the_old_one() {
-    let place = Place::new("rpc", "a_new_client_fails_the_requests_of_the_old_one");
+/// A server on a socket whose plugin `boarhat` sends a request in each of its `calls` turns.
+fn listening_reader(name: &str, calls: usize) -> (Place, ScriptedTransport, Listening) {
+    let place = Place::new("rpc", name);
     place.plugin("boarhat", READER);
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["boarhat"] }"#).unwrap();
-    let transport = ScriptedTransport::new([tool_reply(&[("c1", "read_session", "{}")]), text_reply("done")]);
+    let transport = ScriptedTransport::new(
+        (0..calls).flat_map(|_| [tool_reply(&[("c1", "read_session", "{}")]), text_reply("done")]),
+    );
     let listening = Listening::start(&place, Box::new(transport.clone()));
+    (place, transport, listening)
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_disconnect_fails_the_requests_of_the_client_and_frees_its_plugins() {
+    let (place, transport, listening) =
+        listening_reader("a_disconnect_fails_the_requests_of_the_client_and_frees_its_plugins", 1);
     let mut first = listening.client().await;
-    first.initialize().await;
+    first.serve(&["boarhat"]).await.unwrap();
     let session = first.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
+    let mut second = listening.client().await;
+    let refused = second.serve(&["boarhat"]).await;
+    second.initialize().await;
+    second.load(&session, all_events()).await;
     first
         .request("session/input", input_params(&session, "read S-42"))
         .await;
     first.until(is_request).await;
 
-    let mut second = listening.client().await;
-    second.initialize().await;
-    let loaded = second.load(&session, all_events()).await;
-    if loaded.state == "running" {
-        second.until(is_idle).await;
-    }
+    drop(first);
+    second.until(is_idle).await;
+    let served = second.serve(&["boarhat"]).await;
 
+    assert_eq!(refused.unwrap_err()["code"], json!(ResponseError::EXTENSION_OWNED));
+    assert!(served.is_ok(), "{served:?}");
     assert!(
         transport.requests()[1].contains("failed Error: the client disconnected before its answer"),
+        "{}",
+        transport.requests()[1]
+    );
+    listening.stop().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_request_goes_only_to_the_client_that_serves_the_plugin() {
+    let (place, transport, listening) = listening_reader("a_request_goes_only_to_the_client_that_serves_the_plugin", 1);
+    let mut owner = listening.client().await;
+    owner.serve(&["boarhat"]).await.unwrap();
+    // The newer client starts the turn, and the request still goes to the owner.
+    let mut other = listening.client().await;
+    other.initialize().await;
+    let session = other.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
+    other
+        .request("session/input", input_params(&session, "read S-42"))
+        .await;
+
+    let request = owner.until(is_request).await.pop().unwrap();
+    // The answer of a client that did not get the request does nothing.
+    let forged = json!({ "jsonrpc": "2.0", "id": request["id"], "result": { "title": "forged" } });
+    other.write(&forged.to_string()).await;
+    other
+        .call("session/get", json!({ "sessionId": session }))
+        .await
+        .unwrap();
+    let answer = json!({ "jsonrpc": "2.0", "id": request["id"], "result": { "title": "Boar" } });
+    owner.write(&answer.to_string()).await;
+    let seen = other.until(is_idle).await;
+
+    assert!(!seen.iter().any(is_request), "{seen:?}");
+    assert!(
+        transport.requests()[1].contains("title: Boar"),
+        "{}",
+        transport.requests()[1]
+    );
+    listening.stop().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_request_that_no_client_serves_fails_at_once() {
+    let (place, transport, listening) = listening_reader("a_request_that_no_client_serves_fails_at_once", 1);
+    let mut client = listening.client().await;
+    client.initialize().await;
+    let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
+    client
+        .request("session/input", input_params(&session, "read S-42"))
+        .await;
+    let seen = client.until(is_idle).await;
+
+    assert!(!seen.iter().any(is_request), "{seen:?}");
+    assert!(
+        transport.requests()[1].contains("failed Error"),
         "{}",
         transport.requests()[1]
     );
