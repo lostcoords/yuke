@@ -1,8 +1,7 @@
-import type { PluginContext } from "yuke:plugins";
+import type { TuiContext } from "yuke:plugins";
 
-export function apply(ctx: PluginContext): undefined {
-  const tui = ctx.get("tui");
-  if (tui === undefined) return undefined;
+export function apply(ctx: TuiContext): undefined {
+  const tui = ctx.tui;
   let undo = (): void => {};
   const look = (): void => {
     undo();

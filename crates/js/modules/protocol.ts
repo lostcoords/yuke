@@ -1324,6 +1324,27 @@ keep: number, };
 export type ReplayKind = "anthropicSignature" | "anthropicRedacted" | "responsesEncrypted" | "openrouterDetails";
 
 /**
+ * The params of `extension/request` from a client to a plugin.
+ */
+export type RequestExtensionParams = { 
+/**
+ * The open session whose plugin part answers. Without it, the part for the whole process answers.
+ */
+sessionId?: SessionId, 
+/**
+ * The name of the plugin.
+ */
+extension: string, 
+/**
+ * The name of the request, as the plugin defines it.
+ */
+request: string, 
+/**
+ * The data of the request, as the plugin defines it. An absent field counts as null.
+ */
+data: unknown, };
+
+/**
  * The settings of a request apart from its system prompt, its context, its tools, and its blobs. A caller can store
  * one for each session. It names no model and holds no secret.
  */

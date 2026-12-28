@@ -72,7 +72,7 @@ fn the_list_gives_each_plugin_in_its_order_with_the_fields_of_its_manifest() {
           "name": "notes",
           "version": "1.0.0",
           "extensions": {
-            "sh.yuke": { "entry": "./index.ts", "provides": ["notes"] },
+            "sh.yuke": { "server": { "entry": "./index.ts", "provides": ["notes"] } },
             "dev.other": { "anything": true }
           }
         }"#,
@@ -80,7 +80,7 @@ fn the_list_gives_each_plugin_in_its_order_with_the_fields_of_its_manifest() {
     let reader = write_plugin(
         &root,
         "elsewhere/reader",
-        &manifest("reader", &json!({ "uses": ["notes"] })),
+        &manifest("reader", &json!({ "server": { "entry": "i.ts", "uses": ["notes"] } })),
     );
 
     let plugins = load(&root, &["notes", reader.to_str().unwrap()]).unwrap().load;
@@ -91,6 +91,7 @@ fn the_list_gives_each_plugin_in_its_order_with_the_fields_of_its_manifest() {
         [
             Plugin {
                 name: "notes".to_owned(),
+                part: Part::Server,
                 origin: PluginCode::Folder {
                     root: root.join("config/notes"),
                     entry: Some(root.join("config/notes/./index.ts")),
@@ -102,9 +103,10 @@ fn the_list_gives_each_plugin_in_its_order_with_the_fields_of_its_manifest() {
             },
             Plugin {
                 name: "reader".to_owned(),
+                part: Part::Server,
                 origin: PluginCode::Folder {
-                    root: reader,
-                    entry: None,
+                    root: reader.clone(),
+                    entry: Some(reader.join("i.ts")),
                 },
                 data_dir: root.join("data/plugins/reader"),
                 options: Map::new(),
@@ -168,17 +170,23 @@ fn a_provider_loads_before_its_users_and_the_rest_keeps_the_list_order() {
     write_plugin(
         &root,
         "config/notes",
-        &manifest("notes", &json!({ "entry": "i.ts", "provides": ["notes"] })),
+        &manifest(
+            "notes",
+            &json!({ "server": { "entry": "i.ts", "provides": ["notes"] } }),
+        ),
     );
     write_plugin(
         &root,
         "config/notes2",
-        &manifest("notes2", &json!({ "entry": "i.ts", "provides": ["notes"] })),
+        &manifest(
+            "notes2",
+            &json!({ "server": { "entry": "i.ts", "provides": ["notes"] } }),
+        ),
     );
     write_plugin(
         &root,
         "config/reader",
-        &manifest("reader", &json!({ "uses": ["notes"] })),
+        &manifest("reader", &json!({ "server": { "entry": "i.ts", "uses": ["notes"] } })),
     );
     write_plugin(&root, "config/again", &manifest("reader", &json!({})));
 
@@ -208,12 +216,14 @@ fn a_provider_loads_before_its_users_and_the_rest_keeps_the_list_order() {
 const BUNDLED_PAIR: &[Bundled] = &[
     Bundled {
         name: "first",
+        part: Part::Server,
         module: "yuke:internal/bundled/first",
         uses: &[],
         provides: &[],
     },
     Bundled {
         name: "second",
+        part: Part::Server,
         module: "yuke:internal/bundled/second",
         uses: &[],
         provides: &["pairs"],
@@ -226,17 +236,19 @@ fn a_bundled_plugin_uses_the_service_of_a_profile_plugin_that_replaces_its_provi
     write_plugin(
         &root,
         "config/mine",
-        &manifest("mine", &json!({ "entry": "i.ts", "provides": ["pairs"] })),
+        &manifest("mine", &json!({ "server": { "entry": "i.ts", "provides": ["pairs"] } })),
     );
     let bundled = [
         Bundled {
             name: "user",
+            part: Part::Server,
             module: "yuke:internal/bundled/user",
             uses: &["pairs"],
             provides: &[],
         },
         Bundled {
             name: "second",
+            part: Part::Server,
             module: "yuke:internal/bundled/second",
             uses: &[],
             provides: &["pairs"],
@@ -256,18 +268,24 @@ fn plugins_without_a_provider_or_in_a_cycle_of_uses_go_last_for_the_runtime_to_s
     write_plugin(
         &root,
         "config/first",
-        &manifest("first", &json!({ "entry": "i.ts", "uses": ["b"], "provides": ["a"] })),
+        &manifest(
+            "first",
+            &json!({ "server": { "entry": "i.ts", "uses": ["b"], "provides": ["a"] } }),
+        ),
     );
     write_plugin(
         &root,
         "config/second",
-        &manifest("second", &json!({ "entry": "i.ts", "uses": ["a"], "provides": ["b"] })),
+        &manifest(
+            "second",
+            &json!({ "server": { "entry": "i.ts", "uses": ["a"], "provides": ["b"] } }),
+        ),
     );
     write_plugin(&root, "config/plain", &manifest("plain", &json!({})));
     write_plugin(
         &root,
         "config/alone",
-        &manifest("alone", &json!({ "uses": ["absent"] })),
+        &manifest("alone", &json!({ "server": { "entry": "i.ts", "uses": ["absent"] } })),
     );
 
     let list = load(&root, &["first", "alone", "plain", "second"]).unwrap();
@@ -289,6 +307,7 @@ fn the_bundled_plugins_load_first_and_disable_leaves_one_out() {
         plugins[0],
         Plugin {
             name: "second".to_owned(),
+            part: Part::Server,
             origin: PluginCode::Bundled {
                 module: "yuke:internal/bundled/second".to_owned(),
             },
@@ -458,4 +477,81 @@ fn a_lock_with_a_short_commit_fails_the_list() {
     let short = load_items(&root, vec![git(URL, "clock", None)]).unwrap_err();
 
     assert_eq!(short, format!("{}: '3f9c1a2' is not a full commit id", lock.display()));
+}
+
+/// Each plugin of `list` as `name part entry uses provides`.
+fn parts(list: &PluginList) -> Vec<String> {
+    list.load
+        .iter()
+        .map(|plugin| {
+            let PluginCode::Folder { entry, .. } = &plugin.origin else {
+                panic!("{plugin:?}");
+            };
+            let entry = entry
+                .as_ref()
+                .map(|entry| entry.file_name().unwrap().display().to_string());
+            format!(
+                "{} {:?} {} {:?} {:?}",
+                plugin.name,
+                plugin.part,
+                entry.unwrap_or_default(),
+                plugin.uses,
+                plugin.provides
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn each_part_has_its_entry_and_its_services_and_the_server_parts_load_first() {
+    let root = place("parts");
+    let both = json!({ "server": "./s.ts", "tui": { "entry": "./t.ts", "uses": ["chat"], "provides": ["same"] } });
+    write_plugin(&root, "config/both", &manifest("both", &both));
+    write_plugin(
+        &root,
+        "config/view",
+        &manifest("view", &json!({ "tui": { "entry": "v.ts", "provides": ["chat"] } })),
+    );
+    // A service of a server part does not clash with one of a terminal part.
+    write_plugin(
+        &root,
+        "config/work",
+        &manifest("work", &json!({ "server": { "entry": "w.ts", "provides": ["same"] } })),
+    );
+    write_plugin(&root, "config/skills", &manifest("skills", &json!({})));
+
+    let list = load(&root, &["both", "view", "work", "skills"]).unwrap();
+
+    assert_eq!(failures(&list), Vec::<String>::new());
+    assert_eq!(
+        parts(&list),
+        [
+            "both Server s.ts [] []",
+            r#"work Server w.ts [] ["same"]"#,
+            "skills Server  [] []",
+            r#"view Tui v.ts [] ["chat"]"#,
+            r#"both Tui t.ts ["chat"] ["same"]"#,
+        ]
+    );
+}
+
+#[test]
+fn a_part_that_does_not_read_and_the_old_entry_field_fail_the_plugin_with_the_reason() {
+    let root = place("bad_parts");
+    write_plugin(&root, "config/old", &manifest("old", &json!({ "entry": "i.ts" })));
+    write_plugin(
+        &root,
+        "config/bare",
+        &manifest("bare", &json!({ "tui": { "uses": ["chat"] } })),
+    );
+
+    let list = load(&root, &["old", "bare"]).unwrap();
+
+    let failures = failures(&list);
+    assert!(
+        failures[0].contains("unknown field `entry`, expected `server` or `tui`"),
+        "{failures:?}"
+    );
+    assert!(failures[1].contains("missing field `entry`"), "{failures:?}");
+    assert_eq!(names(&list), Vec::<&str>::new());
 }

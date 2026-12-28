@@ -27,8 +27,8 @@ test("a handler gets the text, the reason, and the count of each round of a turn
   ];
   await using host = await createHost({
     plugins: [
-      { name: "greeter", session: greeter },
-      { name: "watch", session: watch },
+      { name: "greeter", server: { session: greeter } },
+      { name: "watch", server: { session: watch } },
     ],
     replies,
   });
@@ -61,8 +61,8 @@ test("the first answer decides, and a continue is a counted notification of its 
   const replies = ["One.", "Two.", "Three.", "Four."].map((text) => reply.text(text));
   await using host = await createHost({
     plugins: [
-      { name: "tests-guard", session: guard },
-      { name: "second", session: stopper },
+      { name: "tests-guard", server: { session: guard } },
+      { name: "second", server: { session: stopper } },
     ],
     replies,
   });
@@ -98,7 +98,10 @@ test("round.after stops the turn, and a continue answer adds its input to the se
     // Only the round "more" continues, so the turn that its input starts stops after one round.
     s.addHook("round.after", (event) => (event.text === "more" ? { continue: "go on" } : { stop: true }));
   };
-  await using host = await createHost({ plugins: [{ name: "after", session: after }], replies: [reply.text("Done.")] });
+  await using host = await createHost({
+    plugins: [{ name: "after", server: { session: after } }],
+    replies: [reply.text("Done.")],
+  });
   const session = await host.openSession();
 
   assertEquals(await session.runHook("round.after", { text: "stop", finishReason: "stop" }), "stop");
@@ -120,7 +123,7 @@ test("a throw fails the turn and names the plugin", async () => {
       throw new Error("no verdict");
     });
   };
-  await using host = await createHost({ plugins: [{ name: "judge", session: judge }] });
+  await using host = await createHost({ plugins: [{ name: "judge", server: { session: judge } }] });
   const session = await host.openSession();
 
   const failure = await assertRejects(() =>

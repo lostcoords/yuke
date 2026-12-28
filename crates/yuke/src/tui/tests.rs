@@ -149,7 +149,7 @@ async fn started_on(place: &Place, display: &Arc<Display>, session: Option<Sessi
 /// A test plugin whose root view draws the newest notice on the first row and the root below it. The views of yuke
 /// draw no notice until the toasts come.
 const BOARD: &str = "export function apply(ctx) {
-  const tui = ctx.get('tui');
+  const tui = ctx.tui;
   tui.wrapRoot((mount, inner) => ({
     layout: (size) => [{ view: inner, rect: { column: 0, row: 1, width: size.width, height: size.height - 1 } }],
     draw: (canvas) => {
@@ -162,7 +162,7 @@ const BOARD: &str = "export function apply(ctx) {
 #[tokio::test(flavor = "local")]
 async fn the_console_of_a_plugin_reaches_the_screen_as_a_notice() {
     let place = Place::new("tui", "console_notice");
-    place.plugin("board", BOARD);
+    place.tui_plugin("board", BOARD);
     place.plugin(
         "talker",
         "export function apply() { console.info('hello from a plugin'); }",
@@ -182,10 +182,7 @@ async fn the_console_of_a_plugin_reaches_the_screen_as_a_notice() {
 
 /// A plugin whose main view shows its saved id, or `new`.
 const NOTES: &str = "export function apply(ctx) {
-  const tui = ctx.get('tui');
-  if (tui === undefined) return;
-  // One surface per plugin: a second call gives the same one.
-  if (ctx.get('tui') !== tui) throw new Error('two surfaces');
+  const tui = ctx.tui;
   tui.setMain((mount, saved) => ({
     draw: (canvas) => { canvas.text(0, 0, `note ${saved?.id ?? 'new'}`); },
     snapshot: () => saved,
@@ -195,7 +192,7 @@ const NOTES: &str = "export function apply(ctx) {
 #[tokio::test(flavor = "local")]
 async fn a_plugin_main_view_gets_its_saved_value_after_a_reload() {
     let place = Place::new("tui", "reload_snapshot");
-    place.plugin("notes", NOTES);
+    place.tui_plugin("notes", NOTES);
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["notes"] }"#).unwrap();
     let (display, output) = display();
     let mut app = started(&place, &display).await;
@@ -212,9 +209,9 @@ async fn a_plugin_main_view_gets_its_saved_value_after_a_reload() {
 #[tokio::test(flavor = "local")]
 async fn the_bundled_sessions_list_opens_through_the_service_of_the_bundled_chat() {
     let place = Place::new("tui", "sessions_list");
-    place.plugin(
+    place.tui_plugin(
         "opener",
-        "export function apply(ctx) { const tui = ctx.get('tui'); setTimeout(() => tui.commands.run('sessions:open'), 0); }",
+        "export function apply(ctx) { const tui = ctx.tui; setTimeout(() => tui.commands.run('sessions:open'), 0); }",
     );
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["opener"] }"#).unwrap();
     let (display, output) = display();
@@ -231,9 +228,9 @@ async fn the_bundled_sessions_list_opens_through_the_service_of_the_bundled_chat
 async fn a_bundled_plugin_checks_its_options_at_the_start_and_at_a_reload() {
     let place = Place::new("tui", "bundled_options");
     // The item shows only in the bar, so it shows that the bar loaded.
-    place.plugin(
+    place.tui_plugin(
         "marker",
-        "export function apply(ctx) { ctx.get('tui').status.set('marker', { text: 'marked', side: 'left' }); }",
+        "export function apply(ctx) { ctx.tui.status.set('marker', { text: 'marked', side: 'left' }); }",
     );
     let config = |hide: &str| {
         let text = format!(
@@ -302,14 +299,14 @@ async fn the_chat_opens_the_session_of_the_startup() {
 
 /// A test plugin whose root view draws `tui.startup` as JSON.
 const STARTUP: &str = "export function apply(ctx) {
-  const tui = ctx.get('tui');
+  const tui = ctx.tui;
   tui.wrapRoot(() => ({ draw: (canvas) => { canvas.text(0, 0, JSON.stringify(tui.startup)); } }));
 }";
 
 #[tokio::test(flavor = "local")]
 async fn the_startup_gives_the_folder_the_session_and_the_version_of_the_start() {
     let place = Place::new("tui", "startup_config");
-    place.plugin("startup", STARTUP);
+    place.tui_plugin("startup", STARTUP);
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["startup"] }"#).unwrap();
     let id = saved_session(&place).await;
     let (display, output) = display();

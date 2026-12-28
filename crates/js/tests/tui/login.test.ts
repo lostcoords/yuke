@@ -41,7 +41,7 @@ function load(frame: FrameTest, providers: readonly ProviderInfo[] = PROVIDERS) 
   };
   const catalog = { list: async (options: { all?: boolean }) => ({ providers, all: options.all }) };
   const surface = frame.surface("login");
-  const { ctx, notices } = fakeContext({ name: "login", services: { tui: surface.tui, catalog } });
+  const { ctx, notices } = fakeContext({ name: "login", tui: surface.tui, services: { catalog } });
   apply(ctx, auth);
   frame.start();
   return {

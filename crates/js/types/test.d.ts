@@ -26,7 +26,14 @@
  */
 declare module "yuke:test" {
   import type { UnixListener } from "yuke:net";
-  import type { ParsedToolCall, PluginApply, PluginSession, RoundFailureKind, ToolCallResult } from "yuke:plugins";
+  import type {
+    ParsedToolCall,
+    PluginSession,
+    RoundFailureKind,
+    ServerApply,
+    ToolCallResult,
+    TuiApply,
+  } from "yuke:plugins";
   import type {
     Block,
     DisplayBlock,
@@ -193,24 +200,40 @@ declare module "yuke:test" {
 
   // The host of plugins under test: an app with a scripted model, in the runtime of the test.
 
+  /** The services of a part under test, as in a manifest. */
+  interface PartServices {
+    readonly uses?: readonly string[] | undefined;
+    readonly provides?: readonly string[] | undefined;
+    /** The schema of the options, as the `optionsSchema` export of an entry. */
+    readonly optionsSchema?: ObjectSchema | undefined;
+  }
+
+  /** The exports of a server part, for example of `import * as server from "../server.ts"`, and its services. */
+  export interface ServerUnderTest extends PartServices {
+    // `any` lets a plugin keep the option type of its exports.
+    // biome-ignore lint/suspicious/noExplicitAny: the options of each plugin have their own type.
+    readonly apply?: ServerApply<any> | undefined;
+    // biome-ignore lint/suspicious/noExplicitAny: the options of each plugin have their own type.
+    readonly session?: PluginSession<any> | undefined;
+  }
+
+  /** The exports of a terminal part, for example of `import * as tui from "../tui.ts"`, and its services. */
+  export interface TuiUnderTest extends PartServices {
+    // biome-ignore lint/suspicious/noExplicitAny: the options of each plugin have their own type.
+    readonly apply?: TuiApply<any> | undefined;
+  }
+
   /**
-   * A plugin under test: its exports as a value, a folder with its `plugin.json`, or a bundled plugin of yuke by name,
+   * A plugin under test: the exports of its parts, a folder with its `plugin.json`, or a bundled plugin of yuke by name,
    * such as `chat`. `import.meta.dirname` names the folder of the module that holds the code: the entry of a folder, or
-   * the module that defines the exports.
+   * the module that defines the exports. A terminal part runs only with the `frame` of `createHost`.
    */
   export type PluginUnderTest = (
     | {
         /** The name of the plugin, as in a manifest. */
         readonly name: string;
-        // `any` lets a plugin keep the option type of its exports.
-        // biome-ignore lint/suspicious/noExplicitAny: the options of each plugin have their own type.
-        readonly apply?: PluginApply<any> | undefined;
-        // biome-ignore lint/suspicious/noExplicitAny: the options of each plugin have their own type.
-        readonly session?: PluginSession<any> | undefined;
-        /** The schema of `options`, as the `optionsSchema` export of an entry. */
-        readonly optionsSchema?: ObjectSchema | undefined;
-        readonly uses?: readonly string[] | undefined;
-        readonly provides?: readonly string[] | undefined;
+        readonly server?: ServerUnderTest | undefined;
+        readonly tui?: TuiUnderTest | undefined;
       }
     | {
         /**
@@ -310,8 +333,8 @@ declare module "yuke:test" {
     /** The plugins under test, in list order. A provider loads before the plugins that use it. */
     readonly plugins: readonly PluginUnderTest[];
     /**
-     * The terminal of the host. With it, `ctx.get("tui")` of each plugin is a surface of this frame, which stops with
-     * the plugin, and the frame shows each notice of the host. Without it, `ctx.get("tui")` is `undefined`, as in
+     * The terminal of the host. With it, the terminal part of each plugin runs, `ctx.tui` is a surface of this frame,
+     * which stops with the plugin, and the frame shows each notice of the host. Without it, no terminal part runs, as in
      * `yuke --rpc`. Create the frame before the host, so that the host closes first.
      */
     readonly frame?: FrameTest | undefined;

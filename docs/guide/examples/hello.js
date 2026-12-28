@@ -1,10 +1,8 @@
 // Add one command. This plugin needs no service in `uses`.
 
-/** @param {import("yuke:plugins").PluginContext} ctx */
+/** @param {import("yuke:plugins").TuiContext} ctx */
 export function apply(ctx) {
-  const tui = ctx.get("tui");
-  if (!tui) return undefined;
-
+  const tui = ctx.tui;
   tui.commands.add({
     name: "hi",
     description: "Say hi",

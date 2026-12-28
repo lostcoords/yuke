@@ -109,7 +109,7 @@ test("the history shows a source from yuke without host:", async () => {
   );
 });
 
-test("the warnings and errors before the load show, and the history lists each notice, the newest first", async () => {
+test("the notices from before the load show, and the history lists each notice, the newest first", async () => {
   using frame = createFrame({ width: 50, height: 10 });
   frame.notice(notice("info", "early", "hello"));
   frame.notice(notice("error", "plugin", "did not load"));
@@ -124,7 +124,7 @@ test("the warnings and errors before the load show, and the history lists each n
   assertEquals(
     [shown, listed],
     [
-      ["▌ plugin ×2", "▌ did not load"],
+      ["▌ early", "▌ hello", "▌ plugin ×2", "▌ did not load"],
       ["info late: bye", "error plugin ×2: did not load", "info early: hello"],
     ],
   );

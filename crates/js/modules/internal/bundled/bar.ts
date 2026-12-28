@@ -4,7 +4,7 @@
  * Without room, it drops whole items by priority and cuts the last item that still does not fit.
  */
 
-import type { PluginContext } from "yuke:plugins";
+import type { TuiContext } from "yuke:plugins";
 import type { Infer } from "yuke:tools";
 import { type Canvas, measure, type StatusItem, stack, truncate, type View } from "yuke:tui";
 
@@ -31,9 +31,8 @@ const SEPARATOR = " · ";
 /** The style group of the bar. */
 const STYLE = "bar";
 
-export function apply(ctx: PluginContext<Options>): undefined {
-  const tui = ctx.get("tui");
-  if (tui === undefined) return undefined;
+export function apply(ctx: TuiContext<Options>): undefined {
+  const tui = ctx.tui;
   const hide = new Set(ctx.options.hide ?? []);
   const order = ctx.options.order ?? [];
   const bar: View = {

@@ -1,15 +1,17 @@
-import type { Frozen, HostEvents, PluginContext, ServiceOf, Services } from "yuke:plugins";
+import type { Frozen, HostEvents, ServiceOf, Services, TuiContext } from "yuke:plugins";
 import type { LoginOutcome } from "yuke:protocol";
 import { type FrameTest, folder } from "yuke:test";
+import type { Tui } from "yuke:tui";
 
 /**
- * The context of a bundled plugin on fake services, for a test that needs a fault that a real host cannot give. A test
+ * The context of a bundled plugin with the surface `tui` and fake services, for a test that needs a fault that a real host cannot give. A test
  * on a real host uses `createHost` with a frame instead. Each notice is `level text`. `fact` sends an event to the
  * listeners of the plugin.
  */
 export function fakeContext<O = Record<string, never>>(fake: {
   readonly name: string;
-  readonly services: { readonly [K in keyof Services]?: unknown };
+  readonly tui: Tui;
+  readonly services?: { readonly [K in keyof Services]?: unknown };
   readonly signal?: AbortSignal;
   readonly options?: O;
   readonly dataDir?: string;
@@ -17,7 +19,7 @@ export function fakeContext<O = Record<string, never>>(fake: {
   const notices: string[] = [];
   const provided = new Map<string, unknown>();
   const listeners = new Map<string, Set<(data: never) => void>>();
-  const ctx: PluginContext<O> = {
+  const ctx: TuiContext<O> = {
     name: fake.name,
     dataDir: fake.dataDir ?? folder(),
     options: (fake.options ?? {}) as Frozen<O>,
@@ -25,12 +27,16 @@ export function fakeContext<O = Record<string, never>>(fake: {
     provide: (name, value) => {
       provided.set(name, value);
     },
-    get: <K extends keyof Services & string>(name: K) => fake.services[name] as ServiceOf<K>,
+    get: <K extends keyof Services & string>(name: K) => fake.services?.[name] as ServiceOf<K>,
     notify: (level, text) => {
       notices.push(`${level} ${text}`);
     },
-    sendClientEvent: () => {},
-    setRequestHandler: () => () => {},
+    tui: fake.tui,
+    server: {
+      request: () => Promise.reject(new Error("the test has no server part")),
+      state: () => undefined,
+      addStateListener: () => () => {},
+    },
     addListener: <K extends keyof HostEvents>(event: K, listener: (data: HostEvents[K]) => void) => {
       const added = listeners.get(event) ?? new Set();
       listeners.set(event, added.add(listener));

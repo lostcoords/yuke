@@ -16,7 +16,7 @@ test("send returns after the transcript got each update of the turn", async () =
       execute: () => "ok",
     });
   };
-  await using host = await createHost({ plugins: [{ name: "noop", session: noop }], replies });
+  await using host = await createHost({ plugins: [{ name: "noop", server: { session: noop } }], replies });
   const session = await host.openSession();
 
   await session.sendMessage("Run them.");

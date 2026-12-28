@@ -5,7 +5,7 @@
 
 import { openBrowser } from "yuke:internal/browser";
 import { type Auth, auth as credentials, type LoginInProgress } from "yuke:internal/sessions";
-import type { PluginContext } from "yuke:plugins";
+import type { TuiContext } from "yuke:plugins";
 import type { LoginOutcome, ProviderInfo, ProviderState } from "yuke:protocol";
 import type { Canvas, Tui, View } from "yuke:tui";
 
@@ -31,7 +31,7 @@ function takesLogin(state: ProviderState): boolean {
 }
 
 /** The providers that take a credential. */
-async function providersOf(ctx: PluginContext): Promise<ProviderInfo[]> {
+async function providersOf(ctx: TuiContext): Promise<ProviderInfo[]> {
   const catalog = await ctx.get("catalog").list({ all: true });
   return catalog.providers.filter(
     (provider) => provider.state.kind !== "ready" || provider.state.credential.kind !== "none",
@@ -40,7 +40,7 @@ async function providersOf(ctx: PluginContext): Promise<ProviderInfo[]> {
 
 /** The provider that `args` names, or the choice of the user in a list of `providers` when `args` is absent. */
 async function chosen(
-  ctx: PluginContext,
+  ctx: TuiContext,
   tui: Tui,
   title: string,
   providers: readonly ProviderInfo[],
@@ -60,7 +60,7 @@ async function chosen(
 }
 
 /** Take an API key for `provider` in a masked field. A refused key stays in the field with its error. */
-async function openKeyDialog(ctx: PluginContext, auth: Auth, tui: Tui, provider: ProviderInfo): Promise<void> {
+async function openKeyDialog(ctx: TuiContext, auth: Auth, tui: Tui, provider: ProviderInfo): Promise<void> {
   const saved = await tui.prompt({
     title: `API key · ${provider.name}`,
     placeholder: "API key",
@@ -75,7 +75,7 @@ async function openKeyDialog(ctx: PluginContext, auth: Auth, tui: Tui, provider:
 }
 
 /** Run a device login of `provider` in a dialog. The close of the dialog cancels the login. */
-async function openLoginDialog(ctx: PluginContext, auth: Auth, tui: Tui, provider: ProviderInfo): Promise<void> {
+async function openLoginDialog(ctx: TuiContext, auth: Auth, tui: Tui, provider: ProviderInfo): Promise<void> {
   let login: LoginInProgress | undefined;
   const running = (): boolean => login !== undefined;
   const body: View = {
@@ -145,7 +145,7 @@ async function openLoginDialog(ctx: PluginContext, auth: Auth, tui: Tui, provide
 }
 
 /** Run `/login`. `args` is the text after the command. */
-async function runLogin(ctx: PluginContext, auth: Auth, tui: Tui, args: unknown): Promise<void> {
+async function runLogin(ctx: TuiContext, auth: Auth, tui: Tui, args: unknown): Promise<void> {
   const provider = await chosen(ctx, tui, "Log in", await providersOf(ctx), args);
   if (provider === undefined) return;
   if (takesLogin(provider.state)) void openLoginDialog(ctx, auth, tui, provider);
@@ -153,7 +153,7 @@ async function runLogin(ctx: PluginContext, auth: Auth, tui: Tui, args: unknown)
 }
 
 /** Run `/logout`. `args` is the text after the command. */
-async function runLogout(ctx: PluginContext, auth: Auth, tui: Tui, args: unknown): Promise<void> {
+async function runLogout(ctx: TuiContext, auth: Auth, tui: Tui, args: unknown): Promise<void> {
   const providers = await providersOf(ctx);
   const stored = providers.filter((candidate) => isStored(candidate.state));
   if (args === undefined && stored.length === 0) {
@@ -172,9 +172,8 @@ async function runLogout(ctx: PluginContext, auth: Auth, tui: Tui, args: unknown
 }
 
 /** A test gives fake credentials as `auth`. */
-export function apply(ctx: PluginContext, auth: Auth = credentials): undefined {
-  const tui = ctx.get("tui");
-  if (tui === undefined) return undefined;
+export function apply(ctx: TuiContext, auth: Auth = credentials): undefined {
+  const tui = ctx.tui;
   tui.commands.add({
     name: "login",
     slash: "login",

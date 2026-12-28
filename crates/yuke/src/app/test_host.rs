@@ -16,13 +16,15 @@ use yuke_agent::MemoryStore;
 use yuke_ai::scripted::{Call, ScriptedAnswer, ScriptedTransport, Sent};
 use yuke_ai::{Blob, Protocol};
 use yuke_engine::NoWait;
-use yuke_js::{Plugin, PluginCode, Report, Runtime, ScriptError, ScriptSession, TestError, TestHost, TestRuntime};
+use yuke_js::{
+    Part, Plugin, PluginCode, Report, Runtime, ScriptError, ScriptSession, TestError, TestHost, TestRuntime,
+};
 use yuke_protocol::{ExtensionEventParams, NoticeParams, SessionId};
 
 use super::sessions::SessionService;
 use super::{App, Machine, Observer, Profile, RunMode, Shared};
 use crate::paths::Paths;
-use crate::plugins::{bundled_plugin, check_conflicts, create_data_folders, load_order, manifest_plugin, valid_name};
+use crate::plugins::{bundled_plugin, check_conflicts, create_data_folders, load_order, manifest_parts, valid_name};
 
 /// What the app of a test needs beyond production. It holds the TypeScript cache of the run and the internal imports
 /// of the tests of yuke. It also holds the test host of the runtime and the sender of the raw reports to the runner.
@@ -71,6 +73,8 @@ impl Observer for AppTestHost {
 #[serde(deny_unknown_fields)]
 struct CreateRequest {
     plugins: Vec<PluginRequest>,
+    /// The test has a terminal, so the terminal parts run.
+    terminal: bool,
     replies: Vec<ReplyRequest>,
 }
 
@@ -97,11 +101,18 @@ enum CodeRequest {
     },
     Given {
         name: String,
-        #[serde(default)]
-        uses: Vec<String>,
-        #[serde(default)]
-        provides: Vec<String>,
+        server: Option<GivenPart>,
+        tui: Option<GivenPart>,
     },
+}
+
+/// The services of a part that the test gave as exports.
+#[derive(Default, Deserialize)]
+struct GivenPart {
+    #[serde(default)]
+    uses: Vec<String>,
+    #[serde(default)]
+    provides: Vec<String>,
 }
 
 /// One scripted answer of the model.
@@ -306,40 +317,58 @@ impl TestHost for AppTestHost {
             data_dir,
         } in request.plugins
         {
-            let mut plugin = match code {
+            let mut parts = match code {
                 CodeRequest::Folder { folder } => {
                     let root = folder
                         .canonicalize()
                         .map_err(|error| format!("plugin folder {}: {error}", folder.display()))?;
-                    manifest_plugin(&root, data, options)
+                    manifest_parts(&root, data, &options)
                         .map_err(|error| format!("plugin folder {}: {error}", root.display()))?
                 }
                 CodeRequest::Bundled { bundled } => {
-                    bundled_plugin(&bundled, data, options).map_err(|error| format!("plugin {bundled}: {error}"))?
+                    let plugin = bundled_plugin(&bundled, data, options)
+                        .map_err(|error| format!("plugin {bundled}: {error}"))?;
+                    vec![plugin]
                 }
-                CodeRequest::Given { name, uses, provides } => {
+                CodeRequest::Given { name, server, tui } => {
                     // The name is a folder below the data folder, so it follows the rule of a manifest name.
                     valid_name(&name).map_err(|error| format!("plugin {name}: {error}"))?;
-                    Plugin {
-                        data_dir: data.join("plugins").join(&name),
-                        name,
-                        origin: PluginCode::Given,
-                        options,
-                        uses,
-                        provides,
-                    }
+                    // A plugin without a part still has its name.
+                    let server = if tui.is_none() {
+                        Some(server.unwrap_or_default())
+                    } else {
+                        server
+                    };
+                    [(Part::Server, server), (Part::Tui, tui)]
+                        .into_iter()
+                        .filter_map(|(part, given)| {
+                            let GivenPart { uses, provides } = given?;
+                            Some(Plugin {
+                                data_dir: data.join("plugins").join(&name),
+                                name: name.clone(),
+                                part,
+                                origin: PluginCode::Given,
+                                options: options.clone(),
+                                uses,
+                                provides,
+                            })
+                        })
+                        .collect()
                 }
             };
-            if let Some(data_dir) = data_dir {
-                plugin.data_dir = data_dir;
+            for part in &mut parts {
+                if let Some(data_dir) = &data_dir {
+                    part.data_dir.clone_from(data_dir);
+                }
+                check_conflicts(&plugins, part).map_err(|error| format!("plugin {}: {error}", part.name))?;
             }
-            check_conflicts(&plugins, &plugin).map_err(|error| format!("plugin {}: {error}", plugin.name))?;
-            plugins.push(plugin);
+            plugins.extend(parts);
         }
-        let plugins = load_order(plugins);
+        let mut plugins = load_order(plugins);
         create_data_folders(&plugins)?;
         // A session reads the skills of the folder plugins in load order, so the profile names their folders.
         shared.profile.borrow_mut().plugin_folders = Profile::plugin_folders(&plugins);
+        plugins.retain(|plugin| plugin.part == Part::Server || request.terminal);
         let handle = sessions.plugins().ok_or("the app of the test has no runtime")?;
         let failures = handle.load_plugins(&plugins).await;
         if !failures.is_empty() {

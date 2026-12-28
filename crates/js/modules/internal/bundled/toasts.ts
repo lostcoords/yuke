@@ -4,7 +4,7 @@
  */
 
 import { sourceName } from "yuke:internal/source-name";
-import type { PluginContext } from "yuke:plugins";
+import type { TuiContext } from "yuke:plugins";
 import { fit, type Notice, Picker, type Size, truncate, type View, wrap } from "yuke:tui";
 
 /** The screen shows at most this many toasts. A new one drops the oldest info toast, else the oldest toast. */
@@ -28,9 +28,8 @@ interface Toast {
   cancel: (() => void) | undefined;
 }
 
-export function apply(ctx: PluginContext): undefined {
-  const tui = ctx.get("tui");
-  if (tui === undefined) return undefined;
+export function apply(ctx: TuiContext): undefined {
+  const tui = ctx.tui;
   const toasts: Toast[] = [];
 
   const remove = (toast: Toast): void => {
@@ -157,8 +156,8 @@ export function apply(ctx: PluginContext): undefined {
     },
   });
 
-  // The warnings and errors of the history show too, such as a fault of a plugin that loaded earlier.
-  for (const notice of tui.notices.list()) if (notice.level === "warn" || notice.level === "error") show(notice);
+  // The notices from before this load show too, such as one of a server part, which starts first.
+  for (const notice of tui.notices.list()) show(notice);
   tui.notices.addListener(show);
   return undefined;
 }

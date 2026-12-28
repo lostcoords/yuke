@@ -1,10 +1,5 @@
-// The service `chat` of the bundled chat: `show` makes another session the root, or shows a child of the root.
-
-import type { ChatService } from "yuke:chat";
-import { apply } from "yuke:internal/bundled/chat";
 import { assertEquals, assertRejects, test, waitForSettled } from "yuke:test";
 import { commit, composerOf, fakeSessions, openChat, replies, row } from "./chat.ts";
-import { fakeContext } from "./context.ts";
 
 test("a show of another root ends the old handle, closes the old root, clears the draft, and tells each listener", async () => {
   const sessions = fakeSessions(replies(2));
@@ -108,14 +103,6 @@ test("a show of the shown session opens it again after a close by another client
       "keep",
     ],
   );
-});
-
-test("without the terminal interface the service shows no chat", async () => {
-  const { ctx, provided } = fakeContext({ name: "chat", services: { sessions: fakeSessions() } });
-  await apply(ctx);
-  const service = provided.get("chat") as ChatService;
-  const error = String(await assertRejects(() => service.show("s1")));
-  assertEquals([error, service.sessionId()], ["Error: no chat: yuke runs without the terminal interface", undefined]);
 });
 
 test("the commands of the chat exist and run while the chat shows, and come back after another main view goes away", async () => {

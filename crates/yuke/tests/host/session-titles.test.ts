@@ -1,16 +1,16 @@
 // Session titles through the real plugin service and the application store.
 
-import type { PluginApply, Sessions } from "yuke:plugins";
+import type { ServerApply, Sessions } from "yuke:plugins";
 import { assertEquals, assertRejects, createHost, reply, test } from "yuke:test";
 
 test("a title starts from the first message, renames independently of context, and prefixes a fork", async () => {
   let sessions: Sessions | undefined;
-  const apply: PluginApply = (ctx) => {
+  const apply: ServerApply = (ctx) => {
     sessions = ctx.get("sessions");
     return undefined;
   };
   await using host = await createHost({
-    plugins: [{ name: "titles", apply }],
+    plugins: [{ name: "titles", server: { apply } }],
     replies: [reply.text("Investigating."), reply.text("Fixed.")],
   });
   const session = await host.openSession();
@@ -35,12 +35,12 @@ test("a title starts from the first message, renames independently of context, a
 
 test("a title set before the first message survives it and invalid renames preserve the title", async () => {
   let sessions: Sessions | undefined;
-  const apply: PluginApply = (ctx) => {
+  const apply: ServerApply = (ctx) => {
     sessions = ctx.get("sessions");
     return undefined;
   };
   await using host = await createHost({
-    plugins: [{ name: "titles", apply }],
+    plugins: [{ name: "titles", server: { apply } }],
     replies: [reply.text("Done.")],
   });
   const session = await host.openSession();

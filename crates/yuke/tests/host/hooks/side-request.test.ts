@@ -33,7 +33,7 @@ const echo = { name: "echo", description: "Echo the text.", inputSchema: '{"type
  * `replies`. Return the requests that it got.
  */
 async function round(
-  plugins: readonly { name: string; session: PluginSession }[],
+  plugins: readonly { name: string; server: { session: PluginSession } }[],
   replies: readonly Reply[],
 ): Promise<readonly ModelRequest[]> {
   await using host = await createHost({ plugins, replies });
@@ -70,8 +70,8 @@ test("a side request repeats the round with the context that the handler sees, t
 
   const requests = await round(
     [
-      { name: "first", session: first },
-      { name: "second", session: second },
+      { name: "first", server: { session: first } },
+      { name: "second", server: { session: second } },
     ],
     replies,
   );
@@ -92,7 +92,7 @@ test("the blockCount option sends only the oldest blocks of the context", async 
   };
   const replies = [reply.text("A summary.")];
 
-  const requests = await round([{ name: "compact", session: compact }], replies);
+  const requests = await round([{ name: "compact", server: { session: compact } }], replies);
 
   assertEquals(
     only(requests).messages.map((message) => [message.role, message.text]),
@@ -119,7 +119,7 @@ test("an abort stops the request and rejects with the reason of the signal", asy
     });
   };
   await using host = await createHost({
-    plugins: [{ name: "compact", session: compact }],
+    plugins: [{ name: "compact", server: { session: compact } }],
     replies: [reply.stall("Half")],
   });
   const session = await host.openSession();
@@ -147,7 +147,7 @@ test("a failed request rejects with its text", async () => {
   };
   const replies = [reply.failed("Half")];
 
-  const error = await assertRejects(() => round([{ name: "compact", session: compact }], replies));
+  const error = await assertRejects(() => round([{ name: "compact", server: { session: compact } }], replies));
 
   const message = error instanceof Error ? error.message : String(error);
   assertEquals(message.startsWith("round.before of plugin compact failed: Error: "), true);

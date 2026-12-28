@@ -1,8 +1,8 @@
 // The plugin loader: the context of `apply`, the exports, the services, the options, and the failures.
 
 import { mkdir, stat, writeTextFile } from "yuke:fs";
-import type { PluginApply, PluginSession } from "yuke:plugins";
-import { assertEquals, assertRejects, createHost, folder, test, waitForSettled } from "yuke:test";
+import type { PluginServer, PluginSession, ServerApply, TuiApply } from "yuke:plugins";
+import { assert, assertEquals, assertRejects, createFrame, createHost, folder, test, waitForSettled } from "yuke:test";
 
 /** The lines of a rejected `createHost` that name a failed plugin, in load order. Other lines are stacks. */
 async function failures(host: Promise<unknown>): Promise<string[]> {
@@ -12,14 +12,14 @@ async function failures(host: Promise<unknown>): Promise<string[]> {
 }
 
 /**
- * Write the manifest of the plugin `name` with the `sh.yuke` fields `fields` to a folder of the test. With `source`,
- * the plugin gets the entry `index.ts` with that code.
+ * Write the manifest of the plugin `name` to a folder of the test. With `source`, the plugin gets a server part with that
+ * code and the services of `fields`.
  */
 async function writePlugin(name: string, fields: Record<string, unknown>, source?: string): Promise<string> {
   const root = `${folder()}/${name}`;
   await mkdir(root);
-  const entry = source === undefined ? {} : { entry: "index.ts" };
-  await writeTextFile("plugin.json", JSON.stringify({ name, extensions: { "sh.yuke": { ...entry, ...fields } } }), {
+  const parts = source === undefined ? {} : { server: { entry: "index.ts", ...fields } };
+  await writeTextFile("plugin.json", JSON.stringify({ name, extensions: { "sh.yuke": parts } }), {
     folder: root,
   });
   if (source !== undefined) await writeTextFile("index.ts", source, { folder: root });
@@ -55,13 +55,13 @@ test("a given plugin uses a service from an earlier folder plugin", async () => 
     { provides: ["test.words.v1"] },
     `export function apply(ctx) { ctx.provide("test.words.v1", { word: "shared" }); }`,
   );
-  const reader: PluginApply = (ctx) => {
+  const reader: ServerApply = (ctx) => {
     ctx.notify("info", ctx.get("test.words.v1").word);
     return undefined;
   };
 
   await using host = await createHost({
-    plugins: [{ folder: root }, { name: "reader", apply: reader, uses: ["test.words.v1"] }],
+    plugins: [{ folder: root }, { name: "reader", server: { apply: reader, uses: ["test.words.v1"] } }],
   });
 
   assertEquals(
@@ -84,13 +84,13 @@ test("a given plugin before its folder provider loads after it and gets the serv
     { provides: ["test.words.v1"] },
     `export function apply(ctx) { ctx.provide("test.words.v1", { word: "later" }); }`,
   );
-  const reader: PluginApply = (ctx) => {
+  const reader: ServerApply = (ctx) => {
     ctx.notify("info", ctx.get("test.words.v1").word);
     return undefined;
   };
 
   await using host = await createHost({
-    plugins: [{ name: "reader", apply: reader, uses: ["test.words.v1"] }, { folder: root }],
+    plugins: [{ name: "reader", server: { apply: reader, uses: ["test.words.v1"] } }, { folder: root }],
   });
 
   assertEquals(
@@ -126,19 +126,12 @@ test("apply runs once with its context, and session runs for each session", asyn
   let seen: unknown[] = [];
   let dataDir = "";
   const sessions: string[] = [];
-  const apply: PluginApply = (ctx) => {
+  const apply: ServerApply = (ctx) => {
     applied += 1;
     const signal = ctx.signal;
     // A plugin cannot abort the signal of its context: it has no `abort`, and a dispatched event does not abort it.
     const aborts = ["abort" in signal, signal.dispatchEvent(new Event("abort")), signal.aborted];
-    seen = [
-      ctx.name,
-      "root" in ctx,
-      ctx.dataDir.endsWith("/data/plugins/one"),
-      aborts,
-      "tools" in ctx,
-      String(ctx.get("tui")),
-    ];
+    seen = [ctx.name, "root" in ctx, ctx.dataDir.endsWith("/data/plugins/one"), aborts, "tools" in ctx, "tui" in ctx];
     dataDir = ctx.dataDir;
     return undefined;
   };
@@ -166,14 +159,14 @@ test("apply runs once with its context, and session runs for each session", asyn
   const second = await host.openSession({ folder: `${folder()}/b` });
 
   assertEquals([(await first.call("hello", {})).text, (await second.call("hello", {})).text], ["hello", "hello"]);
-  assertEquals(seen, ["one", false, true, [false, true, false], false, "undefined"]);
+  assertEquals(seen, ["one", false, true, [false, true, false], false, false]);
   assertEquals([applied, (await stat(dataDir)).isDirectory], [1, true]);
   assertEquals(sessions, [`${folder()}/a`, `${folder()}/b`]);
 });
 
 declare global {
   // The folder plugin of the first test reaches its code through these globals.
-  var applyOfOne: PluginApply;
+  var applyOfOne: ServerApply;
   var sessionOfOne: PluginSession;
 }
 
@@ -181,20 +174,20 @@ test("the close aborts each signal, then awaits each cleanup newest first, once"
   const events: string[] = [];
   const cleanup = Promise.withResolvers<void>();
   const signals: AbortSignal[] = [];
-  const one: PluginApply = (ctx) => {
+  const one: ServerApply = (ctx) => {
     signals.push(ctx.signal);
     return async () => {
       await cleanup.promise;
       events.push("one");
     };
   };
-  const two: PluginApply = async (ctx) => {
+  const two: ServerApply = async (ctx) => {
     signals.push(ctx.signal);
     return () => {
       events.push(`two ${signals.map((signal) => signal.aborted)}`);
     };
   };
-  const three: PluginApply = (ctx) => {
+  const three: ServerApply = (ctx) => {
     signals.push(ctx.signal);
     return () => {
       events.push("three");
@@ -203,9 +196,9 @@ test("the close aborts each signal, then awaits each cleanup newest first, once"
   };
   const host = await createHost({
     plugins: [
-      { name: "one", apply: one },
-      { name: "two", apply: two },
-      { name: "three", apply: three },
+      { name: "one", server: { apply: one } },
+      { name: "two", server: { apply: two } },
+      { name: "three", server: { apply: three } },
     ],
   });
 
@@ -235,42 +228,52 @@ test("a service passes to a later plugin, and a failed provider stops its users 
     plugins: [
       {
         name: "notes",
-        provides: ["test.counts.v1"],
-        apply: (ctx) => {
-          ctx.provide("test.counts.v1", { count: 3 });
-          return undefined;
+        server: {
+          provides: ["test.counts.v1"],
+          apply: (ctx) => {
+            ctx.provide("test.counts.v1", { count: 3 });
+            return undefined;
+          },
         },
       },
       {
         name: "reader",
-        uses: ["test.counts.v1"],
-        apply: (ctx) => {
-          count = ctx.get("test.counts.v1").count;
-          return undefined;
+        server: {
+          uses: ["test.counts.v1"],
+          apply: (ctx) => {
+            count = ctx.get("test.counts.v1").count;
+            return undefined;
+          },
         },
       },
       {
         name: "broken",
-        provides: ["test.store.v1"],
-        apply: () => {
-          throw new Error("no store");
+        server: {
+          provides: ["test.store.v1"],
+          apply: () => {
+            throw new Error("no store");
+          },
         },
       },
       {
         name: "middle",
-        uses: ["test.store.v1"],
-        provides: ["test.index.v1"],
-        apply: () => {
-          ran = true;
-          return undefined;
+        server: {
+          uses: ["test.store.v1"],
+          provides: ["test.index.v1"],
+          apply: () => {
+            ran = true;
+            return undefined;
+          },
         },
       },
       {
         name: "last",
-        uses: ["test.index.v1"],
-        apply: () => {
-          ran = true;
-          return undefined;
+        server: {
+          uses: ["test.index.v1"],
+          apply: () => {
+            ran = true;
+            return undefined;
+          },
         },
       },
     ],
@@ -287,16 +290,16 @@ test("a service passes to a later plugin, and a failed provider stops its users 
 test("a plugin whose provider comes after it does not run, nor do its users, and the others load", async () => {
   const ran: string[] = [];
   const run =
-    (name: string): PluginApply =>
+    (name: string): ServerApply =>
     () => {
       ran.push(name);
       return undefined;
     };
   const host = createHost({
     plugins: [
-      { name: "first", uses: ["test.b.v1"], provides: ["test.a.v1"], apply: run("first") },
-      { name: "plain", apply: run("plain") },
-      { name: "second", uses: ["test.a.v1"], provides: ["test.b.v1"], apply: run("second") },
+      { name: "first", server: { uses: ["test.b.v1"], provides: ["test.a.v1"], apply: run("first") } },
+      { name: "plain", server: { apply: run("plain") } },
+      { name: "second", server: { uses: ["test.a.v1"], provides: ["test.b.v1"], apply: run("second") } },
     ],
   });
 
@@ -308,7 +311,9 @@ test("a plugin whose provider comes after it does not run, nor do its users, and
 });
 
 test("a plugin that provides a service of yuke rejects the host", async () => {
-  const error = await assertRejects(() => createHost({ plugins: [{ name: "catalogs", provides: ["catalog"] }] }));
+  const error = await assertRejects(() =>
+    createHost({ plugins: [{ name: "catalogs", server: { provides: ["catalog"] } }] }),
+  );
 
   assertEquals(
     error instanceof Error ? error.message : error,
@@ -321,9 +326,11 @@ test("a provide of a service that the manifest does not name fails the load of t
     plugins: [
       {
         name: "words",
-        apply: (ctx) => {
-          ctx.provide("test.words.v1", { word: "unnamed" });
-          return undefined;
+        server: {
+          apply: (ctx) => {
+            ctx.provide("test.words.v1", { word: "unnamed" });
+            return undefined;
+          },
         },
       },
     ],
@@ -335,12 +342,12 @@ test("a provide of a service that the manifest does not name fails the load of t
 });
 
 test("sendClientEvent sends an event with the plugin as its extension and its data as JSON", async () => {
-  const todo: PluginApply = (ctx) => {
+  const todo: ServerApply = (ctx) => {
     ctx.sendClientEvent("changed", { version: 1, items: ["milk"] });
     ctx.sendClientEvent("cleared");
     return undefined;
   };
-  await using host = await createHost({ plugins: [{ name: "todo", apply: todo }] });
+  await using host = await createHost({ plugins: [{ name: "todo", server: { apply: todo } }] });
 
   assertEquals(host.events, [
     { extension: "todo", event: "changed", data: { version: 1, items: ["milk"] } },
@@ -367,20 +374,24 @@ test("the checked options reach apply and each session as one frozen object", as
     plugins: [
       {
         name: "notes",
-        optionsSchema: notesSchema,
+        server: {
+          optionsSchema: notesSchema,
+          apply: (ctx) => {
+            applied = ctx.options;
+            return undefined;
+          },
+          session: (s) => {
+            sessions.push(s.options);
+          },
+        },
         options: { folder: "~/notes", depth: null, tags: ["a"] },
-        apply: (ctx) => {
-          applied = ctx.options;
-          return undefined;
-        },
-        session: (s) => {
-          sessions.push(s.options);
-        },
       },
       {
         name: "plain",
-        session: (s) => {
-          plain = s.options;
+        server: {
+          session: (s) => {
+            plain = s.options;
+          },
         },
       },
     ],
@@ -407,11 +418,13 @@ test("options that fail the check fail the load of that plugin before its apply"
   const applied: string[] = [];
   const checked = (name: string, options?: Record<string, unknown>) => ({
     name,
-    optionsSchema: notesSchema,
     ...(options === undefined ? {} : { options }),
-    apply: () => {
-      applied.push(name);
-      return undefined;
+    server: {
+      optionsSchema: notesSchema,
+      apply: () => {
+        applied.push(name);
+        return undefined;
+      },
     },
   });
   const codeless = await writePlugin("codeless", {});
@@ -420,7 +433,7 @@ test("options that fail the check fail the load of that plugin before its apply"
       checked("missing"),
       checked("wrong", { folder: "x", depth: 0 }),
       checked("extra", { folder: "x", colour: "red" }),
-      { name: "unasked", options: { a: 1 }, apply: () => undefined },
+      { name: "unasked", options: { a: 1 }, server: { apply: () => undefined } },
       { folder: codeless, options: { a: 1 } },
       checked("good", { folder: "x" }),
     ],
@@ -435,4 +448,176 @@ test("options that fail the check fail the load of that plugin before its apply"
     failure("codeless", "the plugin gets options, and it exports no optionsSchema"),
   ]);
   assertEquals(applied, ["good"]);
+});
+
+test("the two parts of a folder plugin talk through requests and the state of a session", async () => {
+  const root = `${folder()}/counter`;
+  await mkdir(root);
+  const manifest = {
+    name: "counter",
+    extensions: { "sh.yuke": { server: "./server.ts", tui: { entry: "./tui.ts" } } },
+  };
+  await writeTextFile("plugin.json", JSON.stringify(manifest), { folder: root });
+  await writeTextFile(
+    "server.ts",
+    `export function session(s) {
+       let count = 0;
+       s.setClientState({ count });
+       s.setRequestHandler("add", (data) => { count += data.by; s.setClientState({ count }); return count; });
+     }
+     export function apply(ctx) {
+       ctx.setRequestHandler("fail", () => { throw new Error("no luck"); });
+     }`,
+    { folder: root },
+  );
+  await writeTextFile("tui.ts", "export const apply = (ctx) => globalThis.counterUi(ctx);", { folder: root });
+  let server: PluginServer | undefined;
+  const heard: unknown[] = [];
+  globalThis.counterUi = (ctx) => {
+    server = ctx.server;
+    ctx.server.addStateListener((sessionId, state) => heard.push([sessionId, state]));
+    return undefined;
+  };
+  using frame = createFrame({ width: 20, height: 2 });
+  await using host = await createHost({ frame, plugins: [{ folder: root }] });
+  assert(server !== undefined);
+  const session = await host.openSession();
+  const first = server.state(session.id);
+
+  const answer = await server.request("add", { by: 2 }, { sessionId: session.id });
+  const second = server.state(session.id);
+  const failed = await assertRejects(() => server?.request("fail") as Promise<unknown>);
+  const unknown = await assertRejects(() => server?.request("add") as Promise<unknown>);
+  await session.close();
+
+  assertEquals([first, answer, second], [{ count: 0 }, 2, { count: 2 }]);
+  assertEquals(heard, [
+    [session.id, { count: 0 }],
+    [session.id, { count: 2 }],
+    [session.id, undefined],
+  ]);
+  assertEquals(server.state(session.id), undefined);
+  assert(String(failed).includes("no luck"), String(failed));
+  assert(String(unknown).includes("no plugin counter answers the request add"), String(unknown));
+});
+
+declare global {
+  // The terminal part of the folder plugin reaches its code through this global.
+  var counterUi: TuiApply;
+}
+
+test("an abort of a request to the server part aborts the signal of its handler", async () => {
+  let server: PluginServer | undefined;
+  const aborted = Promise.withResolvers<string>();
+  using frame = createFrame({ width: 20, height: 2 });
+  await using _host = await createHost({
+    frame,
+    plugins: [
+      {
+        name: "waiter",
+        server: {
+          apply: (ctx) => {
+            ctx.setRequestHandler("wait", (_data, context) => {
+              const waited = Promise.withResolvers<never>();
+              context.signal.addEventListener("abort", () => {
+                aborted.resolve((context.signal.reason as Error).name);
+                waited.reject(context.signal.reason);
+              });
+              return waited.promise;
+            });
+            return undefined;
+          },
+        },
+        tui: {
+          apply: (ctx) => {
+            server = ctx.server;
+            return undefined;
+          },
+        },
+      },
+    ],
+  });
+  const stop = new AbortController();
+
+  const request = server?.request("wait", undefined, { signal: stop.signal }) as Promise<unknown>;
+  await waitForSettled();
+  stop.abort(new Error("the panel closed"));
+  const reason = await assertRejects(() => request);
+
+  assertEquals([String(reason), await aborted.promise], ["Error: the panel closed", "AbortError"]);
+});
+
+test("a failed server part leaves out the terminal part, and one line names the plugin", async () => {
+  const ran: string[] = [];
+  using frame = createFrame({ width: 20, height: 2 });
+
+  const lines = await failures(
+    createHost({
+      frame,
+      plugins: [
+        {
+          name: "broken",
+          server: {
+            apply: () => {
+              throw new Error("no luck");
+            },
+          },
+          tui: {
+            provides: ["test.words.v1"],
+            apply: () => {
+              ran.push("broken");
+              return undefined;
+            },
+          },
+        },
+        {
+          name: "reader",
+          tui: {
+            uses: ["test.words.v1"],
+            apply: () => {
+              ran.push("reader");
+              return undefined;
+            },
+          },
+        },
+      ],
+    }),
+  );
+
+  assertEquals(ran, []);
+  assertEquals(lines.length, 2, lines.join("\n"));
+  assert(lines[0]?.includes("broken") && lines[0].includes("no luck"), lines[0]);
+  assert(lines[1]?.includes("plugin broken that provides it did not load"), lines[1]);
+});
+
+test("a terminal part gets no service of a server part, and both parts get the options that they take", async () => {
+  const seen: unknown[] = [];
+  const optionsSchema = { type: "object", properties: { word: { type: "string" } } } as const;
+  using frame = createFrame({ width: 20, height: 2 });
+  await using _host = await createHost({
+    frame,
+    plugins: [
+      {
+        name: "words",
+        options: { word: "shared" },
+        server: {
+          provides: ["test.words.v1"],
+          optionsSchema,
+          apply: (ctx) => {
+            ctx.provide("test.words.v1", { word: ctx.options.word });
+            return undefined;
+          },
+        },
+        tui: {
+          apply: (ctx) => {
+            seen.push(ctx.options, ctx.get("test.words.v1"));
+            return undefined;
+          },
+        },
+      },
+    ],
+  });
+
+  // The terminal part exports no schema, so it gets no options.
+  assertEquals(seen, [{}, undefined]);
 });

@@ -1,6 +1,6 @@
 /**
  * The link between the plugin loader and the core of the terminal interface. The boot sets it in TUI mode; in the
- * RPC and the print mode it stays unset, so `ctx.get("tui")` gives `undefined`.
+ * RPC and the print mode it stays unset, and no terminal part loads.
  */
 import type { Tui } from "yuke:tui";
 
@@ -14,7 +14,8 @@ export function setSurfaces(surface: ((owner: string, signal: AbortSignal) => Tu
   bind = surface;
 }
 
-/** The surface of the plugin `owner`, which stops with `signal`, or `undefined` outside the terminal interface. */
-export function surfaceOf(owner: string, signal: AbortSignal): Tui | undefined {
-  return bind?.(owner, signal);
+/** The surface of the plugin `owner`, which stops with `signal`. The host loads a terminal part only after `setSurfaces`. */
+export function surfaceOf(owner: string, signal: AbortSignal): Tui {
+  if (bind === undefined) throw new Error("the terminal interface has not started");
+  return bind(owner, signal);
 }

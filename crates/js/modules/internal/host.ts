@@ -86,7 +86,9 @@ function responderOf(onClientRequest: NonNullable<HostOptions["onClientRequest"]
 
 export async function createHost(options: HostOptions): Promise<Host> {
   // The host gets the plugins as JSON, which drops the exports, so each given plugin keeps them here.
-  for (const plugin of options.plugins) if ("name" in plugin) give(plugin.name, plugin);
+  for (const plugin of options.plugins) {
+    if ("name" in plugin) give(plugin.name, { server: plugin.server, tui: plugin.tui });
+  }
   const stop = new AbortController();
   const frame = options.frame;
   if (frame !== undefined) {
@@ -101,7 +103,11 @@ export async function createHost(options: HostOptions): Promise<Host> {
   }
   // A plugin can send a request while the host loads it.
   if (options.onClientRequest !== undefined) setResponder(responderOf(options.onClientRequest));
-  await testHostCreate({ plugins: options.plugins, replies: options.replies ?? [] }).promise;
+  await testHostCreate({
+    plugins: options.plugins,
+    terminal: frame !== undefined,
+    replies: options.replies ?? [],
+  }).promise;
   await testWaitForSettled();
 
   const sessions = sessionsOf("test", stop.signal);

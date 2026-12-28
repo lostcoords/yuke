@@ -7,7 +7,9 @@ import { assertEquals, assertRejects, createHost, reply, test, waitForSettled } 
 const saved = { base: "You are yuke.", environment: "workspace: /work" };
 
 /** The sections that the `prompt.build` hooks of `plugins` build from `saved`, as pairs in order. */
-async function build(plugins: readonly { name: string; session: PluginSession }[]): Promise<[string, string][]> {
+async function build(
+  plugins: readonly { name: string; server: { session: PluginSession } }[],
+): Promise<[string, string][]> {
   await using host = await createHost({ plugins });
   const session = await host.openSession();
   return Object.entries((await session.runHook("prompt.build", { sections: saved })).sections);
@@ -21,7 +23,7 @@ const answering =
   };
 
 test("a session without a hook keeps its sections", async () => {
-  assertEquals(await build([{ name: "plain", session: () => undefined }]), Object.entries(saved));
+  assertEquals(await build([{ name: "plain", server: { session: () => undefined } }]), Object.entries(saved));
 });
 
 // An answer replaces the sections, and `undefined` keeps them.
@@ -43,8 +45,8 @@ test("the handlers run in plugin order, then in addition order, and each gets th
 
   assertEquals(
     await build([
-      { name: "first", session: first },
-      { name: "second", session: second },
+      { name: "first", server: { session: first } },
+      { name: "second", server: { session: second } },
     ]),
     [
       ["base", "Be brief."],
@@ -58,7 +60,7 @@ test("the order of the sections reaches the system prompt of a request", async (
   // The prompt joins the sections in order, so a section put first comes before the base of yuke.
   const order = answering((event) => ({ sections: { first: "FIRST SECTION", ...event.sections } }));
   const replies = [reply.text("Done.")];
-  await using host = await createHost({ plugins: [{ name: "order", session: order }], replies });
+  await using host = await createHost({ plugins: [{ name: "order", server: { session: order } }], replies });
   const session = await host.openSession();
 
   await session.sendMessage("Hi.");
@@ -74,7 +76,7 @@ test("the first build waits for the setup of the session", async () => {
     s.addHook("prompt.build", (event) => ({ sections: { ...event.sections, late: "here" } }));
   };
 
-  await using host = await createHost({ plugins: [{ name: "late", session: late }] });
+  await using host = await createHost({ plugins: [{ name: "late", server: { session: late } }] });
   const session = await host.openSession();
   let built = false;
   const pending = session.runHook("prompt.build", { sections: saved }).then((result) => {
@@ -93,7 +95,7 @@ test("a handler that throws fails the build, and the error names the plugin", as
     throw new RangeError("no prompt today");
   });
 
-  const error = await assertRejects(() => build([{ name: "broken", session: broken }]));
+  const error = await assertRejects(() => build([{ name: "broken", server: { session: broken } }]));
 
   assertEquals(
     [error instanceof Error && error.name, error instanceof Error && error.message],
@@ -105,7 +107,7 @@ test("a handler that throws fails the build, and the error names the plugin", as
 test("a build that fails after a cancel sends no fault", async () => {
   const handler = Promise.withResolvers<undefined>();
   const late = answering(() => handler.promise);
-  await using host = await createHost({ plugins: [{ name: "late", session: late }] });
+  await using host = await createHost({ plugins: [{ name: "late", server: { session: late } }] });
   const session = await host.openSession();
   const stop = new AbortController();
   const built = session.runHook("prompt.build", { sections: saved }, { signal: stop.signal });
@@ -136,8 +138,8 @@ test("a remover removes one entry once, and the handler of a failed session does
 
   assertEquals(
     await build([
-      { name: "removed", session: removed },
-      { name: "failed", session: failed },
+      { name: "removed", server: { session: removed } },
+      { name: "failed", server: { session: failed } },
     ]),
     [...Object.entries(saved), ["count", "1"]],
   );
@@ -148,7 +150,7 @@ test("a closed session refuses a new hook", async () => {
   const refused: PluginSession = (s) => {
     kept = s;
   };
-  await using host = await createHost({ plugins: [{ name: "refused", session: refused }] });
+  await using host = await createHost({ plugins: [{ name: "refused", server: { session: refused } }] });
   const session = await host.openSession();
 
   await session.close();

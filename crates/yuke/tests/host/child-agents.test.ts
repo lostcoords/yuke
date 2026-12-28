@@ -1,6 +1,6 @@
 // The whole flow of a child agent: the smallest plugin that uses `parent` and `context.jobs` together.
 
-import type { PluginApply, PluginSession, Sessions } from "yuke:plugins";
+import type { PluginSession, ServerApply, Sessions } from "yuke:plugins";
 import type { QuestionAnswer } from "yuke:protocol";
 import { assertEquals, createHost, type Reply, reply, test, waitForSettled } from "yuke:test";
 
@@ -12,7 +12,7 @@ function agents() {
     gate: opening.promise,
     open: opening.resolve,
   };
-  const apply: PluginApply = (ctx) => {
+  const apply: ServerApply = (ctx) => {
     sessions = ctx.get("sessions");
     return undefined;
   };
@@ -93,7 +93,7 @@ function agents() {
 async function opened(replies: readonly Reply[], answer?: () => QuestionAnswer[]) {
   const plugin = agents();
   const host = await createHost({
-    plugins: [{ name: "agents", apply: plugin.apply, session: plugin.session }],
+    plugins: [{ name: "agents", server: { apply: plugin.apply, session: plugin.session } }],
     replies,
     ...(answer === undefined ? {} : { onQuestion: answer }),
   });

@@ -1,9 +1,12 @@
 /**
- * The plugin API. The entry module of a plugin exports `apply`, `session`, or both.
- * - `apply(ctx)` runs once per runtime, for the parts that every session shares.
- * - `session(s)` runs once per session, for the tools and hooks of that session.
- * - `optionsSchema` is the `ObjectSchema` of the options that the user gives in `config.json`. Without it, the plugin
- *   takes no options. Type the contexts with `PluginContext<Infer<typeof optionsSchema>>`.
+ * The plugin API. A plugin has a server part, a terminal part, or both, and each part has its own entry module. The parts
+ * run apart, so they share no module state. They talk through `ctx.server` of the terminal part.
+ * - The server part exports `apply(ctx)`, which runs once per runtime, `session(s)`, which runs once per session for its
+ *   tools and hooks, or both.
+ * - The terminal part exports `apply(ctx)`, which runs once per terminal interface. `ctx.tui` is its surface.
+ * - `optionsSchema` is the `ObjectSchema` of the options that the user gives in `config.json`. A plugin without it takes
+ *   no options. Each part that reads the options exports it. Type the contexts with
+ *   `ServerContext<Infer<typeof optionsSchema>>`.
  * - The declarations need TypeScript 7.0.2 or later.
  *
  * Errors:
@@ -51,17 +54,15 @@ import type { Tui } from "yuke:tui";
 /**
  * The services of the plugins, by name. A provider ships a declaration file that adds its service to this interface:
  * `declare module "yuke:plugins" { interface Services { "acme.notes.v1": Notes } }`. Each plugin that uses the service
- * includes that file. A name without a declaration fails the type check. Three services belong to yuke itself and
- * need no `uses` entry:
- * - `tui`: the terminal interface, or `undefined` in `yuke --rpc` and `yuke -p`.
- * - `sessions`: the sessions, in each mode.
- * - `catalog`: the providers and their models, in each mode.
+ * includes that file. A name without a declaration fails the type check. A part gets only the services of the same
+ * part of other plugins: a terminal part gets no service of a server part. Two services belong to yuke itself, and each
+ * part gets them without a `uses` entry:
+ * - `sessions`: the sessions.
+ * - `catalog`: the providers and their models.
  *
- * The bundled chat provides `chat`, the chat of the terminal interface. A plugin that uses it needs a `uses`
- * entry.
+ * The bundled chat provides `chat` to the terminal parts. A part that uses it needs a `uses` entry.
  */
 export interface Services {
-  readonly tui: Tui | undefined;
   readonly sessions: Sessions;
   readonly catalog: Catalog;
   readonly chat: ChatService;
@@ -201,8 +202,8 @@ export interface Catalog {
   readonly list: (options?: { readonly all?: boolean }) => Promise<ListCatalogResult>;
 }
 
-/** The value of `ctx.get(name)`. A service in `uses` is present, because its provider loads first. `tui` can be `undefined`. */
-export type ServiceOf<K extends keyof Services> = K extends "tui" ? Services[K] : NonNullable<Services[K]>;
+/** The value of `ctx.get(name)`. A service in `uses` is present, because its provider loads first. */
+export type ServiceOf<K extends keyof Services> = NonNullable<Services[K]>;
 
 /** `T` with each field read-only at each depth. */
 export type Frozen<T> = T extends readonly (infer U)[]
@@ -212,8 +213,8 @@ export type Frozen<T> = T extends readonly (infer U)[]
     : T;
 
 /**
- * What `apply` of a plugin gets. `O` is the type of the options. A plugin without options keeps the default type,
- * `Record<string, never>`.
+ * What `apply` of each part of a plugin gets. `O` is the type of the options. A plugin without options keeps the default
+ * type, `Record<string, never>`.
  */
 export interface PluginContext<O = Record<string, never>> {
   /** The name of the plugin, from its `plugin.json`, or the name of a bundled plugin of yuke. */
@@ -236,24 +237,16 @@ export interface PluginContext<O = Record<string, never>> {
    * Publish the service `name` during `apply`. `name` is one of `provides` of the manifest, so the plugins that use the
    * service load after this plugin. Another name throws a `TypeError`.
    */
-  readonly provide: <K extends Exclude<keyof Services & string, "tui" | "sessions" | "catalog">>(
+  readonly provide: <K extends Exclude<keyof Services & string, "sessions" | "catalog">>(
     name: K,
     value: NonNullable<Services[NoInfer<K>]>,
   ) => void;
   /**
-   * The service `name`. Declare `name` in `uses` of the manifest, so this plugin loads after its provider. `get("tui")`
-   * gives the terminal interface of this plugin, or `undefined` outside it. It needs no `uses` entry.
+   * The service `name`. Declare `name` in `uses` of this part in the manifest, so this plugin loads after its provider.
    */
   readonly get: <K extends keyof Services & string>(name: K) => ServiceOf<K>;
   /** Send a notice with this plugin as its source. */
   readonly notify: (level: NoticeLevel, text: string) => void;
-  /** Send an event of the whole process to the client. See {@link SendClientEvent}. */
-  readonly sendClientEvent: SendClientEvent;
-  /**
-   * Answer the requests `request` of the clients to this plugin for the whole process. For a request about one session,
-   * use `setRequestHandler` of `SessionContext`. See {@link RequestHandler}.
-   */
-  readonly setRequestHandler: (request: string, handler: RequestHandler) => () => void;
   /**
    * Call `listener` with each fact of the kind `event` in the whole process, and give the remover. A fact reports what
    * happened. The host does not wait for the listener, and the return of the listener does nothing.
@@ -268,6 +261,52 @@ export interface PluginContext<O = Record<string, never>> {
    * ```
    */
   readonly addListener: <K extends keyof HostEvents>(event: K, listener: (data: HostEvents[K]) => void) => () => void;
+}
+
+/** What `apply` of a server part gets. */
+export interface ServerContext<O = Record<string, never>> extends PluginContext<O> {
+  /** Send an event of the whole process to the client. See {@link SendClientEvent}. */
+  readonly sendClientEvent: SendClientEvent;
+  /**
+   * Answer the requests `request` of the clients to this plugin for the whole process, in place of the handler before it.
+   * The terminal part of this plugin is a client too. The returned function removes the handler. For a request about one
+   * session, use `setRequestHandler` of `SessionContext`. See {@link RequestHandler}.
+   */
+  readonly setRequestHandler: (request: string, handler: RequestHandler) => () => void;
+}
+
+/** What `apply` of a terminal part gets. */
+export interface TuiContext<O = Record<string, never>> extends PluginContext<O> {
+  /** The surface of this plugin in the terminal interface. */
+  readonly tui: Tui;
+  /** The server part of this plugin. */
+  readonly server: PluginServer;
+}
+
+/** The server part of a plugin, as its terminal part sees it. All data crosses as JSON. */
+export interface PluginServer {
+  /**
+   * Send `request` with `data` to the handler that the server part set with `setRequestHandler`, and wait for its
+   * answer. With `options.sessionId`, the part for that open session answers, else the part for the whole process.
+   * - `data` follows `JSON.stringify`, and `undefined` sends `null`.
+   * - It rejects with an `Error` when no handler knows the request, or when the handler throws.
+   * - An abort of `options.signal`, and the stop of this plugin, abort the signal of the handler.
+   */
+  readonly request: (request: string, data?: unknown, options?: PluginRequestOptions) => Promise<unknown>;
+  /**
+   * The newest value that the server part gave `setClientState` in the session `sessionId`, frozen, or `undefined`
+   * without one. It answers at once, so a view can read it in each frame. The terminal knows the states of the sessions
+   * that it holds, such as the root of the chat and its shown child.
+   */
+  readonly state: (sessionId: SessionId) => unknown;
+  /** Call `listener` after each change of a state of this plugin. A view then requests a frame. */
+  readonly addStateListener: (listener: (sessionId: SessionId, state: unknown) => void) => () => void;
+}
+
+/** The options of `ctx.server.request`. */
+export interface PluginRequestOptions {
+  readonly sessionId?: SessionId | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 /** The facts of `ctx.addListener`, by event. */
@@ -828,19 +867,24 @@ export interface SessionContext<O = Record<string, never>> {
 }
 
 /**
- * The `apply` export of the entry module. It runs once per runtime.
+ * The `apply` export of a server part. It runs once per runtime.
  * - The close of the runtime awaits its cleanup after each session closed, newest plugin first, with no time limit.
  * - A plugin that fails to load after its `apply` returned still runs the cleanup.
  */
-export type PluginApply<O = Record<string, never>> = (
-  ctx: PluginContext<O>,
+export type ServerApply<O = Record<string, never>> = (
+  ctx: ServerContext<O>,
+) => undefined | Cleanup | Promise<undefined | Cleanup>;
+
+/** The `apply` export of a terminal part. It runs once per terminal interface, and its cleanup runs as in `ServerApply`. */
+export type TuiApply<O = Record<string, never>> = (
+  ctx: TuiContext<O>,
 ) => undefined | Cleanup | Promise<undefined | Cleanup>;
 
 /** What `apply` or `session` can return: the work that the close awaits. A throw is a notice. */
 export type Cleanup = () => void | Promise<void>;
 
 /**
- * The `session` export of the entry module. It runs once per session.
+ * The `session` export of a server part. It runs once per session.
  * - The open of the session does not wait for it. The first request for the tools of the session waits for it.
  * - A throw removes its tools and aborts its signal.
  * - The close of the session waits for it to settle, so it must end when its signal aborts.

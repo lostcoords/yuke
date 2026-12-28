@@ -6,7 +6,7 @@
 
 import { openBrowser } from "yuke:internal/browser";
 import { mcp as logins, type McpLoginInProgress, type McpLogins } from "yuke:internal/sessions";
-import type { PluginContext } from "yuke:plugins";
+import type { TuiContext } from "yuke:plugins";
 import type { LoginOutcome, McpServer, McpServerState, SessionId } from "yuke:protocol";
 import type { Canvas, Tui, View } from "yuke:tui";
 
@@ -30,7 +30,7 @@ function stateText(state: McpServerState): string {
 }
 
 /** The MCP servers of the session `id` now. */
-async function serversOf(ctx: PluginContext, id: SessionId): Promise<readonly McpServer[]> {
+async function serversOf(ctx: TuiContext, id: SessionId): Promise<readonly McpServer[]> {
   const stop = new AbortController();
   try {
     const handle = await ctx.get("sessions").open(id, { tail: 0, signal: stop.signal, onEvent: () => {} });
@@ -42,7 +42,7 @@ async function serversOf(ctx: PluginContext, id: SessionId): Promise<readonly Mc
 
 /** Run the login of `server` in a dialog. The close of the dialog cancels the login. */
 async function openLoginDialog(
-  ctx: PluginContext,
+  ctx: TuiContext,
   tui: Tui,
   sessionId: SessionId,
   server: string,
@@ -125,14 +125,14 @@ async function openLoginDialog(
 }
 
 /** Act on the choice of `server`: a login for a server that needs one, else a notice. */
-function choose(ctx: PluginContext, tui: Tui, sessionId: SessionId, server: McpServer, mcp: McpLogins): void {
+function choose(ctx: TuiContext, tui: Tui, sessionId: SessionId, server: McpServer, mcp: McpLogins): void {
   if (server.state.kind === "needsLogin") void openLoginDialog(ctx, tui, sessionId, server.name, mcp);
   else if (server.state.kind === "failed") ctx.notify("error", `${server.name} failed: ${server.state.error}`);
   else ctx.notify("info", `${server.name} needs no login`);
 }
 
 /** Run `/mcp`. `args` is the text after the command: empty, a server name, or `logout <server>`. */
-async function run(ctx: PluginContext, tui: Tui, args: unknown, mcp: McpLogins): Promise<void> {
+async function run(ctx: TuiContext, tui: Tui, args: unknown, mcp: McpLogins): Promise<void> {
   const sessionId = ctx.get("chat").sessionId();
   if (sessionId === undefined) {
     ctx.notify("info", "No session is shown");
@@ -175,9 +175,8 @@ async function run(ctx: PluginContext, tui: Tui, args: unknown, mcp: McpLogins):
 }
 
 /** A test gives fake logins as `mcp`. */
-export function apply(ctx: PluginContext, mcp: McpLogins = logins): undefined {
-  const tui = ctx.get("tui");
-  if (tui === undefined) return undefined;
+export function apply(ctx: TuiContext, mcp: McpLogins = logins): undefined {
+  const tui = ctx.tui;
   tui.commands.add({
     name: "mcp",
     slash: "mcp",

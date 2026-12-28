@@ -70,9 +70,11 @@ test("a moved exec shows the user a short row and tells the model the log and th
     plugins: [
       {
         name: "mover",
-        apply(ctx) {
-          sessions = ctx.get("sessions");
-          return undefined;
+        server: {
+          apply(ctx) {
+            sessions = ctx.get("sessions");
+            return undefined;
+          },
         },
       },
     ],

@@ -4,12 +4,12 @@ import type { GenerateTextOptions } from "yuke:ai";
 import type {
   Catalog,
   Frozen,
-  PluginApply,
   PluginContext,
   PluginSession,
   PromptBuildAnswer,
   RoundAfterAnswer,
   RoundBeforeAnswer,
+  ServerApply,
   SessionContext,
   Sessions,
   ToolAfterAnswer,
@@ -153,13 +153,13 @@ const plain: PluginSession = async (scope) => {
 const quiet: PluginSession = (scope) => {
   scope.notify("info", "x");
 };
-const apply: PluginApply = () => {};
-const cleaned: PluginApply = async (context) => {
+const apply: ServerApply = () => {};
+const cleaned: ServerApply = async (context) => {
   void context.signal;
   return () => {};
 };
 // @ts-expect-error: a cleanup is a function.
-const valuedApply: PluginApply = () => 5;
+const valuedApply: ServerApply = () => 5;
 void [session, valued, plain, quiet, apply, cleaned, valuedApply];
 
 // A service name must come from a declaration of `Services`, and its value must not be null.
@@ -327,7 +327,7 @@ export const optionsSchema = {
   required: ["folder"],
 } as const satisfies ObjectSchema;
 type Options = Infer<typeof optionsSchema>;
-export const applyWithOptions: PluginApply<Options> = (context) => {
+export const applyWithOptions: ServerApply<Options> = (context) => {
   check<Equal<typeof context.options.folder, string>>();
   check<Equal<typeof context.options.depth, number | undefined>>();
   // @ts-expect-error: the options are read-only.

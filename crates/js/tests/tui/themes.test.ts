@@ -8,7 +8,7 @@ import { fakeContext } from "./context.ts";
 
 /** Load the plugin in `frame` on the folder `dataDir`, and give the theme author surface and the notices. */
 async function load(frame: FrameTest, dataDir: string): Promise<{ tui: Tui; notices: string[] }> {
-  const { ctx, notices } = fakeContext({ name: "themes", services: { tui: frame.surface("themes").tui }, dataDir });
+  const { ctx, notices } = fakeContext({ name: "themes", tui: frame.surface("themes").tui, dataDir });
   await apply(ctx);
   return { tui: frame.surface("author").tui, notices };
 }

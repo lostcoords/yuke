@@ -4,16 +4,15 @@
  * switches to the sessions of every folder.
  */
 
-import type { PluginContext } from "yuke:plugins";
+import type { TuiContext } from "yuke:plugins";
 import type { SessionRow } from "yuke:protocol";
 import { fuzzyMatch, Picker, type PickerMatch, type Tui } from "yuke:tui";
 
 /** The list shows at most this count of sessions. */
 const PAGE = 100;
 
-export function apply(ctx: PluginContext): undefined {
-  const tui = ctx.get("tui");
-  if (tui === undefined) return undefined;
+export function apply(ctx: TuiContext): undefined {
+  const tui = ctx.tui;
   tui.commands.add({
     name: "open",
     slash: "sessions",
@@ -61,7 +60,7 @@ function rank(query: string, rows: readonly SessionRow[]): readonly PickerMatch<
 /**
  * Open the list. The scope starts with the folder of the shown session. The ages are the ones at the time of the load.
  */
-async function open(ctx: PluginContext, tui: Tui): Promise<void> {
+async function open(ctx: TuiContext, tui: Tui): Promise<void> {
   const chat = ctx.get("chat");
   const sessions = ctx.get("sessions");
   const shown = chat.sessionId();

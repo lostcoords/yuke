@@ -31,7 +31,8 @@ async function load(frame: FrameTest, sessions = fakeSessions(replies(2))) {
   const chat = await loadChat(frame, sessions);
   const { ctx, notices } = fakeContext({
     name: "sessions",
-    services: { tui: frame.surface("sessions").tui, sessions, chat: chat.chat },
+    tui: frame.surface("sessions").tui,
+    services: { sessions, chat: chat.chat },
   });
   apply(ctx);
   frame.start();

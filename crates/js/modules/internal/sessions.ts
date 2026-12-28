@@ -2,6 +2,8 @@
 // credentials, the MCP logins, and the plugin manager for the bundled plugins `login`, `mcp`, and `plugins`.
 
 import { underStop } from "yuke:internal/events";
+import { failureOf } from "yuke:internal/failure";
+import { Listeners } from "yuke:internal/listeners";
 import {
   authCancelLogin,
   authLogin,
@@ -9,11 +11,13 @@ import {
   authSetApiKey,
   authWaitForLogin,
   catalogList,
+  extensionRequest,
   mcpCancelLogin,
   mcpCompleteLogin,
   mcpLogin,
   mcpLogout,
   type ViewEvent as NativeViewEvent,
+  notify,
   pluginsAdd,
   pluginsApply,
   pluginsCheck,
@@ -47,7 +51,8 @@ import {
   sessionsRemove,
   sessionsRename,
 } from "yuke:internal/native";
-import type { Catalog, OpenOptions, SessionHandle, SessionHandleEvent, Sessions } from "yuke:plugins";
+import { frozen } from "yuke:internal/values";
+import type { Catalog, OpenOptions, PluginServer, SessionHandle, SessionHandleEvent, Sessions } from "yuke:plugins";
 import type {
   AddPluginsParams,
   AddPluginsResult,
@@ -64,6 +69,7 @@ import type {
 
 /** Where the events of one view go: its snapshot once, then each update, then the close of its session. */
 interface Route {
+  readonly sessionId: SessionId;
   readonly event: (event: SessionHandleEvent) => void;
   readonly closed: () => void;
 }
@@ -81,7 +87,75 @@ function deliver(key: number, event: NativeViewEvent): void {
     route.closed();
     return;
   }
+  readStates(route.sessionId, event);
   route.event(event);
+}
+
+/** The states that the plugins show the clients, by session, then by plugin. It holds each session with a view. */
+const states = new Map<SessionId, Map<string, unknown>>();
+
+/** The listeners of the states of each plugin. A call names the plugin, the session, and the new state. */
+const stateListeners = new Listeners<[plugin: string, sessionId: SessionId, state: unknown]>();
+
+/** Keep the states of `event` of the session `id`, and tell the listeners of each one. */
+function readStates(id: SessionId, event: SessionHandleEvent): void {
+  let known = states.get(id);
+  const updates = event.kind === "snapshot" ? event.snapshot.updates : [event.update];
+  const changed = new Set<string>();
+  if (event.kind === "snapshot") {
+    // The snapshot holds every state, so an earlier one that it lacks has ended.
+    for (const plugin of known?.keys() ?? []) changed.add(plugin);
+    known = undefined;
+  }
+  if (known === undefined) {
+    known = new Map();
+    states.set(id, known);
+  }
+  for (const update of updates) {
+    if (update.kind !== "extensionState") continue;
+    if (update.state === undefined) known.delete(update.extension);
+    else known.set(update.extension, frozen(update.state));
+    changed.add(update.extension);
+  }
+  for (const plugin of changed) tellState(id, plugin);
+}
+
+/** Tell the listeners of `plugin` its state in the session `id`. */
+function tellState(id: SessionId, plugin: string): void {
+  stateListeners.call(plugin, id, states.get(id)?.get(plugin));
+}
+
+/** Drop the states of the session `id` when no view of it is left. */
+function dropStates(id: SessionId): void {
+  if ([...routes.values()].some((route) => route.sessionId === id)) return;
+  const known = states.get(id);
+  states.delete(id);
+  for (const plugin of known?.keys() ?? []) tellState(id, plugin);
+}
+
+/** The server part of the plugin `plugin`, for its terminal part, until `signal` aborts. */
+export function serverOf(plugin: string, signal: AbortSignal): PluginServer {
+  return {
+    async request(request, data, options) {
+      const stop = options?.signal === undefined ? signal : AbortSignal.any([signal, options.signal]);
+      const params = { extension: plugin, request, data: data ?? null };
+      const target = options?.sessionId === undefined ? params : { ...params, sessionId: options.sessionId };
+      return await underStop(stop, () => extensionRequest(target));
+    },
+    state: (sessionId) => states.get(sessionId)?.get(plugin),
+    addStateListener(listener) {
+      const remove = stateListeners.add((changed, sessionId, state) => {
+        if (changed !== plugin) return;
+        try {
+          listener(sessionId, state);
+        } catch (error) {
+          notify(plugin, "error", `A state listener failed: ${failureOf(error)}`, sessionId);
+        }
+      });
+      signal.addEventListener("abort", remove, { once: true });
+      return remove;
+    },
+  } satisfies PluginServer;
 }
 
 /** Open session `id` for the plugin `plugin`, whose signal also ends the handle. */
@@ -105,12 +179,14 @@ async function open(
     signal.removeEventListener("abort", stop);
     routes.delete(key);
     sessionsRelease(key);
+    dropStates(id);
     ended.abort(reason);
   };
   const stop = (): void => end(signal.reason);
   signal.addEventListener("abort", stop, { once: true });
   // The route comes before the open, so the snapshot finds it.
   routes.set(key, {
+    sessionId: id,
     event: options.onEvent,
     closed: () => end(new Error(`the session ${id} closed`)),
   });

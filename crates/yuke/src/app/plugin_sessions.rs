@@ -9,13 +9,14 @@ use std::rc::{Rc, Weak};
 use async_trait::async_trait;
 use tokio::sync::oneshot;
 use yuke_agent::EventPage;
+use yuke_engine::CancellationToken;
 use yuke_js::{FactSink, Sessions, SessionsError, ViewSink};
 use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult, EventNumber,
     FindPluginsParams, FindPluginsResult, Input, InputId, InteractionId, InteractionResponse, Job, JobId,
     ListCatalogResult, ListPluginsResult, ListSessionsParams, ListSessionsResult, LoginId, LoginOutcome, LoginResult,
-    McpLoginResult, McpServer, SessionId, SessionRow, SessionSettings, SessionTitle, SetApiKeyParams, StoredEvent,
-    SyncPluginsResult,
+    McpLoginResult, McpServer, RequestExtensionParams, SessionId, SessionRow, SessionSettings, SessionTitle,
+    SetApiKeyParams, StoredEvent, SyncPluginsResult,
 };
 
 use super::live::Audience;
@@ -86,6 +87,12 @@ impl Sessions for PluginSessions {
         limit: usize,
     ) -> Result<Vec<StoredEvent>, SessionsError> {
         Ok(self.service()?.events_before(id, before, limit).await?)
+    }
+
+    async fn request_extension(&self, params: RequestExtensionParams) -> Result<serde_json::Value, SessionsError> {
+        let token = CancellationToken::new();
+        let _cancel = token.clone().drop_guard();
+        Ok(self.service()?.request_extension(params, token).await?)
     }
 
     async fn input(&self, id: SessionId, input: Input) -> Result<InputId, SessionsError> {

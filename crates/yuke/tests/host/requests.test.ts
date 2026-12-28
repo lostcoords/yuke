@@ -27,7 +27,7 @@ const requester: PluginSession = (s) => {
 };
 
 test("without a client, a request rejects at once with an Error", async () => {
-  await using host = await createHost({ plugins: [{ name: "requester", session: requester }] });
+  await using host = await createHost({ plugins: [{ name: "requester", server: { session: requester } }] });
   const session = await host.openSession();
 
   const outcome = await session.call("read_session", {});
@@ -42,7 +42,7 @@ test("without a client, a request rejects at once with an Error", async () => {
 test("the result of onClientRequest reaches the plugin, and onClientRequest gets the request", async () => {
   const requests: ExtensionRequestParams[] = [];
   await using host = await createHost({
-    plugins: [{ name: "requester", session: requester }],
+    plugins: [{ name: "requester", server: { session: requester } }],
     onClientRequest: (request) => {
       requests.push(request);
       return { title: "fix the login" };
@@ -58,7 +58,7 @@ test("the result of onClientRequest reaches the plugin, and onClientRequest gets
 
 test("a thrown ClientRequestError of onClientRequest is the error answer", async () => {
   await using host = await createHost({
-    plugins: [{ name: "requester", session: requester }],
+    plugins: [{ name: "requester", server: { session: requester } }],
     onClientRequest: async () => {
       throw new ClientRequestError("no such session", { code: -32_001, data: "deleted" });
     },
@@ -71,7 +71,7 @@ test("a thrown ClientRequestError of onClientRequest is the error answer", async
 test("a cancel of the plugin ends its wait while onClientRequest still runs", async () => {
   let responding = false;
   await using host = await createHost({
-    plugins: [{ name: "requester", session: requester }],
+    plugins: [{ name: "requester", server: { session: requester } }],
     onClientRequest: () => {
       responding = true;
       return new Promise(() => undefined);

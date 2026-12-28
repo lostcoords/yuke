@@ -3,7 +3,7 @@
 import type { ChatService, CompletionList, CompletionProvider } from "yuke:chat";
 import { mkdir, writeTextFile } from "yuke:fs";
 import { apply } from "yuke:internal/bundled/files";
-import type { PluginContext } from "yuke:plugins";
+import type { TuiContext } from "yuke:plugins";
 import { Command, env } from "yuke:process";
 import { assertEquals, folder, test } from "yuke:test";
 
@@ -17,7 +17,7 @@ function provider(): CompletionProvider {
     },
   } as unknown as ChatService;
   const stop = new AbortController();
-  apply({ get: () => chat, signal: stop.signal } as unknown as PluginContext);
+  apply({ get: () => chat, signal: stop.signal } as unknown as TuiContext);
   if (added === undefined) throw new Error("no provider");
   return added;
 }

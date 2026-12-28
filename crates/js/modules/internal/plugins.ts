@@ -4,27 +4,30 @@ import { addListener } from "yuke:internal/facts";
 import { failureOf } from "yuke:internal/failure";
 import { addSessionExport, setProcessHandler } from "yuke:internal/hooks";
 import { emit, notify } from "yuke:internal/native";
-import { catalog, sessionsOf } from "yuke:internal/sessions";
+import { catalog, serverOf, sessionsOf } from "yuke:internal/sessions";
 import { surfaceOf } from "yuke:internal/tui/host";
 import { frozen } from "yuke:internal/values";
 import type {
   Cleanup,
   HostEvents,
-  PluginApply,
   PluginContext,
   PluginSession,
   RequestHandler,
+  ServerApply,
   ServiceOf,
   Services,
   Sessions,
+  TuiApply,
 } from "yuke:plugins";
 import type { NoticeLevel } from "yuke:protocol";
 import type { ObjectSchema } from "yuke:tools";
-import type { Tui } from "yuke:tui";
 
 /** One plugin as the host gives it. The host checked the manifest, the order, and the providers before any plugin code. */
 interface PluginSpec {
   readonly name: string;
+  readonly part: Part;
+  /** The plugin has no other part. */
+  readonly alone: boolean;
   readonly dataDir: string;
   /** The options of `config.json`, or of `createHost` in a test. They are `{}` when none come. */
   readonly options: Readonly<Record<string, unknown>>;
@@ -36,16 +39,19 @@ interface PluginSpec {
   readonly provides: readonly string[];
 }
 
+/** A part of a plugin. */
+type Part = "server" | "tui";
+
 /** The type of the options in the loader. */
 export type Options = Readonly<Record<string, unknown>>;
 
 /**
- * Check the options `given` against `schema`, the `optionsSchema` export, and return them frozen. A plugin without a
- * schema takes no options.
+ * Check the options `given` against `schema`, the `optionsSchema` export, and return them frozen. A part without a schema
+ * gets no options. They are an error when no other part can take them.
  */
-function optionsOf(given: Options, schema: ObjectSchema | undefined): Options {
+function optionsOf(given: Options, schema: ObjectSchema | undefined, alone: boolean): Options {
   if (schema === undefined) {
-    if (Object.keys(given).length > 0) {
+    if (alone && Object.keys(given).length > 0) {
       throw new TypeError("the plugin gets options, and it exports no optionsSchema");
     }
     return Object.freeze({});
@@ -58,8 +64,8 @@ function optionsOf(given: Options, schema: ObjectSchema | undefined): Options {
   }
 }
 
-/** The services of the loaded plugins. A service enters only after its provider's `apply` succeeds. */
-const services = new Map<string, unknown>();
+/** The services of the loaded plugins in each part. A service enters only after its provider's `apply` succeeds. */
+const services: { readonly [K in Part]: Map<string, unknown> } = { server: new Map(), tui: new Map() };
 
 /** Each loaded plugin, in load order: the abort of its signal and the cleanup of its `apply`. */
 const loaded: {
@@ -68,14 +74,15 @@ const loaded: {
   readonly cleanup: Cleanup | undefined;
 }[] = [];
 
-/** The exports that a test host gives as values. The key is the name of the plugin. */
-const given = new Map<string, object>();
+/** The exports of each part that a test host gives as values. */
+type GivenParts = { readonly [K in Part]?: object | undefined };
 
-/**
- * Keep `exports` as the exports of the plugin `name`. A later `load` uses them when its spec has `given` set to true.
- */
-export function give(name: string, exports: object): void {
-  given.set(name, exports);
+/** The parts that a test host gives. The key is the name of the plugin. */
+const given = new Map<string, GivenParts>();
+
+/** Keep `parts` as the exports of the plugin `name`. A later `load` uses them when its spec has `given` set to true. */
+export function give(name: string, parts: GivenParts): void {
+  given.set(name, parts);
 }
 
 /**
@@ -85,24 +92,22 @@ export function give(name: string, exports: object): void {
 export async function load(spec: PluginSpec): Promise<void> {
   const { signal, abort } = hostSignal();
   const pending = new Map<string, unknown>();
-  // One surface per plugin activation: each call of `get("tui")` gives the same one, and its signal stops it.
-  let tui: { readonly surface: Tui | undefined } | undefined;
   let sessions: Sessions | undefined;
   let cleanup: Cleanup | undefined;
   try {
     // Each source waits one step, as an entry import does, so a failure of the load rejects after the caller waits.
     const source = await (spec.given
-      ? given.get(spec.name)
+      ? given.get(spec.name)?.[spec.part]
       : spec.entry === undefined
         ? undefined
         : import(spec.entry));
     const { apply, session, optionsSchema } = (source ?? {}) as {
-      readonly apply?: PluginApply<Options>;
+      readonly apply?: ServerApply<Options> | TuiApply<Options>;
       readonly session?: PluginSession<Options>;
       readonly optionsSchema?: ObjectSchema;
     };
-    const options = optionsOf(spec.options, optionsSchema);
-    const ctx: PluginContext<Options> = {
+    const options = optionsOf(spec.options, optionsSchema, spec.alone);
+    const shared: PluginContext<Options> = {
       name: spec.name,
       dataDir: spec.dataDir,
       options,
@@ -114,33 +119,38 @@ export async function load(spec: PluginSpec): Promise<void> {
         pending.set(name, value);
       },
       get<K extends keyof Services & string>(name: K): ServiceOf<K> {
-        if (name === "tui") {
-          tui ??= { surface: surfaceOf(spec.name, signal) };
-          return tui.surface as ServiceOf<K>;
-        }
         if (name === "sessions") {
           sessions ??= sessionsOf(spec.name, signal);
-          return sessions as ServiceOf<K>;
+          return sessions as unknown as ServiceOf<K>;
         }
-        if (name === "catalog") return catalog as ServiceOf<K>;
-        return services.get(name) as ServiceOf<K>;
+        if (name === "catalog") return catalog as unknown as ServiceOf<K>;
+        return services[spec.part].get(name) as ServiceOf<K>;
       },
       notify(level: NoticeLevel, text: string): void {
         notify(spec.name, level, text, undefined);
-      },
-      sendClientEvent(event: string, data?: unknown): void {
-        emit(spec.name, event, data ?? null, undefined);
-      },
-      setRequestHandler(request: string, handler: RequestHandler): () => void {
-        return setProcessHandler(spec.name, signal, request, handler);
       },
       addListener<K extends keyof HostEvents>(event: K, listener: (data: HostEvents[K]) => void): () => void {
         return addListener(spec.name, signal, event, listener);
       },
     };
-    if (apply !== undefined) cleanup = await apply(ctx);
-    for (const [name, value] of pending) services.set(name, value);
-    if (session !== undefined) addSessionExport({ plugin: spec.name, session, options });
+    if (spec.part === "tui") {
+      const start = apply as TuiApply<Options> | undefined;
+      const tui = surfaceOf(spec.name, signal);
+      cleanup = await start?.({ ...shared, tui, server: serverOf(spec.name, signal) });
+    } else {
+      const start = apply as ServerApply<Options> | undefined;
+      cleanup = await start?.({
+        ...shared,
+        sendClientEvent(event: string, data?: unknown): void {
+          emit(spec.name, event, data ?? null, undefined);
+        },
+        setRequestHandler(request: string, handler: RequestHandler): () => void {
+          return setProcessHandler(spec.name, signal, request, handler);
+        },
+      });
+    }
+    for (const [name, value] of pending) services[spec.part].set(name, value);
+    if (spec.part === "server" && session !== undefined) addSessionExport({ plugin: spec.name, session, options });
     loaded.push({ plugin: spec.name, abort, cleanup });
   } catch (error) {
     abort(`Plugin ${spec.name} did not load`);

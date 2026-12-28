@@ -117,7 +117,7 @@ fn a_cleanup_that_never_settles_fails_the_test_and_the_next_test_runs() {
         "a_cleanup_that_never_settles_fails_the_test_and_the_next_test_runs",
         r#"import { createHost, test } from "yuke:test";
            test("hangs", async () => {
-             await createHost({ plugins: [{ name: "stuck", apply: () => () => new Promise(() => {}) }] });
+             await createHost({ plugins: [{ name: "stuck", server: { apply: () => () => new Promise(() => {}) } }] });
            });
            test("later", () => {});"#,
         SHORT_LIMIT,
@@ -143,7 +143,7 @@ fn an_answer_that_does_not_fit_the_question_fails_the_test_at_once() {
              await using host = await createHost({
                plugins: [{
                  name: "ask",
-                 session: (s) => {
+                 server: { session: (s) => {
                    s.tools.add({
                      name: "ask",
                      description: "Ask the user.",
@@ -151,7 +151,7 @@ fn an_answer_that_does_not_fit_the_question_fails_the_test_at_once() {
                      inputSchema: { type: "object", properties: {} },
                      execute: (_args, context) => question(s, context.signal),
                    });
-                 },
+                 } },
                }],
                onQuestion: typeof answer === "function" ? answer : () => answer,
              });
@@ -185,7 +185,7 @@ fn an_on_client_request_that_throws_another_error_fails_the_test() {
              await using host = await createHost({
                plugins: [{
                  name: "reader",
-                 session: (s) => {
+                 server: { session: (s) => {
                    s.tools.add({
                      name: "read_session",
                      description: "Read a session.",
@@ -193,7 +193,7 @@ fn an_on_client_request_that_throws_another_error_fails_the_test() {
                      inputSchema: { type: "object", properties: {} },
                      execute: (_args, context) => s.sendClientRequest("session.read", null, { signal: context.signal }),
                    });
-                 },
+                 } },
                }],
                onClientRequest: () => { throw new TypeError("no fixture"); },
              });

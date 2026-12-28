@@ -17,7 +17,8 @@ use yuke_ai::Block;
 use yuke_engine::chain_text;
 use yuke_protocol::{
     ApplyPluginsParams, CheckPluginsParams, EventNumber, Input, InputId, InputKind, InputSource, InteractionId,
-    InteractionResponse, ListSessionsParams, LoginId, SessionId, SessionSettings, SessionTitle, SetApiKeyParams,
+    InteractionResponse, ListSessionsParams, LoginId, RequestExtensionParams, SessionId, SessionSettings, SessionTitle,
+    SetApiKeyParams,
 };
 
 use super::delivery::{Delivery, Queue};
@@ -209,6 +210,11 @@ fn add_requests(object: &Object<'_>, sessions: &Rc<dyn Sessions>) -> rquickjs::R
     request.add(object, "catalogList", |sessions, all: bool| async move {
         sessions.catalog(all).await
     })?;
+    request.add_operation(
+        object,
+        "extensionRequest",
+        |sessions, params: RequestExtensionParams| async move { sessions.request_extension(params).await },
+    )?;
     add_credential_requests(&request, object)?;
     add_plugin_requests(&request, object)
 }

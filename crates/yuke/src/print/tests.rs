@@ -112,7 +112,7 @@ async fn a_round_before_plugin_gets_the_window_of_the_catalog_and_replaces_the_c
     std::fs::create_dir_all(&plugin).unwrap();
     std::fs::write(
         plugin.join("plugin.json"),
-        r#"{ "name": "windowed", "extensions": { "sh.yuke": { "entry": "./index.ts" } } }"#,
+        r#"{ "name": "windowed", "extensions": { "sh.yuke": { "server": "./index.ts" } } }"#,
     )
     .unwrap();
     std::fs::write(

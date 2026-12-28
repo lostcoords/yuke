@@ -15,7 +15,7 @@ const answering =
   };
 
 test("an input without an answer stays as it is", async () => {
-  await using host = await createHost({ plugins: [{ name: "quiet", session: answering(undefined) }] });
+  await using host = await createHost({ plugins: [{ name: "quiet", server: { session: answering(undefined) } }] });
   const session = await host.openSession();
 
   assertEquals(await session.runHook("input.before", typed("hi")), "keep");
@@ -37,8 +37,8 @@ test("a replace feeds the next handler, and the decision holds the last blocks",
   };
   await using host = await createHost({
     plugins: [
-      { name: "first", session: first },
-      { name: "second", session: second },
+      { name: "first", server: { session: first } },
+      { name: "second", server: { session: second } },
     ],
   });
   const session = await host.openSession();
@@ -63,8 +63,8 @@ test("a denial removes the input with a notice, and the later handlers do not ru
   };
   await using host = await createHost({
     plugins: [
-      { name: "guard", session: guard },
-      { name: "later", session: after },
+      { name: "guard", server: { session: guard } },
+      { name: "later", server: { session: after } },
     ],
   });
   const session = await host.openSession();
@@ -80,7 +80,9 @@ test("a denial removes the input with a notice, and the later handlers do not ru
 });
 
 test("handled removes the input with no notice", async () => {
-  await using host = await createHost({ plugins: [{ name: "commands", session: answering({ handled: true }) }] });
+  await using host = await createHost({
+    plugins: [{ name: "commands", server: { session: answering({ handled: true }) } }],
+  });
   const session = await host.openSession();
 
   assertEquals(await session.runHook("input.before", typed("/compact")), "remove");
@@ -93,7 +95,7 @@ test("a throw removes the input, and an error notice names the plugin", async ()
       throw new Error("boom");
     });
   };
-  await using host = await createHost({ plugins: [{ name: "check", session: check }] });
+  await using host = await createHost({ plugins: [{ name: "check", server: { session: check } }] });
   const session = await host.openSession();
 
   const decision = await session.runHook("input.before", typed("hi"));
@@ -126,7 +128,7 @@ test("a replace keeps blocks in order and stores media from bytes and a path", a
       return undefined;
     });
   };
-  await using host = await createHost({ plugins: [{ name: "media", session: media }] });
+  await using host = await createHost({ plugins: [{ name: "media", server: { session: media } }] });
   const session = await host.openSession();
   await writeFile(`${folder()}/added.png`, new Uint8Array([4, 5]));
 
@@ -152,7 +154,7 @@ test("the event gives the blocks in order, and a media block can name a file", a
       return undefined;
     });
   };
-  await using host = await createHost({ plugins: [{ name: "look", session: look }] });
+  await using host = await createHost({ plugins: [{ name: "look", server: { session: look } }] });
   const session = await host.openSession();
   await writeFile(`${folder()}/c.png`, new Uint8Array([2, 3]));
 
@@ -177,7 +179,7 @@ test("a notification shows its plugin source and its kind", async () => {
       return undefined;
     });
   };
-  await using host = await createHost({ plugins: [{ name: "watch", session: watch }] });
+  await using host = await createHost({ plugins: [{ name: "watch", server: { session: watch } }] });
   const session = await host.openSession();
 
   await session.runHook("input.before", {

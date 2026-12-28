@@ -7,7 +7,7 @@ test("the documented theme colors text when selected and unload restores the def
   const tui = frame.surface("observer").tui;
   await using host = await createHost({
     frame,
-    plugins: [{ name: "nord", ...nord }],
+    plugins: [{ name: "nord", tui: nord }],
   });
   tui.wrapRoot(() => ({ draw: (canvas) => canvas.text(0, 0, "accent", { fg: "accent" }) }));
   tui.styles.setTheme("nord");
@@ -22,8 +22,8 @@ test("the documented theme listener changes its group on each theme selection", 
   await using host = await createHost({
     frame,
     plugins: [
-      { name: "nord", ...nord },
-      { name: "aware", ...aware },
+      { name: "nord", tui: nord },
+      { name: "aware", tui: aware },
     ],
   });
   tui.wrapRoot(() => ({ draw: (canvas) => canvas.text(0, 0, "note", "notes.title") }));

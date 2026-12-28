@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use super::tools::{TestHost, Tools};
 use super::{descriptor, evaluate, folder, start, write};
-use crate::{Plugin, PluginCode, PluginFailure, Runtime};
+use crate::{Part, Plugin, PluginCode, PluginFailure, Runtime};
 
 /// A plugin `name` in `folder` whose entry is `source`, or a plugin without code when `source` is `None`.
 pub(super) fn plugin(folder: &Path, name: &str, source: Option<&str>, uses: &[&str], provides: &[&str]) -> Plugin {
@@ -107,6 +107,7 @@ async fn a_bundled_plugin_runs_from_its_module_and_its_context_has_no_root() {
     std::fs::create_dir_all(&data_dir).unwrap();
     let bundled = Plugin {
         name: "bundled".to_owned(),
+        part: Part::Server,
         // This test names a file. A bundled plugin of the app names a baked `yuke:` module.
         origin: PluginCode::Bundled {
             module: folder.join("bundled.ts").to_str().unwrap().to_owned(),

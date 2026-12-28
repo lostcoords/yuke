@@ -32,6 +32,7 @@ declare module "yuke:internal/native" {
     NoticeLevel,
     NoticeParams,
     RemovePluginParams,
+    RequestExtensionParams,
     SessionId,
     SessionRow,
     SessionSettings,
@@ -602,6 +603,8 @@ declare module "yuke:internal/native" {
   export function sessionJobs(id: SessionId): Job[];
   export function sessionMcpServers(id: SessionId): McpServer[];
   export function catalogList(all: boolean): Promise<ListCatalogResult>;
+  /** Send a request to the server part of a plugin. The cancel aborts its handler. */
+  export function extensionRequest(params: RequestExtensionParams): Operation<unknown>;
   export function authLogin(provider: string): Promise<LoginResult>;
   export function authWaitForLogin(id: LoginId): Promise<LoginOutcome>;
   export function authCancelLogin(id: LoginId): void;

@@ -29,7 +29,7 @@ import { ChatSession } from "yuke:internal/chat/session";
 import { ChatWorking } from "yuke:internal/chat/working";
 import { failureOf } from "yuke:internal/failure";
 import { createMount, startView } from "yuke:internal/tui/mount";
-import type { Frozen, PluginContext, SessionHandle } from "yuke:plugins";
+import type { Frozen, SessionHandle, TuiContext } from "yuke:plugins";
 import type { Input, InputId, SessionId, SessionSettings, Usage } from "yuke:protocol";
 import {
   type Canvas,
@@ -140,7 +140,7 @@ export interface ComposerViewEntry {
 /** What each view of the chat shares. */
 export interface Chat {
   /** The context of the chat plugin. A view reads no option. */
-  readonly ctx: PluginContext<object>;
+  readonly ctx: TuiContext<object>;
   readonly tui: Tui;
   /** Show the status items again. The view calls it after each change of its sessions or transcript. */
   readonly refresh: () => void;

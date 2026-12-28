@@ -21,7 +21,7 @@ import { slashCompletions } from "yuke:internal/chat/commands";
 import { failureOf } from "yuke:internal/failure";
 import { Listeners } from "yuke:internal/listeners";
 import { Stack } from "yuke:internal/stack";
-import type { PluginContext } from "yuke:plugins";
+import type { TuiContext } from "yuke:plugins";
 import { env } from "yuke:process";
 import type { ModelInfo, SessionId } from "yuke:protocol";
 import type { Infer } from "yuke:tools";
@@ -155,12 +155,12 @@ interface ViewWatcher {
   readonly stop: AbortController;
 }
 
-export async function apply(ctx: PluginContext<Options>): Promise<void> {
-  const tui = ctx.get("tui");
+export async function apply(ctx: TuiContext<Options>): Promise<void> {
+  const tui = ctx.tui;
   const listeners = new Listeners<[]>();
   // A disposer can run after this plugin stops, and a stopped `tui` throws.
   const repaint = (): void => {
-    if (!ctx.signal.aborted) tui?.requestFrame();
+    if (!ctx.signal.aborted) tui.requestFrame();
   };
   // A change of a single-slot value repaints now and at its removal.
   const repainted = (remove: () => void): (() => void) => {
@@ -194,7 +194,6 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
   let defaultEmptyView: ((mount: Mount, view: ChatView) => View) | undefined;
   ctx.provide("chat", {
     show: async (id) => {
-      if (tui === undefined) throw new Error("no chat: yuke runs without the terminal interface");
       if (current === undefined) throw new Error("no chat: another plugin shows the main view");
       return current.show(id);
     },
@@ -237,7 +236,6 @@ export async function apply(ctx: PluginContext<Options>): Promise<void> {
     setPresentation: (factory) => repainted(presenters.add(factory)),
     setEmptyView: (create) => repainted(emptyViews.add(create)),
   });
-  if (tui === undefined) return undefined;
   // The work of each open session, from the events of the host. The chat holds only the root and a shown child, but a
   // quit and a switch stop the work of each child of the root.
   const work = new Map<

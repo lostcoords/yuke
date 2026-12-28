@@ -1,15 +1,15 @@
 // The `sessions` service of a plugin: its handles on the sessions of the host.
 
-import type { PluginApply, PluginSession, Sessions } from "yuke:plugins";
+import type { PluginSession, ServerApply, Sessions } from "yuke:plugins";
 import { assertEquals, assertRejects, createHost, reply, test, waitForSettled } from "yuke:test";
 
 test("the close of a session ends each handle on it", async () => {
   let sessions: Sessions | undefined;
-  const holder: PluginApply = (ctx) => {
+  const holder: ServerApply = (ctx) => {
     sessions = ctx.get("sessions");
     return undefined;
   };
-  await using host = await createHost({ plugins: [{ name: "holder", apply: holder }] });
+  await using host = await createHost({ plugins: [{ name: "holder", server: { apply: holder } }] });
   const session = await host.openSession();
   if (sessions === undefined) throw new Error("the plugin got no sessions service");
   const first = await sessions.open(session.id, { tail: 5, onEvent: () => undefined });
@@ -31,7 +31,7 @@ test("the close of a session ends each handle on it", async () => {
 
 test("a removal of a waiting input gives true and one update, and a second removal gives false", async () => {
   let sessions: Sessions | undefined;
-  const holder: PluginApply = (ctx) => {
+  const holder: ServerApply = (ctx) => {
     sessions = ctx.get("sessions");
     return undefined;
   };
@@ -43,7 +43,7 @@ test("a removal of a waiting input gives true and one update, and a second remov
       return undefined;
     });
   };
-  await using host = await createHost({ plugins: [{ name: "holder", apply: holder, session: hold }] });
+  await using host = await createHost({ plugins: [{ name: "holder", server: { apply: holder, session: hold } }] });
   const session = await host.openSession();
   if (sessions === undefined) throw new Error("the plugin got no sessions service");
   const removed: number[] = [];
@@ -66,11 +66,14 @@ test("a removal of a waiting input gives true and one update, and a second remov
 
 test("a blob that a plugin saves reaches the model as the image of an input", async () => {
   let sessions: Sessions | undefined;
-  const holder: PluginApply = (ctx) => {
+  const holder: ServerApply = (ctx) => {
     sessions = ctx.get("sessions");
     return undefined;
   };
-  await using host = await createHost({ plugins: [{ name: "holder", apply: holder }], replies: [reply.text("seen")] });
+  await using host = await createHost({
+    plugins: [{ name: "holder", server: { apply: holder } }],
+    replies: [reply.text("seen")],
+  });
   const session = await host.openSession();
   if (sessions === undefined) throw new Error("the plugin got no sessions service");
   const handle = await sessions.open(session.id, { tail: 0, onEvent: () => undefined });
@@ -91,7 +94,7 @@ test("a blob that a plugin saves reaches the model as the image of an input", as
 test("a child session names its parent, stays out of the default list, and leaves with its parent", async () => {
   const parents: (string | undefined)[] = [];
   let sessions: Sessions | undefined;
-  const plugin: PluginApply = (ctx) => {
+  const plugin: ServerApply = (ctx) => {
     sessions = ctx.get("sessions");
     return undefined;
   };
@@ -99,7 +102,7 @@ test("a child session names its parent, stays out of the default list, and leave
     parents.push(s.parent);
     return undefined;
   };
-  await using host = await createHost({ plugins: [{ name: "agents", apply: plugin, session: scope }] });
+  await using host = await createHost({ plugins: [{ name: "agents", server: { apply: plugin, session: scope } }] });
   const session = await host.openSession();
   if (sessions === undefined) throw new Error("the plugin got no sessions service");
   const child = await sessions.create(session.settings, { parent: session.id });
@@ -128,7 +131,7 @@ test("a child session names its parent, stays out of the default list, and leave
 test("a child that opens again names its saved parent", async () => {
   const contexts: { readonly parent: string | undefined }[] = [];
   let sessions: Sessions | undefined;
-  const plugin: PluginApply = (ctx) => {
+  const plugin: ServerApply = (ctx) => {
     sessions = ctx.get("sessions");
     return undefined;
   };
@@ -136,7 +139,7 @@ test("a child that opens again names its saved parent", async () => {
     contexts.push(s);
     return undefined;
   };
-  await using host = await createHost({ plugins: [{ name: "agents", apply: plugin, session: scope }] });
+  await using host = await createHost({ plugins: [{ name: "agents", server: { apply: plugin, session: scope } }] });
   const session = await host.openSession();
   if (sessions === undefined) throw new Error("the plugin got no sessions service");
 
@@ -159,9 +162,11 @@ test("each request with a malformed session id rejects, and none throws at the c
     plugins: [
       {
         name: "holder",
-        apply: (ctx) => {
-          sessions = ctx.get("sessions");
-          return undefined;
+        server: {
+          apply: (ctx) => {
+            sessions = ctx.get("sessions");
+            return undefined;
+          },
         },
       },
     ],

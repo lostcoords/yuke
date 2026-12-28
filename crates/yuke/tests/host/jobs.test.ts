@@ -35,24 +35,26 @@ async function opened(replies: readonly string[] = []) {
     plugins: [
       {
         name: "agents",
-        apply(ctx) {
-          plugin = ctx;
-          return undefined;
-        },
-        session(s) {
-          context = s;
-          s.tools.add({
-            name: "work",
-            description: "d",
-            concurrency: "parallel",
-            inputSchema: { type: "object", properties: {} },
-            async execute(_args, call) {
-              const job = { id: "explorer", label: "one", background: tool.background };
-              const outcome = await call.jobs.run(job, tool.work);
-              return outcome.kind === "background" ? `${outcome.id} moved.` : (outcome.report?.text ?? "no report");
-            },
-          });
-          return undefined;
+        server: {
+          apply(ctx) {
+            plugin = ctx;
+            return undefined;
+          },
+          session(s) {
+            context = s;
+            s.tools.add({
+              name: "work",
+              description: "d",
+              concurrency: "parallel",
+              inputSchema: { type: "object", properties: {} },
+              async execute(_args, call) {
+                const job = { id: "explorer", label: "one", background: tool.background };
+                const outcome = await call.jobs.run(job, tool.work);
+                return outcome.kind === "background" ? `${outcome.id} moved.` : (outcome.report?.text ?? "no report");
+              },
+            });
+            return undefined;
+          },
         },
       },
     ],
@@ -208,13 +210,15 @@ test("two sessions can run one id, and the end of one job leaves the other", asy
     plugins: [
       {
         name: "agents",
-        apply(ctx) {
-          plugin = ctx;
-          return undefined;
-        },
-        session(s) {
-          contexts.push(s);
-          return undefined;
+        server: {
+          apply(ctx) {
+            plugin = ctx;
+            return undefined;
+          },
+          session(s) {
+            contexts.push(s);
+            return undefined;
+          },
         },
       },
     ],
@@ -242,24 +246,26 @@ test("a job start rejects while its session closes", async () => {
     plugins: [
       {
         name: "agents",
-        session(s) {
-          s.tools.add({
-            name: "wait",
-            description: "d",
-            concurrency: "serial",
-            inputSchema: { type: "object", properties: {} },
-            async execute(_args, context) {
-              await new Promise((resolve) => context.signal.addEventListener("abort", resolve));
-              // The close of the session cancels this call before the close of the plugin scope.
-              await s.jobs
-                .start({ id: "late", label: "late" }, () => undefined)
-                .catch((error) => {
-                  refusal = String(error);
-                });
-              return "done";
-            },
-          });
-          return undefined;
+        server: {
+          session(s) {
+            s.tools.add({
+              name: "wait",
+              description: "d",
+              concurrency: "serial",
+              inputSchema: { type: "object", properties: {} },
+              async execute(_args, context) {
+                await new Promise((resolve) => context.signal.addEventListener("abort", resolve));
+                // The close of the session cancels this call before the close of the plugin scope.
+                await s.jobs
+                  .start({ id: "late", label: "late" }, () => undefined)
+                  .catch((error) => {
+                    refusal = String(error);
+                  });
+                return "done";
+              },
+            });
+            return undefined;
+          },
         },
       },
     ],

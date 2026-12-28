@@ -32,7 +32,7 @@ use yuke_ai::catalog::Auth;
 use yuke_ai::oauth::Flow;
 use yuke_ai::transport::{Exchange, Transport};
 use yuke_engine::{CancellationToken, CredentialSource, ModelAccess, Timer, chain_text};
-use yuke_js::{Options, PluginCode, Processes, Report, Runtime};
+use yuke_js::{Options, Part, PluginCode, Processes, Report, Runtime};
 use yuke_mcp::{LoginError, PendingLogin, Servers};
 use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult,
@@ -204,14 +204,22 @@ impl Profile {
 
     /// The root folder of each folder plugin of `plugins`, in their order.
     fn plugin_folders(plugins: &[yuke_js::Plugin]) -> Rc<[PathBuf]> {
-        plugins
-            .iter()
-            .filter_map(|plugin| match &plugin.origin {
-                PluginCode::Folder { root, .. } => Some(root.clone()),
-                PluginCode::Bundled { .. } | PluginCode::Given => None,
-            })
-            .collect()
+        let mut folders: Vec<PathBuf> = Vec::new();
+        for plugin in plugins {
+            // The two parts of a plugin have one folder.
+            if let PluginCode::Folder { root, .. } = &plugin.origin
+                && !folders.contains(root)
+            {
+                folders.push(root.clone());
+            }
+        }
+        folders.into()
     }
+}
+
+/// Whether the part `plugin` runs with `machine`. The terminal parts need the terminal interface.
+fn runs_in(plugin: &yuke_js::Plugin, machine: &Machine) -> bool {
+    plugin.part == Part::Server || machine.interface.is_some()
 }
 
 /// The default of `sessionIdleMinutes`.
@@ -725,7 +733,8 @@ impl App {
             observer,
             facts: Rc::clone(&facts),
         });
-        let (profile, plugins) = Profile::load(&machine.paths)?;
+        let (profile, mut plugins) = Profile::load(&machine.paths)?;
+        plugins.retain(|plugin| runs_in(plugin, &machine));
         // The full outputs of the commands and the logs of the jobs go to a folder of this process, which the shutdown
         // removes. A test keeps the folder in its own place.
         let processes_folder = match &machine.test {
@@ -811,7 +820,8 @@ impl App {
             held.push(live.try_hold().ok_or(AppError::TurnRuns)?);
         }
         // The new plugins use the new providers, for example in a model request of their `apply`.
-        let (profile, plugins) = Profile::load(&self.shared.machine.paths).map_err(AppError::Invalid)?;
+        let (profile, mut plugins) = Profile::load(&self.shared.machine.paths).map_err(AppError::Invalid)?;
+        plugins.retain(|plugin| runs_in(plugin, &self.shared.machine));
         let old_profile = std::mem::replace(&mut *self.shared.profile.borrow_mut(), profile);
         // The new plugins load before the old plugins close. A runtime cannot load plugins after it closes its plugins.
         let (runtime, reporter) = match start_runtime(&self.shared, &self.sessions).await {

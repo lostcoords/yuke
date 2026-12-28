@@ -3,7 +3,7 @@
 
 import type { ChatService } from "yuke:chat";
 import { mkdir, writeTextFile } from "yuke:fs";
-import type { PluginContext, PluginSession, SessionContext, Sessions } from "yuke:plugins";
+import type { PluginSession, Sessions } from "yuke:plugins";
 import type { SessionSettings } from "yuke:protocol";
 import {
   assert,
@@ -40,14 +40,18 @@ interface Probed {
 function probe(probed: Partial<Probed>): PluginUnderTest {
   return {
     name: "probe",
-    uses: ["chat"],
-    apply: (ctx: PluginContext) => {
-      probed.chat = ctx.get("chat");
-      probed.sessions = ctx.get("sessions");
-      return undefined;
+    server: {
+      session: (s) => {
+        probed.settings = s.settings;
+      },
     },
-    session: (s: SessionContext) => {
-      probed.settings = s.settings;
+    tui: {
+      uses: ["chat"],
+      apply: (ctx) => {
+        probed.chat = ctx.get("chat");
+        probed.sessions = ctx.get("sessions");
+        return undefined;
+      },
     },
   };
 }
@@ -63,7 +67,7 @@ test("the chat draws the same transcript live and after a reopen", async () => {
   using frame = createFrame({ width: 30, height: 14 }, undefined, { folder: "/w" });
   await using host = await createHost({
     frame,
-    plugins: [{ bundled: "chat" }, probe(probed), { name: "greeter", session: greeter }],
+    plugins: [{ bundled: "chat" }, probe(probed), { name: "greeter", server: { session: greeter } }],
     replies: [reply.toolCalls([{ name: "greet", args: { who: "Ada" } }]), reply.text("**Done**.")],
   });
   const chat = probed.chat as ChatService;
@@ -146,7 +150,7 @@ test("/new beside a running job of a plugin asks, and a stop closes the root and
   using frame = createFrame({ width: 60, height: 14 }, undefined, { folder: "/w" });
   await using host = await createHost({
     frame,
-    plugins: [{ bundled: "chat" }, probe(probed), { name: "reader", session: reader }],
+    plugins: [{ bundled: "chat" }, probe(probed), { name: "reader", server: { session: reader } }],
   });
   const session = await host.openSession();
   // The rename saves the new session, so its row stays after the close.
@@ -181,7 +185,7 @@ test("a child of the root shows read-only with its label, and a question of the 
   using frame = createFrame({ width: 40, height: 14 }, undefined, { folder: "/w" });
   await using host = await createHost({
     frame,
-    plugins: [{ bundled: "chat" }, probe(probed), { name: "asker", session: asker }],
+    plugins: [{ bundled: "chat" }, probe(probed), { name: "asker", server: { session: asker } }],
     replies: [reply.toolCalls([{ name: "delete_branch", args: {} }]), reply.text("Deleted.")],
     onQuestion: () => new Promise(() => {}),
   });

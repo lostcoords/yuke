@@ -44,7 +44,7 @@ async function load(frame: FrameTest, servers: readonly McpServer[] = SERVERS) {
   sessions.state.mcpServers = servers;
   const chat = await loadChat(frame, sessions);
   const surface = frame.surface("mcp");
-  const { ctx, notices } = fakeContext({ name: "mcp", services: { tui: surface.tui, sessions, chat: chat.chat } });
+  const { ctx, notices } = fakeContext({ name: "mcp", tui: surface.tui, services: { sessions, chat: chat.chat } });
   apply(ctx, mcp);
   frame.start();
   await waitForSettled();

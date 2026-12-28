@@ -275,7 +275,8 @@ export async function loadChat(
   const surface = frame.surface("chat");
   const { ctx, notices, provided, fact } = fakeContext({
     name: "chat",
-    services: { tui: surface.tui, sessions, catalog },
+    tui: surface.tui,
+    services: { sessions, catalog },
     signal: surface.signal,
     options,
   });

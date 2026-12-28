@@ -19,7 +19,7 @@ const settings: RequestSettings = {
 };
 
 /** The plan of the `round.before` hooks of `plugins` for a round of `context`. */
-async function plan(plugins: readonly { name: string; session: PluginSession }[]): Promise<RoundPlan> {
+async function plan(plugins: readonly { name: string; server: { session: PluginSession } }[]): Promise<RoundPlan> {
   await using host = await createHost({ plugins });
   const session = await host.openSession();
   return await session.runHook("round.before", {
@@ -53,7 +53,7 @@ test("a handler gets the context window, the tokens, and the blocks, and no answ
     });
   };
 
-  assertEquals(await plan([{ name: "watch", session: watch }]), {});
+  assertEquals(await plan([{ name: "watch", server: { session: watch } }]), {});
   // Each call of `context` gives a new copy, so the change of the first copy is not in the second.
   assertEquals(
     seen,
@@ -77,8 +77,8 @@ test("a later handler gets the replaced context, and the plan combines the repla
   };
 
   const planned = await plan([
-    { name: "first", session: first },
-    { name: "second", session: second },
+    { name: "first", server: { session: first } },
+    { name: "second", server: { session: second } },
   ]);
 
   // The count of the newest answer describes the context before the replacement, so each block counts.
@@ -124,8 +124,8 @@ for (const [name, first, second, expected] of [
 ] as const) {
   test(name, async () => {
     const planned = await plan([
-      { name: "first", session: answering(() => ({ replace: first })) },
-      { name: "second", session: answering(() => ({ replace: second })) },
+      { name: "first", server: { session: answering(() => ({ replace: first })) } },
+      { name: "second", server: { session: answering(() => ({ replace: second })) } },
     ]);
 
     assertEquals(planned.replace, expected);
@@ -143,8 +143,8 @@ test("a later model wins, and the settings of each answer merge field by field",
   }));
 
   const planned = await plan([
-    { name: "first", session: first },
-    { name: "second", session: second },
+    { name: "first", server: { session: first } },
+    { name: "second", server: { session: second } },
   ]);
 
   assertEquals(
@@ -169,7 +169,7 @@ for (const [name, answer, expected] of [
   ],
 ] as const) {
   test(`${name} fails the round and names the plugin`, async () => {
-    const error = await assertRejects(() => plan([{ name: "planner", session: answering(answer) }]));
+    const error = await assertRejects(() => plan([{ name: "planner", server: { session: answering(answer) } }]));
 
     const message = error instanceof Error ? error.message : String(error);
     const prefix = `round.before of plugin planner failed: ${expected}`;
@@ -179,7 +179,7 @@ for (const [name, answer, expected] of [
 
 test("an unknown setting has no effect, and the known settings apply", async () => {
   const planned = await plan([
-    { name: "planner", session: answering(() => ({ settings: { temprature: 1, topP: 0.9 } }) as never) },
+    { name: "planner", server: { session: answering(() => ({ settings: { temprature: 1, topP: 0.9 } }) as never) } },
   ]);
 
   assertEquals([planned.settings?.temperature, planned.settings?.topP], [0.5, 0.9]);
@@ -195,7 +195,7 @@ test("a round of run has the model of the session, and its window unless the eve
     });
   };
   const replies = ["One.", "Two.", "Turn.", "Three."].map((text) => reply.text(text));
-  await using host = await createHost({ plugins: [{ name: "side", session: side }], replies });
+  await using host = await createHost({ plugins: [{ name: "side", server: { session: side } }], replies });
   const session = await host.openSession({ model: { provider: "test", model: "responses" } });
 
   await session.runHook("round.before", { blocks: [{ kind: "userText", text: "one" }] });

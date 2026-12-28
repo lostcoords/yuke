@@ -4,14 +4,14 @@
  */
 
 import { FileSystemError, readTextFile, writeTextFile } from "yuke:fs";
-import type { PluginContext } from "yuke:plugins";
+import type { TuiContext } from "yuke:plugins";
 import { Picker, type Tui } from "yuke:tui";
 
 const FILE = "theme.json";
 const DEFAULT = "default";
 
 /** The name of the saved theme, or the default theme without one. A file that does not read gives a notice too. */
-async function saved(ctx: PluginContext): Promise<string> {
+async function saved(ctx: TuiContext): Promise<string> {
   try {
     const value: unknown = JSON.parse(await readTextFile(FILE, { folder: ctx.dataDir, fatal: true }));
     const name = (value as { name?: unknown } | null)?.name;
@@ -25,7 +25,7 @@ async function saved(ctx: PluginContext): Promise<string> {
 }
 
 /** Show the picker. A choice replaces `applied`, the theme of this plugin. */
-function open(ctx: PluginContext, tui: Tui, applied: { remove: () => void }): void {
+function open(ctx: TuiContext, tui: Tui, applied: { remove: () => void }): void {
   const before = tui.styles.theme;
   // The active theme comes first, so the first selection changes nothing.
   const names = [before, ...tui.styles.themes().filter((name) => name !== before)];
@@ -61,9 +61,8 @@ function open(ctx: PluginContext, tui: Tui, applied: { remove: () => void }): vo
   const dialog = tui.dialog({ title: "Theme", body: picker });
 }
 
-export async function apply(ctx: PluginContext): Promise<undefined> {
-  const tui = ctx.get("tui");
-  if (tui === undefined) return undefined;
+export async function apply(ctx: TuiContext): Promise<undefined> {
+  const tui = ctx.tui;
   const applied = { remove: tui.styles.setTheme(await saved(ctx)) };
   tui.commands.add({
     name: "open",

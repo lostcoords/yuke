@@ -31,7 +31,7 @@ test("each session has its own tools, also with one name", async () => {
     s.tools.add(tool(`t${count}`));
     s.tools.add(tool("who", `session ${count}`));
   };
-  await using host = await createHost({ plugins: [{ name: "counter", session: counter }] });
+  await using host = await createHost({ plugins: [{ name: "counter", server: { session: counter } }] });
   const first = await host.openSession();
   const second = await host.openSession();
 
@@ -57,8 +57,8 @@ test("every session setup starts before any of them settles", async () => {
   const replies = [reply.text("Done.")];
   await using host = await createHost({
     plugins: [
-      { name: "waiting", session: waiting },
-      { name: "releasing", session: releasing },
+      { name: "waiting", server: { session: waiting } },
+      { name: "releasing", server: { session: releasing } },
     ],
     replies,
   });
@@ -79,12 +79,14 @@ test("every session setup starts before any of them settles", async () => {
 test("a later plugin replaces a tool and names both owners in an info notice", async () => {
   await using host = await createHost({
     plugins: [
-      { name: "first", session: (s) => void s.tools.add(tool("screenshot", "first image")) },
+      { name: "first", server: { session: (s) => void s.tools.add(tool("screenshot", "first image")) } },
       {
         name: "second",
-        session: (s) => {
-          s.tools.add(tool("own", "kept"));
-          s.tools.add(tool("screenshot", "second image"));
+        server: {
+          session: (s) => {
+            s.tools.add(tool("own", "kept"));
+            s.tools.add(tool("screenshot", "second image"));
+          },
         },
       },
     ],
@@ -117,9 +119,11 @@ test("a plugin replaces built-ins and its own definitions without a notice", asy
     plugins: [
       {
         name: "reader",
-        session: (s) => {
-          s.tools.add(tool("read", "first"));
-          s.tools.add(tool("read", "second"));
+        server: {
+          session: (s) => {
+            s.tools.add(tool("read", "first"));
+            s.tools.add(tool("read", "second"));
+          },
         },
       },
     ],
@@ -140,15 +144,19 @@ test("name removal omits built-ins and plugin tools from the model request", asy
     plugins: [
       {
         name: "screenshots",
-        session: (s) => {
-          s.tools.add(tool("screenshot", "image"));
-          s.tools.add(tool("kept", "still here"));
+        server: {
+          session: (s) => {
+            s.tools.add(tool("screenshot", "image"));
+            s.tools.add(tool("kept", "still here"));
+          },
         },
       },
       {
         name: "selection",
-        session: (s) => {
-          for (const name of ["write", "edit", "screenshot", "unknown"]) s.tools.remove(name);
+        server: {
+          session: (s) => {
+            for (const name of ["write", "edit", "screenshot", "unknown"]) s.tools.remove(name);
+          },
         },
       },
     ],
@@ -175,10 +183,12 @@ test("a later definition restores a removed name and its disposer reveals the re
     plugins: [
       {
         name: "reader",
-        session: (s) => {
-          s.tools.remove("read");
-          removeDefinition = s.tools.add(tool("read", "replacement"));
-          defineAgain = () => void s.tools.add(tool("read", "restored"));
+        server: {
+          session: (s) => {
+            s.tools.remove("read");
+            removeDefinition = s.tools.add(tool("read", "replacement"));
+            defineAgain = () => void s.tools.add(tool("read", "restored"));
+          },
         },
       },
     ],
@@ -212,17 +222,21 @@ test("disposers restore earlier definitions and never remove a newer registratio
     plugins: [
       {
         name: "first",
-        session: (s) => {
-          removeFirst = s.tools.add(tool("read", "first"));
+        server: {
+          session: (s) => {
+            removeFirst = s.tools.add(tool("read", "first"));
+          },
         },
       },
       {
         name: "second",
-        session: (s) => {
-          defineSecond = () => {
-            removeSecond = s.tools.add(tool("read", "second"));
-          };
-          defineSecond();
+        server: {
+          session: (s) => {
+            defineSecond = () => {
+              removeSecond = s.tools.add(tool("read", "second"));
+            };
+            defineSecond();
+          },
         },
       },
     ],
@@ -244,15 +258,17 @@ test("disposers restore earlier definitions and never remove a newer registratio
 test("failed setup withdraws its overrides and name removals", async () => {
   await using host = await createHost({
     plugins: [
-      { name: "first", session: (s) => void s.tools.add(tool("read", "first")) },
+      { name: "first", server: { session: (s) => void s.tools.add(tool("read", "first")) } },
       {
         name: "broken",
-        session: async (s) => {
-          s.tools.remove("read");
-          s.tools.remove("write");
-          s.tools.add(tool("read", "broken"));
-          await null;
-          throw new Error("broken");
+        server: {
+          session: async (s) => {
+            s.tools.remove("read");
+            s.tools.remove("write");
+            s.tools.add(tool("read", "broken"));
+            await null;
+            throw new Error("broken");
+          },
         },
       },
     ],
@@ -276,12 +292,14 @@ test("overrides and name removals stay within their session", async () => {
     plugins: [
       {
         name: "reader",
-        session: (s) => {
-          count += 1;
-          if (count === 1) {
-            s.tools.add(tool("read", "first session"));
-            s.tools.remove("write");
-          }
+        server: {
+          session: (s) => {
+            count += 1;
+            if (count === 1) {
+              s.tools.add(tool("read", "first session"));
+              s.tools.remove("write");
+            }
+          },
         },
       },
     ],
@@ -304,11 +322,13 @@ test("an invalid replacement or removal leaves the current tool unchanged", asyn
     plugins: [
       {
         name: "reader",
-        session: (s) => {
-          s.tools.add(tool("read", "kept"));
-          errors.push(assertThrows(() => s.tools.add({ ...tool("read", "broken"), concurrency: "wrong" } as never)));
-          errors.push(assertThrows(() => s.tools.remove("bad name")));
-          errors.push(assertThrows(() => s.tools.remove("tool_call")));
+        server: {
+          session: (s) => {
+            s.tools.add(tool("read", "kept"));
+            errors.push(assertThrows(() => s.tools.add({ ...tool("read", "broken"), concurrency: "wrong" } as never)));
+            errors.push(assertThrows(() => s.tools.remove("bad name")));
+            errors.push(assertThrows(() => s.tools.remove("tool_call")));
+          },
         },
       },
     ],
@@ -339,7 +359,7 @@ test("the folder of a session stays while a call reads the folder of its start",
       execute: (_args, context) => `${s.folder} ${context.folder}`,
     } as Tool);
   };
-  await using host = await createHost({ plugins: [{ name: "where", session: where }] });
+  await using host = await createHost({ plugins: [{ name: "where", server: { session: where } }] });
   const session = await host.openSession();
   await mkdir(`${folder()}/moved`);
 
@@ -354,7 +374,7 @@ test("a tool that the session defines after its setup reaches the next calls", a
     s.tools.add(tool("first"));
     defineLater = () => void s.tools.add(tool("later", "late"));
   };
-  await using host = await createHost({ plugins: [{ name: "later", session: later }] });
+  await using host = await createHost({ plugins: [{ name: "later", server: { session: later } }] });
   const session = await host.openSession();
   const before = await refusal(session.call("later", {}));
 
@@ -373,8 +393,8 @@ test("a failed session drops only its tools, aborts its signal, and sends one no
   };
   await using host = await createHost({
     plugins: [
-      { name: "bad", session: failing },
-      { name: "good", session: (s) => void s.tools.add(tool("kept")) },
+      { name: "bad", server: { session: failing } },
+      { name: "good", server: { session: (s) => void s.tools.add(tool("kept")) } },
     ],
   });
   const session = await host.openSession();
@@ -419,8 +439,8 @@ test("a close refuses definitions from the abort on, and awaits every cleanup", 
   };
   await using host = await createHost({
     plugins: [
-      { name: "broken", session: broken },
-      { name: "kept", session: kept },
+      { name: "broken", server: { session: broken } },
+      { name: "kept", server: { session: kept } },
     ],
   });
   const session = await host.openSession();
@@ -450,7 +470,7 @@ test("a close during the setup ends it, and runs the late cleanup once", async (
       cleaned += 1;
     };
   };
-  await using host = await createHost({ plugins: [{ name: "slow", session: slow }] });
+  await using host = await createHost({ plugins: [{ name: "slow", server: { session: slow } }] });
   const session = await host.openSession();
 
   await session.close();

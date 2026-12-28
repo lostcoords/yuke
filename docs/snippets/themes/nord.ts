@@ -1,7 +1,7 @@
-import type { PluginContext } from "yuke:plugins";
+import type { TuiContext } from "yuke:plugins";
 
-export function apply(ctx: PluginContext): undefined {
-  ctx.get("tui")?.styles.addTheme("nord", {
+export function apply(ctx: TuiContext): undefined {
+  ctx.tui.styles.addTheme("nord", {
     dark: {
       palette: { fg: "#eceff4", bg: "#2e3440", accent: "#88c0d0", surface: "#3b4252" },
       groups: { "chat.title": { fg: "#ebcb8b" } },

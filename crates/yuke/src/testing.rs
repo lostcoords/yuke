@@ -82,9 +82,18 @@ impl Place {
 
     /// Write the plugin `name` in the profile folder: its manifest, and `source` as its entry `index.ts`.
     pub(crate) fn plugin(&self, name: &str, source: &str) {
+        self.plugin_part(name, "server", source);
+    }
+
+    /// Write the plugin `name` with the terminal part `source` to the config folder.
+    pub(crate) fn tui_plugin(&self, name: &str, source: &str) {
+        self.plugin_part(name, "tui", source);
+    }
+
+    fn plugin_part(&self, name: &str, part: &str, source: &str) {
         let folder = self.paths.config.join(name);
         std::fs::create_dir_all(&folder).unwrap();
-        let manifest = format!(r#"{{ "name": "{name}", "extensions": {{ "sh.yuke": {{ "entry": "index.ts" }} }} }}"#);
+        let manifest = format!(r#"{{ "name": "{name}", "extensions": {{ "sh.yuke": {{ "{part}": "index.ts" }} }} }}"#);
         std::fs::write(folder.join("plugin.json"), manifest).unwrap();
         std::fs::write(folder.join("index.ts"), source).unwrap();
     }

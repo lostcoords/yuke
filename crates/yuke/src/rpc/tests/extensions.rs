@@ -245,3 +245,35 @@ async fn a_failed_session_setup_leaves_no_state_and_no_handler() {
     assert!(states(&loaded.messages).is_empty(), "{:?}", loaded.messages);
     client.end().await;
 }
+
+#[tokio::test(flavor = "local")]
+async fn the_server_runs_no_terminal_part() {
+    let place = Place::new("rpc", "the_server_runs_no_terminal_part");
+    place.plugin(
+        "work",
+        "export function apply(ctx) { ctx.sendClientEvent('ran', 'server'); }",
+    );
+    place.tui_plugin(
+        "view",
+        "export function apply(ctx) { ctx.notify('info', 'ran in the terminal'); }",
+    );
+    std::fs::write(
+        place.paths.config.join("config.json"),
+        r#"{ "plugins": ["view", "work"] }"#,
+    )
+    .unwrap();
+    let mut client = Client::start(&place, Box::new(ScriptedTransport::default()));
+
+    let mut messages = client.until(|message| message["params"]["event"] == "ran").await;
+    client.initialize().await;
+    let id = client.request("plugin/list", json!({})).await;
+    messages.extend(client.until(|message| is_response(message, id)).await);
+
+    let listed = &messages.last().unwrap()["result"]["plugins"];
+    assert!(
+        messages.iter().all(|message| message["method"] != "notice"),
+        "{messages:?}"
+    );
+    assert_eq!(listed[0]["load"], json!({ "kind": "loaded" }));
+    client.end().await;
+}

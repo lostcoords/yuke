@@ -6,7 +6,7 @@ import * as events from "../snippets/plugins/events.ts";
 test("the documented approval hook denies refusal and cancellation but accepts approval", async () => {
   let choice: string | undefined = "Deny";
   await using host = await createHost({
-    plugins: [{ name: "approve", ...approve }],
+    plugins: [{ name: "approve", server: approve }],
     onQuestion: () => (choice === undefined ? undefined : [{ id: "exec", values: [choice] }]),
   });
   const session = await host.openSession();
@@ -26,7 +26,7 @@ test("the documented approval hook denies refusal and cancellation but accepts a
 });
 
 test("the documented prompt hook adds policy without discarding existing sections", async () => {
-  await using host = await createHost({ plugins: [{ name: "policy", ...policy }] });
+  await using host = await createHost({ plugins: [{ name: "policy", server: policy }] });
   const session = await host.openSession();
   const prompt = await session.runHook("prompt.build", {
     sections: { base: "Original prompt.", project: "Project rules." },
@@ -39,7 +39,10 @@ test("the documented prompt hook adds policy without discarding existing section
 });
 
 test("the documented state listener reports the running and idle transitions", async () => {
-  await using host = await createHost({ plugins: [{ name: "events", ...events }], replies: [reply.text("Done.")] });
+  await using host = await createHost({
+    plugins: [{ name: "events", server: events }],
+    replies: [reply.text("Done.")],
+  });
   const session = await host.openSession();
   await session.sendMessage("Go.");
   assertEquals(

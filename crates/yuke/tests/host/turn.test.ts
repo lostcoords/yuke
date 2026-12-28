@@ -36,7 +36,7 @@ test("an overloaded answer gets a retry without a wait", async () => {
 
 test("a cut answer does not run its calls, and the model gets an error result", async () => {
   const replies = [reply.cut([{ name: "greet", args: { who: "Ada" } }]), reply.text("Sorry.")];
-  await using host = await createHost({ plugins: [{ name: "greeter", session: greeter }], replies });
+  await using host = await createHost({ plugins: [{ name: "greeter", server: { session: greeter } }], replies });
   const session = await host.openSession();
 
   await session.sendMessage("Greet Ada.");
@@ -98,7 +98,7 @@ for (const model of [
 ]) {
   test(`a turn with a tool call runs on ${model.provider}/${model.model}`, async () => {
     const replies = [reply.toolCalls([{ name: "greet", args: { who: "Ada" } }]), reply.text("Done.")];
-    await using host = await createHost({ plugins: [{ name: "greeter", session: greeter }], replies });
+    await using host = await createHost({ plugins: [{ name: "greeter", server: { session: greeter } }], replies });
     const session = await host.openSession({ model });
 
     await session.sendMessage("Greet Ada.");

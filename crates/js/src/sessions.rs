@@ -12,8 +12,8 @@ use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult, EventNumber,
     FindPluginsParams, FindPluginsResult, Input, InputId, InteractionId, InteractionResponse, Job, ListCatalogResult,
     ListPluginsResult, ListSessionsParams, ListSessionsResult, LoginId, LoginOutcome, LoginResult, McpLoginResult,
-    McpServer, NoticeParams, SessionId, SessionRow, SessionSettings, SessionSnapshot, SessionState, SessionTitle,
-    SessionUpdate, SetApiKeyParams, StoredEvent, SyncPluginsResult,
+    McpServer, NoticeParams, RequestExtensionParams, SessionId, SessionRow, SessionSettings, SessionSnapshot,
+    SessionState, SessionTitle, SessionUpdate, SetApiKeyParams, StoredEvent, SyncPluginsResult,
 };
 
 /// The failure of a request. The plugin gets its text.
@@ -146,6 +146,13 @@ pub trait Sessions {
     /// Watch the facts: `sink` first gets [`Fact::Opened`] for each open session, then each later fact. The watch holds
     /// no session. The drop of the result ends the watch.
     fn watch_facts(&self, sink: FactSink) -> Box<dyn Any>;
+
+    /// Send a request to the server part of a plugin, and give its answer. A drop of the future cancels the request.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the request failed, or the failure of the plugin.
+    async fn request_extension(&self, params: RequestExtensionParams) -> Result<serde_json::Value, SessionsError>;
 
     /// At most `limit` saved events of session `id` with a number below `before`, or its last `limit` events.
     ///

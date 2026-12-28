@@ -9,7 +9,7 @@
 
 import type { CompletionItem, CompletionList } from "yuke:chat";
 import { readDir } from "yuke:fs";
-import type { PluginContext } from "yuke:plugins";
+import type { TuiContext } from "yuke:plugins";
 import { Command, env } from "yuke:process";
 import { fuzzyMatch } from "yuke:tui";
 
@@ -140,7 +140,7 @@ async function listFolder(query: string, from: number, workspace: string): Promi
   return listOf(entries, query, from);
 }
 
-export function apply(ctx: PluginContext): undefined {
+export function apply(ctx: TuiContext): undefined {
   const indexes = new Map<string, Index>();
   /** The index of `workspace`. A stale index answers while the next one builds. */
   const indexOf = (workspace: string): Index => {

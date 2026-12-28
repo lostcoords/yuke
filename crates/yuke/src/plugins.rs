@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use yuke_js::{Plugin, PluginCode};
+use yuke_js::{Part, Plugin, PluginCode};
 use yuke_protocol::{PluginOrigin, PluginSource};
 
 use self::lock::Lock;
@@ -31,18 +31,53 @@ struct Manifest {
     extensions: Map<String, Value>,
 }
 
-/// The fields of yuke in `extensions["sh.yuke"]`. Another field, such as `activation`, is an error.
+/// The fields of yuke in `extensions["sh.yuke"]`: the parts of the plugin. Another field, such as `activation`, is an
+/// error.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct YukeFields {
-    entry: Option<String>,
+    server: Option<PartFields>,
+    tui: Option<PartFields>,
+}
+
+/// One part of a plugin: the path of its entry module alone, or an object with its services too.
+#[derive(Deserialize)]
+#[serde(try_from = "Value")]
+struct PartFields {
+    entry: String,
     uses: Vec<String>,
     provides: Vec<String>,
+}
+
+impl TryFrom<Value> for PartFields {
+    type Error = serde_json::Error;
+
+    fn try_from(value: Value) -> Result<Self, Self::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            entry: String,
+            #[serde(default)]
+            uses: Vec<String>,
+            #[serde(default)]
+            provides: Vec<String>,
+        }
+        let Fields { entry, uses, provides } = match value {
+            Value::String(entry) => Fields {
+                entry,
+                uses: Vec::new(),
+                provides: Vec::new(),
+            },
+            value => Fields::deserialize(value)?,
+        };
+        Ok(Self { entry, uses, provides })
+    }
 }
 
 /// A plugin of the binary.
 struct Bundled {
     name: &'static str,
+    part: Part,
     /// The `yuke:` name of its entry module.
     module: &'static str,
     uses: &'static [&'static str],
@@ -54,6 +89,7 @@ impl Bundled {
     fn plugin(&self, data: &Path, options: Map<String, Value>) -> Plugin {
         Plugin {
             name: self.name.to_owned(),
+            part: self.part,
             origin: PluginCode::Bundled {
                 module: self.module.to_owned(),
             },
@@ -85,6 +121,7 @@ pub(crate) fn bundled_plugin(name: &str, data: &Path, options: Map<String, Value
 const BUNDLED: &[Bundled] = &[
     Bundled {
         name: "compaction",
+        part: Part::Server,
         module: "yuke:internal/bundled/compaction",
         uses: &[],
         provides: &[],
@@ -92,54 +129,63 @@ const BUNDLED: &[Bundled] = &[
     // The saved theme comes before the plugins that draw, so their first frame has its look.
     Bundled {
         name: "themes",
+        part: Part::Tui,
         module: "yuke:internal/bundled/themes",
         uses: &[],
         provides: &[],
     },
     Bundled {
         name: "chat",
+        part: Part::Tui,
         module: "yuke:internal/bundled/chat",
         uses: &[],
         provides: &["chat"],
     },
     Bundled {
         name: "sessions",
+        part: Part::Tui,
         module: "yuke:internal/bundled/sessions",
         uses: &["chat"],
         provides: &[],
     },
     Bundled {
         name: "files",
+        part: Part::Tui,
         module: "yuke:internal/bundled/files",
         uses: &["chat"],
         provides: &[],
     },
     Bundled {
         name: "bar",
+        part: Part::Tui,
         module: "yuke:internal/bundled/bar",
         uses: &[],
         provides: &[],
     },
     Bundled {
         name: "toasts",
+        part: Part::Tui,
         module: "yuke:internal/bundled/toasts",
         uses: &[],
         provides: &[],
     },
     Bundled {
         name: "login",
+        part: Part::Tui,
         module: "yuke:internal/bundled/login",
         uses: &[],
         provides: &[],
     },
     Bundled {
         name: "mcp",
+        part: Part::Tui,
         module: "yuke:internal/bundled/mcp",
         uses: &["chat"],
         provides: &[],
     },
     Bundled {
         name: "plugins",
+        part: Part::Tui,
         module: "yuke:internal/bundled/plugins",
         uses: &[],
         provides: &[],
@@ -267,12 +313,16 @@ fn with_bundled(bundled: &[Bundled], config_folder: &Path, config: &Config, data
                     let manifest = read_manifest(&root)?;
                     // A plugin with bad fields still has a name, so the list and a remove can find it.
                     outcome.name = Some(manifest.name.clone());
-                    plugin_of(&root, manifest, data, options.clone())
+                    parts_of(&root, &manifest, data, options)
                 })
-                .and_then(|plugin| check_conflicts(&plugins, &plugin).map(|()| plugin));
+                .and_then(|parts| {
+                    // The parts of one plugin share its name, so each one meets only the plugins before it.
+                    parts.iter().try_for_each(|part| check_conflicts(&plugins, part))?;
+                    Ok(parts)
+                });
             outcome.failure = match checked {
-                Ok(plugin) => {
-                    plugins.push(plugin);
+                Ok(parts) => {
+                    plugins.extend(parts);
                     None
                 }
                 Err(error) => Some(Failure::Invalid(format!(
@@ -316,10 +366,10 @@ pub(crate) fn create_data_folders(plugins: &[Plugin]) -> Result<(), String> {
 }
 
 /// The services of yuke itself, as `HostService` of `yuke:plugins` names them.
-const HOST_SERVICES: [&str; 3] = ["tui", "sessions", "catalog"];
+const HOST_SERVICES: [&str; 2] = ["sessions", "catalog"];
 
-/// Check `plugin` against `plugins`, the plugins before it. Its name and each service that it provides must be new,
-/// and no plugin provides a service of yuke.
+/// Check `plugin` against `plugins`, the plugins before it. Its name and each service that it provides must be new, and
+/// no plugin provides a service of yuke. The services of the server parts and of the terminal parts are separate.
 ///
 /// # Errors
 ///
@@ -342,16 +392,28 @@ pub(crate) fn check_conflicts(plugins: &[Plugin], plugin: &Plugin) -> Result<(),
         if HOST_SERVICES.contains(&service.as_str()) {
             return Err(format!("'{service}' is a service of yuke, and no plugin provides it"));
         }
-        if let Some(provider) = plugins.iter().find(|other| other.provides.contains(service)) {
+        if let Some(provider) = plugins
+            .iter()
+            .find(|other| other.part == plugin.part && other.provides.contains(service))
+        {
             return Err(format!("plugin {} provides '{service}' already", provider.name));
         }
     }
     Ok(())
 }
 
-/// The load order of `plugins`: each provider before each plugin that uses it, else the order of the list. The plugins
-/// whose services no plugin can give first go last, and the runtime does not run them.
+/// The load order of `plugins`: the server parts, then the terminal parts. In each, a provider comes before each plugin
+/// that uses it, else the order of the list stays. The plugins whose services no plugin can give first go last, and the
+/// runtime does not run them.
 pub(crate) fn load_order(plugins: Vec<Plugin>) -> Vec<Plugin> {
+    let (server, tui) = plugins.into_iter().partition(|plugin| plugin.part == Part::Server);
+    let mut order = providers_first(server);
+    order.extend(providers_first(tui));
+    order
+}
+
+/// The parts `plugins` of one kind in their load order.
+fn providers_first(plugins: Vec<Plugin>) -> Vec<Plugin> {
     // Each step takes the first plugin of the list whose services loaded. A plugin moves only for its providers.
     let mut waiting = plugins;
     let mut loaded: HashSet<String> = HashSet::new();
@@ -376,31 +438,48 @@ fn read_manifest(root: &Path) -> Result<Manifest, String> {
     Ok(manifest)
 }
 
-/// The plugin of the folder `root`, from its manifest, with the `options` of `config.json`.
-pub(crate) fn manifest_plugin(root: &Path, data: &Path, options: Map<String, Value>) -> Result<Plugin, String> {
-    plugin_of(root, read_manifest(root)?, data, options)
+/// The parts of the plugin of the folder `root`, from its manifest, with the `options` of `config.json`.
+pub(crate) fn manifest_parts(root: &Path, data: &Path, options: &Map<String, Value>) -> Result<Vec<Plugin>, String> {
+    parts_of(root, &read_manifest(root)?, data, options)
 }
 
-/// The plugin of the folder `root` with the manifest `manifest` and the `options` of `config.json`.
-fn plugin_of(root: &Path, manifest: Manifest, data: &Path, options: Map<String, Value>) -> Result<Plugin, String> {
+/// The parts of the plugin of the folder `root` with the manifest `manifest` and the `options` of `config.json`. A
+/// plugin without code, for example with skills only, is one server part without an entry.
+fn parts_of(
+    root: &Path,
+    manifest: &Manifest,
+    data: &Path,
+    options: &Map<String, Value>,
+) -> Result<Vec<Plugin>, String> {
     let path = root.join(MANIFEST);
     let fields: YukeFields = match manifest.extensions.get(EXTENSION) {
         Some(value) => YukeFields::deserialize(value)
             .map_err(|error| format!("{}: extensions.\"{EXTENSION}\": {error}", path.display()))?,
         None => YukeFields::default(),
     };
-    let entry = fields.entry.map(|entry| root.join(entry));
-    Ok(Plugin {
-        data_dir: data.join("plugins").join(&manifest.name),
-        name: manifest.name,
+    let plugin = |part, entry: Option<String>, uses, provides| Plugin {
+        name: manifest.name.clone(),
+        part,
         origin: PluginCode::Folder {
             root: root.to_owned(),
-            entry,
+            entry: entry.map(|entry| root.join(entry)),
         },
-        options,
-        uses: fields.uses,
-        provides: fields.provides,
-    })
+        data_dir: data.join("plugins").join(&manifest.name),
+        options: options.clone(),
+        uses,
+        provides,
+    };
+    let mut parts: Vec<Plugin> = [(Part::Server, fields.server), (Part::Tui, fields.tui)]
+        .into_iter()
+        .filter_map(|(part, fields)| {
+            let PartFields { entry, uses, provides } = fields?;
+            Some(plugin(part, Some(entry), uses, provides))
+        })
+        .collect();
+    if parts.is_empty() {
+        parts.push(plugin(Part::Server, None, Vec::new(), Vec::new()));
+    }
+    Ok(parts)
 }
 
 /// Check that `name` is one folder name, because the data folder of the plugin is `<data>/plugins/<name>`.

@@ -53,7 +53,8 @@ test("Enter renames the fetched title, keeps the draft, and does not cancel", as
 
   const { ctx, notices } = fakeContext({
     name: "sessions",
-    services: { tui: frame.surface("sessions").tui, sessions, chat: chat.chat },
+    tui: frame.surface("sessions").tui,
+    services: { sessions, chat: chat.chat },
   });
   applySessions(ctx);
   assertEquals(chat.tui.commands.run("sessions:open"), true);

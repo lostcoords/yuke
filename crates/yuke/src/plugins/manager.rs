@@ -14,7 +14,7 @@ use yuke_protocol::{
 
 use super::lock::Lock;
 use super::{
-    Failure, MANIFEST, Manifest, Outcome, git, git_folder, git_label, manifest_plugin, repository_key, valid_name,
+    Failure, MANIFEST, Manifest, Outcome, git, git_folder, git_label, manifest_parts, repository_key, valid_name,
 };
 use crate::config::{Config, add_plugin_item, git_source, read_json, remove_plugin_item, without_comments, write_text};
 use crate::paths::Paths;
@@ -409,7 +409,7 @@ async fn install(paths: &Paths, source: &PluginSource, commit: &str, progress: &
         if !files.join(&manifest).is_file() {
             return Err(format!("the commit has no {}", manifest.display()));
         }
-        manifest_plugin(&files.join(folder), &paths.data, Map::new()).map(|_| ())
+        manifest_parts(&files.join(folder), &paths.data, &Map::new()).map(|_| ())
     };
     if installed.is_dir() {
         return check(&installed);

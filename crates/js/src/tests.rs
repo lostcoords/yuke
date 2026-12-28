@@ -27,7 +27,7 @@ use self::plugins::plugin;
 use self::tools::TestHost;
 use crate::error::caught;
 use crate::{
-    CompleteAnswer, CompleteRequest, Error, Models, Options, Plugin, PluginCode, Processes, Report, Runtime,
+    CompleteAnswer, CompleteRequest, Error, Models, Options, Part, Plugin, PluginCode, Processes, Report, Runtime,
     ScriptError, ScriptSession, SideRequest,
 };
 
@@ -90,6 +90,12 @@ fn no_sessions<T>() -> Result<T, crate::SessionsError> {
 
 #[async_trait::async_trait(?Send)]
 impl crate::Sessions for NoSessions {
+    async fn request_extension(
+        &self,
+        _: yuke_protocol::RequestExtensionParams,
+    ) -> Result<serde_json::Value, crate::SessionsError> {
+        no_sessions()
+    }
     async fn create(
         &self,
         _: yuke_protocol::SessionSettings,
@@ -296,6 +302,7 @@ fn descriptor(
 ) -> Plugin {
     Plugin {
         name: name.to_owned(),
+        part: Part::Server,
         origin: PluginCode::Folder { root, entry },
         data_dir,
         options: serde_json::Map::new(),
@@ -308,7 +315,7 @@ fn descriptor(
 async fn load_entry(runtime: &Runtime, path: &Path) -> Result<(), Error> {
     let root = path.parent().unwrap().to_owned();
     let plugin = descriptor("test", root.clone(), root.join("data"), Some(path.to_owned()), &[], &[]);
-    runtime.handle().load_plugin(&plugin).await
+    runtime.handle().load_plugin(&plugin, true).await
 }
 
 /// Run the body of an async function, and return the value of its promise.

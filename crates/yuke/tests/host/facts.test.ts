@@ -39,7 +39,7 @@ const yes: QuestionAnswer[] = [{ id: "go", values: ["Yes"] }];
 test("a listener gets each open session first, then the states of a turn, a later open, and a close", async () => {
   const plugin = watcher();
   await using host = await createHost({
-    plugins: [{ name: "watcher", apply: plugin.apply }],
+    plugins: [{ name: "watcher", server: { apply: plugin.apply } }],
     replies: [reply.text("Hello.")],
   });
   const first = await host.openSession();
@@ -76,8 +76,8 @@ test("an open during a turn gives its state and interactions, and a later listen
   const answered = Promise.withResolvers<QuestionAnswer[]>();
   await using host = await createHost({
     plugins: [
-      { name: "watcher", apply: plugin.apply },
-      { name: "asker", session: asker },
+      { name: "watcher", server: { apply: plugin.apply } },
+      { name: "asker", server: { session: asker } },
     ],
     replies: [reply.toolCalls([{ name: "ask", args: {} }]), reply.text("Done.")],
     onQuestion: () => answered.promise,
@@ -110,8 +110,8 @@ test("a listener that comes during a question of a running watch gets the open a
   const answered = Promise.withResolvers<QuestionAnswer[]>();
   await using host = await createHost({
     plugins: [
-      { name: "watcher", apply: plugin.apply },
-      { name: "asker", session: asker },
+      { name: "watcher", server: { apply: plugin.apply } },
+      { name: "asker", server: { session: asker } },
     ],
     replies: [reply.toolCalls([{ name: "ask", args: {} }]), reply.text("Done.")],
     onQuestion: () => answered.promise,
@@ -139,9 +139,11 @@ test("an open gives the parent and the running jobs, and a later listener gets t
     plugins: [
       {
         name: "watcher",
-        apply: plugin.apply,
-        session: (s) => {
-          contexts.set(s.sessionId, s);
+        server: {
+          apply: plugin.apply,
+          session: (s) => {
+            contexts.set(s.sessionId, s);
+          },
         },
       },
     ],
@@ -181,7 +183,7 @@ test("an open gives the parent and the running jobs, and a later listener gets t
 
 test("a stored API key and a logout each tell the listeners that the catalog changed", async () => {
   const plugin = watcher();
-  await using _host = await createHost({ plugins: [{ name: "watcher", apply: plugin.apply }] });
+  await using _host = await createHost({ plugins: [{ name: "watcher", server: { apply: plugin.apply } }] });
   const ctx = plugin.ctx();
   let changes = 0;
   ctx.addListener("catalog.changed", () => {
@@ -198,7 +200,7 @@ test("a stored API key and a logout each tell the listeners that the catalog cha
 
 test("a listener that throws gives a notice for each throw, and it and the other listeners stay", async () => {
   const plugin = watcher();
-  await using host = await createHost({ plugins: [{ name: "watcher", apply: plugin.apply }] });
+  await using host = await createHost({ plugins: [{ name: "watcher", server: { apply: plugin.apply } }] });
   await host.openSession();
   const ctx = plugin.ctx();
   let throws = 0;
@@ -232,8 +234,8 @@ test("a notice of a plugin reaches the notice listeners of another plugin, until
   const sender = watcher();
   await using _host = await createHost({
     plugins: [
-      { name: "watcher", apply: plugin.apply },
-      { name: "sender", apply: sender.apply },
+      { name: "watcher", server: { apply: plugin.apply } },
+      { name: "sender", server: { apply: sender.apply } },
     ],
   });
   const got: HostEvents["notice"][] = [];
@@ -254,7 +256,7 @@ test("a notice of a plugin reaches the notice listeners of another plugin, until
 
 test("a new listener gets the open sessions again after a removal", async () => {
   const plugin = watcher();
-  await using host = await createHost({ plugins: [{ name: "watcher", apply: plugin.apply }] });
+  await using host = await createHost({ plugins: [{ name: "watcher", server: { apply: plugin.apply } }] });
   await host.openSession();
   const ctx = plugin.ctx();
   const first: string[] = [];
@@ -271,7 +273,7 @@ test("a new listener gets the open sessions again after a removal", async () => 
 
 test("a removal ends the watch of its listener only, and a listener gets the facts of its event only", async () => {
   const plugin = watcher();
-  await using host = await createHost({ plugins: [{ name: "watcher", apply: plugin.apply }] });
+  await using host = await createHost({ plugins: [{ name: "watcher", server: { apply: plugin.apply } }] });
   const ctx = plugin.ctx();
   const opened: string[] = [];
   const closed: string[] = [];

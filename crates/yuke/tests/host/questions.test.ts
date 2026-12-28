@@ -33,7 +33,7 @@ const asker = asking((s, signal) => s.ask({ questions: [yesNo("go", "Go on?")] }
 
 test("the answer function answers each request, and the host records it", async () => {
   await using host = await createHost({
-    plugins: [{ name: "asker", session: asker }],
+    plugins: [{ name: "asker", server: { session: asker } }],
     onQuestion: () => picked("go", "Yes"),
   });
   const session = await host.openSession();
@@ -48,7 +48,7 @@ test("the answer function answers each request, and the host records it", async 
 });
 
 test("without an answer function, each request gets undefined as with no client", async () => {
-  await using host = await createHost({ plugins: [{ name: "asker", session: asker }] });
+  await using host = await createHost({ plugins: [{ name: "asker", server: { session: asker } }] });
   const session = await host.openSession();
 
   assertEquals((await session.call("ask", {})).text, "undefined");
@@ -58,7 +58,7 @@ test("without an answer function, each request gets undefined as with no client"
 test("a request during a turn gets its answer before the turn goes on", async () => {
   const replies = [reply.toolCalls([{ name: "ask", args: {} }]), reply.text("Done.")];
   await using host = await createHost({
-    plugins: [{ name: "asker", session: asker }],
+    plugins: [{ name: "asker", server: { session: asker } }],
     replies,
     onQuestion: () => picked("go", "No"),
   });
@@ -91,7 +91,7 @@ test("a request of several questions gets one answer per question, and yuke send
     { id: "go", values: ["Yes"] },
   ];
   await using host = await createHost({
-    plugins: [{ name: "asker", session: asking((s, signal) => s.ask({ questions }, { signal })) }],
+    plugins: [{ name: "asker", server: { session: asking((s, signal) => s.ask({ questions }, { signal })) } }],
     onQuestion: () => answers,
   });
   const session = await host.openSession();
@@ -115,7 +115,7 @@ test("a request in the setup of a session gets its answer", async () => {
     s.notify("info", `the answer is ${answers?.[0]?.values[0]}`);
   };
   await using host = await createHost({
-    plugins: [{ name: "early", session: early }],
+    plugins: [{ name: "early", server: { session: early } }],
     onQuestion: () => picked("start", "Yes"),
   });
 
@@ -130,7 +130,7 @@ test("a request in the setup of a session gets its answer", async () => {
 test("an answer promise keeps the request open until it settles", async () => {
   let release = (_value: QuestionAnswer[]): void => {};
   await using host = await createHost({
-    plugins: [{ name: "asker", session: asker }],
+    plugins: [{ name: "asker", server: { session: asker } }],
     onQuestion: () =>
       new Promise<QuestionAnswer[]>((resolve) => {
         release = resolve;
@@ -152,7 +152,7 @@ test("the close of a session ends its open request with undefined", async () => 
     answered = await s.ask({ questions: [yesNo("start", "Start?")] });
   };
   await using host = await createHost({
-    plugins: [{ name: "early", session: early }],
+    plugins: [{ name: "early", server: { session: early } }],
     onQuestion: () => new Promise<QuestionAnswer[]>(() => {}),
   });
   const session = await host.openSession();
@@ -178,7 +178,7 @@ for (const [name, settle] of [
       await s.ask({ questions: [yesNo("start", "Start?")] });
     };
     await using host = await createHost({
-      plugins: [{ name: "early", session: early }],
+      plugins: [{ name: "early", server: { session: early } }],
       onQuestion: () =>
         new Promise<QuestionAnswer[]>((resolve, reject) => {
           release = () => settle(resolve, reject);
@@ -206,7 +206,7 @@ test("a cancel or an abort answers undefined, and an aborted signal asks nothing
     return [cancelled, aborted, late].map((answer) => answer === undefined);
   });
   await using host = await createHost({
-    plugins: [{ name: "asker", session: asker }],
+    plugins: [{ name: "asker", server: { session: asker } }],
     onQuestion: (question) =>
       question.request.questions[0]?.id === "first" ? undefined : new Promise<QuestionAnswer[]>(() => {}),
   });

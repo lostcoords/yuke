@@ -17,11 +17,33 @@ const LOADER: &str = "yuke:internal/plugins";
 /// The name of the internal module that opens the sessions of the plugins and runs their hooks.
 pub(crate) const HOOKS: &str = "yuke:internal/hooks";
 
-/// One plugin of the list. The consumer checks the names and the order before the load, and the manifest of a folder.
+/// Where a part of a plugin runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Part {
+    /// With the sessions: tools, hooks, jobs, and the requests of the clients.
+    Server,
+    /// With the terminal interface: views, keys, and commands.
+    Tui,
+}
+
+impl Part {
+    /// The name of the part in a manifest and in the loader.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Tui => "tui",
+        }
+    }
+}
+
+/// One part of a plugin of the list. The consumer checks the names and the order before the load, and the manifest of a
+/// folder. A plugin with two parts is in the list twice, with its server part first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plugin {
     /// The name of the plugin. It is the source of its notices.
     pub name: String,
+    /// The part of the plugin.
+    pub part: Part,
     /// Where the code of the plugin comes from.
     pub origin: PluginCode,
     /// The data folder of the plugin. It must exist.
@@ -29,9 +51,9 @@ pub struct Plugin {
     /// The options of the plugin. They are empty when the user gives none. The loader checks them against the
     /// `optionsSchema` export of the plugin.
     pub options: serde_json::Map<String, serde_json::Value>,
-    /// The services that the plugin gets from earlier plugins.
+    /// The services that the part gets from the same part of earlier plugins.
     pub uses: Vec<String>,
-    /// The services that the plugin publishes.
+    /// The services that the part publishes.
     pub provides: Vec<String>,
 }
 
@@ -42,7 +64,7 @@ pub enum PluginCode {
     Folder {
         /// The folder of the plugin.
         root: PathBuf,
-        /// The entry module, or `None` for a plugin without code.
+        /// The entry module of the part, or `None` for a plugin without code.
         entry: Option<PathBuf>,
     },
     /// A module of the consumer, for example a `yuke:` name. The plugin has no folder.
@@ -154,38 +176,48 @@ impl Handle {
     ///
     /// Return each plugin that did not load. A failed plugin runs no `session`. A plugin runs only when each service
     /// that it uses has a provider that loaded before it in `plugins`. The services of a plugin that does not run fail
-    /// with it.
+    /// with it. A failed server part leaves out the terminal part of its plugin, and the list names the plugin once.
     pub async fn load_plugins(&self, plugins: &[Plugin]) -> Vec<PluginFailure> {
         self.loading.send_replace(true);
-        let mut provided: HashSet<&str> = HashSet::new();
-        let mut failed: HashMap<&str, &str> = HashMap::new();
-        let mut failures = Vec::new();
+        let mut provided: HashSet<(Part, &str)> = HashSet::new();
+        let mut failed: HashMap<(Part, &str), &str> = HashMap::new();
+        let mut failures: Vec<PluginFailure> = Vec::new();
         for plugin in plugins {
+            let part = plugin.part;
+            if part == Part::Tui && failures.iter().any(|failure| failure.name == plugin.name) {
+                failed.extend(
+                    plugin
+                        .provides
+                        .iter()
+                        .map(|service| ((part, service.as_str()), plugin.name.as_str())),
+                );
+                continue;
+            }
             let lost = plugin
                 .uses
                 .iter()
-                .find_map(|service| match failed.get(service.as_str()) {
+                .find_map(|service| match failed.get(&(part, service.as_str())) {
                     Some(provider) => Some(PluginError::Provider {
                         service: service.clone(),
                         provider: (*provider).to_owned(),
                     }),
-                    None if !provided.contains(service.as_str()) => Some(PluginError::Missing {
+                    None if !provided.contains(&(part, service.as_str())) => Some(PluginError::Missing {
                         service: service.clone(),
                     }),
                     None => None,
                 });
             let reason = match lost {
                 Some(reason) => reason,
-                None => match self.load_plugin(plugin).await {
+                None => match self.load_plugin(plugin, alone(plugins, plugin)).await {
                     Ok(()) => {
-                        provided.extend(plugin.provides.iter().map(String::as_str));
+                        provided.extend(plugin.provides.iter().map(|service| (part, service.as_str())));
                         continue;
                     }
                     Err(error) => PluginError::Load(error),
                 },
             };
             for service in &plugin.provides {
-                failed.insert(service, &plugin.name);
+                failed.insert((part, service), &plugin.name);
             }
             failures.push(PluginFailure {
                 name: plugin.name.clone(),
@@ -196,8 +228,8 @@ impl Handle {
         failures
     }
 
-    /// Load `plugin` on the engine task.
-    pub(crate) async fn load_plugin(&self, plugin: &Plugin) -> Result<(), Error> {
+    /// Load `plugin` on the engine task. `alone` tells that the plugin has no other part, so its options are for this one.
+    pub(crate) async fn load_plugin(&self, plugin: &Plugin, alone: bool) -> Result<(), Error> {
         let plugin = plugin.clone();
         self.access
             .run(async move |ctx: Ctx<'_>, _registry| {
@@ -210,6 +242,8 @@ impl Handle {
                 };
                 let spec = PluginSpec {
                     name: plugin.name,
+                    part: plugin.part.name(),
+                    alone,
                     data_dir: path(&plugin.data_dir),
                     options: Json(plugin.options),
                     given: matches!(plugin.origin, PluginCode::Given),
@@ -223,11 +257,21 @@ impl Handle {
     }
 }
 
+/// Whether `plugin` is the only part of its plugin in `plugins`.
+fn alone(plugins: &[Plugin], plugin: &Plugin) -> bool {
+    !plugins
+        .iter()
+        .any(|other| other.name == plugin.name && other.part != plugin.part)
+}
+
 /// One plugin as `load` of the loader gets it.
 #[derive(IntoJs)]
 #[qjs(rename_all = "camelCase")]
 struct PluginSpec {
     name: String,
+    /// `server` or `tui`.
+    part: &'static str,
+    alone: bool,
     data_dir: String,
     options: Json<serde_json::Map<String, serde_json::Value>>,
     entry: Option<String>,

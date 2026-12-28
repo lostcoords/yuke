@@ -5,7 +5,7 @@
  */
 
 import { plugins as manager, type PluginManager } from "yuke:internal/sessions";
-import type { PluginContext } from "yuke:plugins";
+import type { TuiContext } from "yuke:plugins";
 import type { CheckPluginsResult, FoundPlugin, ManagedPlugin, PluginChange, PluginTarget } from "yuke:protocol";
 import {
   type Canvas,
@@ -30,9 +30,8 @@ const ERROR = "dialog.error";
 const SELECTED = "picker.selected";
 
 /** A test gives a fake manager as `plugins`. */
-export function apply(ctx: PluginContext, plugins: PluginManager = manager): undefined {
-  const tui = ctx.get("tui");
-  if (tui === undefined) return undefined;
+export function apply(ctx: TuiContext, plugins: PluginManager = manager): undefined {
+  const tui = ctx.tui;
   tui.commands.add({
     name: "open",
     slash: "plugins",
@@ -230,7 +229,7 @@ function namesOf(changes: readonly PluginChange[]): string {
 }
 
 /** Open the dashboard. The title shows the count of the plugins and the state of the last action. */
-async function open(ctx: PluginContext, tui: Tui, plugins: PluginManager): Promise<void> {
+async function open(ctx: TuiContext, tui: Tui, plugins: PluginManager): Promise<void> {
   const list = new PluginList();
   list.setPlugins((await plugins.list()).plugins);
   let status = "";

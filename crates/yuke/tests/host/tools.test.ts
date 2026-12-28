@@ -21,7 +21,7 @@ function tool(name: string, execute: Tool["execute"]): Tool {
 
 /** A host with one plugin that defines `tools`, and an open session of that host. */
 async function opened(...tools: Tool[]) {
-  const host = await createHost({ plugins: [{ name: "tools", session: defining(...tools) }] });
+  const host = await createHost({ plugins: [{ name: "tools", server: { session: defining(...tools) } }] });
   return { host, session: await host.openSession() };
 }
 
@@ -31,10 +31,12 @@ test("a deferred tool waits for the tool search of the replies, and the other to
     plugins: [
       {
         name: "tools",
-        session: defining(
-          { ...tool("rare", () => "x"), deferLoading: true },
-          tool("common", () => "x"),
-        ),
+        server: {
+          session: defining(
+            { ...tool("rare", () => "x"), deferLoading: true },
+            tool("common", () => "x"),
+          ),
+        },
       },
     ],
     replies,
@@ -62,7 +64,7 @@ test("the system prompt names each deferred tool after the saved sections", asyn
     tool("common", () => "x"),
   );
   await using host = await createHost({
-    plugins: [{ name: "deferred", session: deferred }],
+    plugins: [{ name: "deferred", server: { session: deferred } }],
     replies: [reply.text("Done.")],
   });
 
@@ -76,7 +78,7 @@ test("the system prompt names each deferred tool after the saved sections", asyn
 test("a session without a deferred tool has no deferred_tools section", async () => {
   const common = defining(tool("common", () => "x"));
   await using host = await createHost({
-    plugins: [{ name: "plain", session: common }],
+    plugins: [{ name: "plain", server: { session: common } }],
     replies: [reply.text("Done.")],
   });
 
@@ -313,7 +315,7 @@ test("a call in a turn shows the hints of its tool, the folder of the session, a
     hints: { title: "Show", subject: { argument: "path", kind: "file" }, preview: "tail" },
   } as unknown as Tool;
   await using host = await createHost({
-    plugins: [{ name: "tools", session: defining(show) }],
+    plugins: [{ name: "tools", server: { session: defining(show) } }],
     replies: [reply.toolCalls([{ name: "show", args: { path: "a.md" } }]), reply.text("done")],
   });
   const session = await host.openSession();

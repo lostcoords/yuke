@@ -28,6 +28,7 @@ const PLUGIN_TYPES: &[&str] = &[
     "FindPluginsResult",
     "ExtensionEventParams",
     "ExtensionRequestParams",
+    "RequestExtensionParams",
     "FinishReason",
     "InputId",
     "InputKind",

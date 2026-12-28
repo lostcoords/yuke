@@ -29,7 +29,7 @@ function outcome(result: TestToolResult): unknown {
 }
 
 /** The `tool.after` outcome for `original` with the plugins `plugins`. */
-async function after(plugins: readonly { name: string; session: PluginSession }[]): Promise<unknown> {
+async function after(plugins: readonly { name: string; server: { session: PluginSession } }[]): Promise<unknown> {
   await using host = await createHost({ plugins });
   const session = await host.openSession();
   return outcome(await session.runHook("tool.after", { call, result: original }));
@@ -45,7 +45,7 @@ test("the result stays when no handler answers", async () => {
     s.addHook("tool.after", () => undefined);
   };
 
-  assertEquals(await after([{ name: "quiet", session: quiet }]), {
+  assertEquals(await after([{ name: "quiet", server: { session: quiet } }]), {
     text: original.text,
     isError: false,
     media: [
@@ -71,8 +71,8 @@ test("each handler gets the call and the result after the answers before it", as
 
   assertEquals(
     await after([
-      { name: "redact", session: redact },
-      { name: "flag", session: flag },
+      { name: "redact", server: { session: redact } },
+      { name: "flag", server: { session: flag } },
     ]),
     {
       text: "c1 read notes.md: secret: *** (false)",
@@ -107,7 +107,7 @@ test("an answer keeps, reorders, removes, and adds media", async () => {
   };
   await writeTextFile(`${folder()}/pics.txt`, "a picture");
 
-  assertEquals(await after([{ name: "pics", session: pics }]), {
+  assertEquals(await after([{ name: "pics", server: { session: pics } }]), {
     text: "0 image/png 3, 1 image/jpeg 5",
     isError: false,
     media: [
@@ -128,7 +128,7 @@ test("an answer keeps the second of two items with the same bytes", async () => 
       return second !== undefined && "id" in second ? { media: [{ id: second.id }] } : undefined;
     });
   };
-  await using host = await createHost({ plugins: [{ name: "pick", session: pick }] });
+  await using host = await createHost({ plugins: [{ name: "pick", server: { session: pick } }] });
   const session = await host.openSession();
 
   const result = await session.runHook("tool.after", {
@@ -153,7 +153,7 @@ test("a media item of the event can name a file, and the handler sees the size o
       return undefined;
     });
   };
-  await using host = await createHost({ plugins: [{ name: "measure", session: measure }] });
+  await using host = await createHost({ plugins: [{ name: "measure", server: { session: measure } }] });
   const session = await host.openSession();
   await writeFile(`${folder()}/b.png`, new Uint8Array([4, 5]));
 
@@ -196,8 +196,8 @@ test("a change of the handlers during a run changes only the next run", async ()
   };
   await using host = await createHost({
     plugins: [
-      { name: "first", session: first },
-      { name: "second", session: second },
+      { name: "first", server: { session: first } },
+      { name: "second", server: { session: second } },
     ],
   });
   const session = await host.openSession();
@@ -232,7 +232,7 @@ test("each of two overlapping calls gets its own answer", async () => {
   };
   const calls = ["first", "second"].map((text) => ({ name: "echo", args: { text } }));
   const replies = [reply.toolCalls(calls), reply.text("Done.")];
-  await using host = await createHost({ plugins: [{ name: "slow", session: slow }], replies });
+  await using host = await createHost({ plugins: [{ name: "slow", server: { session: slow } }], replies });
   const session = await host.openSession();
 
   await session.sendMessage("Echo.");
@@ -252,7 +252,7 @@ test("a throw gives an error result that names the plugin", async () => {
   };
 
   assertEquals(
-    await after([{ name: "check", session: check }]),
+    await after([{ name: "check", server: { session: check } }]),
     failed("tool.after of plugin check failed: Error: no redaction today"),
   );
 });
@@ -262,7 +262,7 @@ test("a new media item that cannot be read gives an error result", async () => {
     s.addHook("tool.after", () => ({ media: [{ mimeType: "image/png", path: "missing.png" }] }));
   };
 
-  const result = (await after([{ name: "pics", session: pics }])) as {
+  const result = (await after([{ name: "pics", server: { session: pics } }])) as {
     text: string;
     isError: boolean;
     media: unknown[];
@@ -290,7 +290,7 @@ for (const [name, answer, expected] of [
     const redact: PluginSession = (s) => {
       s.addHook("tool.after", () => answer);
     };
-    await using host = await createHost({ plugins: [{ name: "redact", session: redact }] });
+    await using host = await createHost({ plugins: [{ name: "redact", server: { session: redact } }] });
     const session = await host.openSession();
 
     const result = await session.runHook("tool.after", { call, result: { ...original, display: [diff] } });

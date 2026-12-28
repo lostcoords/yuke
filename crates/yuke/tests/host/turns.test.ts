@@ -1,7 +1,7 @@
 // The plugins in the turns of the app: the prompt, the hooks, the tools, the skills, and the sessions of a plugin.
 
 import { mkdir, writeTextFile } from "yuke:fs";
-import type { PluginApply, PluginSession, Sessions } from "yuke:plugins";
+import type { PluginSession, ServerApply, Sessions } from "yuke:plugins";
 import {
   assertEquals,
   assertRejects,
@@ -26,14 +26,14 @@ test("a create, a reopen, and a fork each run the session of a plugin once, and 
     count += 1;
     s.notify("info", `open ${count}`);
   };
-  const holder: PluginApply = (ctx) => {
+  const holder: ServerApply = (ctx) => {
     sessions = ctx.get("sessions");
     return undefined;
   };
   await using host = await createHost({
     plugins: [
-      { name: "counter", session: counter },
-      { name: "holder", apply: holder },
+      { name: "counter", server: { session: counter } },
+      { name: "holder", server: { apply: holder } },
     ],
   });
   if (sessions === undefined) throw new Error("the plugin got no sessions service");
@@ -58,7 +58,7 @@ test("a create, a reopen, and a fork each run the session of a plugin once, and 
 test("a cancel and a close end a turn that waits for the plugins of its session", async () => {
   const slow: PluginSession = (s) =>
     new Promise((resolve) => s.signal.addEventListener("abort", () => resolve(undefined)));
-  await using host = await createHost({ plugins: [{ name: "slow", session: slow }] });
+  await using host = await createHost({ plugins: [{ name: "slow", server: { session: slow } }] });
   const session = await host.openSession();
   const stop = new AbortController();
   const sent = assertRejects(() => session.sendMessage("hi", { signal: stop.signal }));
@@ -88,7 +88,7 @@ test("the prompt hook edits the request of each turn from the saved sections", a
     });
   };
   const replies = [reply.text("one"), reply.text("two")];
-  await using host = await createHost({ plugins: [{ name: "counted", session: counted }], replies });
+  await using host = await createHost({ plugins: [{ name: "counted", server: { session: counted } }], replies });
   const session = await host.openSession();
 
   await session.sendMessage("first");
@@ -111,7 +111,7 @@ test("a failed prompt hook sends a notice, starts no request, and leaves the inp
       throw new Error("no prompt");
     });
   };
-  await using host = await createHost({ plugins: [{ name: "broken", session: broken }] });
+  await using host = await createHost({ plugins: [{ name: "broken", server: { session: broken } }] });
   const session = await host.openSession();
 
   await session.sendMessage("hi");
@@ -133,7 +133,7 @@ test("a plugin denies one of two tool calls in an answer, and the other tool cal
   };
   const reads = ["notes.txt", "secret.txt"].map((path) => ({ name: "read", args: { path } }));
   const replies = [reply.toolCalls(reads), reply.text("done")];
-  await using host = await createHost({ plugins: [{ name: "guard", session: guard }], replies });
+  await using host = await createHost({ plugins: [{ name: "guard", server: { session: guard } }], replies });
   const session = await host.openSession();
 
   await session.sendMessage("read both");
@@ -158,15 +158,15 @@ test("a plugin patches a tool result before the model reads it, and the session 
   const redact: PluginSession = (s) => {
     s.addHook("tool.after", (event) => ({ text: event.result.text.replaceAll("hunter2", "***") }));
   };
-  const holder: PluginApply = (ctx) => {
+  const holder: ServerApply = (ctx) => {
     sessions = ctx.get("sessions");
     return undefined;
   };
   const replies = [reply.toolCalls([{ name: "read", args: { path: "notes.txt" } }]), reply.text("done")];
   await using host = await createHost({
     plugins: [
-      { name: "redact", session: redact },
-      { name: "holder", apply: holder },
+      { name: "redact", server: { session: redact } },
+      { name: "holder", server: { apply: holder } },
     ],
     replies,
   });
@@ -209,7 +209,7 @@ test("an input.before handler asks the user, and a refusal removes the input", a
     });
   };
   await using host = await createHost({
-    plugins: [{ name: "guard", session: guard }],
+    plugins: [{ name: "guard", server: { session: guard } }],
     onQuestion: () => [{ id: "send", values: ["No"] }],
   });
   const session = await host.openSession();
@@ -227,7 +227,7 @@ test("a plugin creates a session, sends input, and sees the turn of that session
   let drive: () => Promise<void> = async () => {
     throw new Error("the plugin did not load");
   };
-  const driver: PluginApply = (ctx) => {
+  const driver: ServerApply = (ctx) => {
     const sessions = ctx.get("sessions");
     drive = async () => {
       const id = await sessions.create({
@@ -264,7 +264,7 @@ test("a plugin creates a session, sends input, and sees the turn of that session
     return undefined;
   };
   const replies = [reply.text("hello")];
-  await using host = await createHost({ plugins: [{ name: "driver", apply: driver }], replies });
+  await using host = await createHost({ plugins: [{ name: "driver", server: { apply: driver } }], replies });
 
   await drive();
   await waitForSettled();
@@ -294,7 +294,7 @@ test("a plugin summarizes the context with the model of the session and replaces
     reply.text("They said hi."),
     reply.text("Done."),
   ];
-  await using host = await createHost({ plugins: [{ name: "summary", session: summary }], replies });
+  await using host = await createHost({ plugins: [{ name: "summary", server: { session: summary } }], replies });
   const session = await host.openSession();
 
   await session.sendMessage("Hi.");
@@ -316,7 +316,7 @@ test("a side request repeats the body of the request of the round with one more 
     });
   };
   const replies = [reply.text("A summary."), reply.text("Done.")];
-  await using host = await createHost({ plugins: [{ name: "aside", session: aside }], replies });
+  await using host = await createHost({ plugins: [{ name: "aside", server: { session: aside } }], replies });
   const session = await host.openSession();
 
   await session.sendMessage("Hi.");
@@ -339,7 +339,7 @@ test("an input that a plugin replaces reaches the model as the new blocks", asyn
     });
   };
   const replies = [reply.text("Done.")];
-  await using host = await createHost({ plugins: [{ name: "skills", session: skills }], replies });
+  await using host = await createHost({ plugins: [{ name: "skills", server: { session: skills } }], replies });
   const session = await host.openSession();
 
   await session.sendMessage("/skill:pdf");
@@ -352,7 +352,7 @@ test("an input that a plugin handles starts no turn", async () => {
   const commands: PluginSession = (s) => {
     s.addHook("input.before", () => ({ handled: true }));
   };
-  await using host = await createHost({ plugins: [{ name: "commands", session: commands }] });
+  await using host = await createHost({ plugins: [{ name: "commands", server: { session: commands } }] });
   const session = await host.openSession();
 
   await session.sendMessage("/compact");

@@ -107,7 +107,7 @@ function manager(fake: Fake = {}) {
 
 /** Load the plugin `plugins` into `frame` with `plugins` as its manager. Give its notices. */
 function load(frame: FrameTest, plugins: PluginManager): string[] {
-  const { ctx, notices } = fakeContext({ name: "plugins", services: { tui: frame.surface("plugins").tui } });
+  const { ctx, notices } = fakeContext({ name: "plugins", tui: frame.surface("plugins").tui });
   apply(ctx, plugins);
   frame.start();
   return notices;

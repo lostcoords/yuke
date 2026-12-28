@@ -30,8 +30,8 @@ test("an answer sends the round again, and each round counts its retries from ze
   ];
   await using host = await createHost({
     plugins: [
-      { name: "greeter", session: greeter },
-      { name: "compact", session: compact },
+      { name: "greeter", server: { session: greeter } },
+      { name: "compact", server: { session: compact } },
     ],
     replies,
   });
@@ -52,7 +52,7 @@ test("without an answer the round does not run again, and the turn fails", async
     s.addHook("round.retry", () => undefined);
   };
   const replies = [reply.overflow()];
-  await using host = await createHost({ plugins: [{ name: "quiet", session: quiet }], replies });
+  await using host = await createHost({ plugins: [{ name: "quiet", server: { session: quiet } }], replies });
   const session = await host.openSession();
 
   await session.sendMessage("Hi.");
@@ -70,7 +70,7 @@ test("a handler gets the context window, the tokens, and the blocks of the faile
       return { replace: { head: [{ kind: "userText", text: "summary" }], keep: 0 } };
     });
   };
-  await using host = await createHost({ plugins: [{ name: "compact", session: compact }] });
+  await using host = await createHost({ plugins: [{ name: "compact", server: { session: compact } }] });
   const session = await host.openSession();
 
   const plan = await session.runHook("round.retry", {
@@ -92,7 +92,7 @@ test("the failure names its kind and its text", async () => {
       return undefined;
     });
   };
-  await using host = await createHost({ plugins: [{ name: "watch", session: watch }] });
+  await using host = await createHost({ plugins: [{ name: "watch", server: { session: watch } }] });
   const session = await host.openSession();
 
   for (const kind of ["rateLimited", "transport", "incompleteStream", "credential"] as const) {

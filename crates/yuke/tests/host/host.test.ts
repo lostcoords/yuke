@@ -1,7 +1,7 @@
 // The test host itself: its plugins, its records, its calls, and its lifetime.
 
 import { mkdir, readTextFile, writeTextFile } from "yuke:fs";
-import type { PluginApply, PluginSession } from "yuke:plugins";
+import type { PluginSession, ServerApply } from "yuke:plugins";
 import {
   assert,
   assertEquals,
@@ -13,7 +13,7 @@ import {
   test,
   waitForSettled,
 } from "yuke:test";
-import type { Notice, Tui } from "yuke:tui";
+import type { Notice } from "yuke:tui";
 
 const echo: PluginSession = (s) => {
   s.tools.add({
@@ -30,7 +30,7 @@ const echo: PluginSession = (s) => {
 };
 
 test("call runs a tool and gives its live texts in order", async () => {
-  await using host = await createHost({ plugins: [{ name: "echo", session: echo }] });
+  await using host = await createHost({ plugins: [{ name: "echo", server: { session: echo } }] });
   const session = await host.openSession();
 
   const result = await session.call("echo", { text: "hi" });
@@ -46,7 +46,7 @@ test("the notices and the events of a plugin are in the records after the operat
       return undefined;
     });
   };
-  await using host = await createHost({ plugins: [{ name: "loud", session: loud }] });
+  await using host = await createHost({ plugins: [{ name: "loud", server: { session: loud } }] });
   const session = await host.openSession();
 
   await session.runHook("tool.before", { call: { callId: "c", name: "x", arguments: {} } });
@@ -62,11 +62,11 @@ test("the notices and the events of a plugin are in the records after the operat
 });
 
 test("a plugin that does not load rejects the host with its reason", async () => {
-  const failing: PluginApply = () => {
+  const failing: ServerApply = () => {
     throw new Error("no start");
   };
 
-  const error = await assertRejects(() => createHost({ plugins: [{ name: "failing", apply: failing }] }));
+  const error = await assertRejects(() => createHost({ plugins: [{ name: "failing", server: { apply: failing } }] }));
 
   assertEquals(error instanceof Error && error.message.includes("Plugin failing did not load"), true);
 });
@@ -90,7 +90,7 @@ test("each call gets its own call id", async () => {
       execute: (_args, context) => context.callId,
     });
   };
-  await using host = await createHost({ plugins: [{ name: "ids", session: ids }] });
+  await using host = await createHost({ plugins: [{ name: "ids", server: { session: ids } }] });
   const session = await host.openSession();
 
   const first = await session.call("id", {});
@@ -121,7 +121,7 @@ test("an abort of the signal cancels a call and a hook point, and each rejects w
       return undefined;
     });
   };
-  await using host = await createHost({ plugins: [{ name: "waiter", session: waiter }] });
+  await using host = await createHost({ plugins: [{ name: "waiter", server: { session: waiter } }] });
   const session = await host.openSession();
   const callStop = new AbortController();
   const called = assertRejects(() => session.call("wait", {}, { signal: callStop.signal }));
@@ -153,7 +153,7 @@ test("setSettings changes the folder and the model of an open session", async ()
     });
   };
   const replies = [reply.text("Done.")];
-  await using host = await createHost({ plugins: [{ name: "where", session: where }], replies });
+  await using host = await createHost({ plugins: [{ name: "where", server: { session: where } }], replies });
   const session = await host.openSession();
   await mkdir(`${folder()}/other`);
 
@@ -201,9 +201,11 @@ test("with a frame, a plugin draws on it, and the close of the host removes what
     plugins: [
       {
         name: "painter",
-        apply: (ctx) => {
-          ctx.get("tui")?.overlay(() => ({ draw: (canvas) => canvas.text(0, 0, "painted") }), { modal: false });
-          return undefined;
+        tui: {
+          apply: (ctx) => {
+            ctx.tui.overlay(() => ({ draw: (canvas) => canvas.text(0, 0, "painted") }), { modal: false });
+            return undefined;
+          },
         },
       },
     ],
@@ -220,21 +222,29 @@ test("with a frame, a plugin draws on it, and the close of the host removes what
   );
 });
 
-test("without a frame, a plugin gets no terminal", async () => {
-  let tui: Tui | undefined | null = null;
+test("without a frame, no terminal part runs", async () => {
+  const ran: string[] = [];
   await using _host = await createHost({
     plugins: [
       {
         name: "looker",
-        apply: (ctx) => {
-          tui = ctx.get("tui");
-          return undefined;
+        server: {
+          apply: () => {
+            ran.push("server");
+            return undefined;
+          },
+        },
+        tui: {
+          apply: () => {
+            ran.push("tui");
+            return undefined;
+          },
         },
       },
     ],
   });
 
-  assertEquals(tui, undefined);
+  assertEquals(ran, ["server"]);
 });
 
 test("with a frame, the terminal gets each notice of the host", async () => {
@@ -245,11 +255,13 @@ test("with a frame, the terminal gets each notice of the host", async () => {
     plugins: [
       {
         name: "reader",
-        apply: (ctx) => {
-          const tui = ctx.get("tui");
-          notices = () => tui?.notices.list() ?? [];
-          ctx.notify("warn", "Disk full");
-          return undefined;
+        tui: {
+          apply: (ctx) => {
+            const tui = ctx.tui;
+            notices = () => tui.notices.list();
+            ctx.notify("warn", "Disk full");
+            return undefined;
+          },
         },
       },
     ],
@@ -269,10 +281,12 @@ test("a bundled plugin loads by its name with its options", async () => {
       { bundled: "bar", options: { hide: ["status:secret"] } },
       {
         name: "status",
-        apply: (ctx) => {
-          ctx.get("tui")?.status.set("mode", { text: "NORMAL", side: "left", order: 0 });
-          ctx.get("tui")?.status.set("secret", { text: "HIDDEN", side: "left", order: 1 });
-          return undefined;
+        tui: {
+          apply: (ctx) => {
+            ctx.tui.status.set("mode", { text: "NORMAL", side: "left", order: 0 });
+            ctx.tui.status.set("secret", { text: "HIDDEN", side: "left", order: 1 });
+            return undefined;
+          },
         },
       },
     ],
@@ -298,9 +312,11 @@ test("a plugin with a dataDir reads the files that the test saved there before t
       {
         name: "keeper",
         dataDir,
-        apply: async (ctx) => {
-          read = await readTextFile(`${ctx.dataDir}/state.txt`);
-          return undefined;
+        server: {
+          apply: async (ctx) => {
+            read = await readTextFile(`${ctx.dataDir}/state.txt`);
+            return undefined;
+          },
         },
       },
     ],

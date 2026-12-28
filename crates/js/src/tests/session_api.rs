@@ -162,6 +162,13 @@ fn session() -> SessionId {
 
 #[async_trait::async_trait(?Send)]
 impl Sessions for Scripted {
+    async fn request_extension(
+        &self,
+        _params: yuke_protocol::RequestExtensionParams,
+    ) -> Result<serde_json::Value, SessionsError> {
+        Err("the script answers no plugin request".into())
+    }
+
     async fn create(&self, _: SessionSettings, _: Option<SessionId>) -> Result<SessionId, SessionsError> {
         Err("unused".into())
     }

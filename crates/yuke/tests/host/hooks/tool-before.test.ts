@@ -33,8 +33,8 @@ test("the first denial in plugin order, then in addition order, stops the call",
   };
   await using host = await createHost({
     plugins: [
-      { name: "first", session: first },
-      { name: "second", session: second },
+      { name: "first", server: { session: first } },
+      { name: "second", server: { session: second } },
     ],
   });
   const session = await host.openSession();
@@ -44,7 +44,9 @@ test("the first denial in plugin order, then in addition order, stops the call",
 });
 
 test("the decision is run when no handler denies the call", async () => {
-  await using host = await createHost({ plugins: [{ name: "quiet", session: answering(() => undefined) }] });
+  await using host = await createHost({
+    plugins: [{ name: "quiet", server: { session: answering(() => undefined) } }],
+  });
   const session = await host.openSession();
 
   assertEquals(await session.runHook("tool.before", { call }), "run");
@@ -57,7 +59,7 @@ test("a handler gets the id, the name, and the parsed arguments of the call", as
       return { deny: `${event.call.callId} ${event.call.name} ${path.join("/")}` };
     });
   };
-  await using host = await createHost({ plugins: [{ name: "reader", session: reader }] });
+  await using host = await createHost({ plugins: [{ name: "reader", server: { session: reader } }] });
   const session = await host.openSession();
 
   assertEquals(await session.runHook("tool.before", { call }), { deny: "c1 read src/main.rs" });
@@ -67,7 +69,7 @@ test("a throw stops the call and names the plugin", async () => {
   const check = answering(() => {
     throw new Error("no check today");
   });
-  await using host = await createHost({ plugins: [{ name: "check", session: check }] });
+  await using host = await createHost({ plugins: [{ name: "check", server: { session: check } }] });
   const session = await host.openSession();
 
   assertEquals(await session.runHook("tool.before", { call }), {
