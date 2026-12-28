@@ -151,7 +151,7 @@ impl Runtime {
 impl Handle {
     /// Close the loaded plugins: abort the signal of each one, then await the cleanup of each `apply`, newest plugin
     /// first, with no time limit. A failed cleanup is a notice. Call it after each session closed, before
-    /// [`Runtime::shutdown`]; a second call does nothing.
+    /// [`Runtime::shutdown`]; a second call waits for the first.
     ///
     /// # Errors
     ///

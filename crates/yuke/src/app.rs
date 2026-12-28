@@ -149,6 +149,8 @@ pub(crate) struct Shared {
     facts: Rc<facts::Facts>,
     /// The credential of each provider with a login. One source serves each session, so one refresh serves all.
     logins: RefCell<HashMap<String, LoginSource>>,
+    /// Tells that a refused refresh removed a stored login. A credential source can run on any thread.
+    login_removed: mpsc::UnboundedSender<()>,
     /// The login in progress of each provider, from `auth/login`.
     pending_logins: RefCell<HashMap<String, InProgress>>,
     /// Held during the start of a login and during a logout, so each one ends the login before it. A login has its entry
@@ -686,10 +688,17 @@ impl Shared {
 /// The methods are not cancel safe. A caller awaits each call to its end, as the request loop of `yuke --rpc` does.
 pub(crate) struct App {
     shared: Rc<Shared>,
-    runtime: Runtime,
-    reporter: JoinHandle<()>,
+    engine: Engine,
+    /// The engine that a reload starts or replaces. A dropped reload leaves it here, so the shutdown runs its cleanups.
+    other: Option<Engine>,
     processes_folder: PathBuf,
     sessions: Rc<SessionService>,
+}
+
+/// A JavaScript runtime with its plugins, and the task that reports its faults and notices.
+struct Engine {
+    runtime: Runtime,
+    reporter: JoinHandle<()>,
 }
 
 impl App {
@@ -746,6 +755,14 @@ impl App {
             RunMode::Server => Processes::new(processes_folder.clone()),
             RunMode::Print => Processes::without_jobs(processes_folder.clone()),
         });
+        let (login_removed, mut removals) = mpsc::unbounded_channel();
+        let told = Rc::clone(&observer);
+        // It ends with the last credential source.
+        tokio::task::spawn_local(async move {
+            while removals.recv().await.is_some() {
+                told.catalog_changed();
+            }
+        });
         let shared = Rc::new(Shared {
             machine,
             profile: RefCell::new(profile),
@@ -758,13 +775,14 @@ impl App {
             last_question: Rc::default(),
             facts,
             logins: RefCell::default(),
+            login_removed,
             pending_logins: RefCell::default(),
             login_start: tokio::sync::Mutex::default(),
             mcp_logins: RefCell::default(),
             last_login: Cell::new(0),
         });
         let sessions = SessionService::new(Rc::clone(&shared));
-        let (runtime, reporter) = match start_runtime(&shared, &sessions).await {
+        let engine = match start_runtime(&shared, &sessions).await {
             Ok(started) => started,
             Err(error) => {
                 if let Err(shutdown) = shared.processes.shutdown().await {
@@ -773,11 +791,11 @@ impl App {
                 return Err(chain_text(&error));
             }
         };
-        sessions.set_runtime(runtime.handle());
+        sessions.set_runtime(engine.runtime.handle());
         let app = App {
             shared,
-            runtime,
-            reporter,
+            engine,
+            other: None,
             processes_folder,
             sessions,
         };
@@ -787,12 +805,12 @@ impl App {
     /// Start the frame loop of the runtime on the display, with `snapshot` for its start event. The terminal interface
     /// calls it after the start and after each reload; without a display it does nothing.
     pub(crate) fn show(&mut self, snapshot: Option<String>) {
-        self.runtime.show(snapshot);
+        self.engine.runtime.show(snapshot);
     }
 
     /// Load `plugins`. The plugins that do not load give one notice, and the other plugins load.
     pub(crate) async fn load_plugins(&self, plugins: &[yuke_js::Plugin]) {
-        let mut failures = self.runtime.handle().load_server_parts(plugins).await;
+        let mut failures = self.engine.runtime.handle().load_server_parts(plugins).await;
         failures.extend(self.load_tui_parts(plugins, &failures).await);
         self.shared.report_failures(failures);
     }
@@ -803,7 +821,7 @@ impl App {
         if self.shared.machine.interface.is_none() {
             return Vec::new();
         }
-        self.runtime.handle().load_tui_parts(plugins, failed).await
+        self.engine.runtime.handle().load_tui_parts(plugins, failed).await
     }
 
     /// Load the plugins of `config.json` and the providers of `providers.json` again. Each open session stays open. Its
@@ -821,7 +839,8 @@ impl App {
     /// Each error keeps the old plugins and providers. A plugin that does not load is no error: the other plugins load,
     /// and a notice tells which one failed.
     pub(crate) async fn reload(&mut self) -> Result<(), AppError> {
-        let reload = self.sessions.start_reload()?;
+        let sessions = Rc::clone(&self.sessions);
+        let reload = sessions.start_reload()?;
         // A turn starts only under the session lock, so no turn starts while the reload holds each one.
         let mut held = Vec::with_capacity(reload.sessions.len());
         for live in &reload.sessions {
@@ -831,14 +850,13 @@ impl App {
         let (profile, plugins) = Profile::load(&self.shared.machine.paths).map_err(AppError::Invalid)?;
         let old_profile = std::mem::replace(&mut *self.shared.profile.borrow_mut(), profile);
         // The new plugins load before the old plugins close. A runtime cannot load plugins after it closes its plugins.
-        let (runtime, reporter) = match start_runtime(&self.shared, &self.sessions).await {
-            Ok(started) => started,
+        let handle = match start_runtime(&self.shared, &sessions).await {
+            Ok(engine) => self.other.insert(engine).runtime.handle(),
             Err(error) => {
                 *self.shared.profile.borrow_mut() = old_profile;
                 return Err(AppError::Internal(chain_text(&error)));
             }
         };
-        let handle = runtime.handle();
         let mut failures = handle.load_server_parts(&plugins).await;
         let mut opened = Vec::with_capacity(reload.sessions.len());
         for live in &reload.sessions {
@@ -849,7 +867,7 @@ impl App {
                     for (_, script) in opened {
                         live::close_plugins(&self.shared, &script).await;
                     }
-                    stop_runtime(&self.shared, runtime, reporter).await;
+                    self.stop_other().await;
                     *self.shared.profile.borrow_mut() = old_profile;
                     return Err(error);
                 }
@@ -858,17 +876,29 @@ impl App {
         for (live, script) in opened {
             live.replace_plugins(script).await;
         }
-        self.sessions.set_runtime(handle);
-        let old_runtime = std::mem::replace(&mut self.runtime, runtime);
-        let old_reporter = std::mem::replace(&mut self.reporter, reporter);
+        sessions.set_runtime(handle);
+        if let Some(new) = &mut self.other {
+            std::mem::swap(&mut self.engine, new);
+        }
         drop(held);
         drop(reload);
         // The new server parts answer now, so a terminal part can use them during its load. The old runtime draws until
         // the new terminal parts loaded.
         failures.extend(self.load_tui_parts(&plugins, &failures).await);
-        stop_runtime(&self.shared, old_runtime, old_reporter).await;
+        self.stop_other().await;
         self.shared.report_failures(failures);
         Ok(())
+    }
+
+    /// Stop the engine that a reload left, and run the cleanups of its plugins.
+    async fn stop_other(&mut self) {
+        if let Some(other) = &self.other {
+            // A drop during the cleanups leaves the engine for the shutdown, which waits for the same cleanups.
+            close_plugins(&self.shared, &other.runtime).await;
+        }
+        if let Some(other) = self.other.take() {
+            stop_runtime(&self.shared, other).await;
+        }
     }
 
     /// The open sessions and the calls on them.
@@ -892,16 +922,17 @@ impl App {
     }
 
     /// Close each session, close the plugins, stop the runtime, and stop the jobs.
-    pub(crate) async fn shutdown(self) {
+    pub(crate) async fn shutdown(mut self) {
+        self.sessions.close_all().await;
+        self.stop_other().await;
         let App {
             shared,
-            runtime,
-            reporter,
+            engine,
+            other: _,
             processes_folder,
-            sessions,
+            sessions: _,
         } = self;
-        sessions.close_all().await;
-        stop_runtime(&shared, runtime, reporter).await;
+        stop_runtime(&shared, engine).await;
         if let Err(error) = shared.processes.shutdown().await {
             shared.warn(&format!("{}: {error}", processes_folder.display()));
         }
@@ -1014,10 +1045,7 @@ impl Error for AppError {
 
 /// Start a JavaScript runtime for `shared`, import the tools of yuke into it, and start the task that reports its faults
 /// and notices.
-async fn start_runtime(
-    shared: &Rc<Shared>,
-    sessions: &Rc<SessionService>,
-) -> Result<(Runtime, JoinHandle<()>), yuke_js::Error> {
+async fn start_runtime(shared: &Rc<Shared>, sessions: &Rc<SessionService>) -> Result<Engine, yuke_js::Error> {
     let test = shared.machine.test.as_ref();
     let (runtime, reports) = Runtime::start(Options {
         cache: test.map_or_else(|| shared.machine.paths.cache.join("js"), |test| test.cache.clone()),
@@ -1036,26 +1064,33 @@ async fn start_runtime(
     .await?;
     let copy = test.map(|test| test.reports.clone());
     let reporter = tokio::task::spawn_local(report(reports, Rc::clone(&shared.observer), copy));
-    if let Err(error) = runtime.import("yuke:internal/builtins").await {
-        stop_runtime(shared, runtime, reporter).await;
+    let engine = Engine { runtime, reporter };
+    if let Err(error) = engine.runtime.import("yuke:internal/builtins").await {
+        stop_runtime(shared, engine).await;
         return Err(error);
     }
     // The interface runs in the plugin runtime, so a plugin reaches it, and each reload draws it again.
     if shared.machine.interface.is_some()
-        && let Err(error) = runtime.import("yuke:internal/tui").await
+        && let Err(error) = engine.runtime.import("yuke:internal/tui").await
     {
-        stop_runtime(shared, runtime, reporter).await;
+        stop_runtime(shared, engine).await;
         return Err(error);
     }
-    Ok((runtime, reporter))
+    Ok(engine)
 }
 
-/// Close the plugins of `runtime`, and stop the runtime. Then wait for the end of `reporter`. The process jobs go on,
-/// because they belong to the processes.
-async fn stop_runtime(shared: &Shared, runtime: Runtime, reporter: JoinHandle<()>) {
+/// Run the cleanups of the plugins of `runtime`.
+async fn close_plugins(shared: &Shared, runtime: &Runtime) {
     if let Err(error) = runtime.close_plugins().await {
         shared.warn(&chain_text(&error));
     }
+}
+
+/// Close the plugins of `engine`, stop its runtime, and wait for the end of its reports. The process jobs go on, because
+/// they belong to the processes.
+async fn stop_runtime(shared: &Shared, engine: Engine) {
+    let Engine { runtime, reporter } = engine;
+    close_plugins(shared, &runtime).await;
     if let Err(error) = runtime.shutdown().await {
         shared.warn(&chain_text(&error));
     }
@@ -1153,6 +1188,7 @@ fn login_source(shared: &Shared, id: &str, flow: Flow) -> LoginSource {
         flow,
         &shared.machine.paths.data,
         Arc::clone(&shared.machine.exchange),
+        shared.login_removed.clone(),
     );
     logins.insert(id.to_owned(), source.clone());
     source

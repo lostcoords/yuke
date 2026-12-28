@@ -241,6 +241,68 @@ async fn the_load_of_a_terminal_part_waits_for_its_new_server_part_at_the_start_
 }
 
 #[tokio::test(flavor = "local")]
+async fn a_notice_of_a_new_plugin_during_a_reload_shows_in_the_new_interface() {
+    let place = Place::new("tui", "reload_notice");
+    place.plugin(
+        "talker",
+        "export function apply(ctx) {
+           ctx.notify('warn', 'the server part speaks');
+           // The old interface has the time to take the notice.
+           return new Promise((done) => setTimeout(done, 100));
+         }",
+    );
+    std::fs::write(place.paths.config.join("config.json"), "{}").unwrap();
+    let (display, output) = display();
+    let mut app = started(&place, &display).await;
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["talker"] }"#).unwrap();
+
+    reload(Some(&mut app), &display, r"{}".to_owned()).await;
+    yuke_js::wait_for_settled().await;
+
+    output.contains("the server part speaks").await;
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_quit_during_a_reload_runs_the_cleanups_of_the_old_and_the_new_plugins() {
+    let place = Place::new("tui", "reload_quit");
+    let ended = place.work.join("ended");
+    let write = |version: &str, load: &str| {
+        let source = format!(
+            "import {{ writeTextFile }} from 'yuke:fs';
+             export async function apply() {{
+               {load}
+               return () => writeTextFile('{}', '{version} ', {{ append: true }});
+             }}",
+            ended.display()
+        );
+        // The new terminal part never ends its load.
+        let hangs = if load.is_empty() {
+            ""
+        } else {
+            "await new Promise(() => {});"
+        };
+        let tui = format!("export async function apply() {{ {hangs} }}");
+        place.plugin_parts("closer", &[("server", &source), ("tui", &tui)]);
+    };
+    write("old", "");
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["closer"] }"#).unwrap();
+    let (display, _output) = display();
+    let mut app = started(&place, &display).await;
+    write("new", "await undefined;");
+
+    let dropped = tokio::time::timeout(
+        Duration::from_millis(500),
+        reload(Some(&mut app), &display, r"{}".to_owned()),
+    )
+    .await;
+    app.shutdown().await;
+
+    assert!(dropped.is_err(), "the reload ended");
+    assert_eq!(std::fs::read_to_string(&ended).unwrap(), "old new ");
+}
+
+#[tokio::test(flavor = "local")]
 async fn the_bundled_sessions_list_opens_through_the_service_of_the_bundled_chat() {
     let place = Place::new("tui", "sessions_list");
     place.tui_plugin(

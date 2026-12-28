@@ -38,6 +38,25 @@ async fn login_session(client: &mut Client, place: &Place) -> Value {
 }
 
 #[tokio::test(flavor = "local")]
+async fn a_refused_refresh_removes_the_login_and_tells_the_client_that_the_catalog_changed() {
+    let place = place_with_login_model("refused_refresh");
+    std::fs::create_dir_all(&place.paths.data).unwrap();
+    let login = json!({ "xai-grok": { "access_token": "a", "refresh_token": "r", "expires_at": 0 } });
+    std::fs::write(place.paths.data.join("auth.json"), login.to_string()).unwrap();
+    let exchange = ScriptedExchange::default();
+    exchange.push(400, r#"{"error":"invalid_grant"}"#);
+    let mut client = Client::start_with(&place, Box::new(ScriptedTransport::default()), exchange);
+    client.initialize().await;
+    let input = login_session(&mut client, &place).await;
+
+    client.request("session/input", input).await;
+
+    client.until(|message| message["method"] == "catalog/changed").await;
+    assert_eq!(saved_auth(&place).get("xai-grok"), None);
+    client.end().await;
+}
+
+#[tokio::test(flavor = "local")]
 async fn a_pushed_token_serves_each_open_session_and_a_new_push_serves_the_next_request() {
     let place = place_with_login_model("pushed_token");
     let transport = ScriptedTransport::new([text_reply("one"), text_reply("two")]);

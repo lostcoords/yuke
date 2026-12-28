@@ -161,9 +161,16 @@ export async function load(spec: PluginSpec): Promise<void> {
 
 /**
  * Close the loaded plugins after each session closed: abort each signal, then await the cleanup of each `apply`, newest
- * plugin first. A failed cleanup sends a notice, and the next cleanup still runs. A second close does nothing.
+ * plugin first. A failed cleanup sends a notice, and the next cleanup still runs. A second close waits for the first.
  */
-export async function closePlugins(): Promise<void> {
+export function closePlugins(): Promise<void> {
+  closing ??= cleanPlugins();
+  return closing;
+}
+
+let closing: Promise<void> | undefined;
+
+async function cleanPlugins(): Promise<void> {
   const plugins = loaded.splice(0).reverse();
   for (const { plugin, abort } of plugins) abort(`the runtime of plugin ${plugin} closed`);
   for (const { plugin, cleanup } of plugins) if (cleanup !== undefined) await clean(plugin, cleanup);

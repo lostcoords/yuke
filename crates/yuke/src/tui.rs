@@ -183,16 +183,21 @@ async fn quit(requests: &mut mpsc::UnboundedReceiver<DisplayRequest>) -> Option<
 }
 
 /// Load the plugins of `app` again, and show the new runtime with `snapshot`. A failure keeps the old runtime and gives
-/// `display` a notice. The old runtime draws until it stops.
+/// `display` a notice. The old runtime draws until it stops, and the notices of the reload wait for the runtime that stays.
 async fn reload(app: Option<&mut App>, display: &Display, snapshot: String) {
     let failure = match app {
-        Some(app) => match app.reload().await {
-            Ok(()) => {
-                app.show(Some(snapshot));
-                return;
+        Some(app) => {
+            let held = display.hold_notices();
+            let reloaded = app.reload().await;
+            drop(held);
+            match reloaded {
+                Ok(()) => {
+                    app.show(Some(snapshot));
+                    return;
+                }
+                Err(error) => chain_text(&error),
             }
-            Err(error) => chain_text(&error),
-        },
+        }
         None => "yuke is still loading the plugins".to_owned(),
     };
     display.send(DisplayInput::Notice(NoticeParams {

@@ -53,7 +53,13 @@ fn saved(folder: &Path) -> Option<(String, String)> {
 }
 
 fn source(folder: &Path, exchange: impl Exchange + 'static) -> LoginSource {
-    LoginSource::new(PROVIDER.to_owned(), Flow::Xai, folder, Arc::new(exchange))
+    LoginSource::new(
+        PROVIDER.to_owned(),
+        Flow::Xai,
+        folder,
+        Arc::new(exchange),
+        tokio::sync::mpsc::unbounded_channel().0,
+    )
 }
 
 /// The access token of the next attempt, or the text of its error.
@@ -370,6 +376,7 @@ async fn a_refresh_keeps_the_account_and_each_credential_names_it() {
         Flow::Codex,
         &folder,
         Arc::new(answers.clone()),
+        tokio::sync::mpsc::unbounded_channel().0,
     );
 
     let credential = source.credential().await.unwrap();
@@ -435,6 +442,7 @@ async fn a_pushed_token_of_the_codex_flow_names_its_account() {
         Flow::Codex,
         &folder("pushed_account"),
         Arc::new(ScriptedExchange::default()),
+        tokio::sync::mpsc::unbounded_channel().0,
     );
 
     source.push(Pushed {

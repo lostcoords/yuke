@@ -43,7 +43,7 @@ mod timers;
 mod tools;
 mod typescript;
 
-pub use display::{Display, DisplayInput, DisplayRequest, Interface, Startup};
+pub use display::{Display, DisplayInput, DisplayRequest, HeldNotices, Interface, Startup};
 pub use error::{Error, Report, ScriptError};
 pub use jobs::Jobs;
 pub use models::{Attachment, CompleteAnswer, CompleteRequest, Models, SideRequest};

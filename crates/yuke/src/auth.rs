@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
 use yuke_ai::Credential;
 use yuke_ai::oauth::{Flow, Grant, OAuthError, PendingLogin, Poll};
 use yuke_ai::transport::Exchange;
@@ -256,18 +257,28 @@ struct Login {
     flow: Flow,
     file: CredentialFile,
     exchange: Arc<dyn Exchange>,
+    /// Gets a message after a refused refresh removed the login.
+    removed: mpsc::UnboundedSender<()>,
     /// The newest token from `credential/update`. Once set, it replaces the login for the life of the process.
     pushed: Mutex<Option<Pushed>>,
 }
 
 impl LoginSource {
-    /// The source of `provider` with `flow`, and with the files in `folder`.
-    pub(crate) fn new(provider: String, flow: Flow, folder: &Path, exchange: Arc<dyn Exchange>) -> LoginSource {
+    /// The source of `provider` with `flow`, and with the files in `folder`. `removed` gets a message each time that a
+    /// refused refresh removes the login.
+    pub(crate) fn new(
+        provider: String,
+        flow: Flow,
+        folder: &Path,
+        exchange: Arc<dyn Exchange>,
+        removed: mpsc::UnboundedSender<()>,
+    ) -> LoginSource {
         LoginSource(Arc::new(Login {
             provider,
             flow,
             file: credential_file(folder),
             exchange,
+            removed,
             pushed: Mutex::default(),
         }))
     }
@@ -340,7 +351,10 @@ impl Login {
             // know can have spent the token too.
             Err(_) => {
                 // The attempt fails with the same error, even when the removal fails.
-                _ = self.save(locked, None).await;
+                if self.save(locked, None).await.is_ok() {
+                    // The app has ended, so no client asks for the providers.
+                    _ = self.removed.send(());
+                }
                 Err(self.ended())
             }
         }

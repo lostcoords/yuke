@@ -420,13 +420,13 @@ pub(crate) struct TestPlace {
 
 impl TestRuntime for TestPlace {
     fn runtime(&self) -> &Runtime {
-        &self.app.runtime
+        &self.app.engine.runtime
     }
 
     async fn shutdown(self, timed_out: bool) -> Result<(), TestError> {
         // A test past its time limit can still loop, and the close of the sessions would wait for it.
         if timed_out {
-            self.app.runtime.interrupt();
+            self.app.engine.runtime.interrupt();
         }
         // A host that the test did not close checks its script here, so an unused reply still fails the test.
         let unchecked = self.host.created.get() && !self.host.closed.get();
