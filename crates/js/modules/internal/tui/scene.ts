@@ -190,8 +190,8 @@ export class Scene {
   }
 
   /** Give a paste along the focus path of the input layer. */
-  paste(event: PasteEvent): void {
-    this.#bubble(this.#inputLayer(), (view) => view.onPaste, event);
+  paste(event: PasteEvent): boolean {
+    return this.#bubble(this.#inputLayer(), (view) => view.onPaste, event);
   }
 
   /**

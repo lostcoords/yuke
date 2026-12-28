@@ -32,6 +32,7 @@ import type {
   KeyEvent,
   MainFactory,
   Mount,
+  PasteEvent,
   Startup,
   View,
 } from "yuke:tui";
@@ -136,6 +137,8 @@ export class Core {
   #main: Main | undefined;
   /** The start event came, so a new slot shows at once. */
   #started = false;
+  /** The keys and pastes that nothing took before the first main view, which gets them. Then it is `undefined`. */
+  #early: (KeyEvent | PasteEvent)[] | undefined = [];
   /** The start of the reload that a command of this core asked for. */
   #reload: number | undefined;
   /** The main view of the snapshot of a reload. The first main view after the start takes it, or drops it. */
@@ -301,6 +304,7 @@ export class Core {
         if (this.keymap.key(key, this.scene.atoms())) return;
         if (this.scene.key(key)) return;
         if (strokeOf(key) === "esc") this.scene.closeTopModal();
+        else this.#early?.push(key);
         return;
       }
       case "mouse":
@@ -309,7 +313,7 @@ export class Core {
         return;
       case "paste":
         this.#layout();
-        if (!this.#takenByHandler(event)) this.scene.paste(event);
+        if (!this.#takenByHandler(event) && !this.scene.paste(event)) this.#early?.push(event);
         return;
       case "focus":
         if (!event.focused) {
@@ -402,7 +406,16 @@ export class Core {
       main.mount,
       (source, text) => this.notices.add("error", source, text),
     );
-    if (main.view !== undefined) this.scene.focusRoot(main.view);
+    if (main.view === undefined) return;
+    this.scene.focusRoot(main.view);
+    const early = this.#early ?? [];
+    this.#early = undefined;
+    // The plugin of the view adds its keys after the view, in the same turn of the event loop.
+    if (early.length > 0) {
+      queueMicrotask(() => {
+        for (const event of early) this.event(event);
+      });
+    }
   }
 
   /** Give `event` to the input handlers, newest first, until one takes it. */

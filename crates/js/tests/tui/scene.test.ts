@@ -837,6 +837,37 @@ test("the stop of a plugin removes its registrations and mounts and later calls 
   assert(thrownDuringStop[0] instanceof TypeError);
 });
 
+test("the first main view gets the keys and pastes from before it, with the bindings of its plugin", async () => {
+  const core = new Core(fakeTerminal().driver);
+  const seen: string[] = [];
+  core.commands.add({ name: "now", run: () => void seen.push("now") });
+  core.commands.add({ name: "send", run: () => void seen.push("send") });
+  core.keymap.add("ctrl+n", "now");
+  core.event({ type: "start" });
+  core.event(key("h"));
+  core.event(key("n", { ctrl: true }));
+  core.event({ type: "paste", text: "ello" });
+  core.event(key("s", { ctrl: true }));
+  assertEquals(seen, ["now"]);
+
+  const view: View = {
+    draw() {},
+    onKey: (event) => {
+      seen.push(event.text);
+      return true;
+    },
+    onPaste: (event) => {
+      seen.push(event.text);
+      return true;
+    },
+  };
+  core.setMain({ owner: "notes", create: () => view });
+  core.keymap.add("ctrl+s", "send");
+  await Promise.resolve();
+
+  assertEquals(seen, ["now", "h", "ello", "send"]);
+});
+
 test("a command of a plugin keeps its this and its fault names the plugin", () => {
   const core = new Core(fakeTerminal().driver);
   class Counter {
