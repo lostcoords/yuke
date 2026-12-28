@@ -982,7 +982,7 @@ impl App {
             sessions,
         } = self;
         sessions.close_all().await;
-        // The cleanup of a terminal part can still reach its server part.
+        // The terminal parts are a client of the server parts, so they end first.
         if let Some(terminal) = terminal {
             terminal.stop(&shared).await;
         }

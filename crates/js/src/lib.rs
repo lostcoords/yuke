@@ -46,6 +46,7 @@ mod typescript;
 pub use display::{Display, DisplayInput, DisplayRequest, HeldNotices, Interface, Startup};
 pub use error::{Error, Report, ScriptError};
 pub use jobs::Jobs;
+pub use loader::TERMINAL_COPY;
 pub use models::{Attachment, CompleteAnswer, CompleteRequest, Models, SideRequest};
 pub use plugins::{Part, Plugin, PluginCode, PluginFailure, ServerLoad};
 pub use processes::{Processes, shell};

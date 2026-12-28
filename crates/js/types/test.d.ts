@@ -336,6 +336,10 @@ declare module "yuke:test" {
      * The terminal of the host. With it, the terminal part of each plugin runs, `ctx.tui` is a surface of this frame,
      * which stops with the plugin, and the frame shows each notice of the host. Without it, no terminal part runs, as in
      * `yuke --rpc`. Create the frame before the host, so that the host closes first.
+     *
+     * In a test both parts of a plugin run in one engine, and in yuke each part has its own. The parts of a `folder` share
+     * no module in a test either. The parts that a test gives as exports share the modules of the test, and a terminal
+     * part of a test can call a model, so check these two in yuke itself.
      */
     readonly frame?: FrameTest | undefined;
     /**

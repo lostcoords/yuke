@@ -82,6 +82,8 @@ pub enum PluginCode {
 pub struct PluginFailure {
     /// The name of the plugin.
     pub(crate) name: String,
+    /// Only the terminal part failed, and the server part of the plugin runs.
+    pub(crate) terminal_only: bool,
     /// Why the plugin did not load.
     pub(crate) reason: PluginError,
 }
@@ -115,7 +117,11 @@ impl PluginFailure {
 
 impl fmt::Display for PluginFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Plugin {} did not load: ", self.name)?;
+        if self.terminal_only {
+            write!(f, "The terminal part of plugin {} did not load: ", self.name)?;
+        } else {
+            write!(f, "Plugin {} did not load: ", self.name)?;
+        }
         match &self.reason {
             PluginError::Load(error) => write!(f, "{error}"),
             PluginError::Provider { service, provider } => write!(
@@ -234,6 +240,7 @@ impl Handle {
             failed.extend(services().map(|service| (service, plugin.name.as_str())));
             failures.push(PluginFailure {
                 name: plugin.name.clone(),
+                terminal_only: part == Part::Tui && has_other_part(plugins, plugin),
                 reason,
             });
         }
@@ -270,11 +277,17 @@ impl Handle {
     }
 }
 
+/// Whether the plugin of `plugin` has another part in `plugins`.
+fn has_other_part(plugins: &[Plugin], plugin: &Plugin) -> bool {
+    plugins
+        .iter()
+        .any(|other| other.name == plugin.name && other.part != plugin.part)
+}
+
 /// Whether no other part of the plugin of `plugin` can take its options. A server part loads first, so it cannot know what
 /// the terminal part takes. A terminal part knows what its server part did not take.
 fn must_take_options(plugins: &[Plugin], plugin: &Plugin, server: &ServerLoad) -> bool {
-    let other = |other: &Plugin| other.name == plugin.name && other.part != plugin.part;
-    !plugins.iter().any(other) || server.without_options.contains(&plugin.name)
+    !has_other_part(plugins, plugin) || server.without_options.contains(&plugin.name)
 }
 
 /// What the load of the server parts gives.

@@ -248,8 +248,8 @@ export interface PluginContext<O = Record<string, never>> {
   /** Send a notice with this plugin as its source. */
   readonly notify: (level: NoticeLevel, text: string) => void;
   /**
-   * Call `listener` with each fact of the kind `event` in the whole process, and give the remover. A fact reports what
-   * happened. The host does not wait for the listener, and the return of the listener does nothing.
+   * Call `listener` with each fact of the kind `event`, and give the remover. {@link HostEvents} tells which facts each
+   * part hears. A fact reports what happened. The host does not wait for the listener, and the return of the listener does nothing.
    * - A listener of `session.opened` first gets each session that is open now, then each later open.
    * - A listener holds no session.
    * - A throw gives a notice, and the listener stays. The abort of `ctx.signal` removes it.
@@ -343,7 +343,7 @@ export interface HostEvents {
   readonly "catalog.changed": undefined;
   /**
    * The active theme or its look changed: another name, a change of that theme, or another background of the terminal.
-   * Only the terminal interface sends it. A listener gets nothing for the theme from before it, so read
+   * Only a terminal part hears it. A listener gets nothing for the theme from before it, so read
    * `tui.styles.theme` at its start.
    */
   readonly "theme.changed": { readonly name: string; readonly background: "dark" | "light" };

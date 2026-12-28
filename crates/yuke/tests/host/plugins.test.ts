@@ -622,3 +622,28 @@ test("a terminal part gets no service of a server part, and both parts get the o
   // The terminal part exports no schema, so it gets no options.
   assertEquals(seen, [{ word: "shared" }, {}, undefined]);
 });
+
+test("the parts of a folder share no module, as in yuke", async () => {
+  const root = `${folder()}/halves`;
+  await mkdir(root);
+  const write = (name: string, text: string) => writeTextFile(name, text, { folder: root });
+  await write(
+    "plugin.json",
+    JSON.stringify({ name: "halves", extensions: { "sh.yuke": { server: "s.ts", tui: "t.ts" } } }),
+  );
+  await write("shared.ts", "export const seen: string[] = [];");
+  await write("s.ts", 'import { seen } from "./shared.ts"; export function apply() { seen.push("server"); }');
+  await write(
+    "t.ts",
+    `import { seen } from "./shared.ts";
+     export function apply(ctx) { seen.push("tui"); ctx.notify("info", seen.join() + " " + import.meta.filename.endsWith("/t.ts")); }`,
+  );
+  using frame = createFrame({ width: 20, height: 2 });
+
+  await using host = await createHost({ frame, plugins: [{ folder: root }] });
+
+  assertEquals(
+    host.notices.map((notice) => notice.text),
+    ["tui true"],
+  );
+});

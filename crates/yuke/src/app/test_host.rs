@@ -17,7 +17,8 @@ use yuke_ai::scripted::{Call, ScriptedAnswer, ScriptedTransport, Sent};
 use yuke_ai::{Blob, Protocol};
 use yuke_engine::NoWait;
 use yuke_js::{
-    Part, Plugin, PluginCode, Report, Runtime, ScriptError, ScriptSession, TestError, TestHost, TestRuntime,
+    Part, Plugin, PluginCode, Report, Runtime, ScriptError, ScriptSession, TERMINAL_COPY, TestError, TestHost,
+    TestRuntime,
 };
 use yuke_protocol::{ExtensionEventParams, NoticeParams, SessionId};
 
@@ -325,8 +326,14 @@ impl TestHost for AppTestHost {
                     let root = folder
                         .canonicalize()
                         .map_err(|error| format!("plugin folder {}: {error}", folder.display()))?;
-                    manifest_parts(&root, data, &options)
-                        .map_err(|error| format!("plugin folder {}: {error}", root.display()))?
+                    let mut parts = manifest_parts(&root, data, &options)
+                        .map_err(|error| format!("plugin folder {}: {error}", root.display()))?;
+                    for part in parts.iter_mut().filter(|part| part.part == Part::Tui) {
+                        if let PluginCode::Folder { entry: Some(entry), .. } = &mut part.origin {
+                            entry.as_mut_os_string().push(TERMINAL_COPY);
+                        }
+                    }
+                    parts
                 }
                 CodeRequest::Bundled { bundled } => {
                     let plugin = bundled_plugin(&bundled, data, options)
@@ -372,7 +379,8 @@ impl TestHost for AppTestHost {
         // A session reads the skills of the folder plugins in load order, so the profile names their folders.
         shared.profile.borrow_mut().plugin_folders = Profile::plugin_folders(&plugins);
         let handle = sessions.plugins().ok_or("the app of the test has no runtime")?;
-        // The exports of the parts under test live in the engine of the test, so both parts load there.
+        // The exports of the parts under test live in the engine of the test, so both parts load there. The parts of a
+        // folder still share no module.
         let mut server = handle.load_server_parts(&plugins).await;
         if request.terminal {
             let failures = handle.load_tui_parts(&plugins, &mut server).await;

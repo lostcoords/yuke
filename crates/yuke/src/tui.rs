@@ -110,7 +110,7 @@ async fn serve(
         ended = host.serve(shutdown, None) => ended,
     };
     app.shutdown().await;
-    // The cleanups of the terminal parts can still send requests.
+    // The cleanups of the terminal parts can still use the sessions.
     drop(server);
     ended
 }

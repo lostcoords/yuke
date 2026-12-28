@@ -283,7 +283,7 @@ async fn options_that_no_part_of_a_plugin_takes_give_a_notice_and_options_of_one
 
     let (app, _server) = started(&place, &display).await;
 
-    output.contains("Plugin lost did not load").await;
+    output.contains("The terminal part of plugin lost did not load").await;
     app.shutdown().await;
 }
 
