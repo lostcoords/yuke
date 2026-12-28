@@ -6,9 +6,11 @@ use std::cell::{Cell, RefCell};
 use std::error::Error as StdError;
 use std::fmt::Display;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use rquickjs::{Ctx, FromJs, Function, IntoJs, Module, Object, Promise, Value};
+use serde::Deserialize;
 use tokio::sync::{oneshot, watch};
 use yuke_agent::{InputDecision, InputHook, PromptSection};
 use yuke_ai::{Block, Failure, FinishReason, ProviderKind, ToolCall, ToolResult};
@@ -28,7 +30,8 @@ use crate::native::{Operation, cancelled, reject};
 use crate::plugins::hooks;
 use crate::runtime::{EngineAccess, Handle};
 use crate::tools::{
-    Json, JsonText, MediaFile, Registry, RequestFailure, ScriptTool, SessionHost, error_text, store_media,
+    ExtensionAnswer, Json, JsonText, MediaFile, Registry, RequestFailure, ScriptTool, SessionHost, error_text,
+    store_media,
 };
 
 /// An open session of the plugins. Call [`ScriptSession::close`] to await the cleanups. A drop asks the engine to close
@@ -53,7 +56,35 @@ impl std::fmt::Debug for ScriptSession {
     }
 }
 
+/// The number of the next open of the plugins. Every runtime counts here, so an open after a reload has a greater number.
+static NEXT_OWNER: AtomicU64 = AtomicU64::new(0);
+
 impl Handle {
+    /// Give the request `request` with `data` to the part of the plugin `extension` for the whole process, after the
+    /// plugins loaded. When the caller cancels `token`, the call aborts the signal of the handler and returns at once.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Stopped`] when the engine task has ended or ends during the call.
+    pub async fn request_extension(
+        &self,
+        extension: &str,
+        request: &str,
+        data: serde_json::Value,
+        token: CancellationToken,
+    ) -> Result<ExtensionAnswer, Error> {
+        request_extension(
+            &self.access,
+            self.loading.subscribe(),
+            None,
+            extension,
+            request,
+            data,
+            token,
+        )
+        .await
+    }
+
     /// Open the session of `host`: start `session(s)` of each loaded plugin. The open does not wait for them;
     /// [`ScriptSession::tools`] does. Keep `host` for the whole session: its jobs report to it.
     ///
@@ -70,6 +101,8 @@ impl Handle {
         let ask_host = Rc::clone(&host);
         let request_host = Rc::clone(&host);
         let settings_host = Rc::clone(&host);
+        let state_host = Rc::clone(&host);
+        let owner = NEXT_OWNER.fetch_add(1, Ordering::Relaxed);
         let open = self
             .access
             .run(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
@@ -84,6 +117,15 @@ impl Handle {
                     ask: caught(&ctx, ask_function(&ctx, ask_host))?,
                     request: caught(&ctx, request_function(&ctx, request_host))?,
                     settings: caught(&ctx, Function::new(ctx.clone(), move || Json(settings_host.settings())))?,
+                    set_client_state: caught(
+                        &ctx,
+                        Function::new(
+                            ctx.clone(),
+                            move |plugin: String, Json(state): Json<Option<serde_json::Value>>| {
+                                state_host.set_client_state(owner, &plugin, state);
+                            },
+                        ),
+                    )?,
                 };
                 if let Err(error) = caught(&ctx, open_session.call::<_, ()>((request,))) {
                     registry.close(open);
@@ -164,6 +206,24 @@ impl ScriptSession {
         let built: Option<Json<Vec<PromptSection>>> =
             run_hook(&self.access, "startPromptBuild", request, token.clone()).await?;
         Ok(built.map_or_else(|| sections.to_vec(), |Json(built)| built))
+    }
+
+    /// Give the request `request` with `data` to the part of the plugin `extension` for this session, after `session(s)`
+    /// of each plugin settles. When the caller cancels `token`, the call aborts the signal of the handler and returns at
+    /// once. A closed session knows no request.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Stopped`] when the engine task has ended or ends during the call.
+    pub async fn request_extension(
+        &self,
+        extension: &str,
+        request: &str,
+        data: serde_json::Value,
+        token: CancellationToken,
+    ) -> Result<ExtensionAnswer, Error> {
+        let loading = self.loading.clone();
+        request_extension(&self.access, loading, Some(self.open), extension, request, data, token).await
     }
 
     /// The engine hooks of one turn of the session. The plugins answer them. When `token` is cancelled, each hook
@@ -495,6 +555,8 @@ struct OpenRequest<'js> {
     request: Function<'js>,
     /// The native `settings()` of the session, which gives the settings of the session now.
     settings: Function<'js>,
+    /// The native `setClientState(plugin, state)` of the session. `null` removes the state.
+    set_client_state: Function<'js>,
 }
 
 /// The native `startJob(plugin, id, label, inCall)` of the session of `host`. It answers `stopped` and `moved`, promises that
@@ -1003,6 +1065,55 @@ where
         })
         .await?;
     answer.await.map_err(|_| Error::Stopped)?
+}
+
+/// What `startExtensionRequest` gets.
+#[derive(IntoJs)]
+struct ExtensionCall {
+    /// The open number of the session, or `None` for the whole process.
+    open: Option<u64>,
+    extension: String,
+    request: String,
+    data: Json<serde_json::Value>,
+}
+
+/// The answer of `startExtensionRequest`.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum ExtensionReply {
+    Result { value: serde_json::Value },
+    Unknown,
+    Failed { text: String },
+}
+
+/// Run the handler of the plugin `extension` for `request`, in the open session `open` or for the whole process.
+async fn request_extension(
+    access: &EngineAccess,
+    mut loading: watch::Receiver<bool>,
+    open: Option<u64>,
+    extension: &str,
+    request: &str,
+    data: serde_json::Value,
+    token: CancellationToken,
+) -> Result<ExtensionAnswer, Error> {
+    tokio::select! {
+        // The sender drops only with the runtime.
+        loaded = loading.wait_for(|loading| !loading) => drop(loaded.map_err(|_| Error::Stopped)?),
+        () = token.cancelled() => return Ok(ExtensionAnswer::Cancelled),
+    }
+    let call = ExtensionCall {
+        open,
+        extension: extension.to_owned(),
+        request: request.to_owned(),
+        data: Json(data),
+    };
+    let reply: Option<Json<ExtensionReply>> = run_hook(access, "startExtensionRequest", call, token).await?;
+    Ok(match reply {
+        Some(Json(ExtensionReply::Result { value })) => ExtensionAnswer::Result(value),
+        Some(Json(ExtensionReply::Unknown)) => ExtensionAnswer::Unknown,
+        Some(Json(ExtensionReply::Failed { text })) => ExtensionAnswer::Failed(text),
+        None => ExtensionAnswer::Cancelled,
+    })
 }
 
 /// Start the close of the open session `open` and return its cleanup promise.

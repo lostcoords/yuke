@@ -3,6 +3,7 @@ import type { AddPluginsResult } from "./AddPluginsResult.ts";
 import type { Blob } from "./Blob.ts";
 import type { CheckPluginsResult } from "./CheckPluginsResult.ts";
 import type { EmptyResult } from "./EmptyResult.ts";
+import type { ExtensionResult } from "./ExtensionResult.ts";
 import type { FindPluginsResult } from "./FindPluginsResult.ts";
 import type { GetBlobResult } from "./GetBlobResult.ts";
 import type { InitializeResult } from "./InitializeResult.ts";
@@ -139,6 +140,18 @@ initialize: InitializeResult,
  * Answer an open question of a session. The `interactionClosed` update of the question comes before the answer.
  */
 "interaction/respond": EmptyResult, 
+/**
+ * Answer the `extension/request` of these plugins, and of no other plugin, from now on. One client at a time serves a
+ * plugin, and a disconnect frees it. It fails with -32013 for a plugin that another client serves, and then nothing
+ * changes. With `takeover`, that client loses the plugin and gets `extension/taken`.
+ */
+"extension/serve": EmptyResult, 
+/**
+ * A request of a client to a plugin. The client chooses `request` and `data`, and the plugin chooses the result. The
+ * server sets no time limit, and an `extension/cancel` of the client ends the wait. A plugin that does not run or
+ * does not know the request gives the error -32601.
+ */
+"extension/request": ExtensionResult, 
 /**
  * List the MCP servers of an open session.
  */

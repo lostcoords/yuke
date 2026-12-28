@@ -134,6 +134,8 @@ impl crate::SessionHost for Scripted {
     fn model(&self, _: &ModelReference) -> Result<yuke_engine::ModelAccess, SessionsError> {
         Err("unused".into())
     }
+    fn set_client_state(&self, _owner: u64, _extension: &str, _state: Option<serde_json::Value>) {}
+
     fn settings(&self) -> SessionSettings {
         settings()
     }

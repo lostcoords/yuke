@@ -18,7 +18,7 @@ mod turn_state;
 pub use drive::{Driver, Inbox, Journal, NoWait, Observer, Timer, Turn, TurnError, TurnEvent};
 pub use hooks::{Hooks, RoundDecision, RoundPlan, RoundStart, ToolDecision};
 pub use model::{CredentialSource, ModelAccess, RoundError};
-pub use tokio_util::sync::CancellationToken;
+pub use tokio_util::sync::{CancellationToken, DropGuard};
 pub use tool::{
     Concurrency, DisplayBlock, MediaStore, Preview, Subject, SubjectKind, TOOL_NAME_MAX, Tool, ToolContent,
     ToolContext, ToolHints, ToolNameError, ToolOutcome, Toolset, check_tool_name, parse_arguments, tool_name_character,

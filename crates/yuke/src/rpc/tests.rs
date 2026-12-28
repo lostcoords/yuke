@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::task::JoinHandle;
 use yuke_agent::{Opened, PromptSection, Session, Store};
-use yuke_ai::transport::Transport;
+use yuke_ai::transport::{Exchange, Transport};
 use yuke_engine::CancellationToken;
 use yuke_protocol::{Input, InputKind, InputSource, ModelReference, SessionId, SessionSettings};
 
@@ -95,20 +96,17 @@ impl Client {
 
     /// Send `initialize`, and answer the result.
     async fn initialize(&mut self) -> Value {
-        self.serve(&[]).await.unwrap()
-    }
-
-    /// Send `initialize` as the client that answers the requests of the plugins `extensions`.
-    async fn serve(&mut self, extensions: &[&str]) -> Result<Value, Value> {
         self.call(
             "initialize",
-            json!({
-                "protocolVersion": 1,
-                "clientInfo": { "name": "test", "version": "1" },
-                "extensions": extensions,
-            }),
+            json!({ "protocolVersion": 1, "clientInfo": { "name": "test", "version": "1" } }),
         )
         .await
+        .unwrap()
+    }
+
+    /// Answer the requests of the plugins `extensions` from now on, when no other client does.
+    async fn serve(&mut self, extensions: &[&str]) -> Result<Value, Value> {
+        self.call("extension/serve", json!({ "extensions": extensions })).await
     }
 
     async fn write(&mut self, line: &str) {
@@ -212,11 +210,20 @@ struct Listening {
 
 impl Listening {
     fn start(place: &Place, transport: Box<dyn Transport>) -> Listening {
+        Listening::start_with(place, transport, Arc::new(ScriptedExchange::default()))
+    }
+
+    /// A server whose logins get `exchange`.
+    fn start_with(place: &Place, transport: Box<dyn Transport>, exchange: Arc<dyn Exchange>) -> Listening {
         let path = socket_path();
+        let machine = Machine {
+            exchange,
+            ..place.machine(Box::new(with_key), transport)
+        };
         let socket = Socket::bind(&path).unwrap();
         let shutdown = CancellationToken::new();
         let server = tokio::task::spawn_local(serve(
-            place.machine(Box::new(with_key), transport),
+            machine,
             Duration::from_secs(10),
             Clients::Socket(socket),
             shutdown.clone().cancelled_owned(),
@@ -350,6 +357,7 @@ async fn turn(client: &mut Client, session: &Value, text: &str) {
 
 mod auth;
 mod clients;
+mod extensions;
 mod jobs;
 mod mcp;
 mod mcp_login;

@@ -7,15 +7,15 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 
 use yuke_agent::{EventPage, ListPosition, Session};
-use yuke_engine::chain_text;
-use yuke_js::{FactSink, Handle, ViewSink};
+use yuke_engine::{CancellationToken, chain_text};
+use yuke_js::{ExtensionAnswer, FactSink, Handle, ViewSink};
 use yuke_protocol::{
     EventNumber, Input, InputId, InteractionId, InteractionResponse, Job, JobId, ListSessionsParams,
-    ListSessionsResult, LoginOutcome, McpLoginResult, NoticeLevel, NoticeParams, SessionId, SessionRow,
-    SessionSettings, SessionState, SessionSummary, SessionTitle, StoredEvent,
+    ListSessionsResult, LoginOutcome, McpLoginResult, NoticeLevel, NoticeParams, RequestExtensionParams, SessionId,
+    SessionRow, SessionSettings, SessionState, SessionSummary, SessionTitle, StoredEvent,
 };
 
 use super::facts::Watch;
@@ -37,6 +37,8 @@ pub(crate) struct SessionService {
     /// it.
     runtime: RefCell<Option<Handle>>,
     registry: RefCell<Registry>,
+    /// Wakes the calls that wait for the end of an open or a close.
+    settled: Notify,
 }
 
 /// The slot of each session that is open, or that a call opens or closes now.
@@ -59,7 +61,8 @@ enum Phase {
 }
 
 enum Slot {
-    Opening,
+    /// A call opens the session, which works for this parent when the call knows it already.
+    Opening(Option<SessionId>),
     Open(Open),
     Closing,
 }
@@ -122,6 +125,7 @@ impl Transition<'_> {
                 }),
             );
         }
+        self.service.settled.notify_waiters();
         // A fact sink and the observer can call the service, so the registry borrow must end first.
         announced.announce(None);
         self.service.shared.observer.session_opened(self.id, announced.parent());
@@ -132,8 +136,9 @@ impl Transition<'_> {
 impl Drop for Transition<'_> {
     fn drop(&mut self) {
         let mut registry = self.service.registry.borrow_mut();
-        if matches!(registry.slots.get(&self.id), Some(Slot::Opening | Slot::Closing)) {
+        if matches!(registry.slots.get(&self.id), Some(Slot::Opening(_) | Slot::Closing)) {
             registry.slots.remove(&self.id);
+            self.service.settled.notify_waiters();
         }
     }
 }
@@ -159,6 +164,7 @@ impl SessionService {
             shared,
             runtime: RefCell::new(None),
             registry: RefCell::default(),
+            settled: Notify::new(),
         })
     }
 
@@ -267,7 +273,7 @@ impl SessionService {
         for (id, slot) in &registry.slots {
             match slot {
                 Slot::Open(open) => sessions.push(Rc::clone(&open.live)),
-                Slot::Opening | Slot::Closing => return Err(AppError::Changing(*id)),
+                Slot::Opening(_) | Slot::Closing => return Err(AppError::Changing(*id)),
             }
         }
         registry.phase = Phase::Reloading;
@@ -288,7 +294,7 @@ impl SessionService {
             .values()
             .filter_map(|slot| match slot {
                 Slot::Open(open) => Some(Rc::clone(&open.live)),
-                Slot::Opening | Slot::Closing => None,
+                Slot::Opening(_) | Slot::Closing => None,
             })
             .collect();
         for live in open {
@@ -317,10 +323,11 @@ impl SessionService {
                 .into_values()
                 .filter_map(|slot| match slot {
                     Slot::Open(open) => Some(open.live),
-                    Slot::Opening | Slot::Closing => None,
+                    Slot::Opening(_) | Slot::Closing => None,
                 })
                 .collect()
         };
+        self.settled.notify_waiters();
         for live in &open {
             live.stop();
         }
@@ -349,8 +356,18 @@ impl SessionService {
     /// [`AppError::Stopped`].
     pub(crate) async fn create(
         &self,
+        settings: SessionSettings,
+        parent: Option<SessionId>,
+    ) -> Result<SessionId, AppError> {
+        self.create_with(settings, parent, |_| {}).await
+    }
+
+    /// [`SessionService::create`], which gives `opening` the id before the plugins of the session start.
+    pub(crate) async fn create_with(
+        &self,
         mut settings: SessionSettings,
         parent: Option<SessionId>,
+        opening: impl FnOnce(SessionId),
     ) -> Result<SessionId, AppError> {
         settings.folder = canonical(settings.folder).await?;
         // The check comes before the parent save, so a refused child leaves the parent unsaved.
@@ -367,6 +384,7 @@ impl SessionService {
             self.shared.store.session_summary(parent).await?;
         }
         let session = Session::new(Arc::clone(&self.shared.store), settings, prompt.sections, parent);
+        opening(session.id());
         let id = self.start_new(session).await?;
         for warning in prompt.warnings {
             self.shared.observer.notice(NoticeParams {
@@ -387,11 +405,22 @@ impl SessionService {
     /// Returns [`AppError::Store`] when the store fails, [`AppError::Invalid`] for a model that cannot run,
     /// [`AppError::Internal`] when the plugins do not open, [`AppError::Reloading`], and [`AppError::Stopped`].
     pub(crate) async fn fork(&self, id: SessionId, through: Option<EventNumber>) -> Result<SessionId, AppError> {
+        self.fork_with(id, through, |_| {}).await
+    }
+
+    /// [`SessionService::fork`], which gives `opening` the id of the fork before its plugins start.
+    pub(crate) async fn fork_with(
+        &self,
+        id: SessionId,
+        through: Option<EventNumber>,
+        opening: impl FnOnce(SessionId),
+    ) -> Result<SessionId, AppError> {
         self.save_open(id).await?;
         let session = Session::fork(Arc::clone(&self.shared.store), id, through).await?;
         let fork = session.id();
         let started = async {
             self.check_model(session.settings())?;
+            opening(fork);
             self.start_new(session).await
         }
         .await;
@@ -507,6 +536,15 @@ impl SessionService {
             if let Some(open) = tree.iter().find(|session| registry.slots.contains_key(session)) {
                 return Err(AppError::Open(*open));
             }
+            // The store does not know an open child without an input yet, and its save needs its parent.
+            let child = registry.slots.iter().find(|(_, slot)| match slot {
+                Slot::Opening(parent) => parent.is_some_and(|parent| tree.contains(&parent)),
+                Slot::Open(open) => open.live.parent().is_some_and(|parent| tree.contains(&parent)),
+                Slot::Closing => false,
+            });
+            if let Some((open, _)) = child {
+                return Err(AppError::Open(*open));
+            }
         }
         for session in tree.into_iter().rev() {
             self.shared.store.delete_session(session).await?;
@@ -558,6 +596,23 @@ impl SessionService {
         self.attach(id)
     }
 
+    /// [`SessionService::hold`], after the end of another call that opens or closes the session now. A plugin must not wait
+    /// so: the close of a session waits for the cleanup of its plugins.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`SessionService::hold`], apart from [`AppError::Changing`].
+    pub(crate) async fn hold_settled(&self, id: SessionId) -> Result<Attachment, AppError> {
+        loop {
+            // The wait starts before the check, so it misses no end.
+            let settled = self.settled.notified();
+            match self.hold(id).await {
+                Err(AppError::Changing(_)) => settled.await,
+                held => return held,
+            }
+        }
+    }
+
     /// Watch the open session `id` for `audience`: `sink` receives a snapshot, then each later update that the snapshot
     /// does not hold, until the drop of the result. The snapshot holds the settings, the saved events of `page`, the
     /// state, the pending inputs, the running jobs, the MCP servers, and the open questions. The other views get no
@@ -574,9 +629,14 @@ impl SessionService {
         audience: Audience,
         sink: ViewSink,
     ) -> Result<View, AppError> {
-        let view = self.live(id)?.view(page, audience, sink).await?;
-        self.live(id)?;
-        Ok(view)
+        let live = self.live(id)?;
+        let view = live.view(page, audience, sink).await?;
+        // The session can close and open again during the read, and the view then belongs to the closed one.
+        if Rc::ptr_eq(&live, &self.live(id)?) {
+            Ok(view)
+        } else {
+            Err(AppError::NotOpen(id))
+        }
     }
 
     /// Watch the open session `id` for a client from now on, as [`SessionService::view`] does. The snapshot comes at
@@ -589,9 +649,13 @@ impl SessionService {
         Ok(self.live(id)?.view_from_now(sink))
     }
 
-    /// The session that the open session `id` works for. `None` also when `id` is not open.
+    /// The session that `id` works for. `None` also when `id` is not open and does not open now.
     pub(crate) fn parent(&self, id: SessionId) -> Option<SessionId> {
-        self.live(id).ok()?.parent()
+        match self.registry.borrow().slots.get(&id)? {
+            Slot::Opening(parent) => *parent,
+            Slot::Open(open) => open.live.parent(),
+            Slot::Closing => None,
+        }
     }
 
     /// The open sessions that work for `parent`.
@@ -636,7 +700,7 @@ impl SessionService {
             admit(registry.phase)?;
             let live = match registry.slots.get(&id) {
                 Some(Slot::Open(open)) => Rc::clone(&open.live),
-                Some(Slot::Opening | Slot::Closing) => return Err(AppError::Changing(id)),
+                Some(Slot::Opening(_) | Slot::Closing) => return Err(AppError::Changing(id)),
                 None => return Err(AppError::NotOpen(id)),
             };
             registry.slots.insert(id, Slot::Closing);
@@ -785,6 +849,46 @@ impl SessionService {
         Ok(live.servers().logout(server).await?)
     }
 
+    /// Give a request of a client to a plugin: to its part for the session of `params`, or to its part for the whole
+    /// process. A cancel of `token` ends the wait, and the plugin can stop its work.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NotOpen`], [`AppError::NoExtension`] when no plugin knows the request,
+    /// [`AppError::Extension`] when the plugin fails, when it ends before its answer, as at a reload, or when `token` is
+    /// cancelled, and [`AppError::Stopped`] before the plugins run.
+    pub(crate) async fn request_extension(
+        &self,
+        params: RequestExtensionParams,
+        token: CancellationToken,
+    ) -> Result<serde_json::Value, AppError> {
+        let RequestExtensionParams {
+            session_id,
+            extension,
+            request,
+            data,
+        } = params;
+        let answer = if let Some(id) = session_id {
+            let script = self.live(id)?.script_session();
+            script.request_extension(&extension, &request, data, token).await
+        } else {
+            let plugins = self.plugins().ok_or(AppError::Stopped)?;
+            plugins.request_extension(&extension, &request, data, token).await
+        };
+        match answer {
+            Ok(ExtensionAnswer::Result(value)) => Ok(value),
+            Ok(ExtensionAnswer::Unknown) => Err(AppError::NoExtension(format!(
+                "no plugin {extension} answers the request {request}"
+            ))),
+            Ok(ExtensionAnswer::Failed(text)) => Err(AppError::Extension(text)),
+            Ok(ExtensionAnswer::Cancelled) => Err(AppError::Extension("the client cancelled the request".to_owned())),
+            Err(yuke_js::Error::Stopped) => Err(AppError::Extension(format!(
+                "the plugin {extension} ended before its answer"
+            ))),
+            Err(error) => Err(AppError::Internal(chain_text(&error))),
+        }
+    }
+
     /// Give `response` to the open question `interaction_id` of session `id`.
     ///
     /// # Errors
@@ -819,9 +923,9 @@ impl SessionService {
         admit(registry.phase)?;
         match registry.slots.get(&id) {
             Some(Slot::Open(_)) => Err(AppError::Invalid(format!("the session {id} is open already"))),
-            Some(Slot::Opening | Slot::Closing) => Err(AppError::Changing(id)),
+            Some(Slot::Opening(_) | Slot::Closing) => Err(AppError::Changing(id)),
             None => {
-                registry.slots.insert(id, Slot::Opening);
+                registry.slots.insert(id, Slot::Opening(None));
                 Ok(Transition { service: self, id })
             }
         }
@@ -835,6 +939,11 @@ impl SessionService {
             .borrow()
             .clone()
             .ok_or_else(|| AppError::Internal("the JavaScript runtime has not started".to_owned()))?;
+        // The plugins can send a notice before the session is open, and the clients of the parent get it.
+        self.registry
+            .borrow_mut()
+            .slots
+            .insert(id, Slot::Opening(session.parent()));
         let live = Rc::new(LiveSession::start(session, &runtime, Rc::clone(&self.shared), self.this.clone()).await?);
         if let Err(error) = transition.open(Rc::clone(&live)) {
             // The shutdown started during the open and closes no session that it did not see.
@@ -850,7 +959,7 @@ impl SessionService {
     pub(super) fn live(&self, id: SessionId) -> Result<Rc<LiveSession>, AppError> {
         match self.registry.borrow().slots.get(&id) {
             Some(Slot::Open(open)) => Ok(Rc::clone(&open.live)),
-            Some(Slot::Opening | Slot::Closing) | None => Err(AppError::NotOpen(id)),
+            Some(Slot::Opening(_) | Slot::Closing) | None => Err(AppError::NotOpen(id)),
         }
     }
 }

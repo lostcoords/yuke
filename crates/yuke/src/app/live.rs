@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use yuke_protocol::{
-    CommitEvent, ExtensionRequestParams, Input, InputAccepted, InputId, InputRemoved, InteractionClosed, InteractionId,
-    InteractionRequest, InteractionRequested, InteractionResponse, Job, JobUpdate, LiveUpdate, McpServer,
-    McpServerState, ModelReference, NoticeLevel, NoticeParams, SessionEvent, SessionId, SessionSettings,
-    SessionSnapshot, SessionState, SessionSummary, SessionUpdate, StateUpdate, StoredEvent,
+    CommitEvent, ExtensionRequestParams, ExtensionState, Input, InputAccepted, InputId, InputRemoved,
+    InteractionClosed, InteractionId, InteractionRequest, InteractionRequested, InteractionResponse, Job, JobUpdate,
+    LiveUpdate, McpServer, McpServerState, ModelReference, NoticeLevel, NoticeParams, SessionEvent, SessionId,
+    SessionSettings, SessionSnapshot, SessionState, SessionSummary, SessionUpdate, StateUpdate, StoredEvent,
 };
 
 use async_trait::async_trait;
@@ -394,6 +394,8 @@ struct Sent {
     gone: HashSet<InputId>,
     /// The open questions that appear in snapshots and live updates.
     questions: BTreeMap<InteractionId, Question>,
+    /// The state of each plugin that shows one, with the open of the plugins that set it.
+    extensions: BTreeMap<String, (u64, serde_json::Value)>,
     /// The listener of each view.
     listeners: Vec<Listener>,
     /// The id of the last view.
@@ -454,6 +456,12 @@ impl Sent {
                 .into_iter()
                 .map(|server| SessionUpdate::Live(LiveUpdate::McpServer(server))),
         );
+        updates.extend(self.extensions.iter().map(|(extension, (_, state))| {
+            SessionUpdate::Live(LiveUpdate::ExtensionState(ExtensionState {
+                extension: extension.clone(),
+                state: Some(state.clone()),
+            }))
+        }));
         updates.extend(self.questions.iter().map(|(id, question)| {
             SessionUpdate::Live(LiveUpdate::InteractionRequested(InteractionRequested {
                 interaction_id: *id,
@@ -530,6 +538,7 @@ impl Output {
                 ended: false,
                 gone: HashSet::new(),
                 questions: BTreeMap::new(),
+                extensions: BTreeMap::new(),
                 listeners: Vec::new(),
                 last_view: 0,
             }),
@@ -648,6 +657,30 @@ impl Output {
             (state, sent.questions.keys().copied().collect::<Vec<_>>())
         };
         self.facts.opened(self.session, parent, state, jobs, &questions, only);
+    }
+
+    /// Set the state of the plugin `extension` to `state`, or remove it, for the open `owner` of the plugins. A state of a
+    /// later open stays, and an equal state sends no update.
+    fn set_extension_state(&self, owner: u64, extension: &str, state: Option<serde_json::Value>) {
+        {
+            let states = &mut self.sent.borrow_mut().extensions;
+            let earlier = states.get(extension);
+            if earlier.is_some_and(|(earlier, _)| *earlier > owner) {
+                return;
+            }
+            let changed = earlier.map(|(_, state)| state) != state.as_ref();
+            match &state {
+                Some(state) => drop(states.insert(extension.to_owned(), (owner, state.clone()))),
+                None => drop(states.remove(extension)),
+            }
+            if !changed {
+                return;
+            }
+        }
+        self.publish(SessionUpdate::Live(LiveUpdate::ExtensionState(ExtensionState {
+            extension: extension.to_owned(),
+            state,
+        })));
     }
 
     /// Open the question `request` of `source`, and return its id and the receiver of its answer.
@@ -1151,6 +1184,13 @@ impl SessionHost for Host {
     fn job_changed(&self, job: Job) {
         self.output
             .publish(SessionUpdate::Live(LiveUpdate::Job(JobUpdate { job })));
+    }
+
+    fn set_client_state(&self, owner: u64, extension: &str, state: Option<serde_json::Value>) {
+        // The end of the session ends each state, and its last update tells it.
+        if !self.closed.is_cancelled() {
+            self.output.set_extension_state(owner, extension, state);
+        }
     }
 
     async fn accept_input(&self, input: Input) {

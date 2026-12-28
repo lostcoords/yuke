@@ -10,12 +10,13 @@ use tokio::task::{JoinHandle, JoinSet};
 use yuke_agent::EventPage;
 use yuke_js::{ViewEvent, ViewSink};
 use yuke_protocol::{
-    ExtensionCancelParams, ExtensionEventParams, ExtensionRequestParams, JsonRpc, LiveUpdate, LoginFinishedParams,
-    McpLoginFinishedParams, NoticeParams, Notification, Request, RequestId, Response, ResponseOutcome,
-    ServerNotification, ServerRequest, SessionId, SessionState, SessionUpdate, SessionUpdateParams, StateUpdate,
+    ExtensionCancelParams, ExtensionEventParams, ExtensionRequestParams, ExtensionTakenParams, LiveUpdate,
+    LoginFinishedParams, McpLoginFinishedParams, NoticeParams, RequestId, Response, ResponseOutcome,
+    ServeExtensionsParams, ServerNotification, ServerRequest, SessionId, SessionState, SessionUpdate,
+    SessionUpdateParams, StateUpdate,
 };
 
-use super::Writer;
+use super::wire::{ServerMessage, Writer};
 use crate::app::{Answer, AppError, Attachment, Audience, Observer, SessionService, View, warn};
 
 /// The number of a client. The numbers go on, so no later client gets the number of an earlier one.
@@ -26,11 +27,13 @@ pub(super) struct ClientId(u64);
 ///
 /// - A client subscribes to each session that it creates, forks, or loads, and each open session that works for one of them.
 /// - The updates of a session go to its subscribers.
-/// - A notice or an event of a session goes to its subscribers, and to every client when it has none. A session can send
-///   one before the client that opens it subscribes to it.
+/// - A notice or an event of a session goes to its subscribers, to the clients that open it now, and to the subscribers
+///   of the session that it works for. No other client gets it.
+/// - A notice or an event of the whole process goes to every client after its `initialize`.
 /// - A notice that no client gets goes to stderr.
-#[derive(Default)]
 pub(super) struct Hub {
+    /// The hub itself, for the sinks and the tasks.
+    this: Weak<Hub>,
     state: RefCell<State>,
     /// The sessions of the app after its start. The first client comes before the app, so it gets the notices of the
     /// start.
@@ -50,10 +53,12 @@ struct State {
 struct Client {
     writer: Writer,
     written: JoinHandle<()>,
+    /// Whether the client gets the messages of the whole process.
+    initialized: bool,
     /// The plugins whose requests the client answers.
     extensions: Vec<String>,
     subscriptions: HashMap<SessionId, Subscription>,
-    /// The sessions that a load of the client opens now. The load subscribes to them itself.
+    /// The sessions that a request of the client opens or loads now. The request subscribes to them itself.
     loading: HashSet<SessionId>,
 }
 
@@ -69,11 +74,12 @@ struct Subscription {
 /// A request of a plugin.
 struct Pending {
     client: ClientId,
+    extension: String,
     answer: oneshot::Sender<Answer>,
 }
 
 /// Marks a session as loading for one client until its drop.
-struct Loading<'a> {
+pub(super) struct Loading<'a> {
     hub: &'a Hub,
     client: ClientId,
     session: SessionId,
@@ -88,6 +94,14 @@ impl Drop for Loading<'_> {
 }
 
 impl Hub {
+    pub(super) fn new() -> Rc<Hub> {
+        Rc::new_cyclic(|this| Hub {
+            this: this.clone(),
+            state: RefCell::default(),
+            sessions: OnceCell::new(),
+        })
+    }
+
     /// Let the clients subscribe to the sessions of `sessions`.
     pub(super) fn set_sessions(&self, sessions: &Rc<SessionService>) {
         if self.sessions.set(Rc::downgrade(sessions)).is_err() {
@@ -95,8 +109,9 @@ impl Hub {
         }
     }
 
-    /// Add a client that `writer` reaches. `written` ends after the last message of `writer`.
-    pub(super) fn connect(&self, writer: Writer, written: JoinHandle<()>) -> ClientId {
+    /// Add a client that `writer` reaches. `written` ends after the last message of `writer`. A client that is not
+    /// `initialized` gets no message of the whole process yet.
+    pub(super) fn connect(&self, writer: Writer, written: JoinHandle<()>, initialized: bool) -> ClientId {
         let mut state = self.state.borrow_mut();
         state.last_client += 1;
         let id = ClientId(state.last_client);
@@ -105,12 +120,20 @@ impl Hub {
             Client {
                 writer,
                 written,
+                initialized,
                 extensions: Vec::new(),
                 subscriptions: HashMap::new(),
                 loading: HashSet::new(),
             },
         );
         id
+    }
+
+    /// Give `client` the messages of the whole process from now on.
+    pub(super) fn initialized(&self, client: ClientId) {
+        if let Some(client) = self.state.borrow_mut().clients.get_mut(&client) {
+            client.initialized = true;
+        }
     }
 
     /// Remove `client`, and give it `drain_limit` to read its last messages. The sessions that it held stay open while
@@ -146,12 +169,16 @@ impl Hub {
     }
 
     /// Disconnect every client.
-    pub(super) async fn disconnect_all(self: &Rc<Self>, drain_limit: Duration) {
+    pub(super) async fn disconnect_all(&self, drain_limit: Duration) {
         let clients: Vec<ClientId> = self.state.borrow().clients.keys().copied().collect();
         let mut ends = JoinSet::new();
         for client in clients {
-            let hub = Rc::clone(self);
-            ends.spawn_local(async move { hub.disconnect(client, drain_limit).await });
+            let hub = self.this.clone();
+            ends.spawn_local(async move {
+                if let Some(hub) = hub.upgrade() {
+                    hub.disconnect(client, drain_limit).await;
+                }
+            });
         }
         while let Some(ended) = ends.join_next().await {
             if let Err(error) = ended {
@@ -170,23 +197,37 @@ impl Hub {
         }
     }
 
-    /// Let `client` answer the requests of the plugins `extensions`, and of no other plugin.
+    /// Let `client` answer the requests of the plugins of `params`, and of no other plugin. With `takeover`, another
+    /// client loses the ones that it serves: its waiting requests of them fail, and it gets `extension/taken`.
     ///
     /// # Errors
     ///
-    /// Returns the name of a plugin that another client serves. Then nothing changes.
-    pub(super) fn serve_extensions(&self, client: ClientId, extensions: Vec<String>) -> Result<(), String> {
+    /// Returns [`AppError::ExtensionOwned`] for a plugin that another client serves, without `takeover`. Then nothing
+    /// changes.
+    pub(super) fn serve_extensions(&self, client: ClientId, params: ServeExtensionsParams) -> Result<(), AppError> {
+        let ServeExtensionsParams { extensions, takeover } = params;
         let mut state = self.state.borrow_mut();
-        let taken = extensions.iter().find(|extension| {
-            state
-                .clients
-                .iter()
-                .any(|(id, other)| *id != client && other.extensions.contains(extension))
-        });
-        if let Some(taken) = taken {
-            return Err(taken.clone());
+        let State { clients, pending, .. } = &mut *state;
+        for (id, other) in clients.iter_mut().filter(|(id, _)| **id != client) {
+            let taken: Vec<String> = other
+                .extensions
+                .extract_if(.., |extension| takeover && extensions.contains(extension))
+                .collect();
+            if let Some(owned) = other.extensions.iter().find(|extension| extensions.contains(extension)) {
+                return Err(AppError::ExtensionOwned(owned.clone()));
+            }
+            if taken.is_empty() {
+                continue;
+            }
+            // The drop of a sender fails its receiver.
+            pending.retain(|_, request| request.client != *id || !taken.contains(&request.extension));
+            other
+                .writer
+                .send(ServerMessage::Notification(ServerNotification::ExtensionTaken(
+                    ExtensionTakenParams { extensions: taken },
+                )));
         }
-        if let Some(client) = state.clients.get_mut(&client) {
+        if let Some(client) = clients.get_mut(&client) {
             client.extensions = extensions;
         }
         Ok(())
@@ -213,8 +254,32 @@ impl Hub {
         _ = pending.answer.send(answer);
     }
 
+    /// Give `client` the notices and the events of `session`, which a request of the client opens, until the drop of the
+    /// result. `None` when the client left.
+    pub(super) fn expect(&self, client: ClientId, session: SessionId) -> Option<Loading<'_>> {
+        self.state
+            .borrow_mut()
+            .clients
+            .get_mut(&client)?
+            .loading
+            .insert(session);
+        Some(Loading {
+            hub: self,
+            client,
+            session,
+        })
+    }
+
+    /// Whether `client` subscribes to the session that `session` works for.
+    fn subscribes_to_parent(&self, client: ClientId, session: SessionId) -> bool {
+        let parent = self.sessions().ok().and_then(|sessions| sessions.parent(session));
+        let state = self.state.borrow();
+        let subscriptions = state.clients.get(&client).map(|client| &client.subscriptions);
+        parent.is_some_and(|parent| subscriptions.is_some_and(|known| known.contains_key(&parent)))
+    }
+
     /// Subscribe `client` to the new session `session`, and hold it open.
-    pub(super) fn hold(self: &Rc<Self>, client: ClientId, session: SessionId) -> Result<(), AppError> {
+    pub(super) fn hold(&self, client: ClientId, session: SessionId) -> Result<(), AppError> {
         let attachment = self.sessions()?.attach(session)?;
         self.subscribe(client, session);
         self.attach(client, session, attachment);
@@ -228,41 +293,26 @@ impl Hub {
     ///
     /// Returns the errors of [`SessionService::hold`] and [`SessionService::view`]. A client that subscribed
     /// before keeps its subscription when the session stays open, with a new snapshot of its live state.
-    pub(super) async fn load(
-        self: &Rc<Self>,
-        client: ClientId,
-        session: SessionId,
-        page: EventPage,
-    ) -> Result<(), AppError> {
+    pub(super) async fn load(&self, client: ClientId, session: SessionId, page: EventPage) -> Result<(), AppError> {
         let sessions = self.sessions()?;
-        let loading = match self.state.borrow_mut().clients.get_mut(&client) {
-            Some(connected) => {
-                connected.loading.insert(session);
-                Loading {
-                    hub: self,
-                    client,
-                    session,
-                }
-            }
-            // The client left, so no one reads the session.
-            None => return Ok(()),
-        };
-        let attachment = sessions.hold(session).await?;
+        let loading = self.expect(client, session);
+        let attachment = sessions.hold_settled(session).await?;
         let earlier = self
             .forget(client, session)
             .map(|subscription| subscription.attachment.is_some());
         let Some(sink) = self.sink(client, session) else {
-            return Ok(());
+            // The client left, so no one reads the answer.
+            return Err(AppError::Stopped);
         };
         let view = match sessions.view(session, page, Audience::Client, sink).await {
             Ok(view) => view,
             Err(error) => {
                 drop(loading);
-                if let Some(held) = earlier {
+                if earlier.is_some() || self.subscribes_to_parent(client, session) {
                     self.subscribe(client, session);
-                    if held {
-                        self.attach(client, session, attachment);
-                    }
+                }
+                if earlier == Some(true) {
+                    self.attach(client, session, attachment);
                 }
                 return Err(error);
             }
@@ -337,7 +387,7 @@ impl Hub {
 
     /// Subscribe `client` to the open session `session` from now on, and to each open session that works for it. A session
     /// that it subscribes to or loads already changes nothing.
-    fn subscribe(self: &Rc<Self>, client: ClientId, session: SessionId) {
+    fn subscribe(&self, client: ClientId, session: SessionId) {
         let known = self
             .state
             .borrow()
@@ -357,7 +407,7 @@ impl Hub {
         }
     }
 
-    fn subscribe_children(self: &Rc<Self>, client: ClientId, parent: SessionId) {
+    fn subscribe_children(&self, client: ClientId, parent: SessionId) {
         if let Ok(sessions) = self.sessions() {
             for child in sessions.open_children(parent) {
                 self.subscribe(client, child);
@@ -393,20 +443,21 @@ impl Hub {
 
     /// The sink that sends the updates of `session` to `client`. A snapshot goes as its updates, and the close of the
     /// session as its state. `None` when the client left.
-    fn sink(self: &Rc<Self>, client: ClientId, session: SessionId) -> Option<ViewSink> {
+    fn sink(&self, client: ClientId, session: SessionId) -> Option<ViewSink> {
         let writer = self.state.borrow().clients.get(&client)?.writer.clone();
-        let hub = Rc::downgrade(self);
+        let hub = self.this.clone();
         let send = move |update: SessionUpdate| {
-            notify(
-                &writer,
-                ServerNotification::SessionUpdate(Box::new(SessionUpdateParams {
-                    session_id: session,
-                    update,
-                })),
-            );
+            let params = SessionUpdateParams {
+                session_id: session,
+                update,
+            };
+            writer.send(ServerMessage::Notification(ServerNotification::SessionUpdate(
+                Box::new(params),
+            )));
         };
+        let snapshots = self.state.borrow().clients.get(&client)?.writer.clone();
         Some(Rc::new(move |event| match event {
-            ViewEvent::Snapshot(snapshot) => snapshot.updates.into_iter().for_each(&send),
+            ViewEvent::Snapshot(snapshot) => snapshots.send(ServerMessage::Snapshot(session, snapshot.updates)),
             ViewEvent::Update(update) => send(update),
             ViewEvent::Closed => {
                 send(SessionUpdate::Live(LiveUpdate::State(StateUpdate {
@@ -419,58 +470,52 @@ impl Hub {
         }))
     }
 
-    /// Send `notification` to each subscriber of `session`, or to every client without a session or a subscriber. Return
-    /// whether a client got it.
+    /// Send `notification` to the clients of `session`, or to every client for the whole process. Return whether a client
+    /// got it.
     fn send(&self, session: Option<SessionId>, notification: &ServerNotification) -> bool {
+        let parent = session.and_then(|session| self.sessions().ok()?.parent(session));
+        let gets = |client: &&Client| match session {
+            None => client.initialized,
+            Some(session) => {
+                client.subscriptions.contains_key(&session)
+                    || client.loading.contains(&session)
+                    || parent.is_some_and(|parent| client.subscriptions.contains_key(&parent))
+            }
+        };
         let state = self.state.borrow();
-        let subscribes = |client: &&Client| session.is_some_and(|session| client.subscriptions.contains_key(&session));
-        let mut clients: Vec<&Client> = state.clients.values().filter(subscribes).collect();
-        if clients.is_empty() {
-            clients = state.clients.values().collect();
+        let mut sent = false;
+        for client in state.clients.values().filter(gets) {
+            client.writer.send(ServerMessage::Notification(notification.clone()));
+            sent = true;
         }
-        for client in &clients {
-            notify(&client.writer, notification.clone());
-        }
-        !clients.is_empty()
+        sent
     }
 }
 
-fn notify(writer: &Writer, notification: ServerNotification) {
-    writer.send(&Notification {
-        jsonrpc: JsonRpc::V2,
-        message: notification,
-    });
-}
-
-/// The [`Observer`] of the app, which gives what it gets to the clients. A session that opens needs an [`Rc`] of the hub.
-pub(super) struct Outlet(pub(super) Rc<Hub>);
-
-impl Observer for Outlet {
+impl Observer for Hub {
     fn notice(&self, notice: NoticeParams) {
         let text = format!("{}: {}", notice.source, notice.text);
-        if !self.0.send(notice.session_id, &ServerNotification::Notice(notice)) {
+        if !self.send(notice.session_id, &ServerNotification::Notice(notice)) {
             warn(&text);
         }
     }
 
     fn event(&self, event: ExtensionEventParams) {
         // An event is transient, so without a client it goes nowhere.
-        self.0
-            .send(event.session_id, &ServerNotification::ExtensionEvent(event));
+        self.send(event.session_id, &ServerNotification::ExtensionEvent(event));
     }
 
     fn login_finished(&self, params: LoginFinishedParams) {
-        self.0.send(None, &ServerNotification::LoginFinished(params));
+        self.send(None, &ServerNotification::LoginFinished(params));
     }
 
     fn mcp_login_finished(&self, params: McpLoginFinishedParams) {
-        self.0.send(None, &ServerNotification::McpLoginFinished(params));
+        self.send(None, &ServerNotification::McpLoginFinished(params));
     }
 
     fn session_opened(&self, session: SessionId, parent: Option<SessionId>) {
         let Some(parent) = parent else { return };
         let subscribers: Vec<ClientId> = self
-            .0
             .state
             .borrow()
             .clients
@@ -479,12 +524,12 @@ impl Observer for Outlet {
             .map(|(id, _)| *id)
             .collect();
         for client in subscribers {
-            self.0.subscribe(client, session);
+            self.subscribe(client, session);
         }
     }
 
     fn request(&self, params: ExtensionRequestParams) -> Option<(i64, oneshot::Receiver<Answer>)> {
-        let mut state = self.0.state.borrow_mut();
+        let mut state = self.state.borrow_mut();
         let (client, writer) = state
             .clients
             .iter()
@@ -493,27 +538,34 @@ impl Observer for Outlet {
         state.last_request += 1;
         let id = state.last_request;
         let (answer, receiver) = oneshot::channel();
-        state.pending.insert(id, Pending { client, answer });
-        writer.send(&Request {
-            jsonrpc: JsonRpc::V2,
-            id: RequestId::Number(id),
-            call: ServerRequest::ExtensionRequest(params),
-        });
+        let extension = params.extension.clone();
+        state.pending.insert(
+            id,
+            Pending {
+                client,
+                extension,
+                answer,
+            },
+        );
+        writer.send(ServerMessage::Request(
+            RequestId::Number(id),
+            ServerRequest::ExtensionRequest(params),
+        ));
         Some((id, receiver))
     }
 
     fn cancel_request(&self, id: i64) {
-        let mut state = self.0.state.borrow_mut();
+        let mut state = self.state.borrow_mut();
         let Some(pending) = state.pending.remove(&id) else {
             return;
         };
         if let Some(client) = state.clients.get(&pending.client) {
-            notify(
-                &client.writer,
-                ServerNotification::ExtensionCancel(ExtensionCancelParams {
-                    request_id: RequestId::Number(id),
-                }),
-            );
+            let params = ExtensionCancelParams {
+                request_id: RequestId::Number(id),
+            };
+            client
+                .writer
+                .send(ServerMessage::Notification(ServerNotification::ExtensionCancel(params)));
         }
     }
 }

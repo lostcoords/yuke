@@ -3,7 +3,8 @@ import type { SessionUpdate } from "./SessionUpdate.ts";
 
 /**
  * A session for a new viewer: the updates that show it. The updates are its settings, its last saved events, its
- * state, its pending inputs, its running jobs, its MCP servers, and its open questions. The later updates follow it.
+ * state, its pending inputs, its running jobs, its MCP servers, the states of its plugins, and its open questions. The
+ * later updates follow it.
  */
 export type SessionSnapshot = { 
 /**

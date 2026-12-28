@@ -1,7 +1,11 @@
 //! The transports: stdio, the socket and its clients, and the writer of the output.
 
 use super::*;
+use crate::rpc::wire::ServerMessage;
 use tokio::io::AsyncReadExt;
+use yuke_protocol::{
+    LiveUpdate, NoticeLevel, NoticeParams, ServerNotification, SessionState, SessionUpdate, StateUpdate,
+};
 
 #[tokio::test(flavor = "local")]
 async fn a_client_that_stops_reading_cannot_hold_the_server_after_its_input_ends() {
@@ -206,18 +210,147 @@ async fn a_shutdown_ends_a_stdio_server_while_its_input_stays_open() {
     served.expect("the server did not end").unwrap().unwrap();
 }
 
-#[tokio::test(flavor = "local")]
-async fn the_writer_writes_a_burst_of_lines_in_order() {
+/// The JSON of each line that a writer sends for `messages`, which all wait before the first write.
+async fn written(messages: impl IntoIterator<Item = ServerMessage>) -> Vec<Value> {
     let (output, mut client) = tokio::io::duplex(1 << 10);
-    let (writer, written) = Writer::start(output);
-
-    for number in 1..=3 {
-        writer.send(&json!({ "n": number }));
+    let (writer, task) = Writer::start(output);
+    for message in messages {
+        writer.send(message);
     }
     drop(writer);
-    written.await.unwrap();
+    let mut text = String::new();
+    client.read_to_string(&mut text).await.unwrap();
+    task.await.unwrap();
+    text.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+}
 
-    let mut bytes = Vec::new();
-    client.read_to_end(&mut bytes).await.unwrap();
-    assert_eq!(bytes, b"{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n");
+fn running() -> SessionUpdate {
+    SessionUpdate::Live(LiveUpdate::State(StateUpdate {
+        state: SessionState::Running,
+    }))
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_snapshot_far_above_the_queue_limit_reaches_the_client_whole_and_in_order() {
+    let session = SessionId::generate();
+    let notice = |text: &str| {
+        ServerMessage::Notification(ServerNotification::Notice(NoticeParams {
+            session_id: None,
+            level: NoticeLevel::Info,
+            source: "test".to_owned(),
+            text: text.to_owned(),
+        }))
+    };
+
+    let lines = written([
+        notice("before"),
+        ServerMessage::Snapshot(session, vec![running(); 20_000]),
+        notice("after"),
+    ])
+    .await;
+
+    assert_eq!(lines.len(), 20_002);
+    assert_eq!(lines[0]["params"]["text"], "before");
+    let update = json!({ "sessionId": session, "update": { "kind": "state", "state": "running" } });
+    assert!(lines[1..=20_000].iter().all(|line| line["params"] == update));
+    assert_eq!(lines[20_001]["params"]["text"], "after");
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_request_that_ends_without_an_answer_answers_an_error() {
+    let (output, mut client) = tokio::io::duplex(1 << 10);
+    let (writer, task) = Writer::start(output);
+    let reply = Reply::new(&writer, RequestId::Number(7));
+    drop(writer);
+
+    let request = tokio::task::spawn_local(async move {
+        let _reply = reply;
+        panic!("a bug of a request");
+    });
+    let panicked = request.await.unwrap_err().is_panic();
+    let mut text = String::new();
+    client.read_to_string(&mut text).await.unwrap();
+    task.await.unwrap();
+
+    let answer: Value = serde_json::from_str(&text).unwrap();
+    assert!(panicked);
+    assert_eq!(answer["id"], 7);
+    assert_eq!(answer["error"]["code"], json!(ResponseError::INTERNAL_ERROR));
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_client_that_ends_its_input_still_gets_its_answers() {
+    let place = Place::new("rpc", "a_client_that_ends_its_input_still_gets_its_answers");
+    let session = saved_session(&place, "minimax", "MiniMax-M3").await;
+    let listening = Listening::start(&place, Box::new(ScriptedTransport::default()));
+    let stream = UnixStream::connect(&listening.path).await.unwrap();
+    let (mut output, mut input) = stream.into_split();
+
+    let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": 1, "clientInfo": { "name": "test", "version": "1" }
+    } });
+    let load = json!({ "jsonrpc": "2.0", "id": 2, "method": "session/load", "params": {
+        "sessionId": session, "history": all_events()
+    } });
+    input
+        .write_all(format!("{initialize}\n{load}\n").as_bytes())
+        .await
+        .unwrap();
+    input.shutdown().await.unwrap();
+    let mut text = String::new();
+    tokio::time::timeout(Duration::from_secs(10), output.read_to_string(&mut text))
+        .await
+        .expect("the server kept the connection")
+        .unwrap();
+
+    let messages: Vec<Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let labels: Vec<String> = messages.iter().skip(1).filter_map(label).collect();
+    assert_eq!(
+        labels,
+        ["live settings", "settings", "state idle", "inputAccepted", "response"]
+    );
+    assert_eq!(messages.last().unwrap()["result"], json!({}));
+    listening.stop().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_shutdown_starts_no_request_that_still_waits_for_its_turn() {
+    let place = Place::new("rpc", "a_shutdown_starts_no_request_that_still_waits");
+    // The first close waits for the file `go` in the cleanup of the plugin.
+    place.plugin(
+        "slow",
+        "import { stat } from 'yuke:fs';
+         export function session(s) {
+           return async () => {
+             s.notify('info', 'closing');
+             while (!(await stat(`${s.folder}/go`).then(() => true, () => false))) {
+               await new Promise((done) => setTimeout(done, 5));
+             }
+           };
+         }",
+    );
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["slow"] }"#).unwrap();
+    let listening = Listening::start(&place, Box::new(ScriptedTransport::default()));
+    let mut client = listening.client().await;
+    client.initialize().await;
+    let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
+    let close = client.request("session/close", json!({ "sessionId": session })).await;
+    let rename = client
+        .request("session/rename", json!({ "sessionId": session, "title": "late" }))
+        .await;
+    client.until(|message| message["params"]["text"] == "closing").await;
+
+    listening.shutdown.cancel();
+    // A request that the server refuses shows that the shutdown started.
+    while client.call("session/list", json!({})).await.is_ok() {}
+    std::fs::write(place.work.join("go"), "").unwrap();
+    let mut messages = client.until(|message| is_response(message, close)).await;
+    if !messages.iter().any(|message| is_response(message, rename)) {
+        messages.extend(client.until(|message| is_response(message, rename)).await);
+    }
+
+    let answer = |id| messages.iter().find(|message| is_response(message, id)).unwrap();
+    assert_eq!(answer(close)["result"], json!({}));
+    assert_eq!(answer(rename)["error"]["code"], json!(ResponseError::STOPPING));
+    listening.stop().await;
 }

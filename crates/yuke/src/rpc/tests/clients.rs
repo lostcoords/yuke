@@ -391,3 +391,138 @@ async fn a_reload_right_after_a_plugin_request_reads_what_that_request_wrote() {
     assert!(!messages.iter().chain(&after).any(is_applied), "{messages:?} {after:?}");
     client.end().await;
 }
+
+#[tokio::test(flavor = "local")]
+async fn two_clients_that_load_one_closed_session_at_once_both_get_it() {
+    let place = Place::new("rpc", "two_clients_that_load_one_closed_session_at_once");
+    let session = json!(saved_session(&place, "minimax", "MiniMax-M3").await);
+    let listening = Listening::start(&place, Box::new(ScriptedTransport::default()));
+    let mut first = connected(&listening).await;
+    let mut second = connected(&listening).await;
+
+    let (one, two) = tokio::join!(first.load(&session, all_events()), second.load(&session, all_events()));
+
+    assert_eq!((one.pending.len(), two.pending.len()), (1, 1));
+    listening.stop().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_event_of_a_new_session_reaches_only_the_clients_of_that_session() {
+    let place = Place::new("rpc", "the_event_of_a_new_session_reaches_only_its_clients");
+    // The plugin sends its event while the session still opens.
+    place.plugin(
+        "todo",
+        "export function session(s) { s.sendClientEvent('private', s.sessionId); s.notify('info', 'private'); }",
+    );
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["todo"] }"#).unwrap();
+    let listening = Listening::start(&place, Box::new(ScriptedTransport::default()));
+    let mut creator = connected(&listening).await;
+    let mut stranger = connected(&listening).await;
+    let mut silent = listening.client().await;
+    let events = |messages: &[Value]| -> Vec<Value> {
+        messages
+            .iter()
+            .filter(|message| message["method"] == "extension/event" || message["method"] == "notice")
+            .map(|message| message["params"]["sessionId"].clone())
+            .collect()
+    };
+
+    let mut seen = Vec::new();
+    let parent = new_session(&mut creator, &place).await;
+    seen.extend(so_far(&mut creator).await);
+    let mut watcher = connected(&listening).await;
+    watcher.load(&parent, all_events()).await;
+    let child = new_child(&mut creator, &place, &parent).await;
+    let of_creator = so_far(&mut creator).await;
+    let of_watcher = so_far(&mut watcher).await;
+    let of_stranger = so_far(&mut stranger).await;
+    let early = silent.initialize().await;
+
+    // `new_session` and `new_child` drop the messages before their answer, so only what came later counts here.
+    assert!(events(&of_creator).iter().all(|session| *session == child));
+    assert_eq!(events(&of_watcher), [child.clone(), child]);
+    assert!(events(&of_stranger).is_empty(), "{of_stranger:?}");
+    assert!(early["instanceId"].is_string());
+    listening.stop().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_client_gets_no_message_of_the_process_before_its_initialize() {
+    let place = Place::new("rpc", "a_client_gets_no_message_before_its_initialize");
+    place.plugin(
+        "loud",
+        "export function apply(ctx) { ctx.setRequestHandler('shout', () => ctx.notify('info', 'loud')); }",
+    );
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["loud"] }"#).unwrap();
+    let listening = Listening::start(&place, Box::new(ScriptedTransport::default()));
+    let mut client = connected(&listening).await;
+    let mut silent = listening.client().await;
+    // The refusal shows that the server knows the silent client.
+    let refused = silent.call("session/list", json!({})).await;
+    let is_loud = |message: &Value| message["params"]["text"] == "loud";
+
+    client
+        .request("extension/request", json!({ "extension": "loud", "request": "shout" }))
+        .await;
+    client.until(is_loud).await;
+    let id = silent
+        .request(
+            "initialize",
+            json!({ "protocolVersion": 1, "clientInfo": { "name": "test", "version": "1" } }),
+        )
+        .await;
+    let before = silent.until(|message| is_response(message, id)).await;
+    client
+        .request("extension/request", json!({ "extension": "loud", "request": "shout" }))
+        .await;
+    silent.until(is_loud).await;
+
+    assert_eq!(refused.unwrap_err()["code"], json!(ResponseError::NOT_INITIALIZED));
+    assert_eq!(before.len(), 1, "{before:?}");
+    listening.stop().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_remove_refuses_a_session_with_an_open_child_that_has_no_input() {
+    let place = Place::new("rpc", "a_remove_refuses_a_session_with_an_open_child");
+    let mut client = Client::initialized(&place, Box::new(ScriptedTransport::default())).await;
+    let parent = new_session(&mut client, &place).await;
+    let child = new_child(&mut client, &place, &parent).await;
+    client
+        .call("session/close", json!({ "sessionId": parent }))
+        .await
+        .unwrap();
+
+    let refused = client.call("session/remove", json!({ "sessionId": parent })).await;
+    client
+        .call("session/close", json!({ "sessionId": child }))
+        .await
+        .unwrap();
+    let removed = client.call("session/remove", json!({ "sessionId": parent })).await;
+
+    assert_eq!(refused.unwrap_err()["code"], json!(ResponseError::SESSION_OPEN));
+    assert_eq!(removed, Ok(json!({})));
+    client.end().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_failed_cleanup_at_the_close_of_a_session_reaches_its_client() {
+    let place = Place::new("rpc", "a_failed_cleanup_reaches_its_client");
+    place.plugin(
+        "messy",
+        "export function session() { return () => { throw new Error('no luck'); }; }",
+    );
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["messy"] }"#).unwrap();
+    let mut client = Client::initialized(&place, Box::new(ScriptedTransport::default())).await;
+    let session = new_session(&mut client, &place).await;
+
+    let id = client.request("session/close", json!({ "sessionId": session })).await;
+    let messages = client.until(|message| is_response(message, id)).await;
+
+    let notice = messages.iter().find(|message| message["method"] == "notice");
+    let text = notice.unwrap_or_else(|| panic!("{messages:?}"))["params"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(text.contains("no luck"), "{text}");
+    client.end().await;
+}

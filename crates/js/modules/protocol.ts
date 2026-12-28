@@ -393,7 +393,7 @@ event: string,
 data: unknown, };
 
 /**
- * The params of `extension/request`.
+ * The params of `extension/request` from a plugin to a client.
  */
 export type ExtensionRequestParams = { 
 /**
@@ -412,6 +412,20 @@ request: string,
  * The data of the request. The plugin chooses its shape.
  */
 data: unknown, };
+
+/**
+ * An `extensionState` update: the state of one plugin for one session. It is not part of session history. A client
+ * ignores an extension that it does not know.
+ */
+export type ExtensionState = { 
+/**
+ * The name that the host gives the plugin.
+ */
+extension: string, 
+/**
+ * The new state. The plugin chooses its shape. The field is absent when the plugin has no state any more.
+ */
+state?: unknown, };
 
 /**
  * A plugin that `plugin/check` could not check.
@@ -691,7 +705,7 @@ nextCursor?: string, };
  * A live fact of a session. Saved events remain authoritative after reconnect. Each variant holds a type of the same
  * name, apart from `settings`, `state`, `job`, and `model`.
  */
-export type LiveUpdate = { "kind": "settings" } & SessionSettings | { "kind": "state" } & StateUpdate | { "kind": "job" } & JobUpdate | { "kind": "inputAccepted" } & InputAccepted | { "kind": "interactionRequested" } & InteractionRequested | { "kind": "interactionClosed" } & InteractionClosed | { "kind": "mcpServer" } & McpServer | { "kind": "inputRemoved" } & InputRemoved | { "kind": "turnUnconfirmed" } | { "kind": "draftStarted" } & DraftStarted | { "kind": "model" } & DraftModelUpdate | { "kind": "draftCommitted" } & DraftCommitted | { "kind": "draftDiscarded" } & DraftDiscarded | { "kind": "toolStarted" } & ToolStarted | { "kind": "toolOutput" } & ToolOutput | { "kind": "toolFinished" } & ToolFinished | { "kind": "retryScheduled" } & RetryScheduled | { "kind": "roundFailed" } & RoundFailed;
+export type LiveUpdate = { "kind": "settings" } & SessionSettings | { "kind": "state" } & StateUpdate | { "kind": "job" } & JobUpdate | { "kind": "extensionState" } & ExtensionState | { "kind": "inputAccepted" } & InputAccepted | { "kind": "interactionRequested" } & InteractionRequested | { "kind": "interactionClosed" } & InteractionClosed | { "kind": "mcpServer" } & McpServer | { "kind": "inputRemoved" } & InputRemoved | { "kind": "turnUnconfirmed" } | { "kind": "draftStarted" } & DraftStarted | { "kind": "model" } & DraftModelUpdate | { "kind": "draftCommitted" } & DraftCommitted | { "kind": "draftDiscarded" } & DraftDiscarded | { "kind": "toolStarted" } & ToolStarted | { "kind": "toolOutput" } & ToolOutput | { "kind": "toolFinished" } & ToolFinished | { "kind": "retryScheduled" } & RetryScheduled | { "kind": "roundFailed" } & RoundFailed;
 
 /**
  * A Git plugin and its commit in `plugins.lock`.
@@ -1461,7 +1475,8 @@ folder: string, };
 
 /**
  * A session for a new viewer: the updates that show it. The updates are its settings, its last saved events, its
- * state, its pending inputs, its running jobs, its MCP servers, and its open questions. The later updates follow it.
+ * state, its pending inputs, its running jobs, its MCP servers, the states of its plugins, and its open questions. The
+ * later updates follow it.
  */
 export type SessionSnapshot = { 
 /**
@@ -1471,7 +1486,7 @@ updates: Array<SessionUpdate>, };
 
 /**
  * Whether a session is open in the server, and whether a turn runs in it. A `state` update with `closed` is the last
- * update of a session until its next load.
+ * update of a session until it opens again.
  */
 export type SessionState = "closed" | "idle" | "running";
 

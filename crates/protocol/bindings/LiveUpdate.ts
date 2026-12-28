@@ -3,6 +3,7 @@ import type { DraftCommitted } from "./DraftCommitted.ts";
 import type { DraftDiscarded } from "./DraftDiscarded.ts";
 import type { DraftModelUpdate } from "./DraftModelUpdate.ts";
 import type { DraftStarted } from "./DraftStarted.ts";
+import type { ExtensionState } from "./ExtensionState.ts";
 import type { InputAccepted } from "./InputAccepted.ts";
 import type { InputRemoved } from "./InputRemoved.ts";
 import type { InteractionClosed } from "./InteractionClosed.ts";
@@ -21,4 +22,4 @@ import type { ToolStarted } from "./ToolStarted.ts";
  * A live fact of a session. Saved events remain authoritative after reconnect. Each variant holds a type of the same
  * name, apart from `settings`, `state`, `job`, and `model`.
  */
-export type LiveUpdate = { "kind": "settings" } & SessionSettings | { "kind": "state" } & StateUpdate | { "kind": "job" } & JobUpdate | { "kind": "inputAccepted" } & InputAccepted | { "kind": "interactionRequested" } & InteractionRequested | { "kind": "interactionClosed" } & InteractionClosed | { "kind": "mcpServer" } & McpServer | { "kind": "inputRemoved" } & InputRemoved | { "kind": "turnUnconfirmed" } | { "kind": "draftStarted" } & DraftStarted | { "kind": "model" } & DraftModelUpdate | { "kind": "draftCommitted" } & DraftCommitted | { "kind": "draftDiscarded" } & DraftDiscarded | { "kind": "toolStarted" } & ToolStarted | { "kind": "toolOutput" } & ToolOutput | { "kind": "toolFinished" } & ToolFinished | { "kind": "retryScheduled" } & RetryScheduled | { "kind": "roundFailed" } & RoundFailed;
+export type LiveUpdate = { "kind": "settings" } & SessionSettings | { "kind": "state" } & StateUpdate | { "kind": "job" } & JobUpdate | { "kind": "extensionState" } & ExtensionState | { "kind": "inputAccepted" } & InputAccepted | { "kind": "interactionRequested" } & InteractionRequested | { "kind": "interactionClosed" } & InteractionClosed | { "kind": "mcpServer" } & McpServer | { "kind": "inputRemoved" } & InputRemoved | { "kind": "turnUnconfirmed" } | { "kind": "draftStarted" } & DraftStarted | { "kind": "model" } & DraftModelUpdate | { "kind": "draftCommitted" } & DraftCommitted | { "kind": "draftDiscarded" } & DraftDiscarded | { "kind": "toolStarted" } & ToolStarted | { "kind": "toolOutput" } & ToolOutput | { "kind": "toolFinished" } & ToolFinished | { "kind": "retryScheduled" } & RetryScheduled | { "kind": "roundFailed" } & RoundFailed;

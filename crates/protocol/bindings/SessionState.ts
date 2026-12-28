@@ -2,6 +2,6 @@
 
 /**
  * Whether a session is open in the server, and whether a turn runs in it. A `state` update with `closed` is the last
- * update of a session until its next load.
+ * update of a session until it opens again.
  */
 export type SessionState = "closed" | "idle" | "running";

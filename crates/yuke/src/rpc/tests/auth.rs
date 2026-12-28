@@ -638,3 +638,66 @@ async fn an_api_key_for_a_provider_without_a_key_variable_or_a_bad_key_is_refuse
     );
     assert!(!place.paths.data.join("auth.json").exists());
 }
+
+/// An exchange that answers after a while, as a real provider does.
+struct Slow(ScriptedExchange);
+
+impl Exchange for Slow {
+    fn exchange<'a>(
+        &'a self,
+        request: &'a yuke_ai::transport::ExchangeRequest<'_>,
+        deadline: Option<std::time::Instant>,
+    ) -> yuke_ai::transport::BoxFuture<'a, Result<yuke_ai::transport::ExchangeAnswer, yuke_ai::transport::Fault>> {
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            self.0.exchange(request, deadline).await
+        })
+    }
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_login_ends_an_earlier_one_of_another_client_and_a_logout_ends_it_also_while_it_starts() {
+    let place = Place::new("rpc", "a_login_ends_an_earlier_one_of_another_client");
+    let answers = ScriptedExchange::default();
+    for _ in 0..3 {
+        answers.push(200, LOGIN_START);
+    }
+    let transport = Box::new(ScriptedTransport::default());
+    let listening = Listening::start_with(&place, transport, Arc::new(Slow(answers)));
+    let mut first = listening.client().await;
+    first.initialize().await;
+    let mut second = listening.client().await;
+    second.initialize().await;
+    let provider = json!({ "provider": "xai-grok" });
+    let cancelled = |message: &Value| {
+        message["method"] == "auth/loginFinished" && message["params"]["outcome"]["kind"] == "cancelled"
+    };
+
+    let (one, two) = tokio::join!(
+        first.call("auth/login", provider.clone()),
+        second.call("auth/login", provider.clone())
+    );
+    let (one, two) = (one.unwrap()["loginId"].clone(), two.unwrap()["loginId"].clone());
+    let earlier = if one.as_i64() < two.as_i64() { one } else { two };
+    let ended = first.until(cancelled).await.pop().unwrap();
+    // The third login ends the later of the two, and the logout comes while the third one starts.
+    let third = first.request("auth/login", provider.clone()).await;
+    let started = first.request("catalog/list", json!({})).await;
+    let mut messages = first.until(|message| is_response(message, started)).await;
+    let logout = second.call("auth/logout", provider).await;
+    while !(messages.iter().any(|message| is_response(message, third))
+        && messages.iter().filter(|message| cancelled(message)).count() == 2)
+    {
+        messages.push(first.next().await);
+    }
+
+    let id = messages.iter().find(|message| is_response(message, third)).unwrap()["result"]["loginId"].clone();
+    assert_eq!(ended["params"]["loginId"], earlier);
+    assert_eq!(logout, Ok(json!({})));
+    assert!(
+        messages
+            .iter()
+            .any(|message| cancelled(message) && message["params"]["loginId"] == id)
+    );
+    listening.stop().await;
+}

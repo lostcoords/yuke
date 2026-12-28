@@ -8,7 +8,8 @@ use crate::{
 };
 
 /// A session for a new viewer: the updates that show it. The updates are its settings, its last saved events, its
-/// state, its pending inputs, its running jobs, its MCP servers, and its open questions. The later updates follow it.
+/// state, its pending inputs, its running jobs, its MCP servers, the states of its plugins, and its open questions. The
+/// later updates follow it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -63,7 +64,7 @@ pub enum DraftDiscardReason {
 }
 
 /// Whether a session is open in the server, and whether a turn runs in it. A `state` update with `closed` is the last
-/// update of a session until its next load.
+/// update of a session until it opens again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -89,6 +90,9 @@ pub enum LiveUpdate {
     State(StateUpdate),
     /// A background job of the session started or ended.
     Job(JobUpdate),
+    /// A plugin changed the state that it shows the clients. The update holds the whole state, so a client replaces its
+    /// copy.
+    ExtensionState(ExtensionState),
     /// The session accepted an input.
     InputAccepted(InputAccepted),
     /// A plugin or yuke asks the user a question.
@@ -130,6 +134,20 @@ pub enum LiveUpdate {
 pub struct StateUpdate {
     /// Whether a turn runs.
     pub state: SessionState,
+}
+
+/// An `extensionState` update: the state of one plugin for one session. It is not part of session history. A client
+/// ignores an extension that it does not know.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionState {
+    /// The name that the host gives the plugin.
+    pub extension: String,
+    /// The new state. The plugin chooses its shape. The field is absent when the plugin has no state any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(type = "unknown"))]
+    pub state: Option<serde_json::Value>,
 }
 
 /// A `job` update: a background job of the session started or ended. The update holds the whole job, so a client

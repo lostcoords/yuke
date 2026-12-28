@@ -58,4 +58,4 @@ pub use test_runner::{
     TestError, TestFileError, TestOutcome, TestRuntime, TestStatus, TestSummary, find_test_files, run_test_file,
     run_test_files,
 };
-pub use tools::{RequestFailure, ScriptTool, SessionHost};
+pub use tools::{ExtensionAnswer, RequestFailure, ScriptTool, SessionHost};

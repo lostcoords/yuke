@@ -28,6 +28,7 @@ async fn reader(name: &str, source: &str) -> (ScriptedTransport, Client, Value) 
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["boarhat"] }"#).unwrap();
     let transport = ScriptedTransport::new([tool_reply(&[("c1", "read_session", "{}")]), text_reply("done")]);
     let mut client = Client::start(&place, Box::new(transport.clone()));
+    client.initialize().await;
     client.serve(&["boarhat"]).await.unwrap();
     let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
     (transport, client, session)
@@ -130,12 +131,15 @@ async fn a_closed_session_cancels_its_pending_requests() {
     let place = Place::new("rpc", "a_closed_session_cancels_its_pending_requests");
     place.plugin(
         "watcher",
-        "export function session(s) {
-           s.sendClientRequest('watch', null).catch((error) => s.sendClientEvent('ended', error.name));
+        "let tell;
+         export function apply(ctx) { tell = ctx.sendClientEvent; }
+         export function session(s) {
+           s.sendClientRequest('watch', null).catch((error) => tell('ended', error.name));
          }",
     );
     std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["watcher"] }"#).unwrap();
     let mut client = Client::start(&place, Box::new(ScriptedTransport::default()));
+    client.initialize().await;
     client.serve(&["watcher"]).await.unwrap();
     // The request of the session setup can come before or after the response.
     let id = client.request("session/new", settings(&place)).await;
@@ -187,11 +191,12 @@ async fn a_disconnect_fails_the_requests_of_the_client_and_frees_its_plugins() {
     let (place, transport, listening) =
         listening_reader("a_disconnect_fails_the_requests_of_the_client_and_frees_its_plugins", 1);
     let mut first = listening.client().await;
+    first.initialize().await;
     first.serve(&["boarhat"]).await.unwrap();
     let session = first.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
     let mut second = listening.client().await;
-    let refused = second.serve(&["boarhat"]).await;
     second.initialize().await;
+    let refused = second.serve(&["boarhat"]).await;
     second.load(&session, all_events()).await;
     first
         .request("session/input", input_params(&session, "read S-42"))
@@ -216,6 +221,7 @@ async fn a_disconnect_fails_the_requests_of_the_client_and_frees_its_plugins() {
 async fn a_request_goes_only_to_the_client_that_serves_the_plugin() {
     let (place, transport, listening) = listening_reader("a_request_goes_only_to_the_client_that_serves_the_plugin", 1);
     let mut owner = listening.client().await;
+    owner.initialize().await;
     owner.serve(&["boarhat"]).await.unwrap();
     // The newer client starts the turn, and the request still goes to the owner.
     let mut other = listening.client().await;
@@ -263,5 +269,55 @@ async fn a_request_that_no_client_serves_fails_at_once() {
         "{}",
         transport.requests()[1]
     );
+    listening.stop().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_takeover_moves_a_plugin_and_tells_the_client_that_lost_it() {
+    let (place, transport, listening) =
+        listening_reader("a_takeover_moves_a_plugin_and_tells_the_client_that_lost_it", 2);
+    let mut old = listening.client().await;
+    old.initialize().await;
+    old.serve(&["boarhat", "other"]).await.unwrap();
+    let mut new = listening.client().await;
+    new.initialize().await;
+    let session = new.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
+    new.request("session/input", input_params(&session, "read S-42")).await;
+    old.until(is_request).await;
+
+    let taken = new
+        .call(
+            "extension/serve",
+            json!({ "extensions": ["boarhat"], "takeover": true }),
+        )
+        .await;
+    let told = old
+        .until(|message| message["method"] == "extension/taken")
+        .await
+        .pop()
+        .unwrap();
+    new.until(is_idle).await;
+    new.request("session/input", input_params(&session, "read S-42 again"))
+        .await;
+    let request = new.until(is_request).await.pop().unwrap();
+    let answer = json!({ "jsonrpc": "2.0", "id": request["id"], "result": { "title": "Boar" } });
+    new.write(&answer.to_string()).await;
+    new.until(is_idle).await;
+    // The old client keeps the plugin that nobody took.
+    let kept = new.serve(&["other"]).await.unwrap_err();
+
+    assert_eq!(taken, Ok(json!({})));
+    assert_eq!(told["params"], json!({ "extensions": ["boarhat"] }));
+    assert!(
+        transport.requests()[1].contains("failed Error: the client disconnected before its answer"),
+        "{}",
+        transport.requests()[1]
+    );
+    assert!(
+        transport.requests()[3].contains("title: Boar"),
+        "{}",
+        transport.requests()[3]
+    );
+    assert_eq!(kept["code"], json!(ResponseError::EXTENSION_OWNED));
     listening.stop().await;
 }

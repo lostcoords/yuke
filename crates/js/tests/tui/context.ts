@@ -30,6 +30,7 @@ export function fakeContext<O = Record<string, never>>(fake: {
       notices.push(`${level} ${text}`);
     },
     sendClientEvent: () => {},
+    setRequestHandler: () => () => {},
     addListener: <K extends keyof HostEvents>(event: K, listener: (data: HostEvents[K]) => void) => {
       const added = listeners.get(event) ?? new Set();
       listeners.set(event, added.add(listener));

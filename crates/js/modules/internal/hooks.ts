@@ -19,6 +19,7 @@ import type {
   JobWork,
   ParsedToolCall,
   PluginSession,
+  RequestHandler,
   ResultMedia,
   RoundAfterEvent,
   RoundBeforeEvent,
@@ -46,6 +47,9 @@ import type { ObjectSchema, Tool, ToolMedia } from "yuke:tools";
 /** The handlers of each hook point, in the order of their addition. Each point of `SessionHooks` is a key. */
 type HookLists = { readonly [K in keyof SessionHooks]: SessionHooks[K][] };
 
+/** The handlers of the requests of the clients to one plugin, by the name of the request. */
+type Handlers = Map<string, RequestHandler>;
+
 /** The part of one plugin in one open session. */
 interface Scope {
   /** The name of the plugin. */
@@ -59,6 +63,10 @@ interface Scope {
   readonly hooks: HookLists;
   /** The running jobs that the scope started. */
   readonly jobs: Set<ScopeJob>;
+  /** The handlers of the requests of the clients. */
+  readonly requests: Handlers;
+  /** Remove the state that the scope shows the clients. */
+  readonly removeState: () => void;
   /** Settles with the cleanup that `session` returns, or `undefined` after a failure. It never rejects. */
   settled: Promise<Cleanup | undefined>;
   /** Run `cleanup`. A failure is a notice. */
@@ -137,6 +145,8 @@ interface OpenRequest {
   readonly request: SendRequest;
   /** The settings of the session now. */
   readonly settings: () => SessionSettings;
+  /** Show the clients the state of `plugin`. `null` removes it. */
+  readonly setClientState: (plugin: string, state: unknown) => void;
   readonly startJob: StartJob;
 }
 
@@ -157,6 +167,65 @@ export function addSessionExport(entry: SessionExport): void {
 /** Settles when `session` of each plugin of the open session `open` settles. It never rejects. */
 export async function waitForPlugins(open: number): Promise<void> {
   await Promise.all(opens.get(open)?.scopes.map((scope) => scope.settled) ?? []);
+}
+
+/** The handlers of each plugin for the whole process, by the name of the plugin. */
+const processRequests = new Map<string, Handlers>();
+
+/** Let `handler` answer `request` in `handlers`, in place of the handler before it. Give its remover. */
+function setHandler(handlers: Handlers, request: string, handler: RequestHandler): () => void {
+  handlers.set(request, handler);
+  return () => {
+    if (handlers.get(request) === handler) handlers.delete(request);
+  };
+}
+
+/** Let `handler` of the plugin `plugin` answer `request` for the whole process, until `signal` aborts. */
+export function setProcessHandler(
+  plugin: string,
+  signal: AbortSignal,
+  request: string,
+  handler: RequestHandler,
+): () => void {
+  if (signal.aborted) throw new TypeError(`plugin ${plugin} sets a request handler after its end`);
+  let handlers = processRequests.get(plugin);
+  if (handlers === undefined) {
+    handlers = new Map();
+    processRequests.set(plugin, handlers);
+    signal.addEventListener("abort", () => processRequests.delete(plugin), { once: true });
+  }
+  return setHandler(handlers, request, handler);
+}
+
+/** What `startExtensionRequest` gets. `open` is `undefined` for the whole process. */
+interface ExtensionCall {
+  readonly open: number | undefined;
+  readonly extension: string;
+  readonly request: string;
+  readonly data: unknown;
+}
+
+/** The answer to a request of a client, as the host reads it. */
+type ExtensionReply =
+  | { readonly kind: "result"; readonly value: unknown }
+  | { readonly kind: "unknown" }
+  | { readonly kind: "failed"; readonly text: string };
+
+/** Run the handler of a plugin for the request of a client. The wait for `session` of the plugins comes first. */
+export function startExtensionRequest(call: ExtensionCall): Operation<ExtensionReply> {
+  const { open, extension, request, data } = call;
+  return hostOperation(async (signal) => {
+    if (open !== undefined) await waitForPlugins(open);
+    const scope = open === undefined ? undefined : opens.get(open)?.scopes.find((known) => known.plugin === extension);
+    const handlers = open === undefined ? processRequests.get(extension) : scope?.requests;
+    const handler = handlers?.get(request);
+    if (handler === undefined || scope?.closed === true) return { kind: "unknown" };
+    try {
+      return { kind: "result", value: jsonCopy((await handler(frozen(data), Object.freeze({ signal }))) ?? null) };
+    } catch (error) {
+      return { kind: "failed", text: failureOf(error) };
+    }
+  }, "the client cancelled the request");
 }
 
 /** One system prompt section, as the host gives it and reads it. */
@@ -584,7 +653,10 @@ export async function closeSession(open: number): Promise<void> {
   for (const scope of state.scopes) {
     for (const job of scope.jobs) job.stop();
   }
-  for (const scope of state.scopes) scope.abort("the session closed");
+  for (const scope of state.scopes) {
+    scope.abort("the session closed");
+    scope.removeState();
+  }
   await Promise.all(
     state.scopes.map(async (scope) => {
       const cleanup = await scope.settled;
@@ -608,7 +680,7 @@ function requestFailureOf(error: unknown, signal: AbortSignal): unknown {
 /** Run `session(s)` of the plugin of `entry` in its own scope, for the session of `opened`. */
 function start(opened: OpenRequest, entry: SessionExport): Scope {
   // `request` of the open is the native that sends a request, and `sendClientRequest` names its own `request`.
-  const { open, sessionId, parent, folder, ask, request: send, settings, startJob } = opened;
+  const { open, sessionId, parent, folder, ask, request: send, settings, setClientState, startJob } = opened;
   const { plugin, session, options } = entry;
   const { signal, abort } = hostSignal();
   // The end of the scope and an abort of `stop` end a wait of the plugin.
@@ -629,6 +701,8 @@ function start(opened: OpenRequest, entry: SessionExport): Scope {
     abort,
     toolChanges: [],
     jobs: new Set(),
+    requests: new Map(),
+    removeState: () => setClientState(plugin, null),
     hooks: {
       "input.before": [],
       "round.before": [],
@@ -750,6 +824,14 @@ function start(opened: OpenRequest, entry: SessionExport): Scope {
     sendClientEvent(event: string, data?: unknown): void {
       emit(plugin, event, data ?? null, sessionId);
     },
+    setClientState(state: unknown): void {
+      if (scope.closed) throw new TypeError(`plugin ${plugin} sets a state after the end of its session`);
+      setClientState(plugin, state ?? null);
+    },
+    setRequestHandler(request: string, handler: RequestHandler): () => void {
+      if (scope.closed) throw new TypeError(`plugin ${plugin} sets a request handler after the end of its session`);
+      return setHandler(scope.requests, request, handler);
+    },
     async sendClientRequest(request: string, data?: unknown, options?: ClientRequestOptions): Promise<unknown> {
       const ended = endedBy(options?.signal);
       const start = (): Operation<unknown> =>
@@ -781,6 +863,7 @@ function start(opened: OpenRequest, entry: SessionExport): Scope {
       if (scope.closed) return undefined;
       scope.closed = true;
       unregister(scope.toolChanges);
+      scope.removeState();
       abort(`session of plugin ${plugin} failed`);
       report(`The session setup failed, and its tools and hooks are gone: ${failureOf(error)}`);
       return undefined;

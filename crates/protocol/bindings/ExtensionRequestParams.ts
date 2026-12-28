@@ -2,7 +2,7 @@
 import type { SessionId } from "./SessionId.ts";
 
 /**
- * The params of `extension/request`.
+ * The params of `extension/request` from a plugin to a client.
  */
 export type ExtensionRequestParams = { 
 /**

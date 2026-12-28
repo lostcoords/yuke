@@ -77,7 +77,6 @@ fn each_request_reads_and_writes_its_json() {
                         title: Some("Yuke".to_owned()),
                         version: "0.1.0".to_owned(),
                     },
-                    extensions: Vec::new(),
                 }),
             ),
         ),
@@ -732,6 +731,43 @@ fn a_plugin_request_and_its_cancel_read_and_write_their_json() {
             }),
         },
     );
+}
+
+#[test]
+fn a_client_request_to_a_plugin_and_a_plugin_state_read_and_write_their_json() {
+    let json = json!({ "jsonrpc": "2.0", "id": 9, "method": "extension/request", "params": {
+        "sessionId": SESSION, "extension": "subagents", "request": "stop", "data": { "id": 4 }
+    } });
+    let params = yuke_protocol::RequestExtensionParams {
+        session_id: Some(session()),
+        extension: "subagents".to_owned(),
+        request: "stop".to_owned(),
+        data: json!({ "id": 4 }),
+    };
+    assert_json(&json, &request(9, ClientRequest::RequestExtension(params)));
+
+    let short = json!({ "jsonrpc": "2.0", "id": 9, "method": "extension/request", "params": {
+        "extension": "subagents", "request": "models"
+    } });
+    let read: Request<ClientRequest> = serde_json::from_value(short).unwrap();
+    let ClientRequest::RequestExtension(params) = read.call else {
+        panic!("{read:?}");
+    };
+    assert_eq!((params.session_id, params.data), (None, Value::Null));
+
+    for (json, state) in [
+        (
+            json!({ "kind": "extensionState", "extension": "subagents", "state": [1] }),
+            Some(json!([1])),
+        ),
+        (json!({ "kind": "extensionState", "extension": "subagents" }), None),
+    ] {
+        let extension = "subagents".to_owned();
+        assert_json(
+            &json,
+            &LiveUpdate::ExtensionState(yuke_protocol::ExtensionState { extension, state }),
+        );
+    }
 }
 
 #[test]

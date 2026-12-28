@@ -148,6 +148,9 @@ pub(crate) struct Shared {
     logins: RefCell<HashMap<String, LoginSource>>,
     /// The login in progress of each provider, from `auth/login`.
     pending_logins: RefCell<HashMap<String, InProgress>>,
+    /// Held during the start of a login and during a logout, so each one ends the login before it. A login has its entry
+    /// in `pending_logins` only after the provider answered.
+    login_start: tokio::sync::Mutex<()>,
     /// The login in progress of each MCP server, from `mcp/login`, by its id.
     mcp_logins: RefCell<HashMap<LoginId, McpLogin>>,
     /// The id of the last login of `auth/login` or `mcp/login`.
@@ -370,6 +373,7 @@ impl Shared {
         provider: String,
     ) -> Result<(LoginResult, oneshot::Receiver<LoginOutcome>), AppError> {
         let flow = self.providers().login(&provider).map_err(AppError::Invalid)?.1;
+        let _start = self.login_start.lock().await;
         if let Some(earlier) = self.pending_logins.borrow_mut().remove(&provider) {
             earlier.stop.cancel();
         }
@@ -560,6 +564,7 @@ impl Shared {
     /// `auth.json`.
     pub(crate) async fn logout(&self, provider: &str) -> Result<(), AppError> {
         self.providers().get(provider).map_err(AppError::Invalid)?;
+        let _start = self.login_start.lock().await;
         let earlier = self.pending_logins.borrow_mut().remove(provider);
         if let Some(earlier) = earlier {
             earlier.stop.cancel();
@@ -748,6 +753,7 @@ impl App {
             facts,
             logins: RefCell::default(),
             pending_logins: RefCell::default(),
+            login_start: tokio::sync::Mutex::default(),
             mcp_logins: RefCell::default(),
             last_login: Cell::new(0),
         });
@@ -901,6 +907,14 @@ pub(crate) enum AppError {
     NoInteraction(InteractionId),
     /// No login with this id is in progress.
     NoLogin(LoginId),
+    /// No plugin of this name runs, or it does not know the request. The text names both.
+    NoExtension(String),
+    /// Another client answers the requests of the plugin with this name.
+    ExtensionOwned(String),
+    /// The connection sent no `initialize` yet.
+    NotInitialized,
+    /// A plugin failed to answer a request of a client. The text tells why.
+    Extension(String),
     /// The session has no blob with the requested digest.
     NoBlob,
     /// Another call opens or closes the session now.
@@ -929,7 +943,14 @@ impl fmt::Display for AppError {
         match self {
             AppError::NotOpen(id) => write!(f, "the session {id} is not open: create, fork, or load it first"),
             AppError::Open(id) => write!(f, "the session {id} is open: close it with session/close first"),
-            AppError::Invalid(text) | AppError::Internal(text) => f.write_str(text),
+            AppError::Invalid(text)
+            | AppError::Internal(text)
+            | AppError::NoExtension(text)
+            | AppError::Extension(text) => f.write_str(text),
+            AppError::ExtensionOwned(extension) => {
+                write!(f, "another client answers the requests of the plugin {extension}")
+            }
+            AppError::NotInitialized => f.write_str("send initialize first"),
             AppError::Busy => f.write_str("a turn runs or waits: change the settings after it ends"),
             AppError::TurnRuns => f.write_str("a turn runs: reload after it ends"),
             AppError::NoJob(id) => write!(f, "the session runs no job {id}"),

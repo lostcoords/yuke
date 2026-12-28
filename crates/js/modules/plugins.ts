@@ -250,6 +250,11 @@ export interface PluginContext<O = Record<string, never>> {
   /** Send an event of the whole process to the client. See {@link SendClientEvent}. */
   readonly sendClientEvent: SendClientEvent;
   /**
+   * Answer the requests `request` of the clients to this plugin for the whole process. For a request about one session,
+   * use `setRequestHandler` of `SessionContext`. See {@link RequestHandler}.
+   */
+  readonly setRequestHandler: (request: string, handler: RequestHandler) => () => void;
+  /**
    * Call `listener` with each fact of the kind `event` in the whole process, and give the remover. A fact reports what
    * happened. The host does not wait for the listener, and the return of the listener does nothing.
    * - A listener of `session.opened` first gets each session that is open now, then each later open.
@@ -302,13 +307,22 @@ export interface HostEvents {
 
 /**
  * Send the event `event` with `data` to the clients of `yuke --rpc`. An event of a session goes to the clients that
- * subscribe to it, or to every client when none does.
+ * subscribe to it.
  * - The extension of the event is the name of this plugin. A client ignores an extension that it does not know.
  * - `data` follows `JSON.stringify`. A value with no JSON form, such as `undefined`, sends `null`. Put a version in
  *   `data` when its shape changes.
  * - The event is transient. A client that connects later does not get it. With no client, the host drops it.
  */
 export type SendClientEvent = (event: string, data?: unknown) => void;
+
+/**
+ * Answer one request of a client to this plugin. `data` is the frozen JSON value of the client, so check its shape.
+ * - The answer follows `JSON.stringify`. `undefined` answers `null`.
+ * - A throw gives the client an error with the message of the throw.
+ * - `context.signal` aborts when the client cancels the request or disconnects.
+ * - Many requests can run at the same time.
+ */
+export type RequestHandler = (data: unknown, context: { readonly signal: AbortSignal }) => unknown;
 
 /** What each handler of a turn gets. */
 interface TurnEvent {
@@ -774,8 +788,22 @@ export interface SessionContext<O = Record<string, never>> {
   /** Send an event of this session to the client. See {@link SendClientEvent}. */
   readonly sendClientEvent: SendClientEvent;
   /**
+   * Show the clients of this session `state` as the state of this plugin, in place of the state before it. `null` or
+   * `undefined` removes it.
+   * - Each client gets the newest state when it loads the session, then each change, in order with the other updates of
+   *   the session.
+   * - `state` follows `JSON.stringify`. Each change sends the whole state, so keep it small.
+   * - The state lives in memory. It ends with this plugin's session scope, so set it again after a reload.
+   */
+  readonly setClientState: (state: unknown) => void;
+  /**
+   * Answer the requests `request` of the clients to this plugin for this session, in place of the handler before it. The
+   * returned function removes the handler. See {@link RequestHandler}.
+   */
+  readonly setRequestHandler: (request: string, handler: RequestHandler) => () => void;
+  /**
    * Send the request `request` with `data` to the client of `yuke --rpc` that serves this plugin, and wait for the
-   * answer. A client names the plugins that it serves in `initialize`, and one client at a time serves a plugin.
+   * answer. A client names the plugins that it serves with `extension/serve`, and one client at a time serves a plugin.
    * - The extension of the request is the name of this plugin. A client answers an extension that it does not know
    *   with the code -32601.
    * - `data` follows `JSON.stringify`, as for `sendClientEvent`. The promise gives the result of the client.

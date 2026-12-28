@@ -37,6 +37,8 @@ export const ErrorCode = {
   STOPPING: -32011,
   /** The connection sent no `initialize` yet. */
   NOT_INITIALIZED: -32012,
-  /** Another client answers the requests of a plugin that `initialize` names. */
+  /** Another client answers the requests of a plugin that `extension/serve` names. */
   EXTENSION_OWNED: -32013,
+  /** A plugin failed to answer an `extension/request`, or the client cancelled the request. */
+  EXTENSION_FAILED: -32014,
 } as const;

@@ -164,6 +164,14 @@ client_requests!(
     "credential/update" => UpdateCredential(UpdateCredentialParams) -> EmptyResult,
     /// Answer an open question of a session. The `interactionClosed` update of the question comes before the answer.
     "interaction/respond" => InteractionRespond(InteractionRespondParams) -> EmptyResult,
+    /// Answer the `extension/request` of these plugins, and of no other plugin, from now on. One client at a time serves a
+    /// plugin, and a disconnect frees it. It fails with -32013 for a plugin that another client serves, and then nothing
+    /// changes. With `takeover`, that client loses the plugin and gets `extension/taken`.
+    "extension/serve" => ServeExtensions(ServeExtensionsParams) -> EmptyResult,
+    /// A request of a client to a plugin. The client chooses `request` and `data`, and the plugin chooses the result. The
+    /// server sets no time limit, and an `extension/cancel` of the client ends the wait. A plugin that does not run or
+    /// does not know the request gives the error -32601.
+    "extension/request" => RequestExtension(RequestExtensionParams) -> ExtensionResult,
     /// List the MCP servers of an open session.
     "mcp/list" => ListMcpServers(SessionParams) -> ListMcpServersResult,
     /// Start the login of an MCP server of a session. The MCP server must be in the state `needsLogin`. The result
@@ -241,6 +249,10 @@ pub enum ClientNotification {
     /// The turn goes on.
     #[serde(rename = "session/background")]
     Background(SessionParams),
+    /// Stop waiting for the answer to an `extension/request` of this client. The plugin can stop its work. The request
+    /// still gets a response: the error -32014, or the result when it came first.
+    #[serde(rename = "extension/cancel")]
+    CancelExtension(ExtensionCancelParams),
 }
 
 /// The method and the params of a server request. A client answers each one. It answers the error -32601
@@ -273,6 +285,10 @@ pub enum ServerNotification {
     /// optional, and the server ignores it.
     #[serde(rename = "extension/cancel")]
     ExtensionCancel(ExtensionCancelParams),
+    /// Another client took plugins that this client served. Their waiting requests to this client ended, and it gets no
+    /// more.
+    #[serde(rename = "extension/taken")]
+    ExtensionTaken(ExtensionTakenParams),
     /// The end of a login of `auth/login`.
     #[serde(rename = "auth/loginFinished")]
     LoginFinished(crate::LoginFinishedParams),
@@ -329,7 +345,53 @@ pub struct ExtensionEventParams {
     pub data: serde_json::Value,
 }
 
-/// The params of `extension/request`.
+/// The params of `extension/serve`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ServeExtensionsParams {
+    /// The names of the plugins. An empty list serves none.
+    pub extensions: Vec<String>,
+    /// Take a plugin from another client that serves it. The default is `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub takeover: bool,
+}
+
+/// The params of `extension/taken`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionTakenParams {
+    /// The names of the plugins that another client serves now.
+    pub extensions: Vec<String>,
+}
+
+/// The params of `extension/request` from a client to a plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct RequestExtensionParams {
+    /// The open session whose plugin part answers. Without it, the part for the whole process answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<SessionId>,
+    /// The name of the plugin.
+    pub extension: String,
+    /// The name of the request, as the plugin defines it.
+    pub request: String,
+    /// The data of the request, as the plugin defines it. An absent field counts as null.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = false, type = "unknown"))]
+    pub data: serde_json::Value,
+}
+
+/// The result of `extension/request` from a client: the JSON value that the plugin answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(transparent)]
+pub struct ExtensionResult(#[cfg_attr(test, ts(type = "unknown"))] pub serde_json::Value);
+
+/// The params of `extension/request` from a plugin to a client.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -439,8 +501,10 @@ error_codes!(
     STOPPING = -32_011,
     /// The connection sent no `initialize` yet.
     NOT_INITIALIZED = -32_012,
-    /// Another client answers the requests of a plugin that `initialize` names.
+    /// Another client answers the requests of a plugin that `extension/serve` names.
     EXTENSION_OWNED = -32_013,
+    /// A plugin failed to answer an `extension/request`, or the client cancelled the request.
+    EXTENSION_FAILED = -32_014,
 );
 
 /// The name, an optional title, and the version of a client or a server.
@@ -466,11 +530,6 @@ pub struct InitializeParams {
     pub protocol_version: u32,
     /// The client.
     pub client_info: Implementation,
-    /// The names of the plugins whose `extension/request` this client answers. One client at a time serves a plugin. A
-    /// disconnect frees them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(test, ts(optional, as = "Option<Vec<String>>"))]
-    pub extensions: Vec<String>,
 }
 
 /// The result of `initialize`.

@@ -10,6 +10,7 @@
 mod hub;
 #[cfg(test)]
 mod tests;
+mod wire;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -21,28 +22,29 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{mpsc, oneshot};
-use tokio::task::{AbortHandle, JoinHandle, JoinSet};
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinSet;
 use yuke_agent::{EventPage, StoreError};
 use yuke_protocol::{
-    ClientNotification, ClientRequest, EmptyParams, EmptyResult, GetBlobResult, Implementation, InitializeParams,
-    InitializeResult, Input, InputKind, InputResult, InputSource, InstanceId, JsonRpc, ListEventsResult,
-    ListJobsResult, ListMcpServersResult, LoadHistory, Notification, PROTOCOL_VERSION, RemoveInputResult, Request,
-    RequestId, Response, ResponseError, ResponseOutcome, ServerResult, SessionId, SessionResult,
+    ClientNotification, ClientRequest, EmptyParams, EmptyResult, ExtensionResult, GetBlobResult, Implementation,
+    InitializeResult, Input, InputKind, InputResult, InputSource, InstanceId, ListEventsResult, ListJobsResult,
+    ListMcpServersResult, LoadHistory, PROTOCOL_VERSION, RemoveInputResult, RequestId, ResponseError, ServerResult,
+    SessionId, SessionResult,
 };
 
-use self::hub::{ClientId, Hub, Outlet};
-use crate::app::{App, AppError, Machine, RunMode, SessionService, Shared, TokioTimer, open_store, warn};
-use yuke_engine::chain_text;
+use self::hub::{ClientId, Hub};
+use self::wire::{ClientMessage, Unread, Writer};
+use crate::app::{App, AppError, Machine, Observer, RunMode, SessionService, Shared, TokioTimer, open_store, warn};
+use yuke_engine::{CancellationToken, DropGuard, chain_text};
 
-/// The most messages that wait in the queue to the client. A client that falls further behind loses its connection.
-const OUTGOING_LIMIT: usize = 8192;
+/// The most requests of one client that run or wait for their turn. The server reads no more of its lines until one ends.
+/// An answer to a plugin waits behind them too, so the limit is far above what a client sends at once.
+const REQUEST_LIMIT: usize = 1024;
 
-/// The size at which a write stops taking queued lines. A single longer line still goes out whole.
-const BATCH_BYTES: usize = 64 * 1024;
+/// The wait after a client that the socket could not accept, for example with too many open files.
+const ACCEPT_WAIT: Duration = Duration::from_secs(1);
 
 /// The input and the output of one client.
 pub(crate) struct Stream {
@@ -140,20 +142,20 @@ impl Drop for Socket {
 ///
 /// # Errors
 ///
-/// Returns a text for the user when the server cannot start, or when the socket stops to accept clients.
+/// Returns a text for the user when the server cannot start.
 pub(crate) async fn serve(
     machine: Machine,
     drain_limit: Duration,
     clients: Clients,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
-    let hub = Rc::new(Hub::default());
+    let hub = Hub::new();
     // The one client connects before the start, so it gets the notices of the start.
     let (only, socket) = match clients {
-        Clients::One(stream) => (Some(Connection::open(stream, &hub)), None),
+        Clients::One(stream) => (Some(Connection::open(stream, &hub, true)), None),
         Clients::Socket(socket) => (None, Some(socket)),
     };
-    let observer = Rc::new(Outlet(Rc::clone(&hub)));
+    let observer = Rc::clone(&hub) as Rc<dyn Observer>;
     let started = async {
         let store = open_store(&machine.paths.data).await?;
         App::start(machine, RunMode::Server, observer, store, Rc::new(TokioTimer)).await
@@ -181,18 +183,22 @@ pub(crate) async fn serve(
         readers.spawn_local(read(connection, Rc::clone(&server), Rc::clone(&running)));
     }
     tokio::pin!(shutdown);
-    let mut failure = None;
+    let mut accept_after = None;
     loop {
         tokio::select! {
             () = &mut shutdown => break,
-            stream = accept(socket.as_ref()) => match stream {
-                Ok(stream) => {
-                    let connection = Connection::open(stream, &hub);
-                    readers.spawn_local(read(connection, Rc::clone(&server), Rc::clone(&running)));
-                }
-                Err(error) => {
-                    failure = Some(error);
-                    break;
+            stream = accept(socket.as_ref(), accept_after) => {
+                accept_after = None;
+                match stream {
+                    Ok(stream) => {
+                        let connection = Connection::open(stream, &hub, false);
+                        readers.spawn_local(read(connection, Rc::clone(&server), Rc::clone(&running)));
+                    }
+                    // The connected clients go on, and the cause can pass.
+                    Err(error) => {
+                        warn(&format!("a client could not connect: {error}"));
+                        accept_after = Some(tokio::time::Instant::now() + ACCEPT_WAIT);
+                    }
                 }
             },
             Some(ended) = readers.join_next() => match ended {
@@ -202,7 +208,12 @@ pub(crate) async fn serve(
                 }
                 // The one client still reads the updates of the shutdown.
                 Ok(_) => break,
-                Err(error) => warn(&format!("a connection failed: {error}")),
+                Err(error) => {
+                    warn(&format!("a connection failed: {error}"));
+                    if socket.is_none() {
+                        break;
+                    }
+                }
             },
         }
     }
@@ -215,15 +226,19 @@ pub(crate) async fn serve(
     }
     drop(readers);
     hub.disconnect_all(drain_limit).await;
-    failure.map_or(Ok(()), Err)
+    Ok(())
 }
 
-/// Handle each line of `connection` until its end, and give its client. The client answers no request after it.
+/// Handle each line of `connection` until its end, and give its client. The client answers no plugin after its input
+/// ended, but it can still read, so its requests end first.
 async fn read(mut connection: Connection, server: Rc<Server>, running: Rc<Running>) -> ClientId {
     loop {
         let line = tokio::select! {
-            line = connection.lines.next_line() => line,
-            () = connection.writer.sender.closed() => break,
+            line = async {
+                connection.in_flight.fall_below(REQUEST_LIMIT).await;
+                connection.lines.next_line().await
+            } => line,
+            () = connection.writer.closed() => break,
         };
         match line {
             Ok(Some(line)) => server.handle(&mut connection, &running, &line),
@@ -235,7 +250,71 @@ async fn read(mut connection: Connection, server: Rc<Server>, running: Rc<Runnin
         }
     }
     server.hub.release(connection.client);
+    // A plugin sets no limit on its answer, so the end of the input cancels each request to one.
+    connection.calls.borrow_mut().clear();
+    tokio::select! {
+        () = connection.in_flight.fall_below(1) => {}
+        () = connection.writer.closed() => {}
+    }
     connection.client
+}
+
+/// The count of the requests of one client that run or wait for their turn.
+#[derive(Clone, Default)]
+struct InFlight(Rc<watch::Sender<usize>>);
+
+impl InFlight {
+    /// Count one request until the drop of the result.
+    fn enter(&self) -> InFlightRequest {
+        self.0.send_modify(|count| *count += 1);
+        InFlightRequest(self.clone())
+    }
+
+    /// Wait until fewer than `limit` requests count.
+    async fn fall_below(&self, limit: usize) {
+        // `self` holds the sender, so the wait never fails.
+        _ = self.0.subscribe().wait_for(|count| *count < limit).await;
+    }
+}
+
+/// One request of [`InFlight`].
+struct InFlightRequest(InFlight);
+
+impl Drop for InFlightRequest {
+    fn drop(&mut self) {
+        self.0.0.send_modify(|count| *count -= 1);
+    }
+}
+
+/// The answer that a request owes its client. A request that ends without one, as after a panic, answers an error.
+struct Reply {
+    writer: Writer,
+    id: Option<RequestId>,
+}
+
+impl Reply {
+    fn new(writer: &Writer, id: RequestId) -> Reply {
+        Reply {
+            writer: writer.clone(),
+            id: Some(id),
+        }
+    }
+
+    fn send(mut self, result: Result<ServerResult, AppError>) {
+        if let Some(id) = self.id.take() {
+            self.writer
+                .respond(Some(id), result.map_err(|error| response_error(&error)));
+        }
+    }
+}
+
+impl Drop for Reply {
+    fn drop(&mut self) {
+        if let Some(id) = self.id.take() {
+            let error = error_with(ResponseError::INTERNAL_ERROR, "the request failed without an answer");
+            self.writer.respond(Some(id), Err(error));
+        }
+    }
 }
 
 /// The requests that run now. The methods of the app are not cancel safe, so the shutdown waits for them.
@@ -266,12 +345,15 @@ fn report(ended: Result<(), tokio::task::JoinError>) {
     }
 }
 
-/// The next client of `socket`. With no socket, it never comes.
-async fn accept(socket: Option<&Socket>) -> Result<Stream, String> {
-    match socket {
-        Some(socket) => socket.accept().await,
-        None => std::future::pending().await,
+/// The next client of `socket`, not before `after`. With no socket, it never comes.
+async fn accept(socket: Option<&Socket>, after: Option<tokio::time::Instant>) -> Result<Stream, String> {
+    let Some(socket) = socket else {
+        return std::future::pending().await;
+    };
+    if let Some(after) = after {
+        tokio::time::sleep_until(after).await;
     }
+    socket.accept().await
 }
 
 /// Join `input` and `output` to the server of the socket at `path`, until the server closes the connection. The end of
@@ -324,119 +406,104 @@ impl Server {
     /// Start what one line of `connection` asks. A request gets a response. A notification, and an answer to a request
     /// of a plugin, get none.
     fn handle(self: &Rc<Self>, connection: &mut Connection, running: &Running, line: &str) {
-        let refuse = |id, code, message: &str| connection.writer.respond(id, Err(error_with(code, message)));
-        let value: serde_json::Value = match serde_json::from_str(line) {
-            Ok(value) => value,
-            Err(error) => {
-                let message = format!("the message is no JSON: {error}");
-                return refuse(None, ResponseError::PARSE_ERROR, &message);
-            }
-        };
-        if !value.is_object() {
-            let message = "the message is no JSON object: the protocol has no batches";
-            return refuse(None, ResponseError::INVALID_REQUEST, message);
+        match wire::read(line) {
+            Ok(ClientMessage::Request(id, call)) => self.requested(connection, running, id, call),
+            // The shutdown ends each turn itself.
+            Ok(ClientMessage::Notification(_)) if self.stopping.get() => {}
+            Ok(ClientMessage::Notification(notification)) => self.notified(connection, running, notification),
+            Ok(ClientMessage::Response(response)) => self.hub.answer(connection.client, response),
+            Err(Unread::Request(id, error)) => connection.writer.respond(id, Err(error)),
+            Err(Unread::Other(text)) => warn(&text),
         }
-        if value.get("id").is_none() {
-            match serde_json::from_value::<Notification<ClientNotification>>(value) {
-                // The shutdown ends each turn itself.
-                Ok(_) if self.stopping.get() => {}
-                Ok(notification) => self.notified(connection, running, notification.message),
-                Err(error) => warn(&format!("a notification does not read: {error}")),
-            }
-            return;
-        }
-        if value.get("method").is_none() && (value.get("result").is_some() || value.get("error").is_some()) {
-            match serde_json::from_value::<Response>(value) {
-                Ok(response) => self.hub.answer(connection.client, response),
-                Err(error) => warn(&format!("an answer does not read: {error}")),
-            }
-            return;
-        }
-        let id = value
-            .get("id")
-            .cloned()
-            .and_then(|id| serde_json::from_value::<RequestId>(id).ok());
-        // Only the params are left to blame once the envelope reads.
-        let code = match value.get("method").and_then(serde_json::Value::as_str) {
-            Some(method) if !ClientRequest::METHODS.contains(&method) => ResponseError::METHOD_NOT_FOUND,
-            Some(_) if id.is_some() && value.get("jsonrpc").and_then(serde_json::Value::as_str) == Some("2.0") => {
-                ResponseError::INVALID_PARAMS
-            }
-            _ => ResponseError::INVALID_REQUEST,
-        };
-        let request = match serde_json::from_value::<Request<ClientRequest>>(value) {
-            Ok(request) => request,
-            Err(error) => return refuse(id, code, &error.to_string()),
-        };
+    }
+
+    /// Start the request `call` of `connection`.
+    fn requested(self: &Rc<Self>, connection: &mut Connection, running: &Running, id: RequestId, call: ClientRequest) {
+        let reply = Reply::new(&connection.writer, id.clone());
         if self.stopping.get() {
-            return connection.writer.respond(id, Err(response_error(&AppError::Stopped)));
+            return reply.send(Err(AppError::Stopped));
         }
-        match request.call {
-            ClientRequest::Initialize(params) => {
-                let result = self.initialize(connection.client, params);
-                connection.initialized |= result.is_ok();
-                connection.writer.respond(id, result);
+        match call {
+            ClientRequest::Initialize(_) => {
+                connection.initialized = true;
+                self.hub.initialized(connection.client);
+                // The server speaks one version, so it answers that one.
+                reply.send(Ok(ServerResult::Initialize(InitializeResult {
+                    protocol_version: PROTOCOL_VERSION,
+                    agent_info: Implementation {
+                        name: "yuke".to_owned(),
+                        title: None,
+                        version: env!("YUKE_VERSION").to_owned(),
+                    },
+                    instance_id: self.instance_id,
+                })));
             }
-            _ if !connection.initialized => {
-                refuse(id, ResponseError::NOT_INITIALIZED, "send initialize first");
+            _ if !connection.initialized => reply.send(Err(AppError::NotInitialized)),
+            // It takes effect at once, so the next request of the client can need it.
+            ClientRequest::ServeExtensions(params) => {
+                let served = self.hub.serve_extensions(connection.client, params);
+                reply.send(served.map(|()| ServerResult::ServeExtensions(EmptyResult {})));
+            }
+            // A plugin sets no limit on its answer. The shutdown ends the plugin, so it must not wait for this.
+            ClientRequest::RequestExtension(params) => {
+                let sessions = Rc::clone(&self.sessions);
+                let (calls, token) = (Rc::downgrade(&connection.calls), CancellationToken::new());
+                connection
+                    .calls
+                    .borrow_mut()
+                    .insert(id.clone(), token.clone().drop_guard());
+                tokio::task::spawn_local(async move {
+                    let answer = sessions.request_extension(params, token).await;
+                    if let Some(calls) = calls.upgrade() {
+                        drop(calls.borrow_mut().remove(&id));
+                    }
+                    reply.send(answer.map(|value| ServerResult::RequestExtension(ExtensionResult(value))));
+                });
             }
             // A plugin sets no limit on the end of its job. The shutdown stops the job, so it must not wait for this.
             ClientRequest::StopJob(params) => {
-                let (sessions, writer) = (Rc::clone(&self.sessions), connection.writer.clone());
+                let sessions = Rc::clone(&self.sessions);
                 tokio::task::spawn_local(async move {
                     let stopped = sessions.stop_job(params.session_id, &params.job_id).await;
-                    let answer = stopped
-                        .map(|()| ServerResult::StopJob(EmptyResult {}))
-                        .map_err(|error| response_error(&error));
-                    writer.respond(id, answer);
+                    reply.send(stopped.map(|()| ServerResult::StopJob(EmptyResult {})));
                 });
             }
             call => {
                 let turn = lane_of(&call).map(|lane| connection.lanes.enter(lane));
-                let (server, client, writer) = (Rc::clone(self), connection.client, connection.writer.clone());
+                let (server, client, counted) = (Rc::clone(self), connection.client, connection.in_flight.enter());
                 running.start(async move {
+                    let _counted = counted;
                     let _turn = match turn {
                         Some(turn) => Some(turn.wait().await),
                         None => None,
                     };
-                    let result = server.dispatch(client, call).await;
-                    writer.respond(id, result.map_err(|error| response_error(&error)));
+                    // A request that waited for its turn until the shutdown does not start any more.
+                    if server.stopping.get() {
+                        return reply.send(Err(AppError::Stopped));
+                    }
+                    reply.send(server.dispatch(client, call).await);
                 });
             }
         }
     }
 
-    /// Do what `notification` asks after the earlier requests of `connection` for its session.
+    /// Do what `notification` asks. One for a session comes after the earlier requests of `connection` for it.
     fn notified(&self, connection: &mut Connection, running: &Running, notification: ClientNotification) {
-        let (ClientNotification::Cancel(params) | ClientNotification::Background(params)) = &notification;
-        let turn = connection.lanes.enter(Lane::Session(params.session_id));
-        let sessions = Rc::clone(&self.sessions);
-        running.start(async move {
-            let _turn = turn.wait().await;
-            match notification {
-                ClientNotification::Cancel(params) => sessions.cancel(params.session_id),
-                ClientNotification::Background(params) => sessions.background(params.session_id),
+        let (session, act): (SessionId, fn(&SessionService, SessionId)) = match notification {
+            ClientNotification::Cancel(params) => (params.session_id, SessionService::cancel),
+            ClientNotification::Background(params) => (params.session_id, SessionService::background),
+            ClientNotification::CancelExtension(params) => {
+                drop(connection.calls.borrow_mut().remove(&params.request_id));
+                return;
             }
+        };
+        let turn = connection.lanes.enter(Lane::Session(session));
+        let (sessions, counted) = (Rc::clone(&self.sessions), connection.in_flight.enter());
+        running.start(async move {
+            let _counted = counted;
+            let _turn = turn.wait().await;
+            act(&sessions, session);
         });
-    }
-
-    fn initialize(&self, client: ClientId, params: InitializeParams) -> Result<ServerResult, ResponseError> {
-        self.hub
-            .serve_extensions(client, params.extensions)
-            .map_err(|extension| {
-                let message = format!("another client answers the requests of the plugin {extension}");
-                error_with(ResponseError::EXTENSION_OWNED, &message)
-            })?;
-        // The server speaks one version, so it answers that one.
-        Ok(ServerResult::Initialize(InitializeResult {
-            protocol_version: PROTOCOL_VERSION,
-            agent_info: Implementation {
-                name: "yuke".to_owned(),
-                title: None,
-                version: env!("YUKE_VERSION").to_owned(),
-            },
-            instance_id: self.instance_id,
-        }))
     }
 
     /// Do what `call` of `client` asks of the app, and answer its result.
@@ -444,16 +511,26 @@ impl Server {
     async fn dispatch(&self, client: ClientId, call: ClientRequest) -> Result<ServerResult, AppError> {
         let (sessions, shared) = (&self.sessions, &self.shared);
         match call {
-            ClientRequest::Initialize(_) | ClientRequest::StopJob(_) => {
-                unreachable!("`handle` answers this request")
+            ClientRequest::Initialize(_)
+            | ClientRequest::ServeExtensions(_)
+            | ClientRequest::StopJob(_)
+            | ClientRequest::RequestExtension(_) => {
+                unreachable!("`requested` answers this request")
             }
             ClientRequest::NewSession(params) => {
-                let session_id = sessions.create(params.settings, params.parent).await?;
+                // The client gets the notices and the events of the session while it opens.
+                let mut opening = None;
+                let expect = |id| opening = self.hub.expect(client, id);
+                let session_id = sessions.create_with(params.settings, params.parent, expect).await?;
+                drop(opening);
                 self.hub.hold(client, session_id)?;
                 Ok(ServerResult::NewSession(SessionResult { session_id }))
             }
             ClientRequest::ForkSession(params) => {
-                let session_id = sessions.fork(params.session_id, params.through).await?;
+                let mut opening = None;
+                let expect = |id| opening = self.hub.expect(client, id);
+                let session_id = sessions.fork_with(params.session_id, params.through, expect).await?;
+                drop(opening);
                 self.hub.hold(client, session_id)?;
                 Ok(ServerResult::ForkSession(SessionResult { session_id }))
             }
@@ -624,7 +701,9 @@ fn lane_of(call: &ClientRequest) -> Option<Lane> {
         ClientRequest::PutBlob(params) => params.session_id,
         ClientRequest::GetBlob(params) => params.session_id,
         ClientRequest::Initialize(_)
+        | ClientRequest::ServeExtensions(_)
         | ClientRequest::StopJob(_)
+        | ClientRequest::RequestExtension(_)
         | ClientRequest::ListSessions(_)
         | ClientRequest::ListCatalog(_)
         | ClientRequest::UpdateCredential(_)
@@ -677,94 +756,25 @@ struct Connection {
     lines: Lines<BufReader<Box<dyn AsyncRead + Unpin>>>,
     writer: Writer,
     lanes: Lanes,
+    in_flight: InFlight,
+    /// The requests to plugins that run now. A drop of a guard cancels its request.
+    calls: Rc<RefCell<HashMap<RequestId, DropGuard>>>,
     initialized: bool,
 }
 
 impl Connection {
-    /// Start writing to the output of `stream`, and add its client to `hub`.
-    fn open(stream: Stream, hub: &Hub) -> Connection {
+    /// Start writing to the output of `stream`, and add its client to `hub`. An `only` client gets the messages of the
+    /// server from the start. Another one gets them after its `initialize`.
+    fn open(stream: Stream, hub: &Hub, only: bool) -> Connection {
         let (writer, written) = Writer::start(stream.output);
         Connection {
-            client: hub.connect(writer.clone(), written),
+            client: hub.connect(writer.clone(), written, only),
             lines: BufReader::new(stream.input).lines(),
             writer,
             lanes: Lanes::default(),
+            in_flight: InFlight::default(),
+            calls: Rc::default(),
             initialized: false,
-        }
-    }
-}
-
-/// Writes the messages to the client, one per line, from a bounded queue. The connection ends when the task ends: the
-/// output broke, or an abort stopped it.
-#[derive(Clone)]
-struct Writer {
-    sender: mpsc::Sender<String>,
-    task: AbortHandle,
-}
-
-impl Writer {
-    /// Start the task that writes to `output`.
-    fn start(mut output: impl AsyncWrite + Unpin + 'static) -> (Writer, JoinHandle<()>) {
-        let (sender, mut receiver) = mpsc::channel::<String>(OUTGOING_LIMIT);
-        let task = tokio::task::spawn_local(async move {
-            let mut batch = Vec::new();
-            while let Some(mut line) = receiver.recv().await {
-                batch.clear();
-                // Each write and flush of stdout is a task on another thread, so one write takes the lines that queued
-                // meanwhile. The size bound keeps the buffer small and the queue limit meaningful.
-                loop {
-                    batch.extend_from_slice(line.as_bytes());
-                    batch.push(b'\n');
-                    if batch.len() >= BATCH_BYTES {
-                        break;
-                    }
-                    let Ok(next) = receiver.try_recv() else { break };
-                    line = next;
-                }
-                let written = async {
-                    output.write_all(&batch).await?;
-                    output.flush().await
-                };
-                if let Err(error) = written.await {
-                    warn(&format!("the output broke: {error}"));
-                    return;
-                }
-            }
-        });
-        let writer = Writer {
-            sender,
-            task: task.abort_handle(),
-        };
-        (writer, task)
-    }
-
-    fn respond(&self, id: Option<RequestId>, result: Result<ServerResult, ResponseError>) {
-        let json = result.and_then(|result| {
-            serde_json::to_value(result).map_err(|error| error_with(ResponseError::INTERNAL_ERROR, &error.to_string()))
-        });
-        let outcome = match json {
-            Ok(value) => ResponseOutcome::Result(value),
-            Err(error) => ResponseOutcome::Error(error),
-        };
-        self.send(&Response {
-            jsonrpc: JsonRpc::V2,
-            id,
-            outcome,
-        });
-    }
-
-    /// Queue `message` as one line. A full queue ends the connection, because the client fell behind and a write can
-    /// block forever.
-    fn send(&self, message: &impl Serialize) {
-        let line = match serde_json::to_string(message) {
-            Ok(line) => line,
-            Err(error) => {
-                warn(&format!("a message does not write as JSON: {error}"));
-                return;
-            }
-        };
-        if self.sender.try_send(line).is_err() {
-            self.task.abort();
         }
     }
 }
@@ -790,6 +800,10 @@ fn response_error(error: &AppError) -> ResponseError {
         AppError::NoInteraction(_) => ResponseError::INTERACTION_NOT_FOUND,
         AppError::NoLogin(_) => ResponseError::LOGIN_NOT_FOUND,
         AppError::NoBlob => ResponseError::BLOB_NOT_FOUND,
+        AppError::NoExtension(_) => ResponseError::METHOD_NOT_FOUND,
+        AppError::ExtensionOwned(_) => ResponseError::EXTENSION_OWNED,
+        AppError::NotInitialized => ResponseError::NOT_INITIALIZED,
+        AppError::Extension(_) => ResponseError::EXTENSION_FAILED,
         AppError::Store(error) => match error {
             StoreError::NotFound => ResponseError::SESSION_NOT_FOUND,
             StoreError::Owned => ResponseError::SESSION_OWNED,

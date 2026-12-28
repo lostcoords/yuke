@@ -74,6 +74,11 @@ pub trait SessionHost: MediaStore {
         data: serde_json::Value,
     ) -> Result<serde_json::Value, RequestFailure>;
 
+    /// Show the clients `state` as the state of the plugin `extension`, or remove its state. The call must not wait.
+    /// `owner` names one open of the plugins, and a later open has a greater one. The host ignores a change of an earlier
+    /// open than the one that owns the state, so the end of old plugins after a reload does not remove a new state.
+    fn set_client_state(&self, owner: u64, extension: &str, state: Option<serde_json::Value>);
+
     /// The model of `reference`, with the credential of its provider, for one round that a `round.before` hook plans.
     ///
     /// # Errors
@@ -86,6 +91,19 @@ pub trait SessionHost: MediaStore {
 
     /// The settings of the session now. A saved change of the settings takes effect at once.
     fn settings(&self) -> yuke_protocol::SessionSettings;
+}
+
+/// How a plugin answered a request of a client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExtensionAnswer {
+    /// The result of the handler.
+    Result(serde_json::Value),
+    /// The plugin does not run, or it has no handler for the request.
+    Unknown,
+    /// The handler failed with this text.
+    Failed(String),
+    /// The caller cancelled the request.
+    Cancelled,
 }
 
 /// Why a request of a plugin to the client failed.

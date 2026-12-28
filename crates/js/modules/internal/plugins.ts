@@ -2,7 +2,7 @@ import { checkArguments } from "yuke:internal/arguments";
 import { hostSignal } from "yuke:internal/events";
 import { addListener } from "yuke:internal/facts";
 import { failureOf } from "yuke:internal/failure";
-import { addSessionExport } from "yuke:internal/hooks";
+import { addSessionExport, setProcessHandler } from "yuke:internal/hooks";
 import { emit, notify } from "yuke:internal/native";
 import { catalog, sessionsOf } from "yuke:internal/sessions";
 import { surfaceOf } from "yuke:internal/tui/host";
@@ -13,6 +13,7 @@ import type {
   PluginApply,
   PluginContext,
   PluginSession,
+  RequestHandler,
   ServiceOf,
   Services,
   Sessions,
@@ -129,6 +130,9 @@ export async function load(spec: PluginSpec): Promise<void> {
       },
       sendClientEvent(event: string, data?: unknown): void {
         emit(spec.name, event, data ?? null, undefined);
+      },
+      setRequestHandler(request: string, handler: RequestHandler): () => void {
+        return setProcessHandler(spec.name, signal, request, handler);
       },
       addListener<K extends keyof HostEvents>(event: K, listener: (data: HostEvents[K]) => void): () => void {
         return addListener(spec.name, signal, event, listener);

@@ -145,6 +145,8 @@ impl SessionHost for TestHost {
         Err(RequestFailure::NoClient)
     }
 
+    fn set_client_state(&self, _owner: u64, _extension: &str, _state: Option<serde_json::Value>) {}
+
     fn model(
         &self,
         reference: &yuke_protocol::ModelReference,

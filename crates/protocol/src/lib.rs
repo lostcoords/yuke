@@ -34,13 +34,14 @@ pub use mcp::{
 };
 pub use message::{
     ClientNotification, ClientRequest, EmptyParams, EmptyResult, ExtensionCancelParams, ExtensionEventParams,
-    ExtensionRequestParams, ForkSessionParams, GetBlobParams, GetBlobResult, GetSessionParams, Implementation,
-    InitializeParams, InitializeResult, InputParams, InputResult, Job, JobKind, JobState, JsonRpc, ListEventsParams,
-    ListEventsResult, ListJobsResult, ListSessionsParams, ListSessionsResult, LoadHistory, LoadSessionParams,
-    NewSessionParams, NoticeLevel, NoticeParams, Notification, PROTOCOL_VERSION, PutBlobParams, RemoveInputParams,
-    RemoveInputResult, RemoveSessionParams, RenameSessionParams, Request, RequestId, Response, ResponseError,
-    ResponseOutcome, ServerNotification, ServerRequest, ServerResult, SessionParams, SessionResult, SetSettingsParams,
-    StopJobParams, UpdateCredentialParams,
+    ExtensionRequestParams, ExtensionResult, ExtensionTakenParams, ForkSessionParams, GetBlobParams, GetBlobResult,
+    GetSessionParams, Implementation, InitializeParams, InitializeResult, InputParams, InputResult, Job, JobKind,
+    JobState, JsonRpc, ListEventsParams, ListEventsResult, ListJobsResult, ListSessionsParams, ListSessionsResult,
+    LoadHistory, LoadSessionParams, NewSessionParams, NoticeLevel, NoticeParams, Notification, PROTOCOL_VERSION,
+    PutBlobParams, RemoveInputParams, RemoveInputResult, RemoveSessionParams, RenameSessionParams, Request,
+    RequestExtensionParams, RequestId, Response, ResponseError, ResponseOutcome, ServeExtensionsParams,
+    ServerNotification, ServerRequest, ServerResult, SessionParams, SessionResult, SetSettingsParams, StopJobParams,
+    UpdateCredentialParams,
 };
 pub use plugin::{
     AddPluginsParams, AddPluginsResult, AddedPlugin, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult,
@@ -51,8 +52,8 @@ pub use plugin::{
 pub use session::{ModelReference, SessionRow, SessionSettings, SessionSummary, SessionTitle, SessionTitleError};
 pub use update::{
     BlockPosition, BlockStarted, BlockStopped, DraftCommitted, DraftDiscardReason, DraftDiscarded, DraftModelUpdate,
-    DraftStarted, InputAccepted, InputRemoved, InteractionClosed, InteractionRequested, JobUpdate, LiveUpdate,
-    ModelUpdate, ReasoningDelta, ReasoningSectionStarted, RefusalDelta, ResponseCompleted, RetryScheduled, RoundFailed,
-    SessionSnapshot, SessionState, SessionUpdate, SessionUpdateParams, StartedBlock, StateUpdate, TextDelta,
-    ToolFinished, ToolInputDelta, ToolOutput, ToolStarted,
+    DraftStarted, ExtensionState, InputAccepted, InputRemoved, InteractionClosed, InteractionRequested, JobUpdate,
+    LiveUpdate, ModelUpdate, ReasoningDelta, ReasoningSectionStarted, RefusalDelta, ResponseCompleted, RetryScheduled,
+    RoundFailed, SessionSnapshot, SessionState, SessionUpdate, SessionUpdateParams, StartedBlock, StateUpdate,
+    TextDelta, ToolFinished, ToolInputDelta, ToolOutput, ToolStarted,
 };
