@@ -111,6 +111,9 @@ pub(crate) trait Observer {
     /// Receive the end of a login of `mcp/login`.
     fn mcp_login_finished(&self, _params: McpLoginFinishedParams) {}
 
+    /// The providers that are ready changed, so the catalog can list other models.
+    fn catalog_changed(&self) {}
+
     /// The session `session` is open now, and no update of it went out. `parent` is the session that it works for.
     fn session_opened(&self, _session: SessionId, _parent: Option<SessionId>) {}
 
@@ -359,7 +362,7 @@ impl Shared {
         };
         let source = login_source(self, &provider.id, flow);
         source.push(Pushed::new(params).map_err(AppError::Invalid)?);
-        self.facts.catalog_changed();
+        self.observer.catalog_changed();
         Ok(())
     }
 
@@ -410,7 +413,7 @@ impl Shared {
                 Some(Ok(grant)) => {
                     match crate::auth::save_login(&provider, grant, shared.machine.paths.data.clone()).await {
                         Ok(()) => {
-                            shared.facts.catalog_changed();
+                            shared.observer.catalog_changed();
                             LoginOutcome::Succeeded
                         }
                         Err(error) => LoginOutcome::Failed {
@@ -583,7 +586,7 @@ impl Shared {
         crate::auth::logout(provider, self.machine.paths.data.clone())
             .await
             .map_err(|error| AppError::Internal(error.to_string()))?;
-        self.facts.catalog_changed();
+        self.observer.catalog_changed();
         Ok(())
     }
 
@@ -610,7 +613,7 @@ impl Shared {
         crate::auth::set_api_key(provider, api_key, self.machine.paths.data.clone())
             .await
             .map_err(|error| AppError::Internal(error.to_string()))?;
-        self.facts.catalog_changed();
+        self.observer.catalog_changed();
         Ok(())
     }
 

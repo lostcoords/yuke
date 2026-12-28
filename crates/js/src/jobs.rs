@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::fmt;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use rustix::process::{Pid, Signal};
 use yuke_engine::CancellationToken;
@@ -25,25 +25,37 @@ const NO_JOBS: &str =
 /// The jobs of this process, of each session.
 pub struct Jobs {
     list: Rc<RefCell<List>>,
-    /// Whether a job can start. A process that ends with its turn has no one to receive the end of a job.
-    starts: bool,
 }
 
 impl fmt::Debug for Jobs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Jobs")
-            .field("starts", &self.starts)
+            .field("starts", &self.list.borrow().starts)
             .finish_non_exhaustive()
     }
 }
 
 /// The jobs, and whether the list still takes a job.
-#[derive(Default)]
 struct List {
     /// Each job from its start to the delivery of its end, so a close and a shutdown wait for the whole job.
     running: Vec<Job>,
     /// The consumer shut the jobs down, so a job start fails.
     closed: bool,
+    /// Whether a job can start. A process that ends with its turn has no one to receive the end of a job.
+    starts: bool,
+}
+
+impl List {
+    /// Whether [`Jobs::move_to_background`] would move a job of `session`.
+    fn has_movable(&self, session: SessionId) -> bool {
+        self.starts && self.running.iter().any(|job| job.movable(session))
+    }
+}
+
+/// Tell `owner` whether a job of its session can move now. The caller holds no borrow of `list`.
+fn tell_movable(list: &RefCell<List>, owner: &dyn SessionHost) {
+    let available = list.borrow().has_movable(owner.session_id());
+    owner.background_changed(available);
 }
 
 /// A background job.
@@ -51,6 +63,8 @@ struct Job {
     id: String,
     label: String,
     session: SessionId,
+    /// The task of the job holds its owner, so the list needs no hold.
+    owner: Weak<dyn SessionHost>,
     work: Work,
     stop: CancellationToken,
     /// A stop of this one job came, so the job sends no report.
@@ -104,8 +118,11 @@ impl Jobs {
     /// The jobs of this process.
     pub(crate) fn new(starts: bool) -> Self {
         Self {
-            list: Rc::new(RefCell::new(List::default())),
-            starts,
+            list: Rc::new(RefCell::new(List {
+                running: Vec::new(),
+                closed: false,
+                starts,
+            })),
         }
     }
 
@@ -113,7 +130,7 @@ impl Jobs {
     /// waits for it. The caller runs the job, and the drop of the answer ends it. An error is a text for the model.
     pub(crate) fn add_process(
         &self,
-        owner: &dyn SessionHost,
+        owner: &Rc<dyn SessionHost>,
         id: String,
         label: String,
         command: String,
@@ -143,7 +160,7 @@ impl Jobs {
             plugin: plugin.clone(),
             running: true,
         };
-        let job = self.add(owner.as_ref(), id, label.clone(), work, in_call)?;
+        let job = self.add(&owner, id, label.clone(), work, in_call)?;
         let job = PluginJob {
             job,
             plugin,
@@ -158,14 +175,14 @@ impl Jobs {
 
     fn add(
         &self,
-        owner: &dyn SessionHost,
+        owner: &Rc<dyn SessionHost>,
         id: String,
         label: String,
         work: Work,
         in_call: bool,
     ) -> Result<RunningJob, String> {
         // A job in a call ends with its call, so a process that ends with its turn can run it.
-        if !self.starts && !in_call {
+        if !self.list.borrow().starts && !in_call {
             return Err(NO_JOBS.to_owned());
         }
         let session = owner.session_id();
@@ -192,12 +209,15 @@ impl Jobs {
             id: id.clone(),
             label,
             session,
+            owner: Rc::downgrade(owner),
             work,
             stop: stop.clone(),
             silenced: false,
             ended: ended.clone(),
             moved: moved.clone(),
         });
+        drop(list);
+        tell_movable(&self.list, owner.as_ref());
         Ok(RunningJob {
             id,
             session,
@@ -211,19 +231,21 @@ impl Jobs {
     /// Move each job of `session` that a call waits for out of its call. The call answers, and the job goes on. A process
     /// that ends with its turn has no one to receive the end of a job, so its jobs stay in their calls.
     pub fn move_to_background(&self, session: SessionId) {
-        if !self.starts {
-            return;
-        }
-        for job in &self.list.borrow().running {
-            if job.movable(session) {
-                job.moved.cancel();
+        let owner = {
+            let list = self.list.borrow();
+            if !list.starts {
+                return;
             }
+            let mut owner = None;
+            for job in list.running.iter().filter(|job| job.movable(session)) {
+                job.moved.cancel();
+                owner = job.owner.upgrade();
+            }
+            owner
+        };
+        if let Some(owner) = owner {
+            tell_movable(&self.list, owner.as_ref());
         }
-    }
-
-    /// Whether [`Jobs::move_to_background`] would move a job of `session`.
-    pub fn has_movable(&self, session: SessionId) -> bool {
-        self.starts && self.list.borrow().running.iter().any(|job| job.movable(session))
     }
 
     /// Stop the running job `id` of `session`, and wait for its end. Answer `false` when `session` runs no such job.
@@ -355,10 +377,15 @@ impl RunningJob {
 
 impl Drop for RunningJob {
     fn drop(&mut self) {
-        self.list
+        let left: Vec<Job> = self
+            .list
             .borrow_mut()
             .running
-            .retain(|job| job.id != self.id || job.session != self.session);
+            .extract_if(.., |job| job.id == self.id && job.session == self.session)
+            .collect();
+        for owner in left.iter().filter_map(|job| job.owner.upgrade()) {
+            tell_movable(&self.list, owner.as_ref());
+        }
         self.stop.cancel();
         self.moved.cancel();
         self.ended.cancel();
@@ -377,6 +404,12 @@ impl PluginJob {
     /// The token that a stop cancels.
     pub(crate) fn stop(&self) -> CancellationToken {
         self.job.stop.clone()
+    }
+
+    /// Ask the job to stop, as the cancel of its call does. A stopped job does not move.
+    pub(crate) fn cancel(&self) {
+        self.job.stop.cancel();
+        tell_movable(&self.job.list, self.owner.as_ref());
     }
 
     /// The token that a move out of the call cancels.

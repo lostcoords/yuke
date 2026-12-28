@@ -580,7 +580,7 @@ fn start_job_function<'js>(
                 .jobs()
                 .start_plugin(Rc::clone(&host), plugin, id, &label, in_call)
                 .map_err(|message| throw(&ctx, ErrorClass::Error, &message))?;
-            let (stopped, stop) = (job.stop(), job.stop());
+            let stopped = job.stop();
             let (moved, in_call_now) = (job.moved(), job.moved());
             let job = Rc::new(RefCell::new(Some(job)));
             let object = Object::new(ctx.clone())?;
@@ -598,7 +598,16 @@ fn start_job_function<'js>(
                     Ok::<_, rquickjs::Error>(())
                 })?,
             )?;
-            object.set("stop", Function::new(ctx.clone(), move || stop.cancel())?)?;
+            let cancelled = Rc::clone(&job);
+            object.set(
+                "stop",
+                Function::new(ctx.clone(), move || {
+                    // A job that ended has nothing to stop.
+                    if let Some(job) = cancelled.borrow().as_ref() {
+                        job.cancel();
+                    }
+                })?,
+            )?;
             object.set(
                 "inCall",
                 Function::new(ctx.clone(), move || !in_call_now.is_cancelled())?,

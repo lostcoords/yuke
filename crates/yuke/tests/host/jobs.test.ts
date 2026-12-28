@@ -1,6 +1,13 @@
 // The jobs of a plugin: `s.jobs.start`, `context.jobs.run`, the signal of the work, its end, and its report.
 
-import type { JobReport, JobWork, PluginContext, SessionContext, SessionHandle } from "yuke:plugins";
+import type {
+  JobReport,
+  JobWork,
+  PluginContext,
+  SessionContext,
+  SessionHandle,
+  SessionHandleEvent,
+} from "yuke:plugins";
 import { assert, assertEquals, createHost, reply, type TestSession, test, waitForSettled } from "yuke:test";
 
 /** Work that ends when a test says so. */
@@ -62,8 +69,9 @@ async function opened(replies: readonly string[] = []) {
   });
   const session = await host.openSession();
   if (context === undefined || plugin === undefined) throw new Error("the plugin did not start");
-  const handle: SessionHandle = await plugin.get("sessions").open(session.id, { tail: 0, onEvent() {} });
-  return { host, session, s: context, handle, tool };
+  const sessions = plugin.get("sessions");
+  const handle: SessionHandle = await sessions.open(session.id, { tail: 0, onEvent() {} });
+  return { host, session, sessions, s: context, handle, tool };
 }
 
 /** The text that the `stop` tool answers for `id`. */
@@ -396,6 +404,65 @@ test("a move answers the call, keeps the signal quiet at its end, and the report
   assertEquals([listed, aborted, movable], [["explorer"], false, false]);
   assertEquals(handle.jobs(), []);
   assertEquals(host.requests[0]?.messages.at(-1)?.text, SENT);
+});
+
+test("the updates tell when a call waits for a job that can move, until its move, its end, or its cancel", async () => {
+  const { host, session, sessions, tool } = await opened();
+  await using _host = host;
+  const told: boolean[] = [];
+  const watch = (seen: boolean[]) => ({
+    tail: 0,
+    onEvent(event: SessionHandleEvent) {
+      for (const update of event.kind === "snapshot" ? event.snapshot.updates : [event.update]) {
+        if (update.kind === "background") seen.push(update.available);
+      }
+    },
+  });
+  const handle = await sessions.open(session.id, watch(told));
+
+  const moved = held();
+  tool.work = moved.work;
+  const first = session.call("work", {});
+  await waitForSettled();
+  const late: boolean[] = [];
+  const lateHandle = await sessions.open(session.id, watch(late));
+  const lateMovable = lateHandle.canMoveJobsToBackground();
+  handle.moveJobsToBackground();
+  await first;
+  moved.finish(undefined);
+  await waitForSettled();
+  const afterMove = [...told];
+
+  const ended = held();
+  tool.work = ended.work;
+  const second = session.call("work", {});
+  await waitForSettled();
+  ended.finish(REPORT);
+  await second;
+  await waitForSettled();
+  const afterEnd = told.slice(afterMove.length);
+
+  const stopped = held();
+  tool.work = stopped.work;
+  const cancel = new AbortController();
+  const third = session.call("work", {}, { signal: cancel.signal }).catch(() => undefined);
+  await waitForSettled();
+  cancel.abort(new Error("cancelled"));
+  await waitForSettled();
+  // The work ignores the cancel, and it cannot move any more.
+  const afterCancel = told.slice(afterMove.length + afterEnd.length);
+  stopped.finish(undefined);
+  await third;
+
+  assertEquals(
+    [afterMove, afterEnd, afterCancel],
+    [
+      [true, false],
+      [true, false],
+      [true, false],
+    ],
+  );
+  assertEquals([lateMovable, late.slice(0, 2)], [true, [true, false]]);
 });
 
 test("a throw of the work after a move reports the failure", async () => {

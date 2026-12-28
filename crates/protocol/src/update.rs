@@ -78,7 +78,7 @@ pub enum SessionState {
 }
 
 /// A live fact of a session. Saved events remain authoritative after reconnect. Each variant holds a type of the same
-/// name, apart from `settings`, `state`, `job`, and `model`.
+/// name, apart from `settings`, `state`, `job`, `background`, and `model`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -90,6 +90,8 @@ pub enum LiveUpdate {
     State(StateUpdate),
     /// A background job of the session started or ended.
     Job(JobUpdate),
+    /// Whether `session/background` moves a tool call changed.
+    Background(BackgroundUpdate),
     /// A plugin changed the state that it shows the clients. The update holds the whole state, so a client replaces its
     /// copy.
     ExtensionState(ExtensionState),
@@ -158,6 +160,16 @@ pub struct ExtensionState {
 pub struct JobUpdate {
     /// The job.
     pub job: Job,
+}
+
+/// A `background` update: whether `session/background` moves a tool call of the session now. A snapshot has it only when it
+/// is true, so a client starts with false.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundUpdate {
+    /// Whether a tool call waits for a job that can move.
+    pub available: bool,
 }
 
 /// The session accepted an input. It is pending until a saved commit names it in `consumed`, or until an

@@ -81,6 +81,16 @@ text: string,
 phase?: TextPhase, };
 
 /**
+ * A `background` update: whether `session/background` moves a tool call of the session now. A snapshot has it only when it
+ * is true, so a client starts with false.
+ */
+export type BackgroundUpdate = { 
+/**
+ * Whether a tool call waits for a job that can move.
+ */
+available: boolean, };
+
+/**
  * Bytes in the caller's store, named by the digest of their content. Equal digests name equal bytes. Thus the request
  * of a resumed context reads no blob that the encoder kept.
  */
@@ -703,9 +713,9 @@ nextCursor?: string, };
 
 /**
  * A live fact of a session. Saved events remain authoritative after reconnect. Each variant holds a type of the same
- * name, apart from `settings`, `state`, `job`, and `model`.
+ * name, apart from `settings`, `state`, `job`, `background`, and `model`.
  */
-export type LiveUpdate = { "kind": "settings" } & SessionSettings | { "kind": "state" } & StateUpdate | { "kind": "job" } & JobUpdate | { "kind": "extensionState" } & ExtensionState | { "kind": "inputAccepted" } & InputAccepted | { "kind": "interactionRequested" } & InteractionRequested | { "kind": "interactionClosed" } & InteractionClosed | { "kind": "mcpServer" } & McpServer | { "kind": "inputRemoved" } & InputRemoved | { "kind": "turnUnconfirmed" } | { "kind": "draftStarted" } & DraftStarted | { "kind": "model" } & DraftModelUpdate | { "kind": "draftCommitted" } & DraftCommitted | { "kind": "draftDiscarded" } & DraftDiscarded | { "kind": "toolStarted" } & ToolStarted | { "kind": "toolOutput" } & ToolOutput | { "kind": "toolFinished" } & ToolFinished | { "kind": "retryScheduled" } & RetryScheduled | { "kind": "roundFailed" } & RoundFailed;
+export type LiveUpdate = { "kind": "settings" } & SessionSettings | { "kind": "state" } & StateUpdate | { "kind": "job" } & JobUpdate | { "kind": "background" } & BackgroundUpdate | { "kind": "extensionState" } & ExtensionState | { "kind": "inputAccepted" } & InputAccepted | { "kind": "interactionRequested" } & InteractionRequested | { "kind": "interactionClosed" } & InteractionClosed | { "kind": "mcpServer" } & McpServer | { "kind": "inputRemoved" } & InputRemoved | { "kind": "turnUnconfirmed" } | { "kind": "draftStarted" } & DraftStarted | { "kind": "model" } & DraftModelUpdate | { "kind": "draftCommitted" } & DraftCommitted | { "kind": "draftDiscarded" } & DraftDiscarded | { "kind": "toolStarted" } & ToolStarted | { "kind": "toolOutput" } & ToolOutput | { "kind": "toolFinished" } & ToolFinished | { "kind": "retryScheduled" } & RetryScheduled | { "kind": "roundFailed" } & RoundFailed;
 
 /**
  * A Git plugin and its commit in `plugins.lock`.

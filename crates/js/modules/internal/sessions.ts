@@ -29,7 +29,6 @@ import {
   sessionCancel,
   sessionClose,
   sessionGetBlob,
-  sessionHasMovable,
   sessionIdle,
   sessionInput,
   sessionJobs,
@@ -52,7 +51,15 @@ import {
   sessionsRename,
 } from "yuke:internal/native";
 import { frozen } from "yuke:internal/values";
-import type { Catalog, OpenOptions, PluginServer, SessionHandle, SessionHandleEvent, Sessions } from "yuke:plugins";
+import type {
+  Catalog,
+  Frozen,
+  OpenOptions,
+  PluginServer,
+  SessionHandle,
+  SessionHandleEvent,
+  Sessions,
+} from "yuke:plugins";
 import type {
   AddPluginsParams,
   AddPluginsResult,
@@ -64,6 +71,7 @@ import type {
   LoginOutcome,
   PluginTarget,
   SessionId,
+  SessionUpdate,
   SyncPluginsResult,
 } from "yuke:protocol";
 
@@ -71,6 +79,8 @@ import type {
 interface Route {
   readonly sessionId: SessionId;
   readonly event: (event: SessionHandleEvent) => void;
+  /** Whether a background request moves a job, from the newest update. */
+  movable: boolean;
   readonly closed: () => void;
 }
 
@@ -87,8 +97,16 @@ function deliver(key: number, event: NativeViewEvent): void {
     route.closed();
     return;
   }
+  // A snapshot holds the update only when it is true.
+  if (event.kind === "snapshot") route.movable = false;
+  for (const update of updatesOf(event)) if (update.kind === "background") route.movable = update.available;
   readStates(route.sessionId, event);
   route.event(event);
+}
+
+/** The updates that `event` holds. */
+function updatesOf(event: SessionHandleEvent): readonly Frozen<SessionUpdate>[] {
+  return event.kind === "snapshot" ? event.snapshot.updates : [event.update];
 }
 
 /** The states that the plugins show the clients, by session, then by plugin. It holds each session with a view. */
@@ -100,7 +118,6 @@ const stateListeners = new Listeners<[plugin: string, sessionId: SessionId, stat
 /** Keep the states of `event` of the session `id`, and tell the listeners of each one. */
 function readStates(id: SessionId, event: SessionHandleEvent): void {
   let known = states.get(id);
-  const updates = event.kind === "snapshot" ? event.snapshot.updates : [event.update];
   const changed = new Set<string>();
   if (event.kind === "snapshot") {
     // The snapshot holds every state, so an earlier one that it lacks has ended.
@@ -111,7 +128,7 @@ function readStates(id: SessionId, event: SessionHandleEvent): void {
     known = new Map();
     states.set(id, known);
   }
-  for (const update of updates) {
+  for (const update of updatesOf(event)) {
     if (update.kind !== "extensionState") continue;
     if (update.state === undefined) known.delete(update.extension);
     else known.set(update.extension, frozen(update.state));
@@ -185,11 +202,13 @@ async function open(
   const stop = (): void => end(signal.reason);
   signal.addEventListener("abort", stop, { once: true });
   // The route comes before the open, so the snapshot finds it.
-  routes.set(key, {
+  const route: Route = {
     sessionId: id,
     event: options.onEvent,
+    movable: false,
     closed: () => end(new Error(`the session ${id} closed`)),
-  });
+  };
+  routes.set(key, route);
   try {
     await sessionsOpen([key, id, options.tail]);
     ended.signal.throwIfAborted();
@@ -226,7 +245,7 @@ async function open(
     },
     canMoveJobsToBackground() {
       live();
-      return sessionHasMovable(id);
+      return route.movable;
     },
     async waitForIdle() {
       live();

@@ -10,7 +10,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use yuke_agent::EventPage;
 use yuke_js::{ViewEvent, ViewSink};
 use yuke_protocol::{
-    ExtensionCancelParams, ExtensionEventParams, ExtensionRequestParams, ExtensionTakenParams, LiveUpdate,
+    EmptyParams, ExtensionCancelParams, ExtensionEventParams, ExtensionRequestParams, ExtensionTakenParams, LiveUpdate,
     LoginFinishedParams, McpLoginFinishedParams, NoticeParams, RequestId, Response, ResponseOutcome,
     ServeExtensionsParams, ServerNotification, ServerRequest, SessionId, SessionState, SessionUpdate,
     SessionUpdateParams, StateUpdate,
@@ -511,6 +511,10 @@ impl Observer for Hub {
 
     fn mcp_login_finished(&self, params: McpLoginFinishedParams) {
         self.send(None, &ServerNotification::McpLoginFinished(params));
+    }
+
+    fn catalog_changed(&self) {
+        self.send(None, &ServerNotification::CatalogChanged(EmptyParams {}));
     }
 
     fn session_opened(&self, session: SessionId, parent: Option<SessionId>) {

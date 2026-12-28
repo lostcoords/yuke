@@ -122,6 +122,8 @@ impl SessionHost for TestHost {
         }
     }
 
+    fn background_changed(&self, _available: bool) {}
+
     async fn accept_input(&self, input: yuke_protocol::Input) {
         if let Some(gate) = &self.end_gate {
             gate.notified().await;

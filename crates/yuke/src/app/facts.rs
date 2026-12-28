@@ -92,7 +92,7 @@ impl Facts {
     }
 
     /// Tell each watch that the catalog can list other models.
-    pub(super) fn catalog_changed(&self) {
+    fn catalog_changed(&self) {
         self.send(|_| true, || Fact::CatalogChanged);
     }
 
@@ -148,6 +148,11 @@ impl Observer for Noticed {
 
     fn mcp_login_finished(&self, params: McpLoginFinishedParams) {
         self.observer.mcp_login_finished(params);
+    }
+
+    fn catalog_changed(&self) {
+        self.facts.catalog_changed();
+        self.observer.catalog_changed();
     }
 
     fn session_opened(&self, session: SessionId, parent: Option<SessionId>) {

@@ -83,6 +83,59 @@ async fn a_new_session_starts_with_its_settings_and_its_state() {
 }
 
 #[tokio::test(flavor = "local")]
+async fn a_changed_credential_tells_each_client_that_the_catalog_changed() {
+    let place = Place::new("rpc", "a_changed_credential_tells_each_client");
+    let listening = Listening::start(&place, Box::new(ScriptedTransport::default()));
+    let mut first = connected(&listening).await;
+    let mut second = connected(&listening).await;
+
+    first
+        .call("auth/setApiKey", json!({ "provider": "anthropic", "apiKey": "key" }))
+        .await
+        .unwrap();
+
+    let messages = second.until(|message| message["method"] == "catalog/changed").await;
+    assert_eq!(
+        messages,
+        [json!({ "jsonrpc": "2.0", "method": "catalog/changed", "params": {} })]
+    );
+    listening.stop().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_client_that_loads_during_a_command_learns_that_it_can_move_and_a_move_of_another_client_ends_that() {
+    let place = Place::new("rpc", "a_client_learns_that_a_command_can_move");
+    let arguments = json!({ "command": "sleep 30" }).to_string();
+    let transport = ScriptedTransport::new([tool_reply(&[("c1", "exec", &arguments)]), text_reply("moved on")]);
+    let listening = Listening::start(&place, Box::new(transport));
+    let mut first = connected(&listening).await;
+    let mut second = connected(&listening).await;
+    let session = new_session(&mut first, &place).await;
+    let background = |message: &Value| message["params"]["update"]["kind"] == "background";
+    first.request("session/input", input_params(&session, "run it")).await;
+    first.until(background).await;
+
+    let id = second
+        .request("session/load", json!({ "sessionId": session, "history": all_events() }))
+        .await;
+    let loaded = second.until(|message| is_response(message, id)).await;
+    first
+        .notify("session/background", json!({ "sessionId": session }))
+        .await;
+    let moved = second.until(background).await;
+
+    let told = |messages: &[Value]| -> Vec<Value> {
+        updates(messages, &session)
+            .into_iter()
+            .filter(|update| update["kind"] == "background")
+            .map(|update| update["available"].clone())
+            .collect()
+    };
+    assert_eq!((told(&loaded), told(&moved)), (vec![json!(true)], vec![json!(false)]));
+    listening.stop().await;
+}
+
+#[tokio::test(flavor = "local")]
 async fn an_unsubscribe_stops_the_updates_of_one_client_and_keeps_the_session_open() {
     let place = Place::new("rpc", "an_unsubscribe_stops_the_updates_of_one_client");
     let listening = Listening::start(&place, Box::new(ScriptedTransport::new([text_reply("one")])));

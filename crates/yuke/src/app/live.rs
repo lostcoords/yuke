@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use yuke_protocol::{
-    CommitEvent, ExtensionRequestParams, ExtensionState, Input, InputAccepted, InputId, InputRemoved,
+    BackgroundUpdate, CommitEvent, ExtensionRequestParams, ExtensionState, Input, InputAccepted, InputId, InputRemoved,
     InteractionClosed, InteractionId, InteractionRequest, InteractionRequested, InteractionResponse, Job, JobUpdate,
     LiveUpdate, McpServer, McpServerState, ModelReference, NoticeLevel, NoticeParams, SessionEvent, SessionId,
     SessionSettings, SessionSnapshot, SessionState, SessionSummary, SessionUpdate, StateUpdate, StoredEvent,
@@ -394,6 +394,8 @@ struct Sent {
     gone: HashSet<InputId>,
     /// The open questions that appear in snapshots and live updates.
     questions: BTreeMap<InteractionId, Question>,
+    /// Whether a background request moves a job, as the last update told.
+    background: bool,
     /// The state of each plugin that shows one, with the open of the plugins that set it.
     extensions: BTreeMap<String, (u64, serde_json::Value)>,
     /// The listener of each view.
@@ -451,6 +453,11 @@ impl Sent {
             jobs.into_iter()
                 .map(|job| SessionUpdate::Live(LiveUpdate::Job(JobUpdate { job }))),
         );
+        if self.background {
+            updates.push(SessionUpdate::Live(LiveUpdate::Background(BackgroundUpdate {
+                available: true,
+            })));
+        }
         updates.extend(
             servers
                 .into_iter()
@@ -538,6 +545,7 @@ impl Output {
                 ended: false,
                 gone: HashSet::new(),
                 questions: BTreeMap::new(),
+                background: false,
                 extensions: BTreeMap::new(),
                 listeners: Vec::new(),
                 last_view: 0,
@@ -657,6 +665,16 @@ impl Output {
             (state, sent.questions.keys().copied().collect::<Vec<_>>())
         };
         self.facts.opened(self.session, parent, state, jobs, &questions, only);
+    }
+
+    /// Tell whether a background request moves a job now. An equal value sends no update.
+    fn set_background(&self, available: bool) {
+        let before = std::mem::replace(&mut self.sent.borrow_mut().background, available);
+        if before != available {
+            self.publish(SessionUpdate::Live(LiveUpdate::Background(BackgroundUpdate {
+                available,
+            })));
+        }
     }
 
     /// Set the state of the plugin `extension` to `state`, or remove it, for the open `owner` of the plugins. A state of a
@@ -1184,6 +1202,10 @@ impl SessionHost for Host {
     fn job_changed(&self, job: Job) {
         self.output
             .publish(SessionUpdate::Live(LiveUpdate::Job(JobUpdate { job })));
+    }
+
+    fn background_changed(&self, available: bool) {
+        self.output.set_background(available);
     }
 
     fn set_client_state(&self, owner: u64, extension: &str, state: Option<serde_json::Value>) {

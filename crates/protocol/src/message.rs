@@ -104,7 +104,7 @@ client_requests!(
     "session/fork" => ForkSession(ForkSessionParams) -> SessionResult,
     /// Open a session, subscribe to it, and send it as `session/update` notifications: a `settings` update, the saved events of
     /// `history`, a `state` update, an `inputAccepted` update for each pending input, a `job` update for each running
-    /// job, an `mcpServer` update for each MCP server, and an `interactionRequested` update for each open question. The
+    /// job, a `background` update when a tool call can move, an `mcpServer` update for each MCP server, and an `interactionRequested` update for each open question. The
     /// live updates that come during the load and that these updates do not hold follow them. The result comes last. A
     /// load starts no turn, also when input waits.
     "session/load" => LoadSession(LoadSessionParams) -> EmptyResult,
@@ -295,6 +295,10 @@ pub enum ServerNotification {
     /// The end of a login of `mcp/login`.
     #[serde(rename = "mcp/loginFinished")]
     McpLoginFinished(crate::McpLoginFinishedParams),
+    /// A login, a logout, or a credential changed the providers that are ready. A client that shows the models asks
+    /// `catalog/list` again.
+    #[serde(rename = "catalog/changed")]
+    CatalogChanged(EmptyParams),
 }
 
 /// The params of `notice`.

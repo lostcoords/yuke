@@ -716,11 +716,6 @@ impl SessionService {
         self.shared.processes.jobs().move_to_background(id);
     }
 
-    /// Whether [`SessionService::background`] moves a job of session `id` now.
-    pub(crate) fn has_movable(&self, id: SessionId) -> bool {
-        self.shared.processes.jobs().has_movable(id)
-    }
-
     /// Cancel the running turn of session `id`. A session that is not open or runs no turn has nothing to cancel.
     pub(crate) fn cancel(&self, id: SessionId) {
         if let Ok(live) = self.live(id) {

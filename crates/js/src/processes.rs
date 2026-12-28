@@ -175,14 +175,9 @@ impl Processes {
         let log = self.folder.join(format!("exec-{number}.log"));
         let id = self.next_job_id();
         let label = short_label(&command);
-        let job = self.jobs.add_process(
-            owner.as_ref(),
-            id.clone(),
-            label.clone(),
-            command.clone(),
-            log.clone(),
-            true,
-        )?;
+        let job = self
+            .jobs
+            .add_process(&owner, id.clone(), label.clone(), command.clone(), log.clone(), true)?;
         // A dropped call stops a command that it waits for.
         let _guard = stop.clone().drop_guard();
         let (answer, answered) = oneshot::channel();
@@ -221,14 +216,9 @@ impl Processes {
         let id = self.next_job_id();
         let log = self.folder.join(format!("{id}.log"));
         let label = short_label(&command);
-        let job = self.jobs.add_process(
-            owner.as_ref(),
-            id.clone(),
-            label.clone(),
-            command.clone(),
-            log.clone(),
-            false,
-        )?;
+        let job = self
+            .jobs
+            .add_process(&owner, id.clone(), label.clone(), command.clone(), log.clone(), false)?;
         let (answer, answered) = oneshot::channel();
         let task = CommandTask {
             job,

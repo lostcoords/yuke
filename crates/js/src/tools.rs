@@ -46,6 +46,10 @@ pub trait SessionHost: MediaStore {
     /// A background job of the session started or ended. The call must not wait.
     fn job_changed(&self, job: yuke_protocol::Job);
 
+    /// Whether a background request moves a job of the session is `available` now. It can be the same as before. The call
+    /// must not wait.
+    fn background_changed(&self, available: bool);
+
     /// Accept `input` as an input of the session, as an input of a client is. It starts a turn when the session is
     /// idle, and a running turn takes it after its round. The host reports a failure to the user. A job sends its end
     /// here, and a close and a shutdown wait for the return.

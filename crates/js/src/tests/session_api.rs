@@ -100,6 +100,7 @@ impl crate::SessionHost for Scripted {
             self.publish_before_reply(SessionUpdate::Live(LiveUpdate::Job(JobUpdate { job })));
         }
     }
+    fn background_changed(&self, _: bool) {}
     async fn accept_input(&self, _: Input) {}
     async fn ask(
         &self,
@@ -228,9 +229,6 @@ impl Sessions for Scripted {
     }
     fn background(&self, id: SessionId) {
         self.record(format!("background {id}"));
-    }
-    fn has_movable(&self, _: SessionId) -> bool {
-        false
     }
     fn cancel(&self, id: SessionId) {
         if self.follow_up_on_cancel.replace(false) {
