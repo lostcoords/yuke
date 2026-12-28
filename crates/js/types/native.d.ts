@@ -18,7 +18,6 @@ declare module "yuke:internal/native" {
     InputId,
     InteractionId,
     InteractionResponse,
-    Job,
     JobId,
     ListCatalogResult,
     ListPluginsResult,
@@ -28,7 +27,6 @@ declare module "yuke:internal/native" {
     LoginOutcome,
     LoginResult,
     McpLoginResult,
-    McpServer,
     NoticeLevel,
     NoticeParams,
     RemovePluginParams,
@@ -551,6 +549,8 @@ declare module "yuke:internal/native" {
     | { readonly kind: "update"; readonly update: SessionUpdate }
     | "closed";
   /** Deliver the events of the views of this runtime to `deliver` with each view key. Call it once. */
+  /** Settles after the listeners of the views and of the facts got each event so far. */
+  export function delivered(): Promise<void>;
   export function sessionsListen(deliver: (key: number, event: ViewEvent) => void): void;
   /** Open the session `id` when it is not open, hold it, and watch it as the view `key` with its last `tail` events. */
   export function sessionsOpen(request: readonly [key: number, id: SessionId, tail: number]): Promise<void>;
@@ -598,9 +598,7 @@ declare module "yuke:internal/native" {
   export function sessionBackground(id: SessionId): void;
   export function sessionRespond(
     request: readonly [id: SessionId, interactionId: InteractionId, response: InteractionResponse],
-  ): void;
-  export function sessionJobs(id: SessionId): Job[];
-  export function sessionMcpServers(id: SessionId): McpServer[];
+  ): Promise<void>;
   export function catalogList(all: boolean): Promise<ListCatalogResult>;
   /** Send a request to the server part of a plugin. The cancel aborts its handler. */
   export function extensionRequest(params: RequestExtensionParams): Operation<unknown>;
@@ -610,7 +608,7 @@ declare module "yuke:internal/native" {
   export function authSetApiKey(params: SetApiKeyParams): Promise<void>;
   export function authLogout(provider: string): Promise<void>;
   export function mcpLogin(request: readonly [id: SessionId, server: string]): Promise<McpLoginResult>;
-  export function mcpCompleteLogin(request: readonly [id: LoginId, redirectUrl: string]): void;
+  export function mcpCompleteLogin(request: readonly [id: LoginId, redirectUrl: string]): Promise<void>;
   export function mcpCancelLogin(id: LoginId): void;
   export function mcpLogout(request: readonly [id: SessionId, server: string]): Promise<void>;
   export function pluginsList(nothing: null): Promise<ListPluginsResult>;

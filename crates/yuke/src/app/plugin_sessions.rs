@@ -13,10 +13,10 @@ use yuke_engine::CancellationToken;
 use yuke_js::{FactSink, Sessions, SessionsError, ViewSink};
 use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult, EventNumber,
-    FindPluginsParams, FindPluginsResult, Input, InputId, InteractionId, InteractionResponse, Job, JobId,
-    ListCatalogResult, ListPluginsResult, ListSessionsParams, ListSessionsResult, LoginId, LoginOutcome, LoginResult,
-    McpLoginResult, McpServer, RequestExtensionParams, SessionId, SessionRow, SessionSettings, SessionTitle,
-    SetApiKeyParams, StoredEvent, SyncPluginsResult,
+    FindPluginsParams, FindPluginsResult, Input, InputId, InteractionId, InteractionResponse, JobId, ListCatalogResult,
+    ListPluginsResult, ListSessionsParams, ListSessionsResult, LoginId, LoginOutcome, LoginResult, McpLoginResult,
+    RequestExtensionParams, SessionId, SessionRow, SessionSettings, SessionTitle, SetApiKeyParams, StoredEvent,
+    SyncPluginsResult,
 };
 
 use super::live::Audience;
@@ -135,7 +135,7 @@ impl Sessions for PluginSessions {
         Ok(self.service()?.remove_input(id, input_id).await?)
     }
 
-    fn respond(
+    async fn respond(
         &self,
         id: SessionId,
         interaction_id: InteractionId,
@@ -144,16 +144,8 @@ impl Sessions for PluginSessions {
         Ok(self.service()?.respond(id, interaction_id, response)?)
     }
 
-    fn jobs(&self, id: SessionId) -> Result<Vec<Job>, SessionsError> {
-        Ok(self.service()?.jobs(id)?)
-    }
-
     async fn stop_job(&self, id: SessionId, job_id: &str) -> Result<(), SessionsError> {
         Ok(self.service()?.stop_job(id, &JobId(job_id.to_owned())).await?)
-    }
-
-    fn mcp_servers(&self, id: SessionId) -> Result<Vec<McpServer>, SessionsError> {
-        Ok(self.service()?.mcp_servers(id)?)
     }
 
     async fn close(&self, id: SessionId) -> Result<(), SessionsError> {
@@ -176,7 +168,7 @@ impl Sessions for PluginSessions {
         Ok(result)
     }
 
-    fn complete_mcp_login(&self, id: LoginId, redirect_url: &str) -> Result<(), SessionsError> {
+    async fn complete_mcp_login(&self, id: LoginId, redirect_url: &str) -> Result<(), SessionsError> {
         Ok(self.shared.complete_mcp_login(id, redirect_url)?)
     }
 

@@ -39,7 +39,7 @@ initialize: InitializeResult,
  */
 "session/fork": SessionResult, 
 /**
- * Open a session, subscribe to it, and send it as `session/update` notifications: a `settings` update, the saved events of
+ * Open a session, subscribe to it, and send it as `session/update` notifications: an `opened` update, a `settings` update, the saved events of
  * `history`, a `state` update, an `inputAccepted` update for each pending input, a `job` update for each running
  * job, a `background` update when a tool call can move, an `mcpServer` update for each MCP server, and an `interactionRequested` update for each open question. The
  * live updates that come during the load and that these updates do not hold follow them. The result comes last. A
@@ -70,6 +70,11 @@ initialize: InitializeResult,
  * round.
  */
 "session/input": InputResult, 
+/**
+ * Wait until a session runs no turn and has handled each input that it accepted before the request, or until its
+ * close. A failed turn counts as handled. The server sets no time limit.
+ */
+"session/waitForIdle": EmptyResult, 
 /**
  * Replace the settings of a session from its next turn on. It fails while a turn runs or input waits, because
  * the settings of a turn do not change.

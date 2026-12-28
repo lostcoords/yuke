@@ -506,7 +506,7 @@ const WIZARD: &str = "import { mcp } from 'yuke:internal/sessions';
           void (async () => {
             const login = await mcp.login(sessionId, 'remote');
             ctx.sendClientEvent('started', { url: login.url });
-            try { login.complete('http://127.0.0.1:1/callback?code=c&state=wrong'); }
+            try { await login.complete('http://127.0.0.1:1/callback?code=c&state=wrong'); }
             catch (error) { ctx.sendClientEvent('refused', { text: String(error) }); }
             const outcome = await login.waitForEnd();
             phase = 'connecting';

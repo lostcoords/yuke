@@ -1,7 +1,6 @@
 //! The session functions of the native module: the requests of `ctx.get("sessions")`, `ctx.get("catalog")`, and the
 //! credentials and the plugin manager of `yuke:internal/sessions`. The queue delivers host view events and host facts
-//! and resolves the asynchronous request promises. Synchronous natives read the current host state directly. Facts that
-//! start in JavaScript go to listeners at once.
+//! and resolves the asynchronous request promises. Facts that start in JavaScript go to listeners at once.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -56,6 +55,14 @@ impl Serialize for ViewEvent {
 pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn Sessions>) -> rquickjs::Result<()> {
     // The hold and the view of each open handle, by its key. The drop of an entry ends both.
     let held: Rc<RefCell<HashMap<u32, Box<dyn Any>>>> = Rc::default();
+
+    object.set(
+        "delivered",
+        Function::new(ctx.clone(), |ctx: Ctx<'js>| {
+            let (promise, _abort) = Queue::of(&ctx).request(&ctx, async {}, |_, _| Ok(()))?;
+            Ok::<_, rquickjs::Error>(promise)
+        })?,
+    )?;
 
     add_facts(ctx, object, sessions)?;
 
@@ -204,6 +211,13 @@ fn add_requests(object: &Object<'_>, sessions: &Rc<dyn Sessions>) -> rquickjs::R
         "sessionStopJob",
         |sessions, (id, job_id): (SessionId, String)| async move { sessions.stop_job(id, &job_id).await },
     )?;
+    request.add(
+        object,
+        "sessionRespond",
+        |sessions, (id, interaction_id, response): (SessionId, InteractionId, InteractionResponse)| async move {
+            sessions.respond(id, interaction_id, response).await
+        },
+    )?;
     request.add(object, "sessionClose", |sessions, id: SessionId| async move {
         sessions.close(id).await
     })?;
@@ -239,6 +253,13 @@ fn add_credential_requests(request: &Requests, object: &Object<'_>) -> rquickjs:
         object,
         "mcpLogin",
         |sessions, (id, server): (SessionId, String)| async move { sessions.mcp_login(id, server).await },
+    )?;
+    request.add(
+        object,
+        "mcpCompleteLogin",
+        |sessions, (id, redirect_url): (LoginId, String)| async move {
+            sessions.complete_mcp_login(id, &redirect_url).await
+        },
     )?;
     request.add(
         object,
@@ -286,7 +307,7 @@ fn add_plugin_requests(request: &Requests, object: &Object<'_>) -> rquickjs::Res
     Ok(())
 }
 
-/// Add the requests that answer at once.
+/// Add the calls without an answer.
 fn add_calls<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn Sessions>) -> rquickjs::Result<()> {
     let calls = Rc::clone(sessions);
     object.set(
@@ -305,50 +326,8 @@ fn add_calls<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn Sessio
     )?;
     let calls = Rc::clone(sessions);
     object.set(
-        "mcpCompleteLogin",
-        Function::new(
-            ctx.clone(),
-            move |ctx: Ctx<'js>, arguments: Json<(LoginId, String)>| -> rquickjs::Result<()> {
-                let (id, redirect_url) = arguments.0;
-                calls
-                    .complete_mcp_login(id, &redirect_url)
-                    .map_err(|error| failure(&ctx, &error))
-            },
-        )?,
-    )?;
-    let calls = Rc::clone(sessions);
-    object.set(
         "sessionBackground",
         Function::new(ctx.clone(), move |id: Json<SessionId>| calls.background(id.0))?,
-    )?;
-    let calls = Rc::clone(sessions);
-    object.set(
-        "sessionRespond",
-        Function::new(
-            ctx.clone(),
-            move |ctx: Ctx<'js>,
-                  arguments: Json<(SessionId, InteractionId, InteractionResponse)>|
-                  -> rquickjs::Result<()> {
-                let (id, interaction_id, response) = arguments.0;
-                calls
-                    .respond(id, interaction_id, response)
-                    .map_err(|error| failure(&ctx, &error))
-            },
-        )?,
-    )?;
-    let calls = Rc::clone(sessions);
-    object.set(
-        "sessionJobs",
-        Function::new(ctx.clone(), move |ctx: Ctx<'js>, id: Json<SessionId>| {
-            calls.jobs(id.0).map(Json).map_err(|error| failure(&ctx, &error))
-        })?,
-    )?;
-    let calls = Rc::clone(sessions);
-    object.set(
-        "sessionMcpServers",
-        Function::new(ctx.clone(), move |ctx: Ctx<'js>, id: Json<SessionId>| {
-            calls.mcp_servers(id.0).map(Json).map_err(|error| failure(&ctx, &error))
-        })?,
     )?;
     Ok(())
 }

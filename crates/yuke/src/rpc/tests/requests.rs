@@ -321,3 +321,33 @@ async fn a_takeover_moves_a_plugin_and_tells_the_client_that_lost_it() {
     assert_eq!(kept["code"], json!(ResponseError::EXTENSION_OWNED));
     listening.stop().await;
 }
+
+#[tokio::test(flavor = "local")]
+async fn a_wait_for_idle_answers_after_the_turn_of_an_earlier_input_and_holds_up_no_later_request() {
+    let place = Place::new("rpc", "a_wait_for_idle_answers_after_the_turn");
+    let command = format!(
+        "while [ ! -e {} ]; do sleep 0.02; done",
+        place.work.join("go").display()
+    );
+    let arguments = json!({ "command": command }).to_string();
+    let transport = ScriptedTransport::new([tool_reply(&[("c1", "exec", &arguments)]), text_reply("done")]);
+    let mut client = Client::initialized(&place, Box::new(transport)).await;
+    let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
+    let params = json!({ "sessionId": session });
+
+    // Both requests go out before the answer of the first one.
+    client.request("session/input", input_params(&session, "hi")).await;
+    let wait = client.request("session/waitForIdle", params.clone()).await;
+    let later = client.request("job/list", params.clone()).await;
+    let before = client.until(|message| is_response(message, later)).await;
+    std::fs::write(place.work.join("go"), "").unwrap();
+    let after = client.until(|message| is_response(message, wait)).await;
+    let unknown = json!({ "sessionId": SessionId::generate() });
+    let refused = client.call("session/waitForIdle", unknown).await.unwrap_err();
+
+    assert!(!before.iter().any(|message| is_response(message, wait)), "{before:?}");
+    assert_eq!(after.last().unwrap()["result"], json!({}));
+    assert!(after.iter().any(is_idle), "{after:?}");
+    assert_eq!(refused["code"], json!(ResponseError::SESSION_NOT_FOUND));
+    client.end().await;
+}

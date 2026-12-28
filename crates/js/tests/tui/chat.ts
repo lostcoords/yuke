@@ -235,7 +235,7 @@ export function fakeSessions(saved: StoredEvent[] = []) {
           if (bytes === undefined) throw new Error(`no blob ${blob.digest}`);
           return Uint8Array.from(bytes);
         },
-        respond(interactionId: number, response: InteractionResponse) {
+        async respond(interactionId: number, response: InteractionResponse) {
           if (state.refuseAnswer) throw new Error(`no open question ${interactionId}`);
           responses.push([interactionId, response]);
           // As the host does, the first answer closes the question for each handle, later through the event feed.

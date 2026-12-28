@@ -10,9 +10,8 @@ use yuke_protocol::{
     ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult, EventNumber, Input, InputId, InputKind, InputRemoved,
     InputSource, InteractionClosed, InteractionId, InteractionRequested, InteractionResponse, Job, JobUpdate,
     ListCatalogResult, ListPluginsResult, ListSessionsParams, ListSessionsResult, LiveUpdate, LoginId, LoginOutcome,
-    LoginResult, McpLoginResult, McpServer, McpServerSource, McpServerState, ModelReference, SessionId, SessionRow,
-    SessionSettings, SessionSnapshot, SessionState, SessionTitle, SessionUpdate, SetApiKeyParams, StateUpdate,
-    StoredEvent, SyncPluginsResult,
+    LoginResult, McpLoginResult, ModelReference, SessionId, SessionRow, SessionSettings, SessionSnapshot, SessionState,
+    SessionTitle, SessionUpdate, SetApiKeyParams, StateUpdate, StoredEvent, SyncPluginsResult,
 };
 
 use super::{evaluate, folder, load_entry, options, write};
@@ -153,6 +152,14 @@ fn settings() -> SessionSettings {
     }
 }
 
+fn git_server() -> SessionUpdate {
+    SessionUpdate::Live(LiveUpdate::McpServer(yuke_protocol::McpServer {
+        name: "git".to_owned(),
+        source: yuke_protocol::McpServerSource::User,
+        state: yuke_protocol::McpServerState::Connected { tools: 3 },
+    }))
+}
+
 fn state(state: SessionState) -> SessionUpdate {
     SessionUpdate::Live(LiveUpdate::State(StateUpdate { state }))
 }
@@ -197,6 +204,7 @@ impl Sessions for Scripted {
             updates: vec![
                 SessionUpdate::Live(LiveUpdate::Settings(settings())),
                 state(SessionState::Idle),
+                git_server(),
             ],
         }));
         self.sinks.borrow_mut().push(sink);
@@ -279,22 +287,12 @@ impl Sessions for Scripted {
         self.record(format!("remove input {id} {}", input_id.0));
         Ok(false)
     }
-    fn respond(&self, _: SessionId, _: InteractionId, _: InteractionResponse) -> Result<(), SessionsError> {
+    async fn respond(&self, _: SessionId, _: InteractionId, _: InteractionResponse) -> Result<(), SessionsError> {
         Err("no open question 4".into())
-    }
-    fn jobs(&self, _: SessionId) -> Result<Vec<Job>, SessionsError> {
-        Ok(Vec::new())
     }
     async fn stop_job(&self, id: SessionId, job: &str) -> Result<(), SessionsError> {
         self.record(format!("stop job {id} {job}"));
         Ok(())
-    }
-    fn mcp_servers(&self, _: SessionId) -> Result<Vec<McpServer>, SessionsError> {
-        Ok(vec![McpServer {
-            name: "git".to_owned(),
-            source: McpServerSource::User,
-            state: McpServerState::Connected { tools: 3 },
-        }])
     }
     async fn close(&self, id: SessionId) -> Result<(), SessionsError> {
         self.record(format!("close {id}"));
@@ -331,7 +329,7 @@ impl Sessions for Scripted {
             url: "https://example.com/authorize".to_owned(),
         })
     }
-    fn complete_mcp_login(&self, id: LoginId, redirect_url: &str) -> Result<(), SessionsError> {
+    async fn complete_mcp_login(&self, id: LoginId, redirect_url: &str) -> Result<(), SessionsError> {
         self.record(format!("complete mcp login {} {redirect_url}", id.0));
         if redirect_url == "bad" {
             return Err("not the redirect of this login".into());
@@ -469,6 +467,7 @@ async fn idle_delivers_each_update_in_order_after_the_snapshot() {
             updates: vec![
                 SessionUpdate::Live(LiveUpdate::Settings(settings())),
                 state(SessionState::Idle),
+                git_server(),
             ],
         }
     );
@@ -794,8 +793,8 @@ async fn an_mcp_login_reaches_the_app_with_its_page_its_completion_its_cancel_an
             "const control = new AbortController();
              const login = await mcp.login('{id}', 'linear', {{ signal: control.signal }});
              let refused;
-             try {{ login.complete('bad'); }} catch (error) {{ refused = String(error); }}
-             login.complete('http://127.0.0.1:1/callback?code=c');
+             try {{ await login.complete('bad'); }} catch (error) {{ refused = String(error); }}
+             await login.complete('http://127.0.0.1:1/callback?code=c');
              control.abort();
              const outcome = await login.waitForEnd();
              await login.waitForEnd();
@@ -980,7 +979,7 @@ async fn a_failed_request_rejects_with_the_text_of_its_failure() {
         &runtime,
         "const failures = [];
          try { await sessions.get(handle.id); } catch (error) { failures.push(error.message); }
-         try { handle.respond(4, { kind: 'cancelled' }); } catch (error) { failures.push(error.message); }
+         try { await handle.respond(4, { kind: 'cancelled' }); } catch (error) { failures.push(error.message); }
          return JSON.stringify(failures);",
     )
     .await

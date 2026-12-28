@@ -83,7 +83,9 @@ pub enum SessionState {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum LiveUpdate {
-    /// The settings of the session from here on. A snapshot starts with it, so a client has the settings also when its
+    /// A snapshot of the session starts. Drop what is known of its live state: the updates that follow hold all of it.
+    Opened(SessionOpened),
+    /// The settings of the session from here on. Each snapshot has it, so a client has the settings also when its
     /// saved events hold no `settings` event. A later change comes as a saved `settings` event.
     Settings(SessionSettings),
     /// The session starts or ends a turn.
@@ -127,6 +129,17 @@ pub enum LiveUpdate {
     RetryScheduled(RetryScheduled),
     /// A round failed after its retries.
     RoundFailed(RoundFailed),
+}
+
+/// An `opened` update: the first one of each snapshot. A client also gets the snapshot of each session that works for one
+/// of its sessions, and `parent` names that one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct SessionOpened {
+    /// The session that this session works for, as a subagent does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<SessionId>,
 }
 
 /// A `state` update: the session starts or ends a turn.

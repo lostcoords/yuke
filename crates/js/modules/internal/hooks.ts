@@ -4,7 +4,15 @@ import type { TextAnswer } from "yuke:ai";
 import { defineTool } from "yuke:internal/define";
 import { hostOperation, hostSignal, underSignal, underStop } from "yuke:internal/events";
 import { failureOf, stackOf } from "yuke:internal/failure";
-import { emit, notify, type Operation, type RoundNatives, removeTool, unregister } from "yuke:internal/native";
+import {
+  delivered,
+  emit,
+  notify,
+  type Operation,
+  type RoundNatives,
+  removeTool,
+  unregister,
+} from "yuke:internal/native";
 import type { Options } from "yuke:internal/plugins";
 import { frozen, jsonCopy, mediaCopy } from "yuke:internal/values";
 import type {
@@ -767,7 +775,10 @@ function start(opened: OpenRequest, entry: SessionExport): Scope {
       (report) => finish(report ?? undefined),
       (error: unknown) => finish({ status: "failed", text: failureOf(error) }, { error }),
     );
-    return await outcome.promise;
+    const answer = await outcome.promise;
+    // The plugin finds a listed job in `jobs()` of its handles.
+    if (answer.kind === "background") await delivered();
+    return answer;
   };
   const s: SessionContext<Options> = {
     sessionId,

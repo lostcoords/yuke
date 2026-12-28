@@ -11,7 +11,8 @@ use yuke_protocol::{
     BackgroundUpdate, CommitEvent, ExtensionRequestParams, ExtensionState, Input, InputAccepted, InputId, InputRemoved,
     InteractionClosed, InteractionId, InteractionRequest, InteractionRequested, InteractionResponse, Job, JobUpdate,
     LiveUpdate, McpServer, McpServerState, ModelReference, NoticeLevel, NoticeParams, SessionEvent, SessionId,
-    SessionSettings, SessionSnapshot, SessionState, SessionSummary, SessionUpdate, StateUpdate, StoredEvent,
+    SessionOpened, SessionSettings, SessionSnapshot, SessionState, SessionSummary, SessionUpdate, StateUpdate,
+    StoredEvent,
 };
 
 use async_trait::async_trait;
@@ -277,10 +278,12 @@ impl LiveSession {
 
     /// Send the listener `id` a snapshot of `settings`, `loaded`, and the live state.
     fn show(&self, id: u64, settings: SessionSettings, loaded: Loaded) {
-        self.parts
-            .host
-            .output
-            .show(id, settings, loaded, || (self.state(), self.jobs(), self.mcp_servers()));
+        self.parts.host.output.show(id, settings, loaded, || LiveNow {
+            parent: self.parent(),
+            state: self.state(),
+            jobs: self.jobs(),
+            servers: self.mcp_servers(),
+        });
     }
 
     /// The session that this session works for.
@@ -383,6 +386,14 @@ struct Output {
     last_question: Rc<Cell<u64>>,
 }
 
+/// The live state of a session that its output does not keep.
+struct LiveNow {
+    parent: Option<SessionId>,
+    state: SessionState,
+    jobs: Vec<Job>,
+    servers: Vec<McpServer>,
+}
+
 /// The state of the session output.
 struct Sent {
     /// Whether a turn runs, from the last published state, so a fact of the open agrees with the updates.
@@ -431,16 +442,19 @@ impl Sent {
         true
     }
 
-    /// The updates that show the session: `settings`, the events and pending inputs of `loaded`, the live state of
+    /// The updates that show the session: its open, `settings`, the events and pending inputs of `loaded`, the live state of
     /// `now`, and the open questions.
-    fn snapshot(
-        &self,
-        settings: SessionSettings,
-        loaded: Loaded,
-        now: (SessionState, Vec<Job>, Vec<McpServer>),
-    ) -> Vec<SessionUpdate> {
-        let (state, jobs, servers) = now;
-        let mut updates = vec![SessionUpdate::Live(LiveUpdate::Settings(settings))];
+    fn snapshot(&self, settings: SessionSettings, loaded: Loaded, now: LiveNow) -> Vec<SessionUpdate> {
+        let LiveNow {
+            parent,
+            state,
+            jobs,
+            servers,
+        } = now;
+        let mut updates = vec![
+            SessionUpdate::Live(LiveUpdate::Opened(SessionOpened { parent })),
+            SessionUpdate::Live(LiveUpdate::Settings(settings)),
+        ];
         updates.extend(loaded.events.into_iter().map(SessionUpdate::Saved));
         updates.push(SessionUpdate::Live(LiveUpdate::State(StateUpdate { state })));
         updates.extend(loaded.pending.into_iter().map(|pending| {
@@ -604,13 +618,7 @@ impl Output {
 
     /// Send the listener `id` its snapshot of `settings`, `loaded` and `now`, then the kept updates that add to it.
     /// `now` gives the live state for the snapshot.
-    fn show(
-        &self,
-        id: u64,
-        settings: SessionSettings,
-        loaded: Loaded,
-        now: impl FnOnce() -> (SessionState, Vec<Job>, Vec<McpServer>),
-    ) {
+    fn show(&self, id: u64, settings: SessionSettings, loaded: Loaded, now: impl FnOnce() -> LiveNow) {
         let mut sent = self.sent.borrow_mut();
         let Some(listener) = sent.listeners.iter_mut().find(|listener| listener.id == id) else {
             return;
@@ -1342,8 +1350,13 @@ mod tests {
     }
 
     /// The live state of an idle session without jobs and MCP servers.
-    fn idle() -> (SessionState, Vec<Job>, Vec<McpServer>) {
-        (SessionState::Idle, Vec::new(), Vec::new())
+    fn idle() -> LiveNow {
+        LiveNow {
+            parent: None,
+            state: SessionState::Idle,
+            jobs: Vec::new(),
+            servers: Vec::new(),
+        }
     }
 
     fn settings() -> SessionSettings {
@@ -1455,6 +1468,7 @@ mod tests {
             [
                 ViewEvent::Snapshot(SessionSnapshot {
                     updates: vec![
+                        SessionUpdate::Live(LiveUpdate::Opened(SessionOpened { parent: None })),
                         SessionUpdate::Live(LiveUpdate::Settings(settings())),
                         SessionUpdate::Live(LiveUpdate::State(StateUpdate {
                             state: SessionState::Idle
@@ -1496,6 +1510,7 @@ mod tests {
             [
                 ViewEvent::Snapshot(SessionSnapshot {
                     updates: vec![
+                        SessionUpdate::Live(LiveUpdate::Opened(SessionOpened { parent: None })),
                         SessionUpdate::Live(LiveUpdate::Settings(settings())),
                         saved(4),
                         saved(5),
@@ -1531,8 +1546,10 @@ mod tests {
             events: vec![stored(4), consuming(5, 8)],
             pending: Vec::new(),
         };
-        output.show(view.id, settings(), loaded, || {
-            (SessionState::Running, vec![running_job()], Vec::new())
+        output.show(view.id, settings(), loaded, || LiveNow {
+            state: SessionState::Running,
+            jobs: vec![running_job()],
+            ..idle()
         });
 
         assert_eq!(
@@ -1540,6 +1557,7 @@ mod tests {
             [
                 ViewEvent::Snapshot(SessionSnapshot {
                     updates: vec![
+                        SessionUpdate::Live(LiveUpdate::Opened(SessionOpened { parent: None })),
                         SessionUpdate::Live(LiveUpdate::Settings(settings())),
                         saved(4),
                         SessionUpdate::Saved(consuming(5, 8)),
@@ -1746,6 +1764,7 @@ mod tests {
             [
                 ViewEvent::Snapshot(SessionSnapshot {
                     updates: vec![
+                        SessionUpdate::Live(LiveUpdate::Opened(SessionOpened { parent: None })),
                         SessionUpdate::Live(LiveUpdate::Settings(settings())),
                         SessionUpdate::Live(LiveUpdate::State(StateUpdate {
                             state: SessionState::Idle

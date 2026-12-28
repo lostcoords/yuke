@@ -574,8 +574,8 @@ async fn a_view_gets_the_last_events_and_the_next_turn_and_older_events_come_in_
     let ViewEvent::Snapshot(snapshot) = &events[0] else {
         panic!("the first view event is no snapshot: {events:?}");
     };
-    let SessionUpdate::Live(LiveUpdate::Settings(first)) = &snapshot.updates[0] else {
-        panic!("the snapshot does not start with the settings: {snapshot:?}");
+    let SessionUpdate::Live(LiveUpdate::Settings(first)) = &snapshot.updates[1] else {
+        panic!("the snapshot has no settings after its open: {snapshot:?}");
     };
     assert_eq!(first.folder, settings(&place).folder);
     let saved: Vec<u64> = snapshot

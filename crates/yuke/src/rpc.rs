@@ -468,6 +468,17 @@ impl Server {
                     reply.send(stopped.map(|()| ServerResult::StopJob(EmptyResult {})));
                 });
             }
+            // A turn has no limit. The shutdown ends it, so it must not wait for this.
+            ClientRequest::WaitForIdle(params) => {
+                let sessions = Rc::clone(&self.sessions);
+                let turn = connection.lanes.enter(Lane::Session(params.session_id));
+                tokio::task::spawn_local(async move {
+                    // The inputs of the earlier requests count. The later requests do not wait for the turn.
+                    drop(turn.wait().await);
+                    let idle = sessions.idle(params.session_id).await;
+                    reply.send(idle.map(|()| ServerResult::WaitForIdle(EmptyResult {})));
+                });
+            }
             call => {
                 let turn = lane_of(&call).map(|lane| connection.lanes.enter(lane));
                 let (server, client, counted) = (Rc::clone(self), connection.client, connection.in_flight.enter());
@@ -514,6 +525,7 @@ impl Server {
             ClientRequest::Initialize(_)
             | ClientRequest::ServeExtensions(_)
             | ClientRequest::StopJob(_)
+            | ClientRequest::WaitForIdle(_)
             | ClientRequest::RequestExtension(_) => {
                 unreachable!("`requested` answers this request")
             }
@@ -703,6 +715,7 @@ fn lane_of(call: &ClientRequest) -> Option<Lane> {
         ClientRequest::Initialize(_)
         | ClientRequest::ServeExtensions(_)
         | ClientRequest::StopJob(_)
+        | ClientRequest::WaitForIdle(_)
         | ClientRequest::RequestExtension(_)
         | ClientRequest::ListSessions(_)
         | ClientRequest::ListCatalog(_)

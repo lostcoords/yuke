@@ -12,8 +12,8 @@ use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult, EventNumber,
     FindPluginsParams, FindPluginsResult, Input, InputId, InteractionId, InteractionResponse, Job, ListCatalogResult,
     ListPluginsResult, ListSessionsParams, ListSessionsResult, LoginId, LoginOutcome, LoginResult, McpLoginResult,
-    McpServer, NoticeParams, RequestExtensionParams, SessionId, SessionRow, SessionSettings, SessionSnapshot,
-    SessionState, SessionTitle, SessionUpdate, SetApiKeyParams, StoredEvent, SyncPluginsResult,
+    NoticeParams, RequestExtensionParams, SessionId, SessionRow, SessionSettings, SessionSnapshot, SessionState,
+    SessionTitle, SessionUpdate, SetApiKeyParams, StoredEvent, SyncPluginsResult,
 };
 
 /// The failure of a request. The plugin gets its text.
@@ -228,19 +228,12 @@ pub trait Sessions {
     /// # Errors
     ///
     /// Returns why the request failed.
-    fn respond(
+    async fn respond(
         &self,
         id: SessionId,
         interaction_id: InteractionId,
         response: InteractionResponse,
     ) -> Result<(), SessionsError>;
-
-    /// The running jobs of the open session `id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the request failed.
-    fn jobs(&self, id: SessionId) -> Result<Vec<Job>, SessionsError>;
 
     /// Stop the job `job_id` of the open session `id`, and wait for its end.
     ///
@@ -248,13 +241,6 @@ pub trait Sessions {
     ///
     /// Returns why the request failed.
     async fn stop_job(&self, id: SessionId, job_id: &str) -> Result<(), SessionsError>;
-
-    /// The MCP servers of the open session `id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the request failed.
-    fn mcp_servers(&self, id: SessionId) -> Result<Vec<McpServer>, SessionsError>;
 
     /// Close session `id` at once. Its running jobs stop.
     ///
@@ -302,7 +288,7 @@ pub trait Sessions {
     /// # Errors
     ///
     /// Returns why the address is not the redirect of the login, or why the login is not in progress.
-    fn complete_mcp_login(&self, id: LoginId, redirect_url: &str) -> Result<(), SessionsError>;
+    async fn complete_mcp_login(&self, id: LoginId, redirect_url: &str) -> Result<(), SessionsError>;
 
     /// Ask the MCP login `id` to stop, as `mcp/cancelLogin` does. A login that ended has nothing to stop.
     fn cancel_mcp_login(&self, id: LoginId);

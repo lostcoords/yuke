@@ -78,7 +78,7 @@ async fn a_new_session_starts_with_its_settings_and_its_state() {
         .iter()
         .map(|update| &update["kind"])
         .collect();
-    assert_eq!(kinds, ["settings", "state"]);
+    assert_eq!(kinds, ["opened", "settings", "state"]);
     client.end().await;
 }
 
@@ -214,7 +214,11 @@ async fn a_client_subscribes_to_the_sessions_that_work_for_its_session() {
         updates(&turn, &child).iter().any(|update| update["kind"] == "commit"),
         "{turn:?}"
     );
-    assert!(!updates(&late.messages, &child).is_empty(), "{:?}", late.messages);
+    // The snapshot of the child names the session that it works for.
+    assert_eq!(
+        updates(&late.messages, &child)[0],
+        &json!({ "kind": "opened", "parent": parent })
+    );
     assert_eq!(unsubscribed, Ok(json!({})));
     assert!(updates(&after, &child).is_empty(), "{after:?}");
     listening.stop().await;

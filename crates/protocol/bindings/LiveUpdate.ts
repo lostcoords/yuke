@@ -13,6 +13,7 @@ import type { JobUpdate } from "./JobUpdate.ts";
 import type { McpServer } from "./McpServer.ts";
 import type { RetryScheduled } from "./RetryScheduled.ts";
 import type { RoundFailed } from "./RoundFailed.ts";
+import type { SessionOpened } from "./SessionOpened.ts";
 import type { SessionSettings } from "./SessionSettings.ts";
 import type { StateUpdate } from "./StateUpdate.ts";
 import type { ToolFinished } from "./ToolFinished.ts";
@@ -23,4 +24,4 @@ import type { ToolStarted } from "./ToolStarted.ts";
  * A live fact of a session. Saved events remain authoritative after reconnect. Each variant holds a type of the same
  * name, apart from `settings`, `state`, `job`, `background`, and `model`.
  */
-export type LiveUpdate = { "kind": "settings" } & SessionSettings | { "kind": "state" } & StateUpdate | { "kind": "job" } & JobUpdate | { "kind": "background" } & BackgroundUpdate | { "kind": "extensionState" } & ExtensionState | { "kind": "inputAccepted" } & InputAccepted | { "kind": "interactionRequested" } & InteractionRequested | { "kind": "interactionClosed" } & InteractionClosed | { "kind": "mcpServer" } & McpServer | { "kind": "inputRemoved" } & InputRemoved | { "kind": "turnUnconfirmed" } | { "kind": "draftStarted" } & DraftStarted | { "kind": "model" } & DraftModelUpdate | { "kind": "draftCommitted" } & DraftCommitted | { "kind": "draftDiscarded" } & DraftDiscarded | { "kind": "toolStarted" } & ToolStarted | { "kind": "toolOutput" } & ToolOutput | { "kind": "toolFinished" } & ToolFinished | { "kind": "retryScheduled" } & RetryScheduled | { "kind": "roundFailed" } & RoundFailed;
+export type LiveUpdate = { "kind": "opened" } & SessionOpened | { "kind": "settings" } & SessionSettings | { "kind": "state" } & StateUpdate | { "kind": "job" } & JobUpdate | { "kind": "background" } & BackgroundUpdate | { "kind": "extensionState" } & ExtensionState | { "kind": "inputAccepted" } & InputAccepted | { "kind": "interactionRequested" } & InteractionRequested | { "kind": "interactionClosed" } & InteractionClosed | { "kind": "mcpServer" } & McpServer | { "kind": "inputRemoved" } & InputRemoved | { "kind": "turnUnconfirmed" } | { "kind": "draftStarted" } & DraftStarted | { "kind": "model" } & DraftModelUpdate | { "kind": "draftCommitted" } & DraftCommitted | { "kind": "draftDiscarded" } & DraftDiscarded | { "kind": "toolStarted" } & ToolStarted | { "kind": "toolOutput" } & ToolOutput | { "kind": "toolFinished" } & ToolFinished | { "kind": "retryScheduled" } & RetryScheduled | { "kind": "roundFailed" } & RoundFailed;

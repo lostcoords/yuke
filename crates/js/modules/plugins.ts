@@ -167,7 +167,7 @@ export interface SessionHandle extends Disposable {
   readonly cancelTurn: () => void;
   /** Move each tool call that waits for a job, such as a running command, to the background. The turn goes on. */
   readonly moveJobsToBackground: () => void;
-  /** Whether `moveJobsToBackground` moves a job now. */
+  /** Whether `moveJobsToBackground` moves a job, as `onEvent` told it last. */
   readonly canMoveJobsToBackground: () => boolean;
   /**
    * Wait until the session runs no turn and has handled each input that it accepted before the call, or until its close.
@@ -186,13 +186,13 @@ export interface SessionHandle extends Disposable {
   readonly getBlob: (blob: Blob) => Promise<Uint8Array>;
   /** Remove the pending input `inputId` from the queue of the session. `false` when it is not pending: a turn took it, or a removal came first. */
   readonly removeInput: (inputId: InputId) => Promise<boolean>;
-  /** Answer the open question `interactionId`. */
-  readonly respond: (interactionId: InteractionId, response: InteractionResponse) => void;
-  /** The running background jobs, oldest first. */
+  /** Answer the open question `interactionId`. It rejects when the question is not open any more. */
+  readonly respond: (interactionId: InteractionId, response: InteractionResponse) => Promise<void>;
+  /** The running background jobs, oldest first, as `onEvent` told them last. */
   readonly jobs: () => readonly Job[];
   /** Stop the job `jobId`, and wait for its end. */
   readonly stopJob: (jobId: JobId) => Promise<void>;
-  /** The MCP servers of the session and their states. */
+  /** The MCP servers of the session and their states, as `onEvent` told them last. */
   readonly mcpServers: () => readonly McpServer[];
 }
 

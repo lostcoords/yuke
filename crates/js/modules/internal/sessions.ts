@@ -31,8 +31,6 @@ import {
   sessionGetBlob,
   sessionIdle,
   sessionInput,
-  sessionJobs,
-  sessionMcpServers,
   sessionNotify,
   sessionPutBlob,
   sessionRemoveInput,
@@ -66,9 +64,12 @@ import type {
   CheckPluginsResult,
   FindPluginsParams,
   FindPluginsResult,
+  Job,
+  JobId,
   ListPluginsResult,
   LockedPlugin,
   LoginOutcome,
+  McpServer,
   PluginTarget,
   SessionId,
   SessionUpdate,
@@ -79,9 +80,38 @@ import type {
 interface Route {
   readonly sessionId: SessionId;
   readonly event: (event: SessionHandleEvent) => void;
-  /** Whether a background request moves a job, from the newest update. */
-  movable: boolean;
+  /** The live state of the session, from the snapshot and each later update. */
+  live: LiveState;
   readonly closed: () => void;
+}
+
+/** What a handle answers at once about its session. */
+interface LiveState {
+  /** Whether a background request moves a job. */
+  movable: boolean;
+  /** The running jobs, oldest first. */
+  readonly jobs: Map<JobId, Job>;
+  readonly mcpServers: Map<string, McpServer>;
+}
+
+const newState = (): LiveState => ({ movable: false, jobs: new Map(), mcpServers: new Map() });
+
+/** Keep what `update` changes in `live`. */
+function follow(live: LiveState, update: Frozen<SessionUpdate>): void {
+  switch (update.kind) {
+    case "background":
+      live.movable = update.available;
+      break;
+    case "job":
+      if (update.job.state === "running") live.jobs.set(update.job.id, update.job);
+      else live.jobs.delete(update.job.id);
+      break;
+    case "mcpServer":
+      live.mcpServers.set(update.name, { name: update.name, source: update.source, state: update.state });
+      break;
+    default:
+      break;
+  }
 }
 
 /** The route of each view of this runtime, by its key. */
@@ -97,9 +127,9 @@ function deliver(key: number, event: NativeViewEvent): void {
     route.closed();
     return;
   }
-  // A snapshot holds the update only when it is true.
-  if (event.kind === "snapshot") route.movable = false;
-  for (const update of updatesOf(event)) if (update.kind === "background") route.movable = update.available;
+  // A snapshot holds the whole live state.
+  if (event.kind === "snapshot") route.live = newState();
+  for (const update of updatesOf(event)) follow(route.live, update);
   readStates(route.sessionId, event);
   route.event(event);
 }
@@ -205,7 +235,7 @@ async function open(
   const route: Route = {
     sessionId: id,
     event: options.onEvent,
-    movable: false,
+    live: newState(),
     closed: () => end(new Error(`the session ${id} closed`)),
   };
   routes.set(key, route);
@@ -245,7 +275,7 @@ async function open(
     },
     canMoveJobsToBackground() {
       live();
-      return route.movable;
+      return route.live.movable;
     },
     async waitForIdle() {
       live();
@@ -267,13 +297,13 @@ async function open(
       live();
       return await sessionRemoveInput([id, inputId]);
     },
-    respond(interactionId, response) {
+    async respond(interactionId, response) {
       live();
-      sessionRespond([id, interactionId, response]);
+      await sessionRespond([id, interactionId, response]);
     },
     jobs() {
       live();
-      return sessionJobs(id);
+      return [...route.live.jobs.values()];
     },
     async stopJob(jobId) {
       live();
@@ -281,7 +311,7 @@ async function open(
     },
     mcpServers() {
       live();
-      return sessionMcpServers(id);
+      return [...route.live.mcpServers.values()];
     },
   } satisfies SessionHandle;
 }
@@ -340,9 +370,9 @@ export interface McpLoginInProgress {
   readonly url: string;
   /**
    * Finish the login with the address that the browser ended on, for a browser that cannot reach the listener. It
-   * throws when the address is not the redirect of this login, and the login goes on to wait.
+   * rejects when the address is not the redirect of this login, and the login goes on to wait.
    */
-  readonly complete: (redirectUrl: string) => void;
+  readonly complete: (redirectUrl: string) => Promise<void>;
   /** Wait for the end of the login, and give its outcome. A login that has ended gives its outcome too. */
   readonly waitForEnd: () => Promise<LoginOutcome>;
 }

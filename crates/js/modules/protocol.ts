@@ -715,7 +715,7 @@ nextCursor?: string, };
  * A live fact of a session. Saved events remain authoritative after reconnect. Each variant holds a type of the same
  * name, apart from `settings`, `state`, `job`, `background`, and `model`.
  */
-export type LiveUpdate = { "kind": "settings" } & SessionSettings | { "kind": "state" } & StateUpdate | { "kind": "job" } & JobUpdate | { "kind": "background" } & BackgroundUpdate | { "kind": "extensionState" } & ExtensionState | { "kind": "inputAccepted" } & InputAccepted | { "kind": "interactionRequested" } & InteractionRequested | { "kind": "interactionClosed" } & InteractionClosed | { "kind": "mcpServer" } & McpServer | { "kind": "inputRemoved" } & InputRemoved | { "kind": "turnUnconfirmed" } | { "kind": "draftStarted" } & DraftStarted | { "kind": "model" } & DraftModelUpdate | { "kind": "draftCommitted" } & DraftCommitted | { "kind": "draftDiscarded" } & DraftDiscarded | { "kind": "toolStarted" } & ToolStarted | { "kind": "toolOutput" } & ToolOutput | { "kind": "toolFinished" } & ToolFinished | { "kind": "retryScheduled" } & RetryScheduled | { "kind": "roundFailed" } & RoundFailed;
+export type LiveUpdate = { "kind": "opened" } & SessionOpened | { "kind": "settings" } & SessionSettings | { "kind": "state" } & StateUpdate | { "kind": "job" } & JobUpdate | { "kind": "background" } & BackgroundUpdate | { "kind": "extensionState" } & ExtensionState | { "kind": "inputAccepted" } & InputAccepted | { "kind": "interactionRequested" } & InteractionRequested | { "kind": "interactionClosed" } & InteractionClosed | { "kind": "mcpServer" } & McpServer | { "kind": "inputRemoved" } & InputRemoved | { "kind": "turnUnconfirmed" } | { "kind": "draftStarted" } & DraftStarted | { "kind": "model" } & DraftModelUpdate | { "kind": "draftCommitted" } & DraftCommitted | { "kind": "draftDiscarded" } & DraftDiscarded | { "kind": "toolStarted" } & ToolStarted | { "kind": "toolOutput" } & ToolOutput | { "kind": "toolFinished" } & ToolFinished | { "kind": "retryScheduled" } & RetryScheduled | { "kind": "roundFailed" } & RoundFailed;
 
 /**
  * A Git plugin and its commit in `plugins.lock`.
@@ -1444,6 +1444,16 @@ error: string, };
  * The id of a session: a version 7 UUID, so the ids sort by the millisecond of their creation.
  */
 export type SessionId = string;
+
+/**
+ * An `opened` update: the first one of each snapshot. A client also gets the snapshot of each session that works for one
+ * of its sessions, and `parent` names that one.
+ */
+export type SessionOpened = { 
+/**
+ * The session that this session works for, as a subagent does.
+ */
+parent?: SessionId, };
 
 /**
  * A saved session with its facts and its state at the moment of the answer.

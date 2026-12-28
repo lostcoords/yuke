@@ -54,6 +54,6 @@ pub use update::{
     BackgroundUpdate, BlockPosition, BlockStarted, BlockStopped, DraftCommitted, DraftDiscardReason, DraftDiscarded,
     DraftModelUpdate, DraftStarted, ExtensionState, InputAccepted, InputRemoved, InteractionClosed,
     InteractionRequested, JobUpdate, LiveUpdate, ModelUpdate, ReasoningDelta, ReasoningSectionStarted, RefusalDelta,
-    ResponseCompleted, RetryScheduled, RoundFailed, SessionSnapshot, SessionState, SessionUpdate, SessionUpdateParams,
-    StartedBlock, StateUpdate, TextDelta, ToolFinished, ToolInputDelta, ToolOutput, ToolStarted,
+    ResponseCompleted, RetryScheduled, RoundFailed, SessionOpened, SessionSnapshot, SessionState, SessionUpdate,
+    SessionUpdateParams, StartedBlock, StateUpdate, TextDelta, ToolFinished, ToolInputDelta, ToolOutput, ToolStarted,
 };

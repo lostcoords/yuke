@@ -269,12 +269,10 @@ export class ChatQuestions {
     const handle = this.#chat.handle;
     if (current === undefined || current.answered || handle === undefined) return;
     current.answered = true;
-    try {
-      handle.respond(current.id, response);
-    } catch (error) {
+    handle.respond(current.id, response).catch((error: unknown) => {
       current.answered = false;
       this.#options.onError(error);
-    }
+    });
   }
 
   /** Take the first open request. The requests of an ended handle show again after the next open. */

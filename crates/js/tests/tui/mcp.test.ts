@@ -28,7 +28,7 @@ async function load(frame: FrameTest, servers: readonly McpServer[] = SERVERS) {
       const waitForEnd = await flow.start(`login ${sessionId} ${server}`, options?.signal);
       return {
         url: URL,
-        complete: (address) => {
+        complete: async (address) => {
           flow.calls.push(`complete ${address}`);
           flow.checkRefusal();
         },

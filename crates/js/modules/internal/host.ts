@@ -128,7 +128,7 @@ export async function createHost(options: HostOptions): Promise<Host> {
       try {
         const answers = await options.onQuestion?.(question);
         if (open()) {
-          sessionRespond([
+          await sessionRespond([
             id,
             update.interactionId,
             answers === undefined ? { kind: "cancelled" } : { kind: "questions", answers: [...answers] },
@@ -137,7 +137,7 @@ export async function createHost(options: HostOptions): Promise<Host> {
       } catch (error) {
         if (!open()) return;
         // The cancel ends the operation that asked.
-        sessionRespond([id, update.interactionId, { kind: "cancelled" }]);
+        await sessionRespond([id, update.interactionId, { kind: "cancelled" }]);
         throw error;
       }
     })();

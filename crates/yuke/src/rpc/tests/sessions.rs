@@ -370,19 +370,20 @@ async fn a_tail_load_sends_the_current_settings_first_and_only_the_last_events()
         .iter()
         .map(|message| message["params"]["update"].clone())
         .collect();
-    assert_eq!(updates[0]["kind"], "settings");
-    assert_eq!(updates[0].get("seq"), None);
-    assert_eq!(updates[0]["folder"], json!(place.work.join("other")));
+    assert_eq!(updates[0], json!({ "kind": "opened" }));
+    assert_eq!(updates[1]["kind"], "settings");
+    assert_eq!(updates[1].get("seq"), None);
+    assert_eq!(updates[1]["folder"], json!(place.work.join("other")));
     assert_eq!(numbers(&updates), [5]);
     let reloaded: Vec<Value> = reloaded
         .messages
         .iter()
         .map(|message| message["params"]["update"].clone())
         .collect();
-    assert_eq!(reloaded[0]["folder"], json!(place.work.join("other")));
+    assert_eq!(reloaded[1]["folder"], json!(place.work.join("other")));
     assert_eq!(numbers(&reloaded), [4, 5]);
     let labels: Vec<String> = empty.messages.iter().filter_map(label).collect();
-    assert_eq!(labels, ["live settings", "state idle", "response"]);
+    assert_eq!(labels, ["opened", "live settings", "state idle", "response"]);
 }
 
 #[tokio::test(flavor = "local")]
@@ -442,7 +443,14 @@ async fn a_load_only_reads_and_waiting_input_blocks_new_settings() {
     let labels: Vec<String> = loaded.messages.iter().filter_map(label).collect();
     assert_eq!(
         labels,
-        ["live settings", "settings", "state idle", "inputAccepted", "response"]
+        [
+            "opened",
+            "live settings",
+            "settings",
+            "state idle",
+            "inputAccepted",
+            "response"
+        ]
     );
     // No turn started: the session is still idle, and the input still waits.
     assert!(

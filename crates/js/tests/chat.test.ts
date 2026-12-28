@@ -300,7 +300,9 @@ test("the questions show the first open one, a cancel answers it once, and a ref
   const second = questions.current;
   // A refused answer leaves the question open for the next answer.
   questions.cancel();
+  await waitForSettled();
   questions.cancel();
+  await waitForSettled();
   assertEquals(
     [first !== undefined, second !== undefined && second !== first, sessions.responses, failures, changes],
     [true, true, [[7, { kind: "cancelled" }]], ["Error: no open question 8", "Error: no open question 8"], 2],

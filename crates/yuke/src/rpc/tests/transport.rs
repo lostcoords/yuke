@@ -307,7 +307,14 @@ async fn a_client_that_ends_its_input_still_gets_its_answers() {
     let labels: Vec<String> = messages.iter().skip(1).filter_map(label).collect();
     assert_eq!(
         labels,
-        ["live settings", "settings", "state idle", "inputAccepted", "response"]
+        [
+            "opened",
+            "live settings",
+            "settings",
+            "state idle",
+            "inputAccepted",
+            "response"
+        ]
     );
     assert_eq!(messages.last().unwrap()["result"], json!({}));
     listening.stop().await;

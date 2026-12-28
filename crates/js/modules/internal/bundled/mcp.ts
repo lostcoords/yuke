@@ -97,10 +97,10 @@ async function openLoginDialog(
             title: "Address of the redirect",
             placeholder: "http://127.0.0.1:…/callback?code=…",
             signal: dialog.signal,
-            onSubmit: (text) => {
+            onSubmit: async (text) => {
               const address = text.trim();
               if (address === "") throw new Error("type the address first");
-              login?.complete(address);
+              await login?.complete(address);
             },
           });
         },

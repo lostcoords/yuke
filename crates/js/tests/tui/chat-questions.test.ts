@@ -243,6 +243,7 @@ test("a late answer gives a notice and the question stays until it closes", asyn
   sessions.state.refuseAnswer = true;
   sessions.push(asked(6, DELETE));
   frame.key("enter");
+  await waitForSettled();
   frame.draw();
   const stays = frame.rows().at(-7);
   sessions.push({ kind: "interactionClosed", interactionId: 6 });

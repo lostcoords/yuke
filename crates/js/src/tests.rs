@@ -181,7 +181,7 @@ impl crate::Sessions for NoSessions {
     ) -> Result<bool, crate::SessionsError> {
         no_sessions()
     }
-    fn respond(
+    async fn respond(
         &self,
         _: yuke_protocol::SessionId,
         _: yuke_protocol::InteractionId,
@@ -189,13 +189,7 @@ impl crate::Sessions for NoSessions {
     ) -> Result<(), crate::SessionsError> {
         no_sessions()
     }
-    fn jobs(&self, _: yuke_protocol::SessionId) -> Result<Vec<yuke_protocol::Job>, crate::SessionsError> {
-        no_sessions()
-    }
     async fn stop_job(&self, _: yuke_protocol::SessionId, _: &str) -> Result<(), crate::SessionsError> {
-        no_sessions()
-    }
-    fn mcp_servers(&self, _: yuke_protocol::SessionId) -> Result<Vec<yuke_protocol::McpServer>, crate::SessionsError> {
         no_sessions()
     }
     async fn close(&self, _: yuke_protocol::SessionId) -> Result<(), crate::SessionsError> {
@@ -251,7 +245,7 @@ impl crate::Sessions for NoSessions {
     ) -> Result<yuke_protocol::McpLoginResult, crate::SessionsError> {
         no_sessions()
     }
-    fn complete_mcp_login(&self, _: yuke_protocol::LoginId, _: &str) -> Result<(), crate::SessionsError> {
+    async fn complete_mcp_login(&self, _: yuke_protocol::LoginId, _: &str) -> Result<(), crate::SessionsError> {
         no_sessions()
     }
     fn cancel_mcp_login(&self, _: yuke_protocol::LoginId) {}
