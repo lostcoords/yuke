@@ -57,6 +57,8 @@ pub(crate) async fn run(machine: Machine, choice: SessionChoice, shutdown: Cance
         terminal.size().map_err(failed("the terminal size"))?.cells,
         Box::new(terminal.writer().map_err(failed("the terminal output"))?),
         terminal.capabilities(),
+        // The host of the terminal shares this thread with the server parts.
+        machine.interrupt.clone(),
     )
     .map_err(failed("the display writer"))?;
     let (end, input_end) = mpsc::unbounded_channel();
@@ -139,11 +141,6 @@ async fn prepare(
     startup: Startup,
 ) -> Result<(Running, Vec<yuke_js::Plugin>), String> {
     let (client, server) = local();
-    let machine = Machine {
-        // The host of the terminal shares this thread with the server parts.
-        interrupt: display.interrupt().clone(),
-        ..machine
-    };
     let cache = machine.paths.cache.join("js");
     let http = Arc::new(machine.http.separate());
     let internal_imports = machine.internal_imports;

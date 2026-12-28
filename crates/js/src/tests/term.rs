@@ -160,7 +160,8 @@ async fn hidden(name: &str) -> Started {
     let folder = folder(name);
     let output = Output::default();
     let size = Size { columns: 20, rows: 3 };
-    let (display, requests) = Display::new(size, Box::new(output.clone()), TRUECOLOR).unwrap();
+    let (display, requests) =
+        Display::new(size, Box::new(output.clone()), TRUECOLOR, crate::Interrupt::default()).unwrap();
     let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
     options.interface = Some(interface(Arc::clone(&display)));
     let (runtime, reports) = Runtime::start(options).await.unwrap();
@@ -302,8 +303,13 @@ async fn a_notice_of_a_session_keeps_its_session_id() {
 
 #[tokio::test(flavor = "local")]
 async fn take_notices_gives_the_waiting_notices_and_drops_the_other_inputs() {
-    let (display, _requests) =
-        Display::new(Size { columns: 20, rows: 3 }, Box::new(Output::default()), TRUECOLOR).unwrap();
+    let (display, _requests) = Display::new(
+        Size { columns: 20, rows: 3 },
+        Box::new(Output::default()),
+        TRUECOLOR,
+        crate::Interrupt::default(),
+    )
+    .unwrap();
     display.send(key('a'));
     display.send(notice(NoticeLevel::Error, "host:yuke", "first"));
     display.send(DisplayInput::Event(Event::Resize(window(30, 4))));
@@ -559,8 +565,13 @@ async fn a_throwing_handler_reports_and_the_next_event_runs() {
 #[tokio::test(flavor = "local")]
 async fn each_event_of_a_batch_comes_alone_with_the_state_of_its_time() {
     let folder = folder("each_event_of_a_batch_comes_alone_with_the_state_of_its_time");
-    let (display, _requests) =
-        Display::new(Size { columns: 20, rows: 3 }, Box::new(Output::default()), TRUECOLOR).unwrap();
+    let (display, _requests) = Display::new(
+        Size { columns: 20, rows: 3 },
+        Box::new(Output::default()),
+        TRUECOLOR,
+        crate::Interrupt::default(),
+    )
+    .unwrap();
     let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
     options.interface = Some(interface(Arc::clone(&display)));
     let (mut runtime, _reports) = Runtime::start(options).await.unwrap();
@@ -682,8 +693,13 @@ async fn a_background_event_comes_only_when_the_class_changes() {
 #[tokio::test(flavor = "local")]
 async fn a_frame_asked_before_the_run_waits_for_it() {
     let folder = folder("a_frame_asked_before_the_run_waits_for_it");
-    let (display, _requests) =
-        Display::new(Size { columns: 20, rows: 3 }, Box::new(Output::default()), TRUECOLOR).unwrap();
+    let (display, _requests) = Display::new(
+        Size { columns: 20, rows: 3 },
+        Box::new(Output::default()),
+        TRUECOLOR,
+        crate::Interrupt::default(),
+    )
+    .unwrap();
     let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
     options.interface = Some(interface(display));
     let (mut runtime, _reports) = Runtime::start(options).await.unwrap();
@@ -791,7 +807,13 @@ async fn image_runtime(name: &str, capabilities: Capabilities) -> (Runtime, Arc<
     let folder = folder(name);
     let output = Output::default();
     let size = Size { columns: 20, rows: 3 };
-    let (display, _requests) = Display::new(size, Box::new(output.clone()), capabilities).unwrap();
+    let (display, _requests) = Display::new(
+        size,
+        Box::new(output.clone()),
+        capabilities,
+        crate::Interrupt::default(),
+    )
+    .unwrap();
     let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
     options.interface = Some(interface(Arc::clone(&display)));
     let (runtime, _reports) = Runtime::start(options).await.unwrap();

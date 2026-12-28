@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
@@ -34,20 +35,30 @@ pub(super) struct Settings {
 pub(super) struct Terminal {
     stop: oneshot::Sender<()>,
     thread: JoinHandle<()>,
+    /// Stops a loop that would keep the thread from the stop.
+    interrupt: Interrupt,
 }
+
+/// The time that the thread has to read a stop before the interrupt stops its JavaScript.
+const STOP_WAIT: Duration = Duration::from_secs(1);
 
 impl Terminal {
     /// Start the thread and its first engine, which draws at once. An error is a text for the user.
     pub(super) async fn start(settings: Settings) -> Result<Terminal, String> {
         let (stop, stopped) = oneshot::channel();
         let (started, start) = oneshot::channel();
+        let interrupt = settings.interface.display.drawing_interrupt().clone();
         let thread = std::thread::Builder::new()
             .name("yuke-terminal".to_owned())
             .stack_size(yuke_js::THREAD_STACK)
             .spawn(move || run(settings, started, stopped))
             .map_err(|error| format!("the thread of the terminal interface did not start: {error}"))?;
         match start.await {
-            Ok(Ok(())) => Ok(Terminal { stop, thread }),
+            Ok(Ok(())) => Ok(Terminal {
+                stop,
+                thread,
+                interrupt,
+            }),
             Ok(Err(text)) => Err(format!("the terminal interface did not start: {text}")),
             Err(_) => Err("the thread of the terminal interface ended at its start".to_owned()),
         }
@@ -55,6 +66,7 @@ impl Terminal {
 
     /// Run the cleanups of the plugins, stop each engine, and end the thread. Its last notices are on the display.
     pub(super) async fn stop(self) {
+        self.interrupt.arm(STOP_WAIT);
         // A thread that panicked reads no stop.
         _ = self.stop.send(());
         let thread = self.thread;
@@ -123,8 +135,7 @@ async fn serve(settings: Settings, started: oneshot::Sender<Result<(), String>>,
             // The engine has no way to the server but its client.
             sessions: Rc::clone(&client) as Rc<dyn Sessions>,
             client: None,
-            // The host waits for this thread only at the end, so its quit needs no interrupt here.
-            interrupt: Interrupt::default(),
+            interrupt: display.drawing_interrupt().clone(),
             http: settings.http,
             interface: Some(settings.interface),
             internal_imports: settings.internal_imports,
@@ -158,6 +169,13 @@ async fn serve(settings: Settings, started: oneshot::Sender<Result<(), String>>,
             return;
         },
     }
+    // The view ends first, so the host writes the notices of the cleanups after the terminal closed.
+    if let Some(current) = &engines.current {
+        // Nothing reads the snapshot of a view at a quit.
+        _ = current.leave().await;
+    }
+    // The cleanups have their own limit.
+    display.drawing_interrupt().disarm();
     engines.stop().await;
 }
 
@@ -340,7 +358,13 @@ mod tests {
     #[test]
     fn a_panic_of_the_thread_quits_the_interface_with_a_notice() {
         let size = Size { columns: 20, rows: 4 };
-        let (display, mut requests) = Display::new(size, Box::new(std::io::sink()), Capabilities::default()).unwrap();
+        let (display, mut requests) = Display::new(
+            size,
+            Box::new(std::io::sink()),
+            Capabilities::default(),
+            Interrupt::default(),
+        )
+        .unwrap();
         let shown = Arc::clone(&display);
 
         let ended = std::thread::spawn(move || {

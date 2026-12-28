@@ -410,3 +410,25 @@ async fn a_background_request_moves_the_running_command_and_the_turn_goes_on() {
     assert!(bodies[3].contains("again\\n[exit code: 0]"), "{}", bodies[3]);
     client.end().await;
 }
+
+#[tokio::test(flavor = "local")]
+async fn a_job_that_ignores_its_stop_holds_the_close_of_the_session_only_for_the_limit() {
+    let place = Place::new("rpc", "a_job_that_ignores_its_stop");
+    job_plugin(&place, 60_000);
+    let (mut client, session) = session_with_a_plugin_job(&place).await;
+
+    let id = client.request("session/close", json!({ "sessionId": session })).await;
+    let messages = tokio::time::timeout(
+        Duration::from_secs(20),
+        client.until(|message| message["id"] == json!(id)),
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        messages.iter().any(|message| message["params"]["text"]
+            == "The work of the plugin in the session did not end in 5 seconds, so yuke goes on without it"),
+        "{messages:?}"
+    );
+    client.end().await;
+}

@@ -1,6 +1,7 @@
 // The part of each plugin in each open session: its scope, its tools and hooks, and the runs of the hook points.
 
 import type { TextAnswer } from "yuke:ai";
+import { endsInTime, STOPPED } from "yuke:internal/closing";
 import { defineTool } from "yuke:internal/define";
 import { hostOperation, hostSignal, underSignal, underStop } from "yuke:internal/events";
 import { failureOf, stackOf } from "yuke:internal/failure";
@@ -79,6 +80,8 @@ interface Scope {
   settled: Promise<Cleanup | undefined>;
   /** Run `cleanup`. A failure is a notice. */
   readonly clean: (cleanup: Cleanup) => Promise<void>;
+  /** Tell the user a failure of the plugin. */
+  readonly report: (message: string) => void;
 }
 
 /** A running job of a scope, as the close of the session needs it. */
@@ -87,6 +90,8 @@ interface ScopeJob {
   readonly stop: () => void;
   /** Settles when the work of the job ends. */
   readonly ended: Promise<void>;
+  /** End the job now. The work can still run, and its report is dropped. */
+  readonly abandon: () => void;
 }
 
 /** What the native `startJob` gives. */
@@ -651,10 +656,21 @@ function hookFailure(point: string, plugin: string, error: unknown): Error {
 
 /**
  * Close the open session `open`: mark each scope closed, stop each job, abort each signal, await each cleanup, and await
- * the work of each job. The close waits for each `session` and each work to settle, also one that ignores the abort. A
- * failed cleanup sends a notice.
+ * the work of each job. A plugin that ignores the abort has the time limit of `endsInTime`. A cleanup that fails or takes
+ * too long gives a notice. A second close waits for the first.
  */
-export async function closeSession(open: number): Promise<void> {
+export function closeSession(open: number): Promise<void> {
+  const running = closes.get(open);
+  if (running !== undefined) return running;
+  const close = endSession(open).finally(() => closes.delete(open));
+  closes.set(open, close);
+  return close;
+}
+
+/** The close of each session that closes now, by the open number of the host. */
+const closes = new Map<number, Promise<void>>();
+
+async function endSession(open: number): Promise<void> {
   const state = opens.get(open);
   if (state === undefined) return;
   opens.delete(open);
@@ -668,10 +684,15 @@ export async function closeSession(open: number): Promise<void> {
   }
   await Promise.all(
     state.scopes.map(async (scope) => {
-      const cleanup = await scope.settled;
-      if (cleanup !== undefined) await scope.clean(cleanup);
-      // The work of a job can use what the cleanup leaves, so the close waits for it.
-      await Promise.all([...scope.jobs].map((job) => job.ended));
+      const inTime = await endsInTime(async () => {
+        const cleanup = await scope.settled;
+        if (cleanup !== undefined) await scope.clean(cleanup);
+        // The work of a job can use what the cleanup leaves, so the close waits for it.
+        await Promise.all([...scope.jobs].map((job) => job.ended));
+      });
+      if (inTime) return;
+      scope.report(`The work of the plugin in the session ${STOPPED}`);
+      for (const job of [...scope.jobs]) job.abandon();
     }),
   );
 }
@@ -708,6 +729,7 @@ function start(opened: OpenRequest, entry: SessionExport): Scope {
     plugin,
     closed: false,
     abort,
+    report,
     toolChanges: [],
     jobs: new Set(),
     requests: new Map(),
@@ -754,7 +776,7 @@ function start(opened: OpenRequest, entry: SessionExport): Scope {
       else outcome.resolve({ kind: "completed", report });
     };
     const workEnded = Promise.withResolvers<void>();
-    const running: ScopeJob = { stop: native.stop, ended: workEnded.promise };
+    const running: ScopeJob = { stop: native.stop, ended: workEnded.promise, abandon: () => finish(undefined) };
     scope.jobs.add(running);
     signal.addEventListener("abort", stop, { once: true });
     call?.addEventListener("abort", cancel, { once: true });

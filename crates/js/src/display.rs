@@ -11,8 +11,8 @@ use std::time::Duration;
 use image::RgbaImage;
 use serde::Serialize;
 use tokio::sync::{Notify, mpsc, oneshot};
-use yuke_protocol::{NoticeParams, SessionId};
-use yuke_term::{Capabilities, Event, Pixels, Rgb, Screen, Size};
+use yuke_protocol::{NoticeLevel, NoticeParams, SessionId};
+use yuke_term::{Capabilities, Code, Event, Modifiers, Pixels, Rgb, Screen, Size};
 
 use crate::runtime::Interrupt;
 
@@ -41,6 +41,9 @@ pub struct Startup {
 
 /// The time that the host has to take a quit before the interrupt stops the JavaScript of its thread.
 const QUIT_WAIT: Duration = Duration::from_secs(1);
+
+/// The time that the frame loop has to take a ctrl+c before the interrupt stops the JavaScript of its thread.
+const BREAK_WAIT: Duration = Duration::from_secs(2);
 
 /// What the host gives the display.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +92,8 @@ pub struct Display {
     server_reload: Notify,
     /// Stops the engine that holds the thread of the host after a quit.
     interrupt: Interrupt,
+    /// Stops the engine that draws when it does not take a ctrl+c.
+    drawing_interrupt: Interrupt,
 }
 
 /// The light or dark class of a terminal background.
@@ -220,6 +225,7 @@ impl Display {
         size: Size,
         output: Box<dyn Write + Send>,
         capabilities: Capabilities,
+        interrupt: Interrupt,
     ) -> io::Result<(Arc<Self>, mpsc::UnboundedReceiver<DisplayRequest>)> {
         let device = output;
         let (requests, received) = mpsc::unbounded_channel();
@@ -255,7 +261,8 @@ impl Display {
             requests,
             reload: Notify::new(),
             server_reload: Notify::new(),
-            interrupt: Interrupt::default(),
+            interrupt,
+            drawing_interrupt: Interrupt::default(),
         });
         let weak = Arc::downgrade(&display);
         thread::Builder::new()
@@ -266,6 +273,13 @@ impl Display {
 
     /// Give `input` to the frame loop. A call from any thread works.
     pub fn send(&self, input: DisplayInput) {
+        if let DisplayInput::Event(Event::Key(key)) = &input
+            && key.code == Code::Char('c')
+            && key.modifiers == Modifiers::CTRL
+        {
+            // A loop of a plugin blocks each key of the user, and this one is the way out.
+            self.drawing_interrupt.arm(BREAK_WAIT);
+        }
         lock(&self.inputs).push_back(input);
         self.arrived.notify_one();
     }
@@ -313,6 +327,11 @@ impl Display {
         &self.interrupt
     }
 
+    /// The interrupt of the engine that draws on this display.
+    pub fn drawing_interrupt(&self) -> &Interrupt {
+        &self.drawing_interrupt
+    }
+
     /// Ask the host to quit, and to write `text` after it restores the terminal.
     pub fn quit(&self, text: Option<String>) {
         self.interrupt.arm(QUIT_WAIT);
@@ -325,7 +344,17 @@ impl Display {
     }
 
     pub(crate) fn take_inputs(&self) -> VecDeque<DisplayInput> {
-        std::mem::take(&mut lock(&self.inputs))
+        let mut inputs = std::mem::take(&mut *lock(&self.inputs));
+        if self.drawing_interrupt.disarm() {
+            inputs.push_front(DisplayInput::Notice(NoticeParams {
+                session_id: None,
+                level: NoticeLevel::Error,
+                source: "host:yuke".to_owned(),
+                text: "A plugin blocked the interface, and ctrl+c stopped its code. /reload tui starts it again."
+                    .to_owned(),
+            }));
+        }
+        inputs
     }
 
     pub(crate) fn frame(&self) -> MutexGuard<'_, Frame> {

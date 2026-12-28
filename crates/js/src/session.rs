@@ -241,7 +241,7 @@ impl ScriptSession {
     }
 
     /// Close the session: its tools stop at once, each signal of its plugins aborts, and the close waits for each
-    /// cleanup. A second close, and the drop after a close, do nothing.
+    /// cleanup for at most 5 seconds. A second close waits for the first, and the drop after a close does nothing.
     ///
     /// # Errors
     ///
@@ -249,7 +249,7 @@ impl ScriptSession {
     pub async fn close(&self) -> Result<(), Error> {
         let open = self.open;
         self.access
-            .run(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
+            .run_close(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
                 let promise = start_close(&ctx, &registry, open)?;
                 caught(&ctx, promise.into_future::<()>().await)
             })

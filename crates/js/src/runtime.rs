@@ -49,17 +49,57 @@ impl Interrupt {
         *self.at() = Some(Instant::now() + wait);
     }
 
-    /// Let the JavaScript run again.
-    pub fn disarm(&self) {
-        *self.at() = None;
+    /// Let the JavaScript run again. Return whether the interrupt was due, so that it can have stopped JavaScript.
+    pub fn disarm(&self) -> bool {
+        self.at().take().is_some_and(|at| Instant::now() >= at)
     }
 
-    fn due(&self) -> bool {
+    /// Whether the JavaScript stops now.
+    pub fn is_due(&self) -> bool {
         self.at().is_some_and(|at| Instant::now() >= at)
     }
 
     fn at(&self) -> MutexGuard<'_, Option<Instant>> {
         crate::display::lock(&self.0)
+    }
+}
+
+/// Stops a loop in the work of a plugin at a close. Any other stretch of JavaScript is short, so it goes on.
+#[derive(Debug, Default)]
+pub(crate) struct CloseLimit {
+    /// The time of the stop, and the length of the limit.
+    due: Cell<Option<(Instant, Duration)>>,
+    /// The closes that run now.
+    running: Cell<usize>,
+    /// The stops so far.
+    stops: Cell<u64>,
+}
+
+impl CloseLimit {
+    pub(crate) fn start(&self, limit: Duration) {
+        self.running.set(self.running.get() + 1);
+        self.due.set(Some((Instant::now() + limit, limit)));
+    }
+
+    pub(crate) fn end(&self) {
+        self.running.set(self.running.get().saturating_sub(1));
+        if self.running.get() == 0 {
+            self.due.set(None);
+        }
+    }
+
+    /// Whether the stretch that runs now must stop. The next one has the whole limit again.
+    fn stops_now(&self) -> bool {
+        let Some((at, limit)) = self.due.get() else {
+            return false;
+        };
+        let now = Instant::now();
+        if now < at {
+            return false;
+        }
+        self.due.set(Some((now + limit, limit)));
+        self.stops.set(self.stops.get() + 1);
+        true
     }
 }
 
@@ -373,6 +413,26 @@ impl EngineAccess {
         .await?;
         answer.await.map_err(|_| Error::Stopped)?
     }
+
+    /// [`EngineAccess::run`] for `f`, which starts a close or waits for the one that runs. The stop of a loop at the
+    /// [`CloseLimit`] also fails the wait of `f`, so `f` then runs again.
+    pub(crate) async fn run_close<F>(&self, f: F) -> Result<(), Error>
+    where
+        F: for<'js> AsyncFnOnce(Ctx<'js>, Rc<Registry>) -> Result<(), Error> + Clone + 'static,
+    {
+        let stops = || {
+            self.engine
+                .upgrade()
+                .map(|engine| engine.registry.close_limit.stops.get())
+        };
+        loop {
+            let before = stops();
+            match self.run(f.clone()).await {
+                Err(Error::Stopped) if stops().is_some_and(|now| Some(now) != before) => {}
+                closed => return closed,
+            }
+        }
+    }
 }
 
 async fn drive_engine(engine: Rc<Engine>, mut stopped: oneshot::Receiver<()>, reports: mpsc::UnboundedSender<Report>) {
@@ -447,9 +507,14 @@ impl Engine {
             .await;
         // The engine asks once for each 10,000 interrupt checks.
         let interrupt = options.interrupt.clone();
+        let registry = Rc::new(Registry::new(Rc::clone(&options.processes)));
+        let close_limit = Rc::clone(&registry.close_limit);
         runtime
             .set_interrupt_handler(Some(Box::new(move || {
-                stopping.get() || interrupt.due() || deadline.get().is_some_and(|deadline| Instant::now() >= deadline)
+                stopping.get()
+                    || interrupt.is_due()
+                    || close_limit.stops_now()
+                    || deadline.get().is_some_and(|deadline| Instant::now() >= deadline)
             })))
             .await;
 
@@ -463,7 +528,6 @@ impl Engine {
 
         let context = AsyncContext::full(&runtime).await.map_err(engine_error)?;
         let timers = Rc::new(Timers::default());
-        let registry = Rc::new(Registry::new(Rc::clone(&options.processes)));
         let frames = Rc::new(Frames::new(options.interface.clone()));
         let engine = Self {
             context,

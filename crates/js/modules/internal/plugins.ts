@@ -1,4 +1,5 @@
 import { checkArguments } from "yuke:internal/arguments";
+import { endsInTime, STOPPED } from "yuke:internal/closing";
 import { hostSignal } from "yuke:internal/events";
 import { addListener } from "yuke:internal/facts";
 import { failureOf } from "yuke:internal/failure";
@@ -162,7 +163,8 @@ export async function load(spec: PluginSpec): Promise<boolean> {
 
 /**
  * Close the loaded plugins after each session closed: abort each signal, then await the cleanup of each `apply`, newest
- * plugin first. A failed cleanup sends a notice, and the next cleanup still runs. A second close waits for the first.
+ * plugin first. A cleanup that fails or takes too long gives a notice, and the next cleanup still runs. A second close
+ * waits for the first.
  */
 export function closePlugins(): Promise<void> {
   closing ??= cleanPlugins();
@@ -174,7 +176,10 @@ let closing: Promise<void> | undefined;
 async function cleanPlugins(): Promise<void> {
   const plugins = loaded.splice(0).reverse();
   for (const { plugin, abort } of plugins) abort(`the runtime of plugin ${plugin} closed`);
-  for (const { plugin, cleanup } of plugins) if (cleanup !== undefined) await clean(plugin, cleanup);
+  for (const { plugin, cleanup } of plugins) {
+    if (cleanup === undefined || (await endsInTime(() => clean(plugin, cleanup)))) continue;
+    notify(plugin, "error", `The cleanup of the plugin ${STOPPED}`, undefined);
+  }
 }
 
 /** Run the cleanup of the `apply` of `plugin`. A failure is a notice. */

@@ -14,6 +14,7 @@ use yuke_protocol::{ModelReference, SessionId, SessionSettings, SessionState, Se
 use yuke_term::{Capabilities, Code, Event, Key, Modifiers, Size};
 
 use super::{Running, prepare};
+use crate::app::Machine;
 use crate::testing::{Place, with_key};
 
 /// An output that keeps what the frames write.
@@ -113,6 +114,7 @@ fn display_with_requests() -> (Arc<Display>, Output, mpsc::UnboundedReceiver<Dis
             truecolor: true,
             ..Capabilities::default()
         },
+        yuke_js::Interrupt::default(),
     )
     .unwrap();
     (display, output, requests)
@@ -141,7 +143,11 @@ async fn started_with(
         session_id: session,
         version: env!("YUKE_VERSION").to_owned(),
     };
-    let machine = place.machine(Box::new(with_key), transport);
+    let machine = Machine {
+        // As in `run`, a quit of the display stops the server parts.
+        interrupt: display.interrupt().clone(),
+        ..place.machine(Box::new(with_key), transport)
+    };
     let store = crate::app::open_store(&place.paths.data).await.unwrap();
     let (interface, plugins) = prepare(display, machine, store, startup).await.unwrap();
     interface.app.load_plugins(plugins).await;
@@ -868,4 +874,147 @@ async fn until(mut holds: impl AsyncFnMut() -> bool) {
     })
     .await
     .unwrap();
+}
+
+/// Start the plugin `stuck` with the parts `parts`, stop the interface, and give the time of the stop and the notices.
+async fn stop_with(name: &str, parts: &[(&str, &str)]) -> (Duration, Vec<String>) {
+    let place = Place::new("tui", name);
+    place.plugin_parts("stuck", parts);
+    banner(&place, "ready");
+    std::fs::write(
+        place.paths.config.join("config.json"),
+        r#"{ "plugins": ["stuck", "banner"] }"#,
+    )
+    .unwrap();
+    let (display, output) = display();
+    let interface = started(&place, &display).await;
+    output.shows("ready").await;
+    let start = std::time::Instant::now();
+    tokio::time::timeout(Duration::from_secs(30), interface.stop())
+        .await
+        .expect("the stop never ends");
+    let notices = display.take_notices().into_iter();
+    (
+        start.elapsed(),
+        notices
+            .map(|notice| format!("{}: {}", notice.source, notice.text))
+            .collect(),
+    )
+}
+
+const LATE: &str = "stuck: The cleanup of the plugin did not end in 5 seconds, so yuke goes on without it";
+
+#[tokio::test(flavor = "local")]
+async fn a_stop_goes_on_after_the_limit_of_a_cleanup_that_never_ends_in_each_part() {
+    let waits = "export function apply() { return () => new Promise(() => {}); }";
+
+    let (took, notices) = stop_with("cleanup_waits", &[("server", waits), ("tui", waits)]).await;
+
+    assert_eq!(notices, [LATE, LATE]);
+    assert!(took >= Duration::from_secs(10), "{took:?}");
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_stop_goes_on_after_the_limit_of_a_cleanup_that_loops_in_each_part() {
+    let loops = "export function apply() { return () => { while (true) {} }; }";
+
+    let (_, notices) = stop_with("cleanup_loops", &[("server", loops), ("tui", loops)]).await;
+
+    assert_eq!(notices, [LATE, LATE]);
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_loop_after_an_await_in_a_cleanup_stops_at_the_limit_and_the_next_cleanup_still_runs() {
+    let place = Place::new("tui", "cleanup_loops_late");
+    let ended = place.work.join("ended");
+    // The cleanups run from the newest plugin to the oldest.
+    place.plugin(
+        "older",
+        &format!(
+            "import {{ writeTextFile }} from 'yuke:fs';
+             export function apply() {{ return () => writeTextFile('{}', 'the cleanup ran'); }}",
+            ended.display()
+        ),
+    );
+    place.plugin(
+        "stuck",
+        "export function apply() { return async () => { await new Promise((done) => setTimeout(done, 5)); while (true) {} }; }",
+    );
+    std::fs::write(
+        place.paths.config.join("config.json"),
+        r#"{ "plugins": ["older", "stuck"] }"#,
+    )
+    .unwrap();
+    let (display, _output) = display();
+    let interface = started(&place, &display).await;
+
+    tokio::time::timeout(Duration::from_secs(30), interface.stop())
+        .await
+        .unwrap();
+
+    assert_eq!(std::fs::read_to_string(&ended).unwrap(), "the cleanup ran");
+}
+
+#[tokio::test(flavor = "local")]
+async fn ctrl_c_stops_a_loop_of_a_terminal_part_and_the_interface_takes_keys_again() {
+    let place = Place::new("tui", "terminal_loop");
+    let looping = place.work.join("looping");
+    place.tui_plugin(
+        "stuck",
+        &format!(
+            "import {{ writeTextFile }} from 'yuke:fs';
+             export function apply(ctx) {{
+               ctx.tui.commands.add({{ name: 'loop', slash: 'loop', run: () => {{
+                 void writeTextFile('{}', '').then(() => {{ while (true) {{}} }});
+               }} }});
+             }}",
+            looping.display()
+        ),
+    );
+    banner(&place, "ready");
+    std::fs::write(
+        place.paths.config.join("config.json"),
+        r#"{ "plugins": ["stuck", "banner"] }"#,
+    )
+    .unwrap();
+    let (display, output) = display();
+    let interface = started(&place, &display).await;
+    output.shows("ready").await;
+    display.send(DisplayInput::Event(Event::Paste("/loop".to_owned())));
+    display.send(DisplayInput::Event(Event::Key(Key::new(Code::Enter))));
+    until(async || looping.exists()).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    display.send(DisplayInput::Event(Event::Key(Key {
+        modifiers: Modifiers::CTRL,
+        ..Key::new(Code::Char('c'))
+    })));
+    display.send(DisplayInput::Event(Event::Paste("typed after the loop".to_owned())));
+
+    output.contains("typed after the loop").await;
+    output.contains("A plugin blocked the interface").await;
+    interface.stop().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_stop_ends_a_loop_of_a_terminal_part() {
+    let place = Place::new("tui", "terminal_loop_at_stop");
+    let looping = place.work.join("looping");
+    place.tui_plugin(
+        "stuck",
+        &format!(
+            "import {{ writeTextFile }} from 'yuke:fs';
+             export function apply() {{ void writeTextFile('{}', '').then(() => {{ while (true) {{}} }}); }}",
+            looping.display()
+        ),
+    );
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["stuck"] }"#).unwrap();
+    let (display, _output) = display();
+    let interface = started(&place, &display).await;
+    until(async || looping.exists()).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    tokio::time::timeout(Duration::from_secs(4), interface.stop())
+        .await
+        .unwrap();
 }

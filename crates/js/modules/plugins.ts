@@ -873,7 +873,8 @@ export interface SessionContext<O = Record<string, never>> {
 
 /**
  * The `apply` export of a server part. It runs once per runtime.
- * - The close of the runtime awaits its cleanup after each session closed, newest plugin first, with no time limit.
+ * - The close of the runtime awaits its cleanup after each session closed, newest plugin first. A cleanup has 5 seconds. Then a
+ *   notice names the plugin, and yuke goes on without it.
  * - A plugin that fails to load after its `apply` returned still runs the cleanup.
  */
 export type ServerApply<O = Record<string, never>> = (
@@ -885,7 +886,7 @@ export type TuiApply<O = Record<string, never>> = (
   ctx: TuiContext<O>,
 ) => undefined | Cleanup | Promise<undefined | Cleanup>;
 
-/** What `apply` or `session` can return: the work that the close awaits. A throw is a notice. */
+/** What `apply` or `session` can return: the work that the close awaits for at most 5 seconds. A throw is a notice. */
 export type Cleanup = () => void | Promise<void>;
 
 /**

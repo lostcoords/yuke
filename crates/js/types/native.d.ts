@@ -619,6 +619,12 @@ declare module "yuke:internal/native" {
   export const serverSessions: SessionNatives;
   /** The functions of the terminal parts: they go through the client of the server. */
   export const clientSessions: SessionNatives;
+  /**
+   * Stop a stretch of JavaScript that still runs `ms` milliseconds from now, until `closeLimitEnd`. Each start needs one
+   * end.
+   */
+  export function closeLimitStart(ms: number): void;
+  export function closeLimitEnd(): void;
   /** Settles after the listeners of the views and of the facts got each event so far. */
   export function delivered(): Promise<void>;
   /** Deliver the events of the views of this runtime to `deliver` with each view key. Call it once. */

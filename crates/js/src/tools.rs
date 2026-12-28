@@ -22,6 +22,7 @@ use crate::error::{Error, caught};
 use crate::models::Attachment;
 use crate::native::{Operation, call};
 use crate::processes::Processes;
+use crate::runtime::CloseLimit;
 use crate::runtime::EngineAccess;
 
 /// What the tools of one session need from the consumer. One process can serve sessions of several workspaces at
@@ -142,6 +143,8 @@ pub(crate) struct Registry {
     /// The open number of each open session.
     opens: RefCell<HashSet<u64>>,
     last_open: Cell<u64>,
+    /// Stops a loop in the work of a plugin at a close.
+    pub(crate) close_limit: Rc<CloseLimit>,
 }
 
 /// The plugin and open session of a tool change. A built-in has no owner.
@@ -201,6 +204,7 @@ impl Registry {
             last_id: Cell::default(),
             opens: RefCell::default(),
             last_open: Cell::default(),
+            close_limit: Rc::default(),
         }
     }
     /// Add a tool change. An invalid name or a reserved name fails with its error text.

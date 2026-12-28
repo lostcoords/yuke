@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
-use tokio::signal::unix::{Signal, SignalKind, signal};
+use tokio::signal::unix::{SignalKind, signal};
 use yuke_ai::oauth::PendingLogin;
 use yuke_engine::{CancellationToken, TurnEnd};
 use yuke_protocol::{CheckPluginsResult, LockedPlugin, PluginLog, PluginTarget, ReasoningSelection, SessionId};
@@ -39,6 +39,8 @@ use crate::paths::Paths;
 use crate::plugins::{Failure, manager};
 use crate::print::{Finished, SessionChoice, Task};
 use crate::providers::Providers;
+use tokio::sync::{mpsc, oneshot};
+use yuke_js::Interrupt;
 
 /// The user agent of each HTTP request of yuke.
 const USER_AGENT: &str = concat!("yuke/", env!("YUKE_VERSION"));
@@ -296,8 +298,9 @@ fn run() -> ExitCode {
 
 /// Run `task`, write its answer or its `--json` report, and answer the exit status.
 async fn print_task(task: &Task, json: bool) -> Result<ExitCode, String> {
-    let cancellation_token = CancellationToken::new();
-    match run_until_signal(run_here(task, cancellation_token.clone()), &cancellation_token).await? {
+    let (cancellation_token, interrupt) = (CancellationToken::new(), Interrupt::default());
+    let ran = run_here(task, interrupt.clone(), cancellation_token.clone());
+    match run_until_signal(ran, &cancellation_token, interrupt).await? {
         Signaled::Ended(finished, signal_number) => {
             let finished = finished?;
             write_output(&finished, json).map_err(|error| format!("yuke could not write the output: {error}"))?;
@@ -498,10 +501,10 @@ fn confirm(question: &str) -> Result<bool, String> {
 
 /// Log in to the provider `id`.
 async fn login(id: &str) -> Result<ExitCode, String> {
-    let machine = machine()?;
+    let machine = machine(Interrupt::default())?;
     let providers = Providers::load(&machine.paths.config)?;
     let (provider, flow) = providers.login(id)?;
-    let mut signals = Signals::new()?;
+    let mut signals = Signals::new(Interrupt::default()).await?;
     let show = |pending: &PendingLogin| {
         warn(&format!(
             "open {} and confirm the code {} (enter it if the page asks)",
@@ -522,7 +525,7 @@ async fn login(id: &str) -> Result<ExitCode, String> {
 /// Remove the stored login or API key of the provider `id` from `auth.json`. A running server keeps the token of
 /// `credential/update` and finishes its logins.
 async fn logout(id: &str) -> Result<ExitCode, String> {
-    let machine = machine()?;
+    let machine = machine(Interrupt::default())?;
     let providers = Providers::load(&machine.paths.config)?;
     let provider = providers.get(id)?;
     auth::logout(id, machine.paths.data.clone())
@@ -535,16 +538,16 @@ async fn logout(id: &str) -> Result<ExitCode, String> {
 /// Serve the protocol on the Unix socket at `listen`, or else on stdin and stdout. A signal ends each server, and the
 /// end of stdin ends the server on stdin and stdout. A signal exits with 128 plus its number.
 async fn serve_rpc(listen: Option<PathBuf>) -> Result<ExitCode, String> {
-    let shutdown = CancellationToken::new();
+    let (shutdown, interrupt) = (CancellationToken::new(), Interrupt::default());
     let served = async {
-        let machine = machine()?;
+        let machine = machine(interrupt.clone())?;
         let clients = match listen {
             Some(path) => rpc::Clients::Socket(rpc::Socket::bind(&path)?),
             None => rpc::Clients::One(rpc::Stream::new(tokio::io::stdin(), tokio::io::stdout())),
         };
         rpc::serve(machine, DRAIN_LIMIT, clients, shutdown.clone().cancelled_owned()).await
     };
-    match run_until_signal(served, &shutdown).await? {
+    match run_until_signal(served, &shutdown, interrupt.clone()).await? {
         Signaled::Ended(ended, signal_number) => {
             ended?;
             Ok(signal_number.map_or(ExitCode::SUCCESS, signal_exit))
@@ -555,8 +558,9 @@ async fn serve_rpc(listen: Option<PathBuf>) -> Result<ExitCode, String> {
 
 /// Run the terminal interface until a quit or a signal. Its chat shows the session of `session`.
 async fn run_tui(session: SessionChoice) -> Result<ExitCode, String> {
-    let shutdown = CancellationToken::new();
-    match run_until_signal(tui::run(machine()?, session, shutdown.clone()), &shutdown).await? {
+    let (shutdown, interrupt) = (CancellationToken::new(), Interrupt::default());
+    let ran = tui::run(machine(interrupt.clone())?, session, shutdown.clone());
+    match run_until_signal(ran, &shutdown, interrupt).await? {
         Signaled::Ended(ended, signal_number) => {
             ended?;
             Ok(signal_number.map_or(ExitCode::SUCCESS, signal_exit))
@@ -566,8 +570,12 @@ async fn run_tui(session: SessionChoice) -> Result<ExitCode, String> {
 }
 
 /// Run `task` on this machine, in the current folder.
-async fn run_here(task: &Task, cancellation_token: CancellationToken) -> Result<Finished, String> {
-    let machine = machine()?;
+async fn run_here(
+    task: &Task,
+    interrupt: Interrupt,
+    cancellation_token: CancellationToken,
+) -> Result<Finished, String> {
+    let machine = machine(interrupt)?;
     let cwd = std::env::current_dir()
         .and_then(std::fs::canonicalize)
         .map_err(|error| format!("the current folder: {error}"))?;
@@ -575,7 +583,7 @@ async fn run_here(task: &Task, cancellation_token: CancellationToken) -> Result<
 }
 
 /// The facts of this machine: its environment, its folders, and an HTTP transport.
-fn machine() -> Result<Machine, String> {
+fn machine(interrupt: Interrupt) -> Result<Machine, String> {
     let (paths, home) = environment_paths()?;
     let http = Arc::new(http_client());
     Ok(Machine {
@@ -585,7 +593,7 @@ fn machine() -> Result<Machine, String> {
         transport: Arc::clone(&http) as Arc<dyn yuke_ai::transport::Transport>,
         exchange: Arc::clone(&http) as Arc<dyn yuke_ai::transport::Exchange>,
         http,
-        interrupt: yuke_js::Interrupt::default(),
+        interrupt,
         internal_imports: false,
         test: None,
     })
@@ -617,32 +625,86 @@ fn signal_exit(number: u8) -> ExitCode {
     ExitCode::from(128 + number)
 }
 
-/// The termination signals: SIGINT, SIGTERM, and SIGHUP. The handlers start at the creation, and they replace the
-/// default exit for the rest of the process.
+/// The termination signals: SIGINT, SIGTERM, and SIGHUP. They replace the default exit for the rest of the process. A
+/// thread of its own waits for them, because a loop in a plugin can hold the thread that runs the operation.
 struct Signals {
-    interrupt: Signal,
-    terminate: Signal,
-    hangup: Signal,
+    numbers: mpsc::UnboundedReceiver<u8>,
+    interrupt: Interrupt,
 }
 
+/// The time that the operation has to take a signal before the interrupt stops the JavaScript of its thread.
+const SIGNAL_WAIT: Duration = Duration::from_secs(1);
+
 impl Signals {
-    fn new() -> Result<Self, String> {
+    /// Start the handlers. `interrupt` stops the JavaScript on the thread that reads [`Signals::next`].
+    async fn new(interrupt: Interrupt) -> Result<Self, String> {
+        let (sender, numbers) = mpsc::unbounded_channel();
+        let (started, start) = oneshot::channel();
+        let armed = interrupt.clone();
         let failure = |error: io::Error| format!("the signal handlers did not start: {error}");
-        Ok(Self {
-            interrupt: signal(SignalKind::interrupt()).map_err(failure)?,
-            terminate: signal(SignalKind::terminate()).map_err(failure)?,
-            hangup: signal(SignalKind::hangup()).map_err(failure)?,
-        })
+        std::thread::Builder::new()
+            .name("yuke-signals".to_owned())
+            .spawn(move || wait_for_signals(&sender, &armed, started))
+            .map_err(failure)?;
+        match start.await {
+            Ok(started) => started.map_err(failure)?,
+            Err(_) => return Err("the thread of the signal handlers ended at its start".to_owned()),
+        }
+        Ok(Self { numbers, interrupt })
     }
 
     /// Wait for the next signal, and answer its number.
     async fn next(&mut self) -> u8 {
-        tokio::select! {
-            _ = self.interrupt.recv() => 2,
-            _ = self.terminate.recv() => 15,
-            _ = self.hangup.recv() => 1,
-        }
+        let Some(number) = self.numbers.recv().await else {
+            // The thread ends only after this receiver.
+            return std::future::pending().await;
+        };
+        self.interrupt.disarm();
+        number
     }
+}
+
+/// Send the number of each signal to `numbers`, until its receiver drops.
+fn wait_for_signals(
+    numbers: &mpsc::UnboundedSender<u8>,
+    interrupt: &Interrupt,
+    started: oneshot::Sender<io::Result<()>>,
+) {
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_io().build() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            // The caller waits for the answer.
+            _ = started.send(Err(error));
+            return;
+        }
+    };
+    runtime.block_on(async {
+        let handlers = [
+            (SignalKind::interrupt(), 2),
+            (SignalKind::terminate(), 15),
+            (SignalKind::hangup(), 1),
+        ]
+        .map(|(kind, number)| signal(kind).map(|handler| (handler, number)));
+        let [mut first, mut second, mut third] = match handlers {
+            [Ok(first), Ok(second), Ok(third)] => [first, second, third],
+            [Err(error), ..] | [_, Err(error), _] | [.., Err(error)] => {
+                _ = started.send(Err(error));
+                return;
+            }
+        };
+        _ = started.send(Ok(()));
+        loop {
+            let number = tokio::select! {
+                _ = first.0.recv() => first.1,
+                _ = second.0.recv() => second.1,
+                _ = third.0.recv() => third.1,
+                () = numbers.closed() => return,
+            };
+            // The arm comes first, because the receiver disarms it.
+            interrupt.arm(SIGNAL_WAIT);
+            _ = numbers.send(number);
+        }
+    });
 }
 
 /// How an operation under the termination signals ended.
@@ -656,7 +718,7 @@ enum Signaled<T> {
 
 /// Run `operation` to its end. The first termination signal cancels `cancellation_token`, and `operation` still runs
 /// to its end. A second signal drops `operation`: the user stops an end that does not come, such as a cleanup of a
-/// plugin that waits forever.
+/// plugin that waits forever. `interrupt` stops the JavaScript that keeps `operation` from the signal.
 ///
 /// # Errors
 ///
@@ -664,8 +726,9 @@ enum Signaled<T> {
 async fn run_until_signal<T>(
     operation: impl Future<Output = T>,
     cancellation_token: &CancellationToken,
+    interrupt: Interrupt,
 ) -> Result<Signaled<T>, String> {
-    let mut signals = Signals::new()?;
+    let mut signals = Signals::new(interrupt).await?;
     tokio::pin!(operation);
     let number = tokio::select! {
         output = &mut operation => return Ok(Signaled::Ended(output, None)),
@@ -706,12 +769,33 @@ mod tests {
         };
 
         let (ran, ()) = tokio::join!(
-            run_until_signal(std::future::pending::<()>(), &cancellation_token),
+            run_until_signal(std::future::pending::<()>(), &cancellation_token, Interrupt::default()),
             send
         );
 
         assert!(matches!(ran, Ok(Signaled::Stopped(1))), "{ran:?}");
         assert!(cancellation_token.is_cancelled());
+    }
+
+    #[tokio::test(flavor = "local")]
+    async fn a_signal_arms_the_interrupt_also_while_the_operation_blocks_its_thread() {
+        let interrupt = Interrupt::default();
+        let armed = interrupt.clone();
+        let blocked = async move {
+            let pid = std::process::id().to_string();
+            let sent = std::process::Command::new("kill").args(["-HUP", &pid]).status();
+            assert!(sent.unwrap().success());
+            let start = std::time::Instant::now();
+            while !armed.is_due() && start.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            armed.is_due()
+        };
+        let cancellation_token = CancellationToken::new();
+
+        let ran = run_until_signal(blocked, &cancellation_token, interrupt.clone()).await;
+
+        assert!(matches!(ran, Ok(Signaled::Ended(true, _))), "{ran:?}");
     }
 
     #[test]

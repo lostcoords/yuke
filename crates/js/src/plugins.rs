@@ -4,11 +4,12 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use rquickjs::{Ctx, Function, IntoJs, Module, Object, Promise};
 
 use crate::error::{Error, caught};
-use crate::tools::Json;
+use crate::tools::{Json, Registry};
 use crate::{Handle, Runtime};
 
 /// The name of the internal module that loads a plugin.
@@ -156,7 +157,7 @@ impl Runtime {
 
 impl Handle {
     /// Close the loaded plugins: abort the signal of each one, then await the cleanup of each `apply`, newest plugin
-    /// first, with no time limit. A failed cleanup is a notice. Call it after each session closed, before
+    /// first. Each cleanup has 5 seconds. A cleanup that fails or takes longer is a notice. Call it after each session closed, before
     /// [`Runtime::shutdown`]; a second call waits for the first.
     ///
     /// # Errors
@@ -164,7 +165,7 @@ impl Handle {
     /// Returns [`Error::Stopped`] when the engine task has ended or ends during the close.
     pub async fn close_plugins(&self) -> Result<(), Error> {
         self.access
-            .run(async move |ctx: Ctx<'_>, _registry| {
+            .run_close(async move |ctx: Ctx<'_>, _registry: Rc<Registry>| {
                 let close: Function<'_> = caught(&ctx, loader(&ctx).await?.get("closePlugins"))?;
                 let promise: Promise<'_> = caught(&ctx, close.call(()))?;
                 caught(&ctx, promise.into_future::<()>().await)
