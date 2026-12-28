@@ -526,8 +526,8 @@ declare module "yuke:internal/native" {
   export function termSuspend(): void;
   /**
    * Load the terminal parts of the plugins again in a new runtime, whose start event gets the snapshot of this one. With
-   * `server`, load the server parts and the providers first, after the running turns. Then a failure is a notice, and a
-   * call while one waits does nothing.
+   * `server`, load the server parts and the providers first, after the running turns. Then a failure is a notice, and the
+   * calls while one runs give one more reload.
    */
   export function termReload(server: boolean): void;
   /** The columns and the rows of the grid. */

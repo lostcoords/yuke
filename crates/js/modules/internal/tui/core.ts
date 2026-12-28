@@ -110,7 +110,7 @@ export interface Driver {
   readonly reload: () => void;
   /**
    * Load the server parts and the providers again, after the running turns. The terminal parts then load again too. The
-   * host tells a failure, and it ignores a call while one waits.
+   * host tells a failure.
    */
   readonly reloadServer: () => void;
   /** How the terminal interface started. The core reads it once. */

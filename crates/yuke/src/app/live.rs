@@ -31,9 +31,6 @@ use super::{AppError, Observer, RunMode, SOURCE, Shared, model_of, save_settings
 use crate::config::read_json;
 use crate::prompt::deferred_tools;
 
-/// Keeps a session from the start of a turn until its drop.
-pub(super) type HeldSession = tokio::sync::OwnedMutexGuard<Session>;
-
 /// An open session.
 pub(super) struct LiveSession {
     parts: Rc<Parts>,
@@ -210,13 +207,13 @@ impl LiveSession {
     }
 
     /// The lock of the session, so no turn starts while the caller holds it. `None` while a turn runs or starts.
-    pub(super) fn try_hold(&self) -> Option<HeldSession> {
+    pub(super) fn try_hold(&self) -> Option<tokio::sync::OwnedMutexGuard<Session>> {
         Arc::clone(&self.parts.session).try_lock_owned().ok()
     }
 
-    /// [`LiveSession::try_hold`], after the end of the turn that runs. The input that waits runs after the drop.
-    pub(super) async fn hold(&self) -> HeldSession {
-        Arc::clone(&self.parts.session).lock_owned().await
+    /// Wait for the end of the turn that runs now.
+    pub(super) async fn turn_end(&self) {
+        drop(self.parts.session.lock().await);
     }
 
     /// The session of the plugins now.

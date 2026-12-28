@@ -816,6 +816,49 @@ async fn the_new_terminal_parts_do_not_wait_for_the_cleanups_of_the_old_server_p
     interface.stop().await;
 }
 
+#[tokio::test(flavor = "local")]
+async fn a_reload_during_the_load_of_another_one_loads_the_later_change() {
+    let place = Place::new("tui", "reload_during_a_reload");
+    let go = place.work.join("go");
+    let slow = |waits: bool| {
+        place.plugin(
+            "slow",
+            &format!(
+                "import {{ stat }} from 'yuke:fs';
+                 export async function apply(ctx) {{
+                   ctx.notify('warn', 'the load started');
+                   while ({waits} && !(await stat('{}').then(() => true, () => false))) await new Promise((done) => setTimeout(done, 5));
+                 }}",
+                go.display()
+            ),
+        );
+    };
+    banner(&place, "unused");
+    std::fs::write(place.paths.config.join("config.json"), "{}").unwrap();
+    let (display, output) = display();
+    let interface = started(&place, &display).await;
+    output.shows("Message").await;
+    slow(true);
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["slow"] }"#).unwrap();
+    type_reload(&display, "");
+    output.contains("the load started").await;
+
+    // The first reload read the config, so only the second one finds the banner.
+    banner(&place, "the later change");
+    std::fs::write(
+        place.paths.config.join("config.json"),
+        r#"{ "plugins": ["slow", "banner"] }"#,
+    )
+    .unwrap();
+    type_reload(&display, "");
+    // The composer is empty again after the command.
+    until(async || output.rows().iter().all(|row| !row.contains("/reload"))).await;
+    std::fs::write(&go, "").unwrap();
+
+    output.shows("the later change").await;
+    interface.stop().await;
+}
+
 /// Wait until `holds` gives true.
 async fn until(mut holds: impl AsyncFnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(10), async {

@@ -44,8 +44,8 @@ use yuke_protocol::{
 };
 use yuke_store::FileStore;
 
+use self::live::LiveSession;
 pub(crate) use self::live::{Audience, View};
-use self::live::{HeldSession, LiveSession};
 use self::models::PluginModels;
 pub(crate) use self::models::ServerOnly;
 use self::plugin_sessions::PluginSessions;
@@ -225,6 +225,10 @@ impl Profile {
         folders.into()
     }
 }
+
+/// The wait of a reload after the end of a turn. The end can start work of a plugin that starts the next turn, such as the
+/// report of a subagent, and the reload stops such work.
+const RELOAD_QUIET: Duration = Duration::from_millis(300);
 
 /// The default of `sessionIdleMinutes`.
 const SESSION_IDLE_MINUTES: u32 = 30;
@@ -896,19 +900,15 @@ impl App {
         };
         let slot = server.as_mut().ok_or(AppError::Stopped)?;
         let mut told = false;
-        // The session whose turn ended last. The reload holds it, so its waiting input does not run first.
-        let mut waited: Option<(Rc<LiveSession>, HeldSession)> = None;
         let (reload, held) = loop {
             let settled = self.sessions.settled();
-            // A turn starts only under the session lock, so no turn starts while the reload holds each one.
+            // A turn starts only under the session lock, so no turn starts while the reload holds each one. A failed try
+            // drops its holds, because a turn can wait for the turn of another session.
             let busy = match self.sessions.start_reload() {
                 Ok(reload) => {
                     let mut held = Vec::with_capacity(reload.sessions.len());
                     let busy = reload.sessions.iter().find(|live| {
-                        let hold = match waited.take_if(|(waited, _)| Rc::ptr_eq(waited, live)) {
-                            Some((_, hold)) => Some(hold),
-                            None => live.try_hold(),
-                        };
+                        let hold = live.try_hold();
                         let busy = hold.is_none();
                         held.extend(hold);
                         busy
@@ -921,8 +921,6 @@ impl App {
                 Err(AppError::Changing(_)) => None,
                 Err(error) => return Err(error),
             };
-            // The turn of a session can wait for the turn of another one, so no hold outlives the try.
-            drop(waited.take());
             if let Some(waits) = waits.take() {
                 waits();
             }
@@ -938,18 +936,17 @@ impl App {
             tokio::select! {
                 biased;
                 () = cancel.cancelled() => return Err(AppError::Cancelled),
-                hold = async {
-                    if let Some(live) = busy {
-                        let hold = live.hold().await;
-                        return Some((live, hold));
+                () = async {
+                    match busy {
+                        Some(live) => {
+                            live.turn_end().await;
+                            tokio::time::sleep(RELOAD_QUIET).await;
+                        }
+                        None => settled.await,
                     }
-                    settled.await;
-                    None
-                } => waited = hold,
+                } => {}
             }
         };
-        // It can hold a session that closed.
-        drop(waited);
         let replaced = self.replace_server_parts(slot, &reload.sessions).await;
         drop(held);
         drop(reload);

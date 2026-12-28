@@ -166,15 +166,8 @@ async fn serve(settings: Settings, started: oneshot::Sender<Result<(), String>>,
 async fn reload_server(client: &Client, observer: &dyn Observer, display: &Display) {
     loop {
         display.server_reload_requested().await;
-        let mut reloaded = std::pin::pin!(client.reload_profile());
-        let reloaded = loop {
-            tokio::select! {
-                reloaded = &mut reloaded => break reloaded,
-                // The reload that waits loads each later change too.
-                () = display.server_reload_requested() => {}
-            }
-        };
-        if let Err(error) = reloaded {
+        // A request during this one comes after it, because this one can have read the files already.
+        if let Err(error) = client.reload_profile().await {
             observer.notice(notice(NoticeLevel::Error, format!("The reload failed: {error}")));
         }
     }

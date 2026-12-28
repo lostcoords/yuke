@@ -223,7 +223,7 @@ initialize: InitializeResult,
 /**
  * Load the plugins of `config.json` and the providers of `providers.json` again. Each open session stays open, and
  * its next turn takes the tools and hooks of the new plugins.
- * - It waits for the end of the running turns, and a notice tells it. `request/cancel` and the end of the client's
+ * - It waits for the end of the running turns and of the turns that follow at once, and a notice tells it. `request/cancel` and the end of the client's
  *   input stop only this wait.
  * - Each client gets `profile/reloaded` before the response.
  * - It fails when the server cannot read or check a file. Then the old plugins and providers stay.
