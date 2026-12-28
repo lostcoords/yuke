@@ -750,6 +750,72 @@ async fn a_reload_during_a_turn_waits_for_its_end_and_then_loads_both_parts() {
     interface.stop().await;
 }
 
+#[tokio::test(flavor = "local")]
+async fn a_reload_of_the_terminal_parts_keeps_a_reload_that_waits_for_a_turn() {
+    let place = Place::new("tui", "reload_tui_during_a_waiting_reload");
+    let id = saved_session(&place).await;
+    banner(&place, "the first banner");
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["banner"] }"#).unwrap();
+    let (display, output) = display();
+    let interface = started_with(&place, &display, Some(id), Box::new(Stalled)).await;
+    output.shows("the first banner").await;
+    display.send(DisplayInput::Event(Event::Paste("work".to_owned())));
+    display.send(DisplayInput::Event(Event::Key(Key::new(Code::Enter))));
+    let state = async || interface.app.sessions().get(id).await.unwrap().state;
+    until(async || state().await == SessionState::Running).await;
+    type_reload(&display, "");
+    output.contains("The reload waits for the running turns").await;
+    banner(&place, "the second banner");
+    type_reload(&display, " tui");
+    output.shows("the second banner").await;
+
+    // The waiting reload reads the file, so its failure shows that it still runs.
+    std::fs::write(place.paths.config.join("config.json"), "{").unwrap();
+    interface.app.sessions().cancel(id);
+
+    output.contains("The reload failed").await;
+    interface.stop().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_new_terminal_parts_do_not_wait_for_the_cleanups_of_the_old_server_parts() {
+    let place = Place::new("tui", "reload_slow_cleanup");
+    let go = place.work.join("go");
+    banner(&place, "the first banner");
+    place.plugin(
+        "slow",
+        &format!(
+            "import {{ stat }} from 'yuke:fs';
+             export function apply() {{
+               return async () => {{
+                 while (!(await stat('{}').then(() => true, () => false))) await new Promise((done) => setTimeout(done, 5));
+               }};
+             }}",
+            go.display()
+        ),
+    );
+    std::fs::write(
+        place.paths.config.join("config.json"),
+        r#"{ "plugins": ["banner", "slow"] }"#,
+    )
+    .unwrap();
+    let (display, output) = display();
+    let interface = started(&place, &display).await;
+    output.shows("the first banner").await;
+    banner(&place, "the second banner");
+
+    {
+        let mut reload = std::pin::pin!(reload(&interface));
+        tokio::select! {
+            () = &mut reload => panic!("the cleanup ended"),
+            () = output.shows("the second banner") => {}
+        }
+        std::fs::write(&go, "").unwrap();
+        reload.await;
+    }
+    interface.stop().await;
+}
+
 /// Wait until `holds` gives true.
 async fn until(mut holds: impl AsyncFnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(10), async {

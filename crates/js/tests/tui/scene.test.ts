@@ -663,31 +663,6 @@ test("a reload of the terminal parts asks nothing of the server, and another arg
   );
 });
 
-test("a reload that fails gives a notice, and a second one asks nothing while the first one waits", async () => {
-  const terminal = fakeTerminal();
-  const first = Promise.withResolvers<void>();
-  let asked = 0;
-  const core = new Core({
-    ...terminal.driver,
-    reloadServer: () => {
-      asked += 1;
-      return first.promise;
-    },
-  });
-  core.commands.run("core:reload");
-  core.commands.run("core:reload");
-  assertEquals(asked, 1);
-
-  first.reject(new Error("config.json: a bad value"));
-  await new Promise((done) => setTimeout(done, 0));
-  assertEquals(
-    core.notices.list().map((notice) => notice.text),
-    ["The reload failed: Error: config.json: a bad value"],
-  );
-  core.commands.run("core:reload");
-  assertEquals(asked, 2);
-});
-
 test("a reload keeps the notices, and only the ones since its start show again", () => {
   const terminal = fakeTerminal();
   const before = new Core(terminal.driver);
@@ -707,6 +682,23 @@ test("a reload keeps the notices, and only the ones since its start show again",
     ["an old failure", "a new failure", "a notice of the load"],
   );
   assertEquals(shown, ["a new failure"]);
+});
+
+test("an old notice does not show again after a second reload that no command asked for", () => {
+  const terminal = fakeTerminal();
+  const first = new Core(terminal.driver);
+  first.notices.add("error", "old", "an old failure");
+  terminal.clock.advance(20_000);
+  const second = new Core(fakeTerminal().driver);
+  second.event({ type: "start", snapshot: first.snapshot() });
+  const third = new Core(fakeTerminal().driver);
+  const shown: string[] = [];
+  third.notices.addListener((notice) => shown.push(notice.text));
+
+  third.event({ type: "start", snapshot: second.snapshot() });
+
+  assertEquals(third.notices.list().length, 1);
+  assertEquals(shown, []);
 });
 
 test("a view that leaves the tree gets its focus loss and its capture cancel", () => {

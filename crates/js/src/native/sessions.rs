@@ -316,9 +316,6 @@ fn add_plugin_requests(request: &Requests, object: &Object<'_>) -> rquickjs::Res
         "pluginsRemove",
         |sessions, params: yuke_protocol::RemovePluginParams| async move { sessions.remove_plugin(params).await },
     )?;
-    request.add(object, "profileReload", |sessions, (): ()| async move {
-        sessions.reload_profile().await
-    })?;
 
     Ok(())
 }

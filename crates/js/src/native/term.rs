@@ -258,8 +258,8 @@ fn add_loop<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -> r
     let held = Rc::clone(frames);
     set(
         "termReload",
-        Function::new(ctx.clone(), move |ctx: Ctx<'js>| -> rquickjs::Result<_> {
-            held.display(&ctx)?.request_reload();
+        Function::new(ctx.clone(), move |ctx: Ctx<'js>, server: bool| -> rquickjs::Result<_> {
+            held.display(&ctx)?.request_reload(server);
             Ok(())
         })?,
     )?;

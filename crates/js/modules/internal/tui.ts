@@ -1,6 +1,5 @@
 /** The boot of the terminal interface: the core on the terminal and the keys of the core commands. */
 import {
-  clientSessions,
   clipboardReadImage,
   termCellPixels,
   termCreateImage,
@@ -46,9 +45,7 @@ const core = new Core({
   quit: (text) => term.quit(text),
   suspend: () => term.suspend(),
   reload: () => term.reload(),
-  reloadServer: async () => {
-    await clientSessions.profileReload(null);
-  },
+  reloadServer: () => term.reloadServer(),
   startup: () => term.startup,
 });
 

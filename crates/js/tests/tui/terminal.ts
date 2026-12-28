@@ -75,7 +75,7 @@ export function fakeTerminal(): Terminal {
     reload: () => {
       calls.push("reload");
     },
-    reloadServer: async () => {
+    reloadServer: () => {
       calls.push("reload server");
     },
     copy: (text) => {

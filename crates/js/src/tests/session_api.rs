@@ -398,11 +398,6 @@ impl Sessions for Scripted {
         self.record(format!("plugins remove {}", params.name));
         Ok(())
     }
-
-    async fn reload_profile(&self) -> Result<(), SessionsError> {
-        self.record("profile reload".to_owned());
-        Ok(())
-    }
 }
 
 /// A runtime of the test `name` on `scripted` with the plugin `test`, whose `apply` puts `ctx.get("sessions")`,

@@ -225,9 +225,6 @@ impl crate::Sessions for NoSessions {
     async fn remove_plugin(&self, _: yuke_protocol::RemovePluginParams) -> Result<(), crate::SessionsError> {
         no_sessions()
     }
-    async fn reload_profile(&self) -> Result<(), crate::SessionsError> {
-        no_sessions()
-    }
     async fn catalog(&self, _: bool) -> Result<yuke_protocol::ListCatalogResult, crate::SessionsError> {
         no_sessions()
     }

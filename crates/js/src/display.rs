@@ -85,6 +85,8 @@ pub struct Display {
     requests: mpsc::UnboundedSender<DisplayRequest>,
     /// `term.reload()` ran.
     reload: Notify,
+    /// `term.reloadServer()` ran.
+    server_reload: Notify,
     /// Stops the engine that holds the thread of the host after a quit.
     interrupt: Interrupt,
 }
@@ -252,6 +254,7 @@ impl Display {
             arrived: Notify::new(),
             requests,
             reload: Notify::new(),
+            server_reload: Notify::new(),
             interrupt: Interrupt::default(),
         });
         let weak = Arc::downgrade(&display);
@@ -267,9 +270,15 @@ impl Display {
         self.arrived.notify_one();
     }
 
-    /// Ask for a reload of the terminal parts.
-    pub(crate) fn request_reload(&self) {
-        self.reload.notify_one();
+    /// Ask for a reload of the terminal parts, or of the server parts with `server`.
+    pub(crate) fn request_reload(&self, server: bool) {
+        let reload = if server { &self.server_reload } else { &self.reload };
+        reload.notify_one();
+    }
+
+    /// Wait for `term.reloadServer()`. Many calls before the wait count as one.
+    pub async fn server_reload_requested(&self) {
+        self.server_reload.notified().await;
     }
 
     /// Wait for `term.reload()`. Many calls before the wait count as one.

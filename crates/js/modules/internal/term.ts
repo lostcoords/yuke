@@ -55,7 +55,7 @@ interface Handler {
   snapshot: () => string;
 }
 
-// `fill`, `cursor`, `suspend`, and `reload` are the natives, which document their calls in `native.d.ts`.
+// `fill`, `cursor`, and `suspend` are the natives, which document their calls in `native.d.ts`.
 export const term = {
   /** Start the frame loop. A second call in a runtime throws. The events that came earlier wait for it. */
   run(handler: Handler): void {
@@ -95,7 +95,14 @@ export const term = {
     termQuit(text);
   },
   suspend: termSuspend,
-  reload: termReload,
+  /** Load the terminal parts of the plugins again in a new runtime. */
+  reload(): void {
+    termReload(false);
+  },
+  /** Load the server parts again, then the terminal parts. See `termReload`. */
+  reloadServer(): void {
+    termReload(true);
+  },
   get width(): number {
     return termSize()[0];
   },

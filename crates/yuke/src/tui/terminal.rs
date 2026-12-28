@@ -110,6 +110,10 @@ fn run(settings: Settings, started: oneshot::Sender<Result<(), String>>, stopped
 async fn serve(settings: Settings, started: oneshot::Sender<Result<(), String>>, stopped: oneshot::Receiver<()>) {
     let display = Arc::clone(&settings.interface.display);
     let client = Client::start(settings.client);
+    let observer: Rc<dyn Observer> = Rc::new(Local {
+        display: Arc::clone(&display),
+        client: Rc::clone(&client),
+    });
     let mut engines = Engines {
         options: Options {
             cache: settings.cache,
@@ -126,11 +130,8 @@ async fn serve(settings: Settings, started: oneshot::Sender<Result<(), String>>,
             internal_imports: settings.internal_imports,
             test_host: None,
         },
-        observer: Rc::new(Local {
-            display: Arc::clone(&display),
-            client: Rc::clone(&client),
-        }),
-        client,
+        observer: Rc::clone(&observer),
+        client: Rc::clone(&client),
         reporters: JoinSet::new(),
         current: None,
         other: None,
@@ -152,11 +153,31 @@ async fn serve(settings: Settings, started: oneshot::Sender<Result<(), String>>,
     }
     tokio::select! {
         () = engines.follow(settings.loaded, &display) => {}
+        () = reload_server(&client, observer.as_ref(), &display) => {}
         stop = stopped => if stop.is_err() {
             return;
         },
     }
     engines.stop().await;
+}
+
+/// Load the server parts again at each `term.reloadServer()`. The thread sends the request, because it outlives the engine
+/// that asks: a reload of the terminal parts can come while the server still waits for a turn.
+async fn reload_server(client: &Client, observer: &dyn Observer, display: &Display) {
+    loop {
+        display.server_reload_requested().await;
+        let mut reloaded = std::pin::pin!(client.reload_profile());
+        let reloaded = loop {
+            tokio::select! {
+                reloaded = &mut reloaded => break reloaded,
+                // The reload that waits loads each later change too.
+                () = display.server_reload_requested() => {}
+            }
+        };
+        if let Err(error) = reloaded {
+            observer.notice(notice(NoticeLevel::Error, format!("The reload failed: {error}")));
+        }
+    }
 }
 
 /// Gives the notices of the terminal parts to this terminal only.

@@ -880,13 +880,22 @@ impl App {
     }
 
     async fn reload_when_idle(&self, cancel: &CancellationToken, waits: impl FnOnce()) -> Result<(), AppError> {
-        let mut server = tokio::select! {
-            biased;
-            server = self.server.lock() => server,
-            () = cancel.cancelled() => return Err(AppError::Cancelled),
+        let mut waits = Some(waits);
+        let mut server = if let Ok(server) = self.server.try_lock() {
+            server
+        } else {
+            // Another load or reload runs.
+            if let Some(waits) = waits.take() {
+                waits();
+            }
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Err(AppError::Cancelled),
+                server = self.server.lock() => server,
+            }
         };
         let slot = server.as_mut().ok_or(AppError::Stopped)?;
-        let mut waits = Some(waits);
+        let mut told = false;
         // The session whose turn ended last. The reload holds it, so its waiting input does not run first.
         let mut waited: Option<(Rc<LiveSession>, HeldSession)> = None;
         let (reload, held) = loop {
@@ -916,6 +925,9 @@ impl App {
             drop(waited.take());
             if let Some(waits) = waits.take() {
                 waits();
+            }
+            if busy.is_some() && !told {
+                told = true;
                 self.shared.observer.notice(NoticeParams {
                     session_id: None,
                     level: NoticeLevel::Info,
@@ -936,13 +948,16 @@ impl App {
                 } => waited = hold,
             }
         };
+        // It can hold a session that closed.
+        drop(waited);
         let replaced = self.replace_server_parts(slot, &reload.sessions).await;
         drop(held);
         drop(reload);
         let (plugins, load) = replaced?;
-        slot.stop_other(&self.shared).await;
+        // The new server parts answer from now on, so the clients follow them before the cleanups of the old ones.
         self.finish_load(plugins, load);
         self.shared.observer.profile_reloaded();
+        slot.stop_other(&self.shared).await;
         Ok(())
     }
 

@@ -524,8 +524,12 @@ declare module "yuke:internal/native" {
   export function termQuit(text: string | undefined): void;
   /** Ask the host to give the terminal to the shell until it resumes yuke. */
   export function termSuspend(): void;
-  /** Load the terminal parts of the plugins again in a new runtime, whose start event gets the snapshot of this one. */
-  export function termReload(): void;
+  /**
+   * Load the terminal parts of the plugins again in a new runtime, whose start event gets the snapshot of this one. With
+   * `server`, load the server parts and the providers first, after the running turns. Then a failure is a notice, and a
+   * call while one waits does nothing.
+   */
+  export function termReload(server: boolean): void;
   /** The columns and the rows of the grid. */
   export function termSize(): [columns: number, rows: number];
   /** The light or dark class of the terminal background. */
@@ -596,8 +600,6 @@ declare module "yuke:internal/native" {
     readonly pluginsList: (nothing: null) => Promise<ListPluginsResult>;
     readonly pluginsSync: (nothing: null) => Operation<SyncPluginsResult>;
     readonly pluginsRemove: (params: RemovePluginParams) => Promise<Record<string, never>>;
-    /** Load the server parts and the providers again, after the running turns. A server part gets an error. */
-    readonly profileReload: (nothing: null) => Promise<null>;
     readonly mcpCompleteLogin: (request: readonly [id: LoginId, redirectUrl: string]) => Promise<void>;
     readonly pluginsCheck: (params: CheckPluginsParams) => Operation<CheckPluginsResult>;
     readonly pluginsFind: (params: FindPluginsParams) => Operation<FindPluginsResult>;

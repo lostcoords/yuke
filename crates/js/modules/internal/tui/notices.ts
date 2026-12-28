@@ -12,6 +12,8 @@ const HISTORY = 100;
 /** A notice that a reload keeps. A `recent` one shows again. */
 export interface SavedNotice {
   readonly notice: Notice;
+  /** The milliseconds since the notice came. Each runtime has its own clock. */
+  readonly age: number;
   readonly recent: boolean;
 }
 
@@ -57,13 +59,14 @@ export class Notices {
 
   /** What a reload keeps. The notices from the time `since` on are recent. */
   save(since: number): SavedNotice[] {
-    return this.#entries.map((entry) => ({ notice: entry.notice, recent: entry.at >= since }));
+    const now = this.#now();
+    return this.#entries.map(({ notice, at }) => ({ notice, age: now - at, recent: at >= since }));
   }
 
   /** Put `saved` of the runtime before a reload in front of the history, and give each recent one to the listeners. */
   restore(saved: readonly SavedNotice[]): void {
-    const at = this.#now();
-    this.#entries.unshift(...saved.map(({ notice }) => ({ notice: Object.freeze(notice), at })));
+    const now = this.#now();
+    this.#entries.unshift(...saved.map(({ notice, age }) => ({ notice: Object.freeze(notice), at: now - age })));
     this.#entries.splice(0, this.#entries.length - HISTORY);
     for (const { notice, recent } of saved) if (recent) this.#listeners.call(notice);
   }

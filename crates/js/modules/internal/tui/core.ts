@@ -108,8 +108,11 @@ export interface Driver {
   readonly suspend: () => void;
   /** Load the terminal parts again in a new runtime. */
   readonly reload: () => void;
-  /** Load the server parts and the providers again. The terminal parts then load again too. */
-  readonly reloadServer: () => Promise<void>;
+  /**
+   * Load the server parts and the providers again, after the running turns. The terminal parts then load again too. The
+   * host tells a failure, and it ignores a call while one waits.
+   */
+  readonly reloadServer: () => void;
   /** How the terminal interface started. The core reads it once. */
   readonly startup: () => Startup;
 }
@@ -139,7 +142,7 @@ export class Core {
   #started = false;
   /** The keys and pastes that nothing took before the first main view, which gets them. Then it is `undefined`. */
   #early: (KeyEvent | PasteEvent)[] | undefined = [];
-  /** The start of the reload that a command of this core asked for. */
+  /** The time of the last reload that a command of this core asked for. */
   #reload: number | undefined;
   /** The main view of the snapshot of a reload. The first main view after the start takes it, or drops it. */
   #saved: SavedMain | undefined;
@@ -460,34 +463,19 @@ export class Core {
       "quit",
     );
     add("suspend", "Suspend yuke to the shell", () => driver.suspend());
-    let waits = false;
     this.commands.add({
       name: `${CORE}:reload`,
       description: "Reload the plugins",
       slash: "reload",
       argumentHint: "[tui]",
-      run: async (args) => {
-        if (args === "tui") {
-          this.#reload ??= driver.now();
-          driver.reload();
-          return;
-        }
-        if (args !== undefined) {
+      run: (args) => {
+        if (args !== undefined && args !== "tui") {
           this.notices.add("error", CORE, `/reload takes only tui, not ${args}`);
           return;
         }
-        // The first reload can still wait for a turn, and it loads each later change too.
-        if (waits) return;
-        waits = true;
         this.#reload = driver.now();
-        try {
-          await driver.reloadServer();
-        } catch (error) {
-          this.#reload = undefined;
-          this.notices.add("error", CORE, `The reload failed: ${String(error)}`);
-        } finally {
-          waits = false;
-        }
+        if (args === "tui") driver.reload();
+        else driver.reloadServer();
       },
     });
   }

@@ -63,7 +63,7 @@ export function createFrame(
     },
     suspend: () => {},
     reload: () => {},
-    reloadServer: async () => {},
+    reloadServer: () => {},
     startup: () => shown,
   });
   const root = create === undefined ? undefined : core.scene.wrapRoot("test", create);

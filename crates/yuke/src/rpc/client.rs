@@ -242,6 +242,11 @@ impl Client {
         self.state.borrow_mut().failed_parts = failed.into_iter().collect();
     }
 
+    /// Load the server parts of the plugins and the providers again. A drop of the wait ends a reload that waits for a turn.
+    pub(crate) async fn reload_profile(&self) -> Result<(), SessionsError> {
+        answer!(self, ReloadProfile(EmptyParams {})).map(drop)
+    }
+
     /// The server has gone: fail each wait, and close each session.
     fn end(&self) {
         let mut outbox = Outbox::default();
@@ -847,9 +852,5 @@ impl Sessions for Client {
 
     async fn remove_plugin(&self, params: RemovePluginParams) -> Result<(), SessionsError> {
         answer!(self, RemovePlugin(params)).map(drop)
-    }
-
-    async fn reload_profile(&self) -> Result<(), SessionsError> {
-        answer!(self, ReloadProfile(EmptyParams {})).map(drop)
     }
 }
