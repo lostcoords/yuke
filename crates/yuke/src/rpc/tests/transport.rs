@@ -149,8 +149,13 @@ async fn a_bind_replaces_a_stale_socket_and_refuses_a_held_lock_and_a_file_that_
     assert_eq!(std::fs::read_to_string(&regular).unwrap(), "kept");
     drop(replaced);
     assert!(!stale.exists());
-    // The drop frees the lock, so the next server binds.
-    assert!(Socket::bind(&stale).is_ok());
+    // The drop frees the lock, so the next server binds. A process that another test starts holds a copy of the lock
+    // file until its `exec`, so the lock can outlive the drop for a moment.
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while let Err(error) = Socket::bind(&stale) {
+        assert!(std::time::Instant::now() < end, "{error}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     for file in [
         stale.with_added_extension("lock"),
         regular.with_added_extension("lock"),
