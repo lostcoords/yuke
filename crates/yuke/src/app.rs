@@ -849,6 +849,8 @@ impl App {
         // The new plugins use the new providers, for example in a model request of their `apply`.
         let (profile, plugins) = Profile::load(&self.shared.machine.paths).map_err(AppError::Invalid)?;
         let old_profile = std::mem::replace(&mut *self.shared.profile.borrow_mut(), profile);
+        // A dropped reload can have left an engine.
+        self.stop_other().await;
         // The new plugins load before the old plugins close. A runtime cannot load plugins after it closes its plugins.
         let handle = match start_runtime(&self.shared, &sessions).await {
             Ok(engine) => self.other.insert(engine).runtime.handle(),

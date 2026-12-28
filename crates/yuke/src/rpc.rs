@@ -19,7 +19,7 @@ use std::future::Future;
 use std::io;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines};
@@ -250,7 +250,7 @@ async fn read(mut connection: Connection, server: Rc<Server>, running: Rc<Runnin
         }
     }
     server.hub.release(connection.client);
-    // A plugin sets no limit on its answer, so the end of the input cancels each request to one.
+    // A plugin and a turn have no limit, so the end of the input cancels each request that waits for one.
     connection.calls.borrow_mut().clear();
     tokio::select! {
         () = connection.in_flight.fall_below(1) => {}
@@ -447,24 +447,23 @@ impl Server {
             // A plugin sets no limit on its answer. The shutdown ends the plugin, so it must not wait for this.
             ClientRequest::RequestExtension(params) => {
                 let sessions = Rc::clone(&self.sessions);
-                let (calls, token) = (Rc::downgrade(&connection.calls), CancellationToken::new());
-                connection
-                    .calls
-                    .borrow_mut()
-                    .insert(id.clone(), token.clone().drop_guard());
+                let (ends, token) = connection.unbounded(id);
                 tokio::task::spawn_local(async move {
                     let answer = sessions.request_extension(params, token).await;
-                    if let Some(calls) = calls.upgrade() {
-                        drop(calls.borrow_mut().remove(&id));
-                    }
+                    drop(ends);
                     reply.send(answer.map(|value| ServerResult::RequestExtension(ExtensionResult(value))));
                 });
             }
             // A plugin sets no limit on the end of its job. The shutdown stops the job, so it must not wait for this.
             ClientRequest::StopJob(params) => {
                 let sessions = Rc::clone(&self.sessions);
+                let (ends, token) = connection.unbounded(id);
                 tokio::task::spawn_local(async move {
-                    let stopped = sessions.stop_job(params.session_id, &params.job_id).await;
+                    let stopped = tokio::select! {
+                        stopped = sessions.stop_job(params.session_id, &params.job_id) => stopped,
+                        () = token.cancelled() => Err(AppError::Stopped),
+                    };
+                    drop(ends);
                     reply.send(stopped.map(|()| ServerResult::StopJob(EmptyResult {})));
                 });
             }
@@ -472,10 +471,15 @@ impl Server {
             ClientRequest::WaitForIdle(params) => {
                 let sessions = Rc::clone(&self.sessions);
                 let turn = connection.lanes.enter(Lane::Session(params.session_id));
+                let (ends, token) = connection.unbounded(id);
                 tokio::task::spawn_local(async move {
                     // The inputs of the earlier requests count. The later requests do not wait for the turn.
                     drop(turn.wait().await);
-                    let idle = sessions.idle(params.session_id).await;
+                    let idle = tokio::select! {
+                        idle = sessions.idle_for_client(params.session_id) => idle,
+                        () = token.cancelled() => Err(AppError::Stopped),
+                    };
+                    drop(ends);
                     reply.send(idle.map(|()| ServerResult::WaitForIdle(EmptyResult {})));
                 });
             }
@@ -770,7 +774,7 @@ struct Connection {
     writer: Writer,
     lanes: Lanes,
     in_flight: InFlight,
-    /// The requests to plugins that run now. A drop of a guard cancels its request.
+    /// The requests without a limit that run now. A drop of a guard cancels its request.
     calls: Rc<RefCell<HashMap<RequestId, DropGuard>>>,
     initialized: bool,
 }
@@ -788,6 +792,34 @@ impl Connection {
             in_flight: InFlight::default(),
             calls: Rc::default(),
             initialized: false,
+        }
+    }
+}
+
+impl Connection {
+    /// Count the request `id`, which has no limit, until the drop of the first result. The end of the input and an
+    /// `extension/cancel` cancel the token.
+    fn unbounded(&self, id: RequestId) -> (Unbounded, CancellationToken) {
+        let token = CancellationToken::new();
+        self.calls.borrow_mut().insert(id.clone(), token.clone().drop_guard());
+        let ends = Unbounded {
+            calls: Rc::downgrade(&self.calls),
+            id,
+        };
+        (ends, token)
+    }
+}
+
+/// A running request of [`Connection::unbounded`].
+struct Unbounded {
+    calls: Weak<RefCell<HashMap<RequestId, DropGuard>>>,
+    id: RequestId,
+}
+
+impl Drop for Unbounded {
+    fn drop(&mut self) {
+        if let Some(calls) = self.calls.upgrade() {
+            drop(calls.borrow_mut().remove(&self.id));
         }
     }
 }

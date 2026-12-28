@@ -548,9 +548,9 @@ declare module "yuke:internal/native" {
     | { readonly kind: "snapshot"; readonly snapshot: SessionSnapshot }
     | { readonly kind: "update"; readonly update: SessionUpdate }
     | "closed";
-  /** Deliver the events of the views of this runtime to `deliver` with each view key. Call it once. */
   /** Settles after the listeners of the views and of the facts got each event so far. */
   export function delivered(): Promise<void>;
+  /** Deliver the events of the views of this runtime to `deliver` with each view key. Call it once. */
   export function sessionsListen(deliver: (key: number, event: ViewEvent) => void): void;
   /** Open the session `id` when it is not open, hold it, and watch it as the view `key` with its last `tail` events. */
   export function sessionsOpen(request: readonly [key: number, id: SessionId, tail: number]): Promise<void>;

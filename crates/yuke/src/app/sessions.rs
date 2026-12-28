@@ -743,6 +743,16 @@ impl SessionService {
         Ok(())
     }
 
+    /// [`SessionService::idle`] for a client. At a close, the clients got the last update of the session before the return.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NotOpen`].
+    pub(crate) async fn idle_for_client(&self, id: SessionId) -> Result<(), AppError> {
+        self.live(id)?.idle_for_client().await;
+        Ok(())
+    }
+
     /// Save `bytes` in the store of session `id`, and return the blob that names them.
     ///
     /// # Errors

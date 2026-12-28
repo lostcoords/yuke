@@ -85,6 +85,7 @@ impl LiveSession {
             accepted: Cell::new(0),
             handled: watch::Sender::new(0),
             closed: CancellationToken::new(),
+            ended: CancellationToken::new(),
             session: Rc::downgrade(&session),
         });
         let script = runtime
@@ -177,6 +178,16 @@ impl LiveSession {
                 Ok(()) = handled.changed() => {}
                 () = host.closed.cancelled() => return,
             }
+        }
+    }
+
+    /// [`LiveSession::idle`] for a client: at a close it also waits for the last update of the session, so the client reads
+    /// the end of the turn and of the session before the answer.
+    pub(super) async fn idle_for_client(&self) {
+        self.idle().await;
+        let host = &self.parts.host;
+        if host.closed.is_cancelled() {
+            host.ended.cancelled().await;
         }
     }
 
@@ -354,6 +365,7 @@ impl LiveSession {
         self.parts.servers.close().await;
         // The clients also get the ends of the jobs.
         self.parts.host.output.end_clients();
+        self.parts.host.ended.cancel();
     }
 }
 
@@ -1121,6 +1133,8 @@ struct Host {
     handled: watch::Sender<u64>,
     /// The close of the session. It ends each open question.
     closed: CancellationToken,
+    /// The end of the close: each client got its last update.
+    ended: CancellationToken,
 }
 
 impl Host {

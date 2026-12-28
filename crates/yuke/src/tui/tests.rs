@@ -264,7 +264,7 @@ async fn a_notice_of_a_new_plugin_during_a_reload_shows_in_the_new_interface() {
 }
 
 #[tokio::test(flavor = "local")]
-async fn a_quit_during_a_reload_runs_the_cleanups_of_the_old_and_the_new_plugins() {
+async fn a_dropped_reload_loses_no_cleanup_of_the_old_and_the_new_plugins() {
     let place = Place::new("tui", "reload_quit");
     let ended = place.work.join("ended");
     let write = |version: &str, load: &str| {
@@ -296,10 +296,13 @@ async fn a_quit_during_a_reload_runs_the_cleanups_of_the_old_and_the_new_plugins
         reload(Some(&mut app), &display, r"{}".to_owned()),
     )
     .await;
+    // A later reload stops what the dropped one left.
+    write("last", "");
+    reload(Some(&mut app), &display, r"{}".to_owned()).await;
     app.shutdown().await;
 
     assert!(dropped.is_err(), "the reload ended");
-    assert_eq!(std::fs::read_to_string(&ended).unwrap(), "old new ");
+    assert_eq!(std::fs::read_to_string(&ended).unwrap(), "old new last ");
 }
 
 #[tokio::test(flavor = "local")]

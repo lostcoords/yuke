@@ -351,3 +351,52 @@ async fn a_wait_for_idle_answers_after_the_turn_of_an_earlier_input_and_holds_up
     assert_eq!(refused["code"], json!(ResponseError::SESSION_NOT_FOUND));
     client.end().await;
 }
+
+#[tokio::test(flavor = "local")]
+async fn a_wait_for_idle_answers_a_close_after_the_last_update_of_the_session() {
+    let place = Place::new("rpc", "a_wait_for_idle_answers_a_close");
+    let ready = place.work.join("ready");
+    let command = format!(
+        "trap 'sleep 0.2; exit' TERM; touch {}; while :; do sleep 0.02; done",
+        ready.display()
+    );
+    let arguments = json!({ "command": command }).to_string();
+    let transport = ScriptedTransport::new([tool_reply(&[("c1", "exec", &arguments)])]);
+    let mut client = Client::initialized(&place, Box::new(transport)).await;
+    let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
+    let params = json!({ "sessionId": session });
+    client.request("session/input", input_params(&session, "hi")).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !ready.exists() {
+        assert!(std::time::Instant::now() < deadline, "the command did not start");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let wait = client.request("session/waitForIdle", params.clone()).await;
+    client.request("session/close", params).await;
+    let messages = client.until(|message| is_response(message, wait)).await;
+
+    let closed = |message: &Value| message["params"]["update"]["state"] == "closed";
+    assert!(messages.iter().any(closed), "{messages:?}");
+    client.end().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_client_that_leaves_during_a_wait_for_idle_disconnects_at_once() {
+    let place = Place::new("rpc", "a_client_that_leaves_during_a_wait");
+    let transport = ScriptedTransport::new([tool_reply(&[("c1", "exec", r#"{"command":"sleep 30"}"#)])]);
+    let listening = Listening::start(&place, Box::new(transport));
+    let mut client = listening.client().await;
+    client.initialize().await;
+    let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
+    client.request("session/input", input_params(&session, "hi")).await;
+    client
+        .request("session/waitForIdle", json!({ "sessionId": session }))
+        .await;
+
+    // The end of the input ends the wait, so the server closes the output long before its drain limit.
+    let ended = tokio::time::timeout(Duration::from_secs(2), client.end()).await;
+
+    assert!(ended.is_ok(), "the wait kept the connection open");
+    listening.stop().await;
+}

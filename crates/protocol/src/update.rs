@@ -83,7 +83,8 @@ pub enum SessionState {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum LiveUpdate {
-    /// A snapshot of the session starts. Drop what is known of its live state: the updates that follow hold all of it.
+    /// A snapshot of the session starts. Drop what is known of its live state: the updates that follow hold it. A draft and
+    /// the output of a running tool are not in it, and the next saved commit has their result.
     Opened(SessionOpened),
     /// The settings of the session from here on. Each snapshot has it, so a client has the settings also when its
     /// saved events hold no `settings` event. A later change comes as a saved `settings` event.
