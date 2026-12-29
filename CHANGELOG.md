@@ -2,7 +2,7 @@
 
 Each release has one section. The release job publishes the section of each tag as its release notes.
 
-## Unreleased
+## 0.6.0
 
 ### Breaking changes
 
