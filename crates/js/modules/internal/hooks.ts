@@ -135,7 +135,7 @@ type Ask = (
  */
 type SendRequest = (source: string, request: string, data: unknown) => Operation<unknown>;
 
-/** Answers the requests of the plugins in place of the client: the `respond` of `createHost` in a test. */
+/** Answers the requests of the plugins in place of the client: the `onClientRequest` of `createHost` in a test. */
 let responder: ((request: ExtensionRequestParams) => Operation<unknown>) | undefined;
 
 /** Answer the requests of the plugins with `respond`, which gives what the native gives. `undefined` restores it. */

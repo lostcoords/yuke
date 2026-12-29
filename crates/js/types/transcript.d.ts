@@ -59,8 +59,7 @@ declare module "yuke:transcript" {
    * A tool call of the model.
    * - `preparing`: the model writes the answer that holds the call, until the answer saves. `name` can be empty until
    *   the call is complete.
-   * - `waiting`: the call is complete. The transcript knows no run of it yet. A snapshot has no runs, so a call that
-   *   runs since before the snapshot shows as `waiting`.
+   * - `waiting`: the call is complete, and it does not run yet.
    * - `running`: the call runs. `output` grows.
    * - `done`: `result` holds the result. The saved result replaces the live result. It also clears `output`.
    *
@@ -69,8 +68,8 @@ declare module "yuke:transcript" {
    * call. `display` is what to show in place of the result text, and it is empty for a result without one. The model
    * sees neither.
    *
-   * `startedAt` is the timestamp of this client, as from `Date.now()`, when it received the `toolStarted` of a `running`
-   * call. It is `undefined` in each other status. `durationMs` is the duration of a `done` call, without the hooks. It is `undefined`
+   * `startedAt` is the time of the server when a `running` call started, in milliseconds as `Date.now()` gives it. It is
+   * `undefined` in each other status. `durationMs` is the duration of a `done` call, without the hooks. It is `undefined`
    * when the call did not run.
    */
   export type ToolEntry = Frozen<{

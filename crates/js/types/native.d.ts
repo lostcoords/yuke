@@ -340,7 +340,7 @@ declare module "yuke:internal/native" {
    * - `context` gives a new copy of the blocks of the context before the round.
    * - `tokens` gives the estimated tokens of each block of the view: `head`, then the last `kept` blocks of the
    *   context. A head that is not a list of blocks throws a `TypeError`.
-   * - `sideRequest` sends the request of the round with the oldest `blockCount` blocks of the view, then `prompt`. The view
+   * - `sideRequest` sends the request of the round with the oldest `blocks` blocks of the view, then `prompt`. The view
    *   is `head`, then the last `kept` blocks of the context. A head that is not a list of blocks throws a `TypeError`. A failed request
    *   rejects with an `Error`, and a stop with `{ cancelled: true }`.
    */

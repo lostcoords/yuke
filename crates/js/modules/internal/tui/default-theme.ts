@@ -1,6 +1,6 @@
 /**
- * The `default` theme: the look of yuke. It sits below each `styles.set` and each other theme, so a theme or a plugin
- * changes only what it names. Copy it to start a theme. A plugin gives the look of its own groups with `styles.set`.
+ * The `default` theme: the look of yuke. It sits below each `styles.add` and each other theme, so a theme or a plugin
+ * changes only what it names. Copy it to start a theme. A plugin gives the look of its own groups with `styles.add`.
  */
 import type { TermColor } from "yuke:internal/native";
 import type { PaletteColor, Style } from "yuke:tui";

@@ -298,7 +298,7 @@ declare module "yuke:chat" {
   /**
    * The activity row of an active turn shows a spinner, a phase label, elapsed time, and a retry countdown.
    * The default label is `Working…`, including during tool calls, without tool names or arguments.
-   * The time counts from the first active state that this instance observes with a live handle, not from tool start.
+   * The time counts from the start of the turn, as the server tells it, and not from the start of a tool.
    * Another session or the end of the handle stops the count. This block asks for no frame: while `active`, the owner draws
    * again each `SPINNER_INTERVAL` of `yuke:tui`.
    *

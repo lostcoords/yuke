@@ -1,5 +1,5 @@
 /**
- * The style groups of the terminal interface. The default theme gives the base. Each `set` adds a layer of groups, and
+ * The style groups of the terminal interface. The default theme gives the base. Each `add` adds a layer of groups, and
  * the newest layer wins per field. The active theme sits above each layer, and it changes the palette too. A color can
  * name the palette, which follows the color depth and the background of the terminal.
  */

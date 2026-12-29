@@ -265,7 +265,7 @@ export interface PluginContext<O = Record<string, never>> {
 
 /** What `apply` of a server part gets. */
 export interface ServerContext<O = Record<string, never>> extends PluginContext<O> {
-  /** Send an event of the whole process to the client. See {@link SendClientEvent}. */
+  /** Send an event of the whole process to the clients. See {@link SendClientEvent}. */
   readonly sendClientEvent: SendClientEvent;
   /**
    * Answer the requests `request` of the clients to this plugin for the whole process, in place of the handler before it.
@@ -823,7 +823,7 @@ export interface SessionContext<O = Record<string, never>> {
   readonly addHook: <K extends keyof SessionHooks>(point: K, handler: SessionHooks[K]) => () => void;
   /** Send a notice of this session with this plugin as its source. */
   readonly notify: (level: NoticeLevel, text: string) => void;
-  /** Send an event of this session to the client. See {@link SendClientEvent}. */
+  /** Send an event of this session to the clients. See {@link SendClientEvent}. */
   readonly sendClientEvent: SendClientEvent;
   /**
    * Show the clients of this session `state` as the state of this plugin, in place of the state before it. `null` or

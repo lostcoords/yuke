@@ -463,7 +463,7 @@ test("questions that start after a question opened show it at once", async () =>
   assertEquals(questions.current !== undefined, true);
 });
 
-test("the timer counts from observation, resets for another session, and stops when the handle ends", async () => {
+test("the timer counts from the running state without a start of the server, resets for another session, and stops when the handle ends", async () => {
   // Each open gives a snapshot of a running turn.
   const sessions = fakeSessions([...replies(2), { kind: "state", state: "running" } as never]);
   const owner = new AbortController();

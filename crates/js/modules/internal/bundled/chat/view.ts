@@ -133,7 +133,7 @@ export interface Chat {
   readonly childLabel: (session: SessionId) => string | undefined;
   /**
    * Ask whether to stop the turn and the jobs of the tree of `root` before a quit or a switch. `true` at once when
-   * nothing runs or the server is shared, and `false` after a stay or while another confirmation shows.
+   * nothing runs or the server is shared, and `false` after a stay.
    */
   readonly confirmStop: (root: SessionId | undefined, kind: "quit" | "switch") => Promise<boolean>;
   /** The server runs in another process, so a session that the chat leaves goes on there. */
