@@ -168,6 +168,44 @@ test("a leave ends an open before its snapshot and before its handle, and the ch
   ]);
 });
 
+test("an open during the create of an ensure wins, and the ensure gives its handle", async () => {
+  const sessions = fakeSessions();
+  const created = Promise.withResolvers<void>();
+  const store = {
+    ...sessions,
+    create: async (settings: typeof SETTINGS) => {
+      await created.promise;
+      return sessions.create(settings);
+    },
+  };
+  const chat = new ChatSession(store as unknown as Sessions, { signal: new AbortController().signal });
+  const ensured = chat.ensure(async () => SETTINGS);
+  await waitForSettled();
+  await chat.open("s1");
+  created.resolve();
+  const handle = await ensured;
+  assertEquals(
+    [chat.id, handle !== undefined && handle === chat.handle, sessions.opened.map((open) => open.id)],
+    ["s1", true, ["s1"]],
+  );
+});
+
+test("an ensure that a leave ended gives undefined, also when a later open fails", async () => {
+  const { chat, show, finish } = heldSessions();
+  const opening = chat.open("old");
+  const ensured = chat.ensure(async () => SETTINGS);
+  chat.leave();
+  const later = chat.open("missing").then(
+    () => "opened",
+    (error: unknown) => String(error),
+  );
+  await show(0);
+  await show(1);
+  await finish(1);
+  await opening;
+  assertEquals([await ensured, await later], [undefined, "Error: no session missing"]);
+});
+
 test("a leave drops an open that waits for another one", async () => {
   const { chat, opens, show, finish } = heldSessions();
   const first = chat.open("old");

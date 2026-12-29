@@ -200,6 +200,7 @@ export function fakeSessions(saved: StoredEvent[] = []) {
         },
       });
       return Promise.resolve({
+        id,
         signal: end.signal,
         async sendMessage(message: { readonly content: readonly Block[] }) {
           inputs.push(message.content);

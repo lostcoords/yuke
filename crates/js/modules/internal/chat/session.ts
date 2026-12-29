@@ -144,23 +144,11 @@ export class ChatSession {
   ensure(settings: () => Promise<SessionSettings | undefined>): Promise<SessionHandle | undefined> {
     if (this.#ensuring !== undefined) return this.#ensuring;
     const left = this.#left.signal;
-    const next = (async () => {
-      while (this.#opening !== undefined) await this.#opening;
-      if (this.#signal.aborted) throw this.#signal.reason;
+    const next = this.#ensure(settings, left).catch((error: unknown) => {
+      // The failure belongs to the chat after the `leave`, so this call has only ended.
       if (left.aborted) return undefined;
-      if (this.#handle !== undefined) return this.#handle;
-      if (this.#id === undefined || !(await this.#reopen(this.#id))) {
-        // The next session keeps the settings of a gone one that showed.
-        const chosen = (this.#transcript.settings as SessionSettings | undefined) ?? (await settings());
-        if (chosen === undefined || this.#signal.aborted || left.aborted) return undefined;
-        const id = await this.#sessions.create(chosen);
-        if (this.#signal.aborted || left.aborted) return undefined;
-        await this.open(id);
-      }
-      if (left.aborted) return undefined;
-      if (this.#handle === undefined) throw new Error(`the session ${this.#id} closed`);
-      return this.#handle;
-    })();
+      throw error;
+    });
     this.#ensuring = next;
     const done = (): void => {
       if (this.#ensuring === next) this.#ensuring = undefined;
@@ -219,6 +207,33 @@ export class ChatSession {
     return this.#listeners.add(listener);
   }
 
+  /** `ensure` without its shared promise. `left` aborts at the next `leave`. */
+  async #ensure(
+    settings: () => Promise<SessionSettings | undefined>,
+    left: AbortSignal,
+  ): Promise<SessionHandle | undefined> {
+    for (;;) {
+      while (this.#opening !== undefined) await this.#opening;
+      if (this.#signal.aborted) throw this.#signal.reason;
+      if (left.aborted) return undefined;
+      if (this.#handle !== undefined) return this.#handle;
+      const shown = this.#transcript;
+      if (this.#id === undefined || !(await this.#reopen(this.#id))) {
+        // The next session keeps the settings of a gone one that showed.
+        const chosen = (shown.settings as SessionSettings | undefined) ?? (await settings());
+        if (chosen === undefined || this.#signal.aborted || left.aborted) return undefined;
+        const id = await this.#sessions.create(chosen);
+        if (this.#signal.aborted || left.aborted) return undefined;
+        // An open that came meanwhile wins. Nothing holds the new session, so it closes by itself.
+        if (this.#opening !== undefined || this.#transcript !== shown) continue;
+        await this.open(id);
+      }
+      if (left.aborted) return undefined;
+      if (this.#handle === undefined) throw new Error(`the session ${this.#id} closed`);
+      return this.#handle;
+    }
+  }
+
   /**
    * Open the shown session `id` again. `false` when it is gone and this chat knows no message of it: the store gets a
    * session with its first content, so an empty one is gone after its close.
@@ -230,7 +245,7 @@ export class ChatSession {
       return true;
     } catch (error) {
       if (this.#signal.aborted || transcript.entries.length > 0 || transcript.pending.size > 0) throw error;
-      // The draft can name an image in a session that the store has, so another failure keeps the session.
+      // A draft can hold an image that the store has in the session, so another failure keeps the session.
       const gone = await this.#sessions.get(id).then(
         () => false,
         (failure: { readonly code?: unknown }) => failure.code === SESSION_NOT_FOUND,
