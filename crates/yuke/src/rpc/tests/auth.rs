@@ -690,31 +690,35 @@ async fn a_login_ends_an_earlier_one_of_another_client_and_a_logout_ends_it_also
         message["method"] == "auth/loginFinished" && message["params"]["outcome"]["kind"] == "cancelled"
     };
 
+    // A call reads past notices that arrive before its reply. Watch both logins on a separate connection.
+    let mut observer = listening.client().await;
+    observer.initialize().await;
     let (one, two) = tokio::join!(
         first.call("auth/login", provider.clone()),
         second.call("auth/login", provider.clone())
     );
     let (one, two) = (one.unwrap()["loginId"].clone(), two.unwrap()["loginId"].clone());
-    let earlier = if one.as_i64() < two.as_i64() { one } else { two };
-    let ended = first.until(cancelled).await.pop().unwrap();
-    // The third login ends the later of the two, and the logout comes while the third one starts.
-    let third = first.request("auth/login", provider.clone()).await;
-    let started = first.request("catalog/list", json!({})).await;
-    let mut messages = first.until(|message| is_response(message, started)).await;
-    let logout = second.call("auth/logout", provider).await;
-    while !(messages.iter().any(|message| is_response(message, third))
-        && messages.iter().filter(|message| cancelled(message)).count() == 2)
-    {
-        messages.push(first.next().await);
-    }
+    let (earlier, later) = if one.as_i64() < two.as_i64() {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    assert_eq!(
+        observer.until(cancelled).await.pop().unwrap()["params"]["loginId"],
+        earlier
+    );
 
-    let id = messages.iter().find(|message| is_response(message, third)).unwrap()["result"]["loginId"].clone();
-    assert_eq!(ended["params"]["loginId"], earlier);
-    assert_eq!(logout, Ok(json!({})));
-    assert!(
-        messages
-            .iter()
-            .any(|message| cancelled(message) && message["params"]["loginId"] == id)
+    // Cancelling the second login proves the third has started before the other client logs out.
+    let third = first.request("auth/login", provider.clone()).await;
+    assert_eq!(
+        observer.until(cancelled).await.pop().unwrap()["params"]["loginId"],
+        later
+    );
+    assert_eq!(second.call("auth/logout", provider).await, Ok(json!({})));
+    let reply = first.until(|message| is_response(message, third)).await.pop().unwrap();
+    assert_eq!(
+        observer.until(cancelled).await.pop().unwrap()["params"]["loginId"],
+        reply["result"]["loginId"]
     );
     listening.stop().await;
 }
