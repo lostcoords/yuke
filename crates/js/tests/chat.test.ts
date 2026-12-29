@@ -6,7 +6,7 @@ import type { Sessions } from "yuke:plugins";
 import type { StoredEvent } from "yuke:protocol";
 import { assertEquals, test, waitForSettled } from "yuke:test";
 import { TextEditor } from "yuke:tui";
-import { commit, fakeSessions, replies, SETTINGS } from "./tui/chat.ts";
+import { commit, fakeSessions, replies, row, SETTINGS } from "./tui/chat.ts";
 
 /** The texts of the replies in the transcript of `chat`. */
 function texts(chat: ChatSession): string[] {
@@ -59,10 +59,11 @@ test("ensure opens the session again after the end of its handle", async () => {
   assertEquals([changes.slice(0, 1), handle === chat.handle, sessions.opened.length], [[false], true, 2]);
 });
 
-test("ensure replaces a closed session that the store never had, and not one with messages", async () => {
-  const results: unknown[] = [];
-  for (const saved of [replies(1), replies(2)]) {
+test("ensure replaces a closed session only when it is empty and gone", async () => {
+  /** The result of an `ensure` after a close, when the open fails and the store has or has not the session. */
+  const ensured = async (saved: StoredEvent[], stored: boolean): Promise<unknown[]> => {
     const sessions = fakeSessions(saved);
+    if (stored) sessions.rows.push(row("s1"));
     const chat = new ChatSession(sessions as unknown as Sessions, { signal: new AbortController().signal, id: "s1" });
     await chat.open("s1");
     sessions.close("s1");
@@ -73,12 +74,17 @@ test("ensure replaces a closed session that the store never had, and not one wit
         (handle) => handle !== undefined,
         (error) => String(error),
       );
-    results.push([opened, chat.id, sessions.created]);
-  }
-  assertEquals(results, [
-    [true, "s-new", [SETTINGS]],
-    ["Error: busy", "s1", []],
-  ]);
+    return [opened, chat.id, sessions.created.length];
+  };
+  assertEquals(
+    [await ensured(replies(1), false), await ensured(replies(1), true), await ensured(replies(2), false)],
+    [
+      [true, "s-new", 1],
+      // A pasted image can be in the stored session.
+      ["Error: busy", "s1", 0],
+      ["Error: busy", "s1", 0],
+    ],
+  );
 });
 
 test("a page that fails after the open of another session leaves the history of that session open", async () => {

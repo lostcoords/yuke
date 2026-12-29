@@ -190,8 +190,8 @@ struct Profile {
     plugin_folders: Rc<[PathBuf]>,
     /// The outcome of each plugin of `config.json` at the last load, with the failures of the runtime.
     outcomes: Vec<Outcome>,
-    /// The plugins that did not load at the last load, also the bundled ones.
-    failed: FailedPlugins,
+    /// The bundled plugins that did not load at the last load. They have no outcome.
+    failed_bundled: FailedPlugins,
     /// The wait of a session with running jobs and no holder before it closes, from `sessionIdleMinutes`.
     session_idle: Duration,
 }
@@ -208,7 +208,7 @@ impl Profile {
             providers: Rc::new(providers),
             plugin_folders: Self::plugin_folders(&list.load),
             outcomes: list.outcomes,
-            failed: Vec::new(),
+            failed_bundled: Vec::new(),
             session_idle: Duration::from_secs(
                 60 * u64::from(config.session_idle_minutes.unwrap_or(SESSION_IDLE_MINUTES)),
             ),
@@ -261,9 +261,10 @@ const SESSION_IDLE_MINUTES: u32 = 30;
 impl Shared {
     /// Add the runtime `failures` to the outcomes of the profile, and send one notice for the plugins that did not load.
     fn report_failures(&self, failures: Vec<PluginFailure>) {
-        let mut failed: Vec<(String, String)> = Vec::new();
+        let mut failed: FailedPlugins = Vec::new();
         {
-            let outcomes = &mut self.profile.borrow_mut().outcomes;
+            let mut profile = self.profile.borrow_mut();
+            let outcomes = &mut profile.outcomes;
             for failure in failures {
                 let text = chain_text(&failure);
                 match outcomes
@@ -275,12 +276,12 @@ impl Shared {
                     None => failed.push((failure.name().to_owned(), text)),
                 }
             }
-            failed.extend(failed_plugins(outcomes));
+            profile.failed_bundled.clone_from(&failed);
+            failed.extend(failed_plugins(&profile.outcomes));
         }
         if let Some(notice) = failures_notice(&failed) {
             self.observer.notice(notice);
         }
-        self.profile.borrow_mut().failed = failed;
     }
 
     /// Send `text` to the observer as a warning of yuke.
@@ -637,8 +638,9 @@ impl Shared {
     pub(crate) fn list_plugins(&self) -> Result<ListPluginsResult, AppError> {
         let profile = self.profile.borrow();
         let plugins = plugins::manager::list(&self.machine.paths, &profile.outcomes)?;
-        let failed = profile.failed.iter().cloned();
-        let failures = failed.map(|(name, error)| FailedPlugin { name, error }).collect();
+        let bundled = profile.failed_bundled.iter().cloned();
+        let bundled = bundled.map(|(name, error)| FailedPlugin { name, error });
+        let failures = bundled.chain(plugins.iter().filter_map(plugins::failure_of)).collect();
         Ok(ListPluginsResult { plugins, failures })
     }
 

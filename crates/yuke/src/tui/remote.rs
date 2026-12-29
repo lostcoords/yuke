@@ -80,7 +80,7 @@ impl Matched {
     /// without its server part.
     fn of(plugins: Vec<yuke_js::Plugin>, mut failed: FailedPlugins, listed: ListPluginsResult) -> Matched {
         let failures = listed.failures.into_iter();
-        let mut failed_there: FailedPlugins = failures.map(|failure| (failure.name, failure.error)).collect();
+        let failed_there: FailedPlugins = failures.map(|failure| (failure.name, failure.error)).collect();
         let (mut runs, mut without_options, mut pending) = (HashSet::new(), HashSet::new(), HashSet::new());
         for plugin in listed.plugins {
             // A plugin without a name has a failure and no part here.
@@ -93,12 +93,8 @@ impl Matched {
                     runs.insert(name);
                 }
                 PluginLoad::Pending => drop(pending.insert(name)),
-                // The plugin can break on disk after the last load.
-                PluginLoad::Failed { error } => {
-                    if !names(&failed_there, &name) {
-                        failed_there.push((name, error));
-                    }
-                }
+                // The failures have it.
+                PluginLoad::Failed { .. } => {}
             }
         }
         failed.retain(|(name, _)| !names(&failed_there, name));
@@ -226,6 +222,24 @@ mod tests {
             (names_of(&matched.failed_there), names_of(&matched.failed_here)),
             (vec!["compaction", "bad", "throws", "clock"], Vec::new())
         );
+    }
+
+    #[tokio::test(flavor = "local")]
+    async fn a_plugin_that_changed_after_the_load_of_the_server_has_no_old_failure() {
+        let place = Place::new("tui", "remote_changed_profile");
+        place.plugin("added", "export function apply() {}");
+        let config = place.paths.config.join("config.json");
+        std::fs::write(&config, r#"{ "plugins": ["./gone"] }"#).unwrap();
+        let (display, _output) = super::super::tests::display();
+        let server = super::super::tests::started(&place, &display).await;
+
+        std::fs::write(&config, r#"{ "plugins": ["added"] }"#).unwrap();
+        let (plugins, failed) = profile_plugins(&place.paths).unwrap();
+        let matched = Matched::of(plugins, failed, server.app.shared().list_plugins().unwrap());
+        server.stop().await;
+
+        assert_eq!(matched.waiting, ["added"]);
+        assert_eq!((matched.failed_there, matched.failed_here), (Vec::new(), Vec::new()));
     }
 
     #[tokio::test(flavor = "local")]

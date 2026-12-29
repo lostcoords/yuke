@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use yuke_js::{Part, Plugin, PluginCode};
-use yuke_protocol::{PluginOrigin, PluginSource};
+use yuke_protocol::{FailedPlugin, ManagedPlugin, PluginLoad, PluginOrigin, PluginSource, PluginState};
 
 use self::lock::Lock;
 use crate::config::{Config, ConfigPlugin, read_json};
@@ -228,22 +228,43 @@ pub(crate) enum Failure {
 impl Outcome {
     /// The name of the plugin, else the last part of its folder or of its URL.
     pub(crate) fn label(&self) -> &str {
-        self.name.as_deref().unwrap_or_else(|| match &self.source {
-            PluginOrigin::Folder(folder) => last_part(folder),
-            PluginOrigin::Git(source) => git_label(source),
-        })
+        label(self.name.as_deref(), &self.source)
     }
 
     /// The text of the failure, which names the plugin. `None` for a plugin that loads.
     pub(crate) fn failure_text(&self) -> Option<String> {
         Some(match self.failure.as_ref()? {
-            Failure::NotInstalled => format!(
-                "Plugin {} did not load: it is not installed · /plugins or `yuke plugin sync` installs it",
-                self.label()
-            ),
+            Failure::NotInstalled => not_installed(self.label()),
             Failure::Invalid(text) => text.clone(),
         })
     }
+}
+
+/// The name `name` of the plugin of `source`, else the last part of its folder or of its URL.
+fn label<'a>(name: Option<&'a str>, source: &'a PluginOrigin) -> &'a str {
+    name.unwrap_or_else(|| match source {
+        PluginOrigin::Folder(folder) => last_part(folder),
+        PluginOrigin::Git(source) => git_label(source),
+    })
+}
+
+/// The failure text of the Git plugin `label` that is not installed.
+fn not_installed(label: &str) -> String {
+    format!("Plugin {label} did not load: it is not installed · /plugins or `yuke plugin sync` installs it")
+}
+
+/// The name and the failure of `plugin`, or `None` when it runs or the next load can run it.
+pub(crate) fn failure_of(plugin: &ManagedPlugin) -> Option<FailedPlugin> {
+    let name = label(plugin.name.as_deref(), &plugin.source);
+    let error = match (&plugin.load, &plugin.state) {
+        (PluginLoad::Failed { error }, _) => error.clone(),
+        (PluginLoad::Pending, PluginState::NotInstalled) => not_installed(name),
+        _ => return None,
+    };
+    Some(FailedPlugin {
+        name: name.to_owned(),
+        error,
+    })
 }
 
 /// The label of the Git plugin `source` before its manifest reads: the last part of its folder, else of its URL.

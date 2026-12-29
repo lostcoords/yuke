@@ -112,8 +112,7 @@ pub enum PluginLoad {
 pub struct ListPluginsResult {
     /// The plugins in the order of `config.json`.
     pub plugins: Vec<ManagedPlugin>,
-    /// Each plugin that did not load at the last load of the server, also a bundled one. A client that connects later gets
-    /// no notice of them.
+    /// Each plugin that does not load, also a bundled one. The notice of the load comes only to the clients of that time.
     pub failures: Vec<FailedPlugin>,
 }
 

@@ -44,7 +44,7 @@ Each release has one section. The release job publishes the section of each tag 
   and `profile/reloaded`. New updates: `opened` starts each snapshot and `loaded` ends it,
   `background` tells whether a tool call can move to the background, and `extensionState` holds what a plugin shows for
   a session. `state` and `toolStarted` have `startedAt`.
-- RPC: `plugin/list` has the `failures` of the last load, and `loaded` has `ignoresOptions`.
+- RPC: `plugin/list` has the `failures` of the plugins, and `loaded` has `ignoresOptions`.
 - RPC: a client also gets the sessions that work for its sessions, such as subagents.
 - RPC: `session/events { sessionId, before?, limit }` gives a page of the saved events, also of a closed session.
 - A command of `yuke:tui` takes `aliases`, more slash words that run it. The list of slash commands shows one row,
