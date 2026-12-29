@@ -363,3 +363,66 @@ async fn a_shutdown_starts_no_request_that_still_waits_for_its_turn() {
     assert_eq!(answer(rename)["error"]["code"], json!(ResponseError::STOPPING));
     listening.stop().await;
 }
+
+#[tokio::test(flavor = "local")]
+async fn a_shutdown_ends_a_plugin_load_that_hangs_and_the_cleanups_run() {
+    let place = Place::new("rpc", "shutdown_during_load");
+    place.hanging_plugins();
+    place.use_plugins(&["older", "stuck"]);
+    let listening = Listening::start(&place, Box::new(ScriptedTransport::default()));
+    place.until_written("loading").await;
+
+    listening.stop().await;
+
+    assert!(place.work.join("cleaned").exists());
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_end_of_stdin_ends_a_plugin_load_that_hangs_and_each_request_gets_an_error() {
+    let place = Place::new("rpc", "input_end_during_load");
+    place.hanging_plugins();
+    place.use_plugins(&["older", "stuck"]);
+    let mut client = Client::start_draining(&place, Duration::from_millis(100));
+    place.until_written("loading").await;
+    let list = client.request("session/list", json!({})).await;
+
+    client.input = Box::new(tokio::io::sink());
+    let answer = client.until(|message| is_response(message, list)).await.pop().unwrap();
+    client.end().await;
+
+    assert_eq!(answer["error"]["code"], json!(ResponseError::STOPPING));
+    assert!(place.work.join("cleaned").exists());
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_client_that_ends_stdin_during_the_plugin_load_still_gets_its_answers() {
+    let place = Place::new("rpc", "answers_after_load");
+    place.plugin(
+        "slow",
+        &format!(
+            "import {{ stat, writeTextFile }} from 'yuke:fs';
+             export async function apply() {{
+               await writeTextFile('{work}/loading', '');
+               while (!(await stat('{work}/go').then(() => true, () => false))) {{
+                 await new Promise((done) => setTimeout(done, 5));
+               }}
+             }}",
+            work = place.work.display()
+        ),
+    );
+    place.use_plugins(&["slow"]);
+    let mut client = Client::start(&place, Box::new(ScriptedTransport::default()));
+    place.until_written("loading").await;
+    let params = json!({ "protocolVersion": 1, "clientInfo": { "name": "test", "version": "1" } });
+    client.request("initialize", params).await;
+    let list = client.request("session/list", json!({})).await;
+
+    client.input = Box::new(tokio::io::sink());
+    // The server reads the end of the input before the load ends.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    std::fs::write(place.work.join("go"), "").unwrap();
+    let answer = client.until(|message| is_response(message, list)).await.pop().unwrap();
+    client.end().await;
+
+    assert!(answer["result"]["sessions"].is_array(), "{answer}");
+}

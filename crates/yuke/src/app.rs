@@ -707,7 +707,7 @@ pub(crate) struct App {
     server: tokio::sync::Mutex<Option<Slot>>,
     /// The last load of the server parts, for the terminal parts.
     loaded: watch::Sender<Option<Loaded>>,
-    /// The shutdown started. It ends a reload.
+    /// The shutdown starts. It ends a reload.
     stopping: CancellationToken,
     processes_folder: PathBuf,
     sessions: Rc<SessionService>,
@@ -763,13 +763,8 @@ struct Engine {
 }
 
 impl App {
-    /// Start the JavaScript runtime with the built-in tools, and load the bundled plugins and the plugins of
-    /// `config.json`. The sessions keep their events in `store`. Before each retry of a model request, the app waits
-    /// with `timer`. The app sends its notices and the plugin events to `observer`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a text for the user when a part does not start.
+    /// [`App::prepare`], and then the whole plugin load.
+    #[cfg(test)]
     pub(crate) async fn start(
         machine: Machine,
         mode: RunMode,
@@ -778,12 +773,13 @@ impl App {
         timer: Rc<dyn Timer>,
     ) -> Result<Rc<App>, String> {
         let (app, plugins) = Self::prepare(machine, mode, observer, store, timer).await?;
-        app.load_plugins(plugins).await;
+        app.load_plugins(plugins, std::future::pending::<()>()).await;
         Ok(app)
     }
 
-    /// [`App::start`] without the plugin load: the app, and the plugins for [`App::load_plugins`]. A caller that drops
-    /// the load can still shut the app down.
+    /// Start the JavaScript runtime with the built-in tools, and give the app and the plugins of the profile for
+    /// [`App::load_plugins`]. The sessions keep their events in `store`. Before each retry of a model request, the app
+    /// waits with `timer`. The app sends its notices and the plugin events to `observer`.
     ///
     /// # Errors
     ///
@@ -865,11 +861,24 @@ impl App {
     }
 
     /// Load the server parts of `plugins`. The plugins that do not load give one notice, and the other plugins load.
-    pub(crate) async fn load_plugins(&self, plugins: Vec<yuke_js::Plugin>) {
-        let server = self.server.lock().await;
-        let Some(slot) = server.as_ref() else { return };
-        let load = slot.engine.runtime.handle().load_server_parts(&plugins).await;
-        self.finish_load(plugins, load);
+    ///
+    /// A load has no limit, so the end of `stop` ends it, and the result is then the output of `stop`. The caller still
+    /// shuts the app down, which runs the cleanups of the plugins that loaded.
+    pub(crate) async fn load_plugins<T>(
+        &self,
+        plugins: Vec<yuke_js::Plugin>,
+        stop: impl Future<Output = T>,
+    ) -> Option<T> {
+        let load = async {
+            let server = self.server.lock().await;
+            let Some(slot) = server.as_ref() else { return };
+            let load = slot.engine.runtime.handle().load_server_parts(&plugins).await;
+            self.finish_load(plugins, load);
+        };
+        tokio::select! {
+            () = load => None,
+            stopped = stop => Some(stopped),
+        }
     }
 
     /// Report the failures of `load`, and give the load to the terminal parts.
@@ -1050,9 +1059,15 @@ impl App {
         &self.shared
     }
 
+    /// End a reload at any point, and refuse each later one. The caller shuts the app down next, because the end can
+    /// leave the profile without its plugins.
+    pub(crate) fn end_reload(&self) {
+        self.stopping.cancel();
+    }
+
     /// End a reload, close each session, close the plugins, stop the runtime, and stop the jobs.
     pub(crate) async fn shutdown(&self) {
-        self.stopping.cancel();
+        self.end_reload();
         let slot = self.server.lock().await.take();
         self.sessions.close_all().await;
         if let Some(slot) = slot {

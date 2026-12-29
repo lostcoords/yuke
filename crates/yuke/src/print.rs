@@ -76,16 +76,17 @@ pub(crate) struct Finished {
 }
 
 /// Run `task` on `machine`, in the current folder `cwd` without links. A cancel of `cancellation_token` stops the
-/// turn. An error before the turn is a text for the user.
+/// plugin load or the turn. The result is `None` after a stop of the load, because the run has no session then. An error
+/// before the turn is a text for the user.
 pub(crate) async fn run(
     task: &Task,
     machine: Machine,
     cwd: &Path,
     cancellation_token: CancellationToken,
-) -> Result<Finished, String> {
+) -> Result<Option<Finished>, String> {
     let watcher = Rc::new(Watcher::default());
     let store = open_store(&machine.paths.data).await?;
-    let app = App::start(
+    let (app, plugins) = App::prepare(
         machine,
         RunMode::Print,
         Rc::clone(&watcher) as Rc<dyn Observer>,
@@ -94,7 +95,10 @@ pub(crate) async fn run(
     )
     .await?;
     // The shutdown must also run after an error.
-    let finished = run_turn(task, &app, cwd, &watcher, &cancellation_token).await;
+    let finished = match app.load_plugins(plugins, cancellation_token.cancelled()).await {
+        Some(()) => Ok(None),
+        None => run_turn(task, &app, cwd, &watcher, &cancellation_token).await.map(Some),
+    };
     app.shutdown().await;
     finished
 }

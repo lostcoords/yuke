@@ -48,6 +48,8 @@ pub(crate) fn local() -> (ClientEnd, LocalServer) {
     let connection = Connection {
         client: hub.connect(writer.clone(), None, true),
         source: Source::Local(requests),
+        early: Vec::new(),
+        input_ended: false,
         writer,
         lanes: Lanes::default(),
         in_flight: InFlight::default(),
@@ -86,7 +88,7 @@ impl LocalServer {
             hub: self.hub,
             client: self.connection.client,
             reader: tokio::task::spawn_local(async move {
-                let client = read(self.connection, server, tasks).await;
+                let client = read(self.connection, server, tasks, None).await;
                 // The client dropped, and nothing reads its last messages.
                 _ = hub.remove(client);
             }),

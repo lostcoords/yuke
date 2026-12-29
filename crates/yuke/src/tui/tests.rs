@@ -151,7 +151,7 @@ async fn started_with(
     };
     let store = crate::app::open_store(&place.paths.data).await.unwrap();
     let (interface, plugins) = prepare(display, machine, store, startup).await.unwrap();
-    interface.app.load_plugins(plugins).await;
+    interface.app.load_plugins(plugins, std::future::pending::<()>()).await;
     interface
 }
 

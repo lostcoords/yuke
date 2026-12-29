@@ -311,7 +311,10 @@ async fn print_task(task: &Task, json: bool) -> Result<ExitCode, String> {
     let ran = run_here(task, interrupt.clone(), cancellation_token.clone());
     match run_until_signal(ran, &cancellation_token, interrupt).await? {
         Signaled::Ended(finished, signal_number) => {
-            let finished = finished?;
+            let Some(finished) = finished? else {
+                // Only a signal stops the plugin load.
+                return Ok(signal_number.map_or(ExitCode::FAILURE, signal_exit));
+            };
             write_output(&finished, json).map_err(|error| format!("yuke could not write the output: {error}"))?;
             if let TurnEnd::Failed { error } = &finished.end
                 && !json
@@ -583,7 +586,7 @@ async fn run_here(
     task: &Task,
     interrupt: Interrupt,
     cancellation_token: CancellationToken,
-) -> Result<Finished, String> {
+) -> Result<Option<Finished>, String> {
     let machine = machine(interrupt)?;
     let cwd = std::env::current_dir()
         .and_then(std::fs::canonicalize)

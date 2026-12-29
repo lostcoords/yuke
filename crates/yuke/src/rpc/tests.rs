@@ -65,19 +65,28 @@ impl Client {
         Client::start_with(place, transport, ScriptedExchange::default())
     }
 
+    /// The only client of a server with the drain limit `drain_limit`, whose model never answers.
+    fn start_draining(place: &Place, drain_limit: Duration) -> Client {
+        Client::start_on(place.machine(Box::new(with_key), Box::new(Stalled)), drain_limit)
+    }
+
     /// The only client of a server whose logins and refreshes get `exchange`.
     fn start_with(place: &Place, transport: Box<dyn Transport>, exchange: ScriptedExchange) -> Client {
-        let (input, server_input) = tokio::io::duplex(1 << 16);
-        let (server_output, output) = tokio::io::duplex(1 << 16);
         let machine = Machine {
             exchange: Arc::new(exchange),
             // A plugin of a test reaches the credentials through `yuke:internal/sessions`, as the bundled `login` does.
             internal_imports: true,
             ..place.machine(Box::new(with_key), transport)
         };
+        Client::start_on(machine, Duration::from_secs(10))
+    }
+
+    fn start_on(machine: Machine, drain_limit: Duration) -> Client {
+        let (input, server_input) = tokio::io::duplex(1 << 16);
+        let (server_output, output) = tokio::io::duplex(1 << 16);
         let server = tokio::task::spawn_local(serve(
             machine,
-            Duration::from_secs(10),
+            drain_limit,
             Clients::One(Stream::new(server_input, server_output)),
             std::future::pending(),
         ));

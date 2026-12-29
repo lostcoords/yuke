@@ -109,6 +109,45 @@ impl Place {
         }
     }
 
+    /// Write two plugins to the config folder. The cleanup of `older` writes the file `cleaned` of the work folder. The
+    /// load of `stuck` writes the file `loading` there, and it never ends.
+    pub(crate) fn hanging_plugins(&self) {
+        let work = self.work.display();
+        self.plugin(
+            "older",
+            &format!(
+                "import {{ writeTextFile }} from 'yuke:fs';
+                 export function apply() {{ return () => writeTextFile('{work}/cleaned', ''); }}"
+            ),
+        );
+        self.plugin(
+            "stuck",
+            &format!(
+                "import {{ writeTextFile }} from 'yuke:fs';
+                 export async function apply() {{
+                   await writeTextFile('{work}/loading', '');
+                   await new Promise(() => {{}});
+                 }}"
+            ),
+        );
+    }
+
+    /// Write `config.json` with the plugins `names`.
+    pub(crate) fn use_plugins(&self, names: &[&str]) {
+        let config = serde_json::json!({ "plugins": names });
+        std::fs::write(self.paths.config.join("config.json"), config.to_string()).unwrap();
+    }
+
+    /// Wait until the file `name` of the work folder exists. A test fails when it takes ten seconds.
+    pub(crate) async fn until_written(&self, name: &str) {
+        let path = self.work.join(name);
+        let start = Instant::now();
+        while !path.exists() {
+            assert!(start.elapsed() < Duration::from_secs(10), "no {}", path.display());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     /// The store of the place, opened again.
     pub(crate) async fn store(&self) -> FileStore {
         FileStore::open(&self.paths.data).await.unwrap()

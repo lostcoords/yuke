@@ -152,6 +152,47 @@ async fn the_shutdown_does_not_wait_for_a_reload_that_waits_for_a_turn() {
         .unwrap();
 }
 
+/// Send a reload whose plugin load hangs, and then the two kinds of requests that wait for it: one for the plugins, and
+/// the first input of a session. The input goes to the empty session of `client`.
+async fn hanging_reload(place: &Place, client: &mut Client) {
+    let session = client.call("session/new", settings(place)).await.unwrap()["sessionId"].clone();
+    place.use_plugins(&["older", "stuck"]);
+    client.request("profile/reload", json!({})).await;
+    place.until_written("loading").await;
+    client.request("plugin/list", json!({})).await;
+    client.request("session/input", input_params(&session, "hi")).await;
+    // The server answers the later request of another session, so it has the two before it.
+    client.call("session/list", json!({})).await.unwrap();
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_shutdown_ends_a_reload_that_hangs_and_the_requests_that_wait_for_it() {
+    let place = Place::new("rpc", "reload_hangs_shutdown");
+    place.hanging_plugins();
+    place.use_plugins(&["older"]);
+    let listening = Listening::start(&place, Box::new(Stalled));
+    let mut client = connected(&listening).await;
+    hanging_reload(&place, &mut client).await;
+
+    listening.stop().await;
+
+    assert!(place.work.join("cleaned").exists());
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_end_of_stdin_ends_a_reload_that_hangs_and_the_requests_that_wait_for_it() {
+    let place = Place::new("rpc", "reload_hangs_input_end");
+    place.hanging_plugins();
+    place.use_plugins(&["older"]);
+    let mut client = Client::start_draining(&place, Duration::from_millis(100));
+    client.initialize().await;
+    hanging_reload(&place, &mut client).await;
+
+    client.end().await;
+
+    assert!(place.work.join("cleaned").exists());
+}
+
 #[tokio::test(flavor = "local")]
 async fn a_bad_config_fails_the_reload_and_keeps_the_old_plugins() {
     let place = Place::new("rpc", "reload_bad_config");

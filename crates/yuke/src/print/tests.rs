@@ -1,7 +1,7 @@
 //! Whole runs of `yuke -p` against a scripted provider.
 
 use std::ffi::OsString;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use yuke_protocol::{EventNumber, StateUpdate};
 
 use yuke_agent::{EventPage, Store};
@@ -40,7 +40,7 @@ async fn run_in(
         cancellation_token,
     )
     .await;
-    (finished, transport.requests())
+    (finished.map(Option::unwrap), transport.requests())
 }
 
 fn task(prompt: &str, session: SessionChoice) -> Task {
@@ -101,7 +101,7 @@ async fn run_with_providers(
         CancellationToken::new(),
     )
     .await;
-    (finished, transport)
+    (finished.map(Option::unwrap), transport)
 }
 
 // The window comes from the catalog of the app, so this test covers the way from the catalog to a plugin.
@@ -770,13 +770,18 @@ async fn a_background_command_fails_because_the_run_ends_with_its_turn() {
 async fn a_run_cancelled_before_its_turn_ends_as_cancelled_and_leaves_no_input() {
     let place = Place::new("print", "cancelled");
     let cancellation_token = CancellationToken::new();
-    cancellation_token.cancel();
+    // The run reads the key when it makes the session, after the plugin load.
+    let cancel = cancellation_token.clone();
+    let variable = move |name: &str| {
+        cancel.cancel();
+        with_key(name)
+    };
 
     let (finished, requests) = run_in(
         &place,
         &task("Hi.", SessionChoice::New),
         &[text_reply("Hi.")],
-        Box::new(with_key),
+        Box::new(variable),
         cancellation_token,
     )
     .await;
@@ -816,7 +821,7 @@ async fn a_run_cancelled_during_its_turn_saves_the_turn_as_cancelled() {
     )
     .await;
 
-    let finished = finished.unwrap();
+    let finished = finished.unwrap().unwrap();
     assert_eq!(finished.end, TurnEnd::Cancelled);
     let opened = place.store().await.read_session(finished.session).await.unwrap();
     assert_eq!(opened.context.first(), Some(&Block::user_text("Hi.")));
@@ -836,7 +841,7 @@ async fn a_rejected_credential_ends_the_turn_with_its_text_once() {
     .await;
 
     assert_eq!(
-        finished.unwrap().end,
+        finished.unwrap().unwrap().end,
         TurnEnd::Failed {
             error: "the provider rejected the credential (status 401): {}".to_owned()
         }
@@ -899,4 +904,24 @@ fn the_json_report_names_the_session_the_end_and_the_text() {
         serde_json::to_string(&finished).unwrap(),
         r#"{"sessionId":"01010101-0101-0101-0101-010101010101","end":{"kind":"completed","finishReason":"stop"},"text":"done"}"#
     );
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_cancel_ends_a_plugin_load_that_hangs_and_the_cleanups_run() {
+    let place = Place::new("print", "cancelled_load");
+    place.hanging_plugins();
+    place.use_plugins(&["older", "stuck"]);
+    let cancellation_token = CancellationToken::new();
+    let task = task("Hi.", SessionChoice::New);
+    let machine = place.machine(Box::new(with_key), Box::new(ScriptedTransport::default()));
+    let ran = run(&task, machine, &place.work, cancellation_token.clone());
+    let cancel = async {
+        place.until_written("loading").await;
+        cancellation_token.cancel();
+    };
+
+    let ended = tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(ran, cancel).0 }).await;
+
+    assert_eq!(ended.expect("the run did not end"), Ok(None));
+    assert!(place.work.join("cleaned").exists());
 }
