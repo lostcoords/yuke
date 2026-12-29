@@ -138,7 +138,7 @@ pub fn consumed(id: InputId, block_count: usize) -> ConsumedInput {
 }
 
 /// The display of a commit with one call and one result.
-pub fn display() -> CommitDisplay {
+fn display() -> CommitDisplay {
     CommitDisplay {
         calls: vec![CallDisplay {
             block_index: 0,

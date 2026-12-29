@@ -157,7 +157,7 @@ pub struct Subject {
 /// What the subject argument names. A frontend can open a file or a URI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "camelCase")]
 pub enum SubjectKind {
     /// Plain text, such as a command.
     Text,
@@ -170,7 +170,7 @@ pub enum SubjectKind {
 /// The part of the output that a folded call shows. An error always shows its first rows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "camelCase")]
 pub enum Preview {
     /// The first rows.
     #[default]

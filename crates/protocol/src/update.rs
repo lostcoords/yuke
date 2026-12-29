@@ -156,7 +156,6 @@ pub struct StateUpdate {
     pub state: SessionState,
     /// The start of the running turn, in milliseconds since the Unix epoch. An idle session has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(type = "number"))]
     pub started_at: Option<u64>,
 }
 
@@ -293,7 +292,6 @@ pub struct ToolStarted {
     /// The call after yuke resolves a deferred tool. Its call id stays the id of the provider.
     pub call: yuke_ai::ToolCall,
     /// The start of the tool, in milliseconds since the Unix epoch.
-    #[cfg_attr(test, ts(type = "number"))]
     pub started_at: u64,
 }
 

@@ -39,7 +39,7 @@ pub struct SessionTitle(#[cfg_attr(test, ts(type = "string"))] String);
 
 impl SessionTitle {
     /// The maximum number of Unicode scalar values in a title.
-    pub const MAX_CHARACTERS: usize = 200;
+    const MAX_CHARACTERS: usize = 200;
 
     /// Normalize and validate an explicit title.
     ///
