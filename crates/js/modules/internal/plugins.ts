@@ -5,7 +5,7 @@ import { addListener } from "yuke:internal/facts";
 import { failureOf } from "yuke:internal/failure";
 import { addSessionExport, setProcessHandler } from "yuke:internal/hooks";
 import { emit, notify } from "yuke:internal/native";
-import { catalogOf, serverOf, sessionsOf } from "yuke:internal/sessions";
+import { catalogOf, type Part, serverOf, sessionsOf } from "yuke:internal/sessions";
 import { surfaceOf } from "yuke:internal/tui/host";
 import { frozen } from "yuke:internal/values";
 import type {
@@ -39,9 +39,6 @@ interface PluginSpec {
   /** The services of `provides` of the manifest. The host checked that none of them is a service of yuke. */
   readonly provides: readonly string[];
 }
-
-/** A part of a plugin. */
-type Part = "server" | "tui";
 
 /** The type of the options in the loader. */
 export type Options = Readonly<Record<string, unknown>>;

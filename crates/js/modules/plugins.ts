@@ -700,9 +700,9 @@ export interface SessionHooks {
   "round.after": (event: RoundAfterEvent) => undefined | RoundAfterAnswer | Promise<undefined | RoundAfterAnswer>;
 }
 
-/** The options of `sendClientRequest`. */
-export interface ClientRequestOptions {
-  /** An abort of this signal ends the wait, and the request rejects with the abort reason. */
+/** The options of `sendClientRequest` and `ask`. */
+export interface WaitOptions {
+  /** An abort of this signal ends the wait. The request then rejects with the abort reason, and `ask` answers `undefined`. */
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -720,12 +720,6 @@ export class ClientRequestError extends Error {
   }
 }
 ClientRequestError.prototype.name = "ClientRequestError";
-
-/** The options of `ask`. */
-export interface AskOptions {
-  /** An abort of this signal closes the request, and the request answers `undefined`. */
-  readonly signal?: AbortSignal | undefined;
-}
 
 /** What `ask` puts to the user: one or more questions, which the user answers together. */
 export interface AskRequest {
@@ -858,7 +852,7 @@ export interface SessionContext<O = Record<string, never>> {
    *   and did not answer sends a cancel to the client.
    * - The host sets no time limit. Pass the signal of the tool or the hook, so that a cancel of the turn ends the wait.
    */
-  readonly sendClientRequest: (request: string, data?: unknown, options?: ClientRequestOptions) => Promise<unknown>;
+  readonly sendClientRequest: (request: string, data?: unknown, options?: WaitOptions) => Promise<unknown>;
   /**
    * Ask the user `request` with this plugin as its source, and wait for the answers: one per question, in question
    * order.
@@ -868,7 +862,7 @@ export interface SessionContext<O = Record<string, never>> {
    * - The turn waits while a hook or a tool waits for the answer. Pass the signal of the hook or the tool, so that a
    *   cancel of the turn closes the request.
    */
-  readonly ask: (request: AskRequest, options?: AskOptions) => Promise<QuestionAnswer[] | undefined>;
+  readonly ask: (request: AskRequest, options?: WaitOptions) => Promise<QuestionAnswer[] | undefined>;
 }
 
 /**

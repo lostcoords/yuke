@@ -18,11 +18,9 @@ import type { Options } from "yuke:internal/plugins";
 import { Stack } from "yuke:internal/stack";
 import { frozen, jsonCopy, mediaCopy } from "yuke:internal/values";
 import type {
-  AskOptions,
   AskRequest,
   CallJobOptions,
   Cleanup,
-  ClientRequestOptions,
   JobOptions,
   JobOutcome,
   JobReport,
@@ -39,6 +37,7 @@ import type {
   SideRequestOptions,
   ToolAfterAnswer,
   ToolCallResult,
+  WaitOptions,
 } from "yuke:plugins";
 import { ClientRequestError } from "yuke:plugins";
 import type {
@@ -862,7 +861,7 @@ function start(opened: OpenRequest, entry: SessionExport): Scope {
       if (scope.closed) throw new TypeError(`plugin ${plugin} sets a request handler after the end of its session`);
       return setHandler(scope.requests, request, handler);
     },
-    async sendClientRequest(request: string, data?: unknown, options?: ClientRequestOptions): Promise<unknown> {
+    async sendClientRequest(request: string, data?: unknown, options?: WaitOptions): Promise<unknown> {
       const ended = endedBy(options?.signal);
       const start = (): Operation<unknown> =>
         responder === undefined
@@ -877,7 +876,7 @@ function start(opened: OpenRequest, entry: SessionExport): Scope {
         throw requestFailureOf(error, ended);
       }
     },
-    async ask(request: AskRequest, options?: AskOptions): Promise<QuestionAnswer[] | undefined> {
+    async ask(request: AskRequest, options?: WaitOptions): Promise<QuestionAnswer[] | undefined> {
       const questions = request.questions;
       const ended = endedBy(options?.signal);
       // An ended wait closes the request, and the request answers `undefined`.
