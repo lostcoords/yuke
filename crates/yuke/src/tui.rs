@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use yuke_agent::Store;
 use yuke_engine::{CancellationToken, chain_text};
-use yuke_js::{Display, DisplayInput, DisplayRequest, Interface, Startup};
+use yuke_js::{Display, DisplayInput, DisplayRequest, Startup};
 use yuke_protocol::{NoticeParams, SessionId};
 use yuke_term::{Input, Terminal};
 
@@ -193,24 +193,11 @@ async fn prepare(
     startup: Startup,
 ) -> Result<(Running, Vec<yuke_js::Plugin>), String> {
     let (client, server) = local();
-    let cache = machine.paths.cache.join("js");
-    let http = Arc::new(machine.http.separate());
-    let internal_imports = machine.internal_imports;
     let observer = server.observer(Rc::new(Notices(Arc::clone(display))));
     let (app, plugins) = App::prepare(machine, RunMode::Server, observer, store, Rc::new(TokioTimer)).await?;
     let server = server.start(&app);
-    let started = terminal::Terminal::start(terminal::Settings {
-        interface: Interface {
-            display: Arc::clone(display),
-            startup,
-        },
-        client,
-        loaded: app.loaded(),
-        cache,
-        http,
-        internal_imports,
-    });
-    match started.await {
+    let settings = terminal::Settings::new(app.machine(), display, startup, client, app.loaded());
+    match terminal::Terminal::start(settings).await {
         Ok(terminal) => Ok((Running { app, terminal, server }, plugins)),
         Err(text) => {
             app.shutdown().await;

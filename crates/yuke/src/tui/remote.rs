@@ -2,13 +2,12 @@
 //! parts of the plugins run there. The terminal parts run here, from the same profile.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use tokio::sync::{Notify, watch};
 use yuke_engine::CancellationToken;
-use yuke_js::{Display, DisplayInput, Interface, Part, PluginCode, ServerParts, Startup};
+use yuke_js::{Display, DisplayInput, Part, PluginCode, ServerParts, Startup};
 use yuke_protocol::{ListPluginsResult, NoticeLevel, NoticeParams, PluginLoad};
 
 use super::Host;
@@ -154,19 +153,8 @@ pub(super) async fn serve(
     });
     let (client, remote) = connection.start(Rc::clone(&follower) as Rc<dyn Observer>);
     let loaded = watch::Sender::new(None);
-    let cache: PathBuf = machine.paths.cache.join("js");
-    let terminal = Terminal::start(Settings {
-        interface: Interface {
-            display: Arc::clone(&host.display),
-            startup,
-        },
-        client,
-        loaded: loaded.subscribe(),
-        cache,
-        http: machine.http,
-        internal_imports: machine.internal_imports,
-    })
-    .await?;
+    let settings = Settings::new(&machine, &host.display, startup, client, loaded.subscribe());
+    let terminal = Terminal::start(settings).await?;
     let load = async {
         // The first load must work, because the interface has no chat without it.
         match follower.load(&machine.paths, &remote, true).await {

@@ -41,6 +41,11 @@ impl Paths {
             cache: folder("XDG_CACHE_HOME", ".cache")?,
         })
     }
+
+    /// The folder of the JavaScript of each TypeScript file.
+    pub(crate) fn typescript_cache(&self) -> PathBuf {
+        self.cache.join("js")
+    }
 }
 
 #[cfg(test)]

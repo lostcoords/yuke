@@ -10,25 +10,48 @@ use std::time::Duration;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
 use yuke_engine::chain_text;
-use yuke_js::{Display, DisplayInput, Error, Interface, Interrupt, Options, Processes, Runtime, Sessions};
+use yuke_js::{Display, DisplayInput, Error, Interface, Interrupt, Options, Processes, Runtime, Sessions, Startup};
 use yuke_protocol::{NoticeLevel, NoticeParams};
 
-use crate::app::{Loaded, Observer, SOURCE, ServerOnly, failures_notice, report};
+use crate::app::{Loaded, Machine, Observer, SOURCE, ServerOnly, failures_notice, report};
 use crate::rpc::local::{Client, ClientEnd};
 
 /// What the thread needs.
 pub(super) struct Settings {
     /// The terminal interface. Each engine draws on its display.
-    pub(super) interface: Interface,
+    interface: Interface,
     /// The end of the client that the terminal parts reach the server with.
-    pub(super) client: ClientEnd,
+    client: ClientEnd,
     /// Gives each load of the server parts. The terminal parts load after it.
-    pub(super) loaded: watch::Receiver<Option<Loaded>>,
+    loaded: watch::Receiver<Option<Loaded>>,
     /// The TypeScript cache.
-    pub(super) cache: PathBuf,
+    cache: PathBuf,
     /// The HTTP client of `fetch`. The thread has its own tokio runtime, so it needs its own client.
-    pub(super) http: Arc<yuke_http::Client>,
-    pub(super) internal_imports: bool,
+    http: Arc<yuke_http::Client>,
+    internal_imports: bool,
+}
+
+impl Settings {
+    /// The settings on `machine` for an interface that draws on `display` and starts with `startup`.
+    pub(super) fn new(
+        machine: &Machine,
+        display: &Arc<Display>,
+        startup: Startup,
+        client: ClientEnd,
+        loaded: watch::Receiver<Option<Loaded>>,
+    ) -> Settings {
+        Settings {
+            interface: Interface {
+                display: Arc::clone(display),
+                startup,
+            },
+            client,
+            loaded,
+            cache: machine.paths.typescript_cache(),
+            http: Arc::new(machine.http.separate()),
+            internal_imports: machine.internal_imports,
+        }
+    }
 }
 
 /// The handle of the thread. Its drop ends the thread without the cleanups of the plugins; [`Terminal::stop`] runs them.

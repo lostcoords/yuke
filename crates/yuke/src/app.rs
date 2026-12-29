@@ -1032,6 +1032,11 @@ impl App {
         &self.sessions
     }
 
+    /// The facts of the machine.
+    pub(crate) fn machine(&self) -> &Machine {
+        &self.shared.machine
+    }
+
     /// The store of the sessions.
     pub(crate) fn store(&self) -> &dyn Store {
         self.shared.store.as_ref()
@@ -1176,7 +1181,7 @@ impl Error for AppError {
 async fn start_server_engine(shared: &Rc<Shared>, sessions: &Rc<SessionService>) -> Result<Engine, yuke_js::Error> {
     let test = shared.machine.test.as_ref();
     let (runtime, reports) = Runtime::start(Options {
-        cache: test.map_or_else(|| shared.machine.paths.cache.join("js"), |test| test.cache.clone()),
+        cache: test.map_or_else(|| shared.machine.paths.typescript_cache(), |test| test.cache.clone()),
         processes: Rc::clone(&shared.processes),
         models: Rc::new(PluginModels(Rc::clone(shared))),
         sessions: Rc::new(PluginSessions {
