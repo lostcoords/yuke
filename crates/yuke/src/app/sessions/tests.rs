@@ -3,8 +3,8 @@ use yuke_ai::scripted::{ScriptedTransport, Stalled, overloaded_reply, text_reply
 use yuke_ai::transport::Transport;
 use yuke_js::ViewEvent;
 use yuke_protocol::{
-    EventNumber, Input, InputKind, InputSource, ListSessionsParams, LiveUpdate, ModelReference, SessionEvent,
-    SessionSettings, SessionUpdate,
+    EventNumber, Input, InputKind, InputSource, ListSessionsParams, LiveUpdate, ModelReference, NoticeParams,
+    SessionEvent, SessionSettings, SessionUpdate,
 };
 
 use super::*;

@@ -13,7 +13,7 @@ use yuke_engine::chain_text;
 use yuke_js::{Display, DisplayInput, Error, Interface, Interrupt, Options, Processes, Runtime, Sessions, Startup};
 use yuke_protocol::{NoticeLevel, NoticeParams};
 
-use crate::app::{Loaded, Machine, Observer, SOURCE, ServerOnly, failures_notice, report};
+use crate::app::{Loaded, Machine, Observer, ServerOnly, failures_notice, host_notice, report};
 use crate::rpc::local::{Client, ClientEnd};
 
 /// What the thread needs.
@@ -104,22 +104,13 @@ struct EndOnPanic(Arc<Display>);
 impl Drop for EndOnPanic {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            self.0.send(DisplayInput::Notice(notice(
+            self.0.send(DisplayInput::Notice(host_notice(
+                None,
                 NoticeLevel::Error,
                 "The terminal interface failed. This is a bug of yuke.".to_owned(),
             )));
             self.0.quit(None);
         }
-    }
-}
-
-/// A notice of yuke.
-fn notice(level: NoticeLevel, text: String) -> NoticeParams {
-    NoticeParams {
-        session_id: None,
-        level,
-        source: SOURCE.to_owned(),
-        text,
     }
 }
 
@@ -208,7 +199,11 @@ async fn reload_server(client: &Client, observer: &dyn Observer, display: &Displ
         display.server_reload_requested().await;
         // A request during this one comes after it, because this one can have read the files already.
         if let Err(error) = client.reload_profile().await {
-            observer.notice(notice(NoticeLevel::Error, format!("The reload failed: {error}")));
+            observer.notice(host_notice(
+                None,
+                NoticeLevel::Error,
+                format!("The reload failed: {error}"),
+            ));
         }
     }
 }
@@ -285,7 +280,8 @@ impl Engines {
             match self.start().await {
                 Ok(runtime) => self.other = Some(runtime),
                 Err(error) => {
-                    self.observer.notice(notice(
+                    self.observer.notice(host_notice(
+                        None,
                         NoticeLevel::Error,
                         format!("The reload failed: {}", chain_text(&error)),
                     ));
@@ -322,7 +318,7 @@ impl Engines {
         std::mem::swap(&mut self.current, &mut self.other);
         let snapshot = snapshot.unwrap_or_else(|error| {
             let text = format!("The reload kept nothing of the view: {}", chain_text(&error));
-            self.observer.notice(notice(NoticeLevel::Warn, text));
+            self.observer.notice(host_notice(None, NoticeLevel::Warn, text));
             None
         });
         if let Some(current) = &mut self.current {
@@ -352,12 +348,14 @@ impl Engines {
             && let Err(error) = other.close_plugins().await
         {
             // A drop during the cleanups keeps the engine, and a later stop waits for the same cleanups.
-            self.observer.notice(notice(NoticeLevel::Warn, chain_text(&error)));
+            self.observer
+                .notice(host_notice(None, NoticeLevel::Warn, chain_text(&error)));
         }
         if let Some(other) = self.other.take()
             && let Err(error) = other.shutdown().await
         {
-            self.observer.notice(notice(NoticeLevel::Warn, chain_text(&error)));
+            self.observer
+                .notice(host_notice(None, NoticeLevel::Warn, chain_text(&error)));
         }
     }
 

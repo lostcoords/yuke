@@ -10,9 +10,8 @@ use std::sync::Arc;
 use yuke_protocol::{
     BackgroundUpdate, CommitEvent, ExtensionRequestParams, ExtensionState, Input, InputAccepted, InputId, InputRemoved,
     InteractionClosed, InteractionId, InteractionRequest, InteractionRequested, InteractionResponse, Job, JobUpdate,
-    LiveUpdate, McpServer, McpServerState, ModelReference, NoticeLevel, NoticeParams, SessionEvent, SessionId,
-    SessionOpened, SessionSettings, SessionSnapshot, SessionState, SessionSummary, SessionUpdate, StateUpdate,
-    StoredEvent,
+    LiveUpdate, McpServer, McpServerState, ModelReference, NoticeLevel, SessionEvent, SessionId, SessionOpened,
+    SessionSettings, SessionSnapshot, SessionState, SessionSummary, SessionUpdate, StateUpdate, StoredEvent,
 };
 
 use async_trait::async_trait;
@@ -28,7 +27,7 @@ use super::facts::Facts;
 use super::sessions::SessionService;
 use super::trust;
 use super::unsaved::Unsaved;
-use super::{AppError, Observer, RunMode, SOURCE, Shared, model_of, save_settings};
+use super::{AppError, Observer, RunMode, Shared, host_notice, model_of, save_settings};
 use crate::config::read_json;
 use crate::prompt::deferred_tools;
 
@@ -808,12 +807,7 @@ impl Output {
 
     /// Send a notice of yuke about the session.
     fn notice(&self, level: NoticeLevel, text: &str) {
-        self.observer.notice(NoticeParams {
-            session_id: Some(self.session),
-            level,
-            source: SOURCE.to_owned(),
-            text: text.to_owned(),
-        });
+        self.observer.notice(host_notice(Some(self.session), level, text));
     }
 }
 
@@ -1343,7 +1337,8 @@ mod tests {
     use crate::app::{TokioTimer, open_store};
     use yuke_ai::scripted::ScriptedTransport;
     use yuke_protocol::{
-        EventNumber, InputKind, InputSource, JobId, ModelReference, Question, QuestionAnswer, QuestionOption,
+        EventNumber, InputKind, InputSource, JobId, ModelReference, NoticeParams, Question, QuestionAnswer,
+        QuestionOption,
     };
 
     use super::*;

@@ -14,13 +14,13 @@ use yuke_engine::{CancellationToken, chain_text};
 use yuke_js::{ExtensionAnswer, FactSink, Handle, ViewSink};
 use yuke_protocol::{
     EventNumber, Input, InputId, InteractionId, InteractionResponse, Job, JobId, ListSessionsParams,
-    ListSessionsResult, LoginOutcome, McpLoginResult, NoticeLevel, NoticeParams, RequestExtensionParams, SessionId,
-    SessionRow, SessionSettings, SessionState, SessionSummary, SessionTitle, StoredEvent,
+    ListSessionsResult, LoginOutcome, McpLoginResult, NoticeLevel, RequestExtensionParams, SessionId, SessionRow,
+    SessionSettings, SessionState, SessionSummary, SessionTitle, StoredEvent,
 };
 
 use super::facts::Watch;
 use super::live::{Audience, LiveSession, View};
-use super::{AppError, SOURCE, Shared, canonical, model_of, save_settings, system_prompt};
+use super::{AppError, Shared, canonical, host_notice, model_of, save_settings, system_prompt};
 use crate::providers::Providers;
 
 /// The open sessions of the app and the calls on them.
@@ -392,12 +392,8 @@ impl SessionService {
         opening(session.id());
         let id = self.start_new(session).await?;
         for warning in prompt.warnings {
-            self.shared.observer.notice(NoticeParams {
-                session_id: Some(id),
-                level: NoticeLevel::Warn,
-                source: SOURCE.to_owned(),
-                text: warning,
-            });
+            let notice = host_notice(Some(id), NoticeLevel::Warn, warning);
+            self.shared.observer.notice(notice);
         }
         Ok(id)
     }

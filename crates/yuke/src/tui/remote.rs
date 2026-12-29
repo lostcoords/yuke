@@ -12,7 +12,7 @@ use yuke_protocol::{ListPluginsResult, NoticeLevel, NoticeParams, PluginLoad};
 
 use super::Host;
 use super::terminal::{Settings, Terminal};
-use crate::app::{FailedPlugins, Loaded, Machine, Observer, SOURCE, failed_plugins, failures_notice};
+use crate::app::{FailedPlugins, Loaded, Machine, Observer, failed_plugins, failures_notice, host_notice};
 use crate::paths::Paths;
 use crate::plugins;
 use crate::rpc::remote::{Connection, Remote};
@@ -35,12 +35,7 @@ impl Observer for Follower {
 
 impl Follower {
     fn tell(&self, level: NoticeLevel, text: String) {
-        self.notice(NoticeParams {
-            session_id: None,
-            level,
-            source: SOURCE.to_owned(),
-            text,
-        });
+        self.notice(host_notice(None, level, text));
     }
 
     /// Read the plugins of the profile, and what the server runs of them. The server tells each reload what failed in it,

@@ -63,6 +63,16 @@ use crate::providers::Providers;
 /// The source of the notices of yuke. A plugin name has no `:`, so no plugin notice has this source.
 pub(crate) const SOURCE: &str = "host:yuke";
 
+/// A notice of yuke, about `session` when it has one.
+pub(crate) fn host_notice(session: Option<SessionId>, level: NoticeLevel, text: impl Into<String>) -> NoticeParams {
+    NoticeParams {
+        session_id: session,
+        level,
+        source: SOURCE.to_owned(),
+        text: text.into(),
+    }
+}
+
 /// A function that reads one environment variable.
 pub(crate) type Variable = dyn Fn(&str) -> Option<OsString>;
 
@@ -274,12 +284,7 @@ impl Shared {
 
     /// Send `text` to the observer as a warning of yuke.
     fn warn(&self, text: &str) {
-        self.observer.notice(NoticeParams {
-            session_id: None,
-            level: NoticeLevel::Warn,
-            source: SOURCE.to_owned(),
-            text: text.to_owned(),
-        });
+        self.observer.notice(host_notice(None, NoticeLevel::Warn, text));
     }
 
     /// The providers now.
@@ -953,12 +958,8 @@ impl App {
             }
             if busy.is_some() && !told {
                 told = true;
-                self.shared.observer.notice(NoticeParams {
-                    session_id: None,
-                    level: NoticeLevel::Info,
-                    source: SOURCE.to_owned(),
-                    text: "The reload waits for the running turns".to_owned(),
-                });
+                let text = "The reload waits for the running turns";
+                self.shared.observer.notice(host_notice(None, NoticeLevel::Info, text));
             }
             tokio::select! {
                 biased;
@@ -1373,12 +1374,13 @@ pub(crate) async fn report(
             // The runner of the test has left.
         }
         match report {
-            Report::Fault(fault) => observer.notice(NoticeParams {
-                session_id: None,
-                level: NoticeLevel::Warn,
-                source: SOURCE.to_owned(),
-                text: format!("A script failed: {fault}"),
-            }),
+            Report::Fault(fault) => {
+                observer.notice(host_notice(
+                    None,
+                    NoticeLevel::Warn,
+                    format!("A script failed: {fault}"),
+                ));
+            }
             Report::Notice(notice) => observer.notice(notice),
             Report::Event(event) => observer.event(event),
             Report::Console { level, text } => observer.notice(NoticeParams {
@@ -1406,12 +1408,7 @@ pub(crate) fn failures_notice(failed: &[(String, String)]) -> Option<NoticeParam
             )
         }
     };
-    Some(NoticeParams {
-        session_id: None,
-        level: NoticeLevel::Error,
-        source: SOURCE.to_owned(),
-        text,
-    })
+    Some(host_notice(None, NoticeLevel::Error, text))
 }
 
 /// Write `text` to stderr as a notice of yuke.
