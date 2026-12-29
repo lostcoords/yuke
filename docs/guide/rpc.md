@@ -87,7 +87,7 @@ Each client chooses what it follows:
 
 ## Inputs
 
-- An input has a source: `user`, or a `plugin` with a name. The inputs of yuke itself use names that start with `host:`.
+- An input has a source: `user`, or a `plugin` with a name. The inputs of yuke itself use names that start with `host:`. The `plugin` source of a job report also has the id of its `job`: `{ "kind": "plugin", "name": "host:jobs", "job": "job-1a2b" }`. Other inputs have no `job`.
 - An input has a kind: `message` for a text of a person, or `notification` for a notice that no person wrote. A client shows a notification as a notice. The model reads a notification in `<system_notification plugin="name">`.
 - An input holds the content that the user saw. It holds model content only when the model reads other blocks.
 - A saved commit starts with the model blocks of its consumed inputs. `consumed` gives the id, the source, the kind, and the block count of each input. It gives the content that the user saw only when that content differs.
@@ -99,7 +99,7 @@ A plugin or yuke asks the user with an `interactionRequested` live update: a `qu
 
 ## Jobs
 
-The background jobs of a session run while the session is open. `session/load` gives the running ones. A `job` update holds the whole job at its start and at its end. `job/stop` waits for the end, and its `job` update comes first. `session/close` stops the jobs of the session. A process job that ends by itself also sends an input from `host:jobs`, after its `job` update. A plugin job sends an input from its plugin only when the plugin ends it with a report. The `state` of a job is `running`, `ended`, or `stopped`. Its `kind` is `process` (`command`, `log`, `exitCode`) or `plugin` (`plugin`).
+The background jobs of a session run while the session is open. `session/load` gives the running ones. A `job` update holds the whole job at its start and at its end. `job/stop` waits for the end, and its `job` update comes first. `session/close` stops the jobs of the session. A process job that ends by itself also sends an input from `host:jobs`, after its `job` update. A plugin job sends an input from its plugin only when the plugin ends it with a report. The `source` of each such input has the id of the `job`. The `state` of a job is `running`, `ended`, or `stopped`. Its `kind` is `process` (`command`, `log`, `exitCode`) or `plugin` (`plugin`).
 
 ## Credentials and models
 

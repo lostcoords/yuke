@@ -550,7 +550,11 @@ export type InputSource = { "kind": "user" } | { "kind": "plugin",
 /**
  * The name of the plugin.
  */
-name: string, };
+name: string, 
+/**
+ * The job that the input reports, only when the input is the report of a job.
+ */
+job?: JobId, };
 
 /**
  * A question ended: the user answered it, its asker stopped waiting, or its session closed. The client removes it.

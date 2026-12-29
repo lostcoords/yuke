@@ -8,6 +8,7 @@ import type {
   SessionHandle,
   SessionHandleEvent,
 } from "yuke:plugins";
+import type { InputSource } from "yuke:protocol";
 import { assert, assertEquals, createHost, reply, type TestSession, test, waitForSettled } from "yuke:test";
 
 /** Work that ends when a test says so. */
@@ -93,6 +94,40 @@ test("a job lists with the jobs of the session, and its report starts a turn", a
   assertEquals(handle.jobs(), []);
   assertEquals(work.signal.aborted, false);
   assertEquals(host.requests[0]?.messages.at(-1)?.text, SENT);
+});
+
+test("the report of a job names the job when it arrives, in the hook, and in the commit, and a notice names none", async () => {
+  const { host, session, sessions, s } = await opened(["Thanks.", "Noted."]);
+  await using _host = host;
+  const accepted: InputSource[] = [];
+  const hooked: InputSource[] = [];
+  s.addHook("input.before", (event) => {
+    hooked.push(event.source);
+    return undefined;
+  });
+  const handle = await sessions.open(session.id, {
+    tail: 0,
+    onEvent(event) {
+      if (event.kind === "update" && event.update.kind === "inputAccepted") accepted.push(event.update.input.source);
+    },
+  });
+
+  await s.jobs.start({ id: "explorer", label: "one" }, () => REPORT);
+  await waitForSettled();
+  await handle.notifyModel({ display: "Look.", text: "Look at explorer." });
+  await waitForSettled();
+  const events = await sessions.events(session.id, { limit: 10 });
+  const consumed = events.flatMap((event) =>
+    event.kind === "commit" ? event.consumed.map((input) => input.source) : [],
+  );
+
+  const sources: InputSource[] = [
+    { kind: "plugin", name: "agents", job: "explorer" },
+    { kind: "plugin", name: "agents" },
+  ];
+  assertEquals(accepted, sources);
+  assertEquals(hooked, sources);
+  assertEquals(consumed, sources);
 });
 
 test("an id that still runs rejects, and the end of its work frees the id", async () => {

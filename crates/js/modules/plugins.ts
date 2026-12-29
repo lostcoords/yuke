@@ -584,7 +584,10 @@ export type RoundRetryAnswer = RoundBeforeAnswer;
 
 /** What an `input.before` handler gets. */
 export interface InputBeforeEvent extends TurnEvent {
-  /** Who sent the input. The inputs of yuke itself have plugin names that start with `host:`. */
+  /**
+   * Who sent the input. The inputs of yuke itself have plugin names that start with `host:`. The `job` of a plugin source
+   * is the id of the job, only when the input is the report of a job.
+   */
   readonly source: InputSource;
   /** A message of a person, or a notification, for example the end of a job. */
   readonly kind: InputKind;

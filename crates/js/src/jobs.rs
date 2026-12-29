@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use rustix::process::{Pid, Signal};
 use yuke_engine::CancellationToken;
-use yuke_protocol::{Input, JobKind, JobState, SessionId};
+use yuke_protocol::{Input, JobId, JobKind, JobState, SessionId};
 
 use crate::processes::signal_group;
 use crate::tools::SessionHost;
@@ -103,7 +103,7 @@ impl Job {
             *exit_code = code;
         }
         yuke_protocol::Job {
-            id: yuke_protocol::JobId(self.id.clone()),
+            id: JobId(self.id.clone()),
             label: self.label.clone(),
             state,
             kind,
@@ -130,9 +130,10 @@ impl Job {
             JobKind::Plugin { plugin } => plugin,
         };
         let (id, label) = (&self.id, &self.label);
-        let input = Input::notification(
+        let input = Input::job_report(
             source,
-            Some(&format!("{label} · {status}")),
+            JobId(id.clone()),
+            &format!("{label} · {status}"),
             &format!("{id} {label}: {status}.\n{text}"),
         );
         self.owner.accept_input(input).await;

@@ -34,7 +34,7 @@ Handlers run in plugin order, then in registration order. Later handlers see ear
 
 ### Change input, prompt, or results
 
-`input.before` runs when a turn takes saved input, not when the client sends it. `replace` changes only what the model reads, and needs at least one block. `deny` removes the input with a notice. `handled` removes it without a notice.
+`input.before` runs when a turn takes saved input, not when the client sends it. `replace` changes only what the model reads, and needs at least one block. `deny` removes the input with a notice. `handled` removes it without a notice. When the input is the report of a job, `source.job` is the id of that job.
 
 `prompt.build` runs once before each turn. Return the complete section map, and keep the existing sections when you add text:
 

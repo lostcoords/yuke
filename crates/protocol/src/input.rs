@@ -5,11 +5,11 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize};
 use yuke_ai::Block;
 
-use crate::InputId;
+use crate::{InputId, JobId};
 
 /// Who sent an input. It records the sender only. It grants no permission and sets no visibility.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum InputSource {
     /// The user.
@@ -18,6 +18,9 @@ pub enum InputSource {
     Plugin {
         /// The name of the plugin.
         name: String,
+        /// The job that the input reports, only when the input is the report of a job.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job: Option<JobId>,
     },
 }
 
@@ -68,12 +71,24 @@ impl Input {
         Input {
             source: InputSource::Plugin {
                 name: plugin.to_owned(),
+                job: None,
             },
             kind: InputKind::Notification,
             content: display.map(Block::user_text).into_iter().collect(),
             model_content: Some(vec![Block::user_text(format!(
                 "<system_notification plugin=\"{plugin}\">{text}</system_notification>"
             ))]),
+        }
+    }
+
+    /// Make the report of the job `job`: a notification of `plugin` whose source names the job.
+    pub fn job_report(plugin: &str, job: JobId, display: &str, text: &str) -> Input {
+        Input {
+            source: InputSource::Plugin {
+                name: plugin.to_owned(),
+                job: Some(job),
+            },
+            ..Input::notification(plugin, Some(display), text)
         }
     }
 

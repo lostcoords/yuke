@@ -8,8 +8,8 @@ mod updates;
 
 use std::sync::Arc;
 use yuke_protocol::{
-    CommitEvent, ConsumedInput, EventNumber, Input, InputId, InputKind, InputSource, ModelReference, SessionEvent,
-    SessionId, SessionSettings, StoredEvent,
+    CommitEvent, ConsumedInput, EventNumber, Input, InputId, InputKind, InputSource, JobId, ModelReference,
+    SessionEvent, SessionId, SessionSettings, StoredEvent,
 };
 
 use std::pin::pin;
@@ -523,6 +523,7 @@ async fn the_model_reads_the_model_content_and_the_saved_record_keeps_what_the_u
     let mut session = created(store.clone(), &settings(), &prompt(), None).await;
     let source = InputSource::Plugin {
         name: "host:jobs".to_owned(),
+        job: Some(JobId("job-1".to_owned())),
     };
     let input = Input::new(
         source.clone(),
@@ -616,7 +617,8 @@ async fn a_dropped_turn_frees_the_session_and_the_next_turn_reads_a_hidden_note_
     assert_eq!(
         note.source,
         InputSource::Plugin {
-            name: "host:session".to_owned()
+            name: "host:session".to_owned(),
+            job: None,
         }
     );
     assert_eq!(note.kind, InputKind::Notification);

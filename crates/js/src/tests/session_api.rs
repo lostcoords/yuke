@@ -181,7 +181,7 @@ impl Scripted {
     fn record_input(&self, id: SessionId, input: &Input) {
         let source = match input.source() {
             InputSource::User => "user".to_owned(),
-            InputSource::Plugin { name } => name.clone(),
+            InputSource::Plugin { name, .. } => name.clone(),
         };
         self.record(format!(
             "input {id} {source} {:?} {}",

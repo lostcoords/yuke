@@ -21,7 +21,7 @@ async fn a_background_job_tells_its_start_and_end_then_sends_an_input_that_the_m
     // wait ends at the first idle state after a commit that consumed the input.
     let mut messages = Vec::new();
     let mut job_input = None;
-    let mut consumed = false;
+    let mut consumed_source = None;
     loop {
         let message = client.next().await;
         let update = &message["params"]["update"];
@@ -29,14 +29,14 @@ async fn a_background_job_tells_its_start_and_end_then_sends_an_input_that_the_m
             job_input = Some((messages.len(), update["inputId"].clone(), update["input"].clone()));
         } else if let Some((_, id, _)) = &job_input
             && update["kind"] == "commit"
-            && update["consumed"]
+            && let Some(input) = update["consumed"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|input| &input["id"] == id)
+                .find(|input| &input["id"] == id)
         {
-            consumed = true;
-        } else if consumed && is_idle(&message) {
+            consumed_source = Some(input["source"].clone());
+        } else if consumed_source.is_some() && is_idle(&message) {
             break;
         }
         messages.push(message);
@@ -61,6 +61,8 @@ async fn a_background_job_tells_its_start_and_end_then_sends_an_input_that_the_m
         (&jobs[1]["state"], &jobs[1]["exitCode"], &jobs[1]["kind"]),
         (&json!("ended"), &json!(3), &json!("process"))
     );
+    let source = json!({ "kind": "plugin", "name": "host:jobs", "job": jobs[0]["id"] });
+    assert_eq!((&job_input["source"], consumed_source), (&source, Some(source.clone())));
     let shown = job_input["content"][0]["text"].as_str().unwrap();
     assert!(!shown.starts_with("job-") && shown.ends_with(" · exited 3"), "{shown}");
     let label = shown.trim_end_matches(" · exited 3");

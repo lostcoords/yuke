@@ -433,6 +433,27 @@ fn a_notification_without_display_shows_the_user_nothing_and_gives_the_model_its
     );
 }
 
+#[test]
+fn a_consumed_job_report_names_its_job_and_a_saved_one_without_the_field_still_reads() {
+    let input = Input::job_report("agents", JobId("explorer".to_owned()), "explore · completed", "done");
+    let (consumed, _) = PendingInput { id: InputId(4), input }.into_consumed();
+    let mut json = json!({
+        "id": 4, "source": { "kind": "plugin", "name": "agents", "job": "explorer" }, "kind": "notification",
+        "displayContent": [{ "kind": "userText", "text": "explore · completed" }], "blockCount": 1
+    });
+
+    assert_json(&json, &consumed);
+    json["source"].as_object_mut().unwrap().remove("job");
+    let old = serde_json::from_value::<ConsumedInput>(json).unwrap();
+    assert_eq!(
+        old.source,
+        InputSource::Plugin {
+            name: "agents".to_owned(),
+            job: None
+        }
+    );
+}
+
 // A job log can print the closing tag. The notice must still end only at its own closing tag.
 #[test]
 fn a_notification_names_its_plugin_and_ends_only_at_its_own_closing_tag() {
@@ -758,6 +779,7 @@ fn cancel_and_update_notifications_read_and_write_their_json() {
                 id: InputId(7),
                 source: InputSource::Plugin {
                     name: "host:jobs".to_owned(),
+                    job: None,
                 },
                 kind: InputKind::Notification,
                 display_content: Some(vec![yuke_ai::Block::user_text("job-7 finished")]),

@@ -72,7 +72,7 @@ if (!status.success) throw new Error(`make failed with code ${status.code}`);
 
 Use `context.jobs.run({ id, label, background? }, work)` for work inside a tool. The call waits unless `background` is `true` or the user moves the work to the background. The answer is `{ kind: "completed", report }` or `{ kind: "background", id }`.
 
-Use the signal passed to `work`, not `context.signal`, because the job must continue when the call ends. Work can return `{ status, text }` to report its end, or `undefined` for no report.
+Use the signal passed to `work`, not `context.signal`, because the job must continue when the call ends. Work can return `{ status, text }` to report its end, or `undefined` for no report. The report of a job that no call waits for reaches the session as an input, and the `job` of its `source` is the job ID.
 
 Use `s.jobs.start({ id, label }, work)` to start a session job without a tool call. A job ID must be unique among the running jobs of the session.
 

@@ -27,7 +27,7 @@ const SESSION_SOURCE: &str = "host:session";
 
 /// Whether `source` is a note of the session. The input hook does not check such a note.
 fn is_session_note(source: &InputSource) -> bool {
-    matches!(source, InputSource::Plugin { name } if name == SESSION_SOURCE)
+    matches!(source, InputSource::Plugin { name, .. } if name == SESSION_SOURCE)
 }
 
 /// The hidden note about `newest_turn`, when that turn was cancelled or failed. The user sees nothing, because the

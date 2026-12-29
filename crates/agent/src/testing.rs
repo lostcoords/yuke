@@ -9,8 +9,8 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use yuke_protocol::{
-    CommitEvent, ConsumedInput, EventNumber, Input, InputId, InputKind, InputSource, ModelReference, PendingInput,
-    SessionEvent, SessionId, SessionSettings, SessionTitle, StoredEvent,
+    CommitEvent, ConsumedInput, EventNumber, Input, InputId, InputKind, InputSource, JobId, ModelReference,
+    PendingInput, SessionEvent, SessionId, SessionSettings, SessionTitle, StoredEvent,
 };
 
 use yuke_engine::{
@@ -699,6 +699,7 @@ pub async fn an_input_keeps_its_source_and_both_contents_through_its_commit(stor
         .unwrap();
     let source = InputSource::Plugin {
         name: "host:jobs".to_owned(),
+        job: Some(JobId("job-1".to_owned())),
     };
     let input = Input::new(
         source.clone(),
