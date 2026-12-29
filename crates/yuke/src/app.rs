@@ -54,7 +54,7 @@ pub(crate) use self::sessions::{Attachment, GRACE, SessionService};
 pub(crate) use self::test_host::{TestPlace, TestSetup};
 pub(crate) use self::unsaved::Unsaved;
 use crate::auth::{LoginSource, Pushed, StoredKind};
-use crate::config::{Config, read_json};
+use crate::config::read_json;
 use crate::paths::Paths;
 use crate::plugins::{self, Outcome};
 use crate::prompt::{self, Environment, Prompt};
@@ -201,8 +201,7 @@ impl Profile {
     /// plugin.
     fn load(paths: &Paths) -> Result<(Self, Vec<yuke_js::Plugin>), String> {
         let providers = Providers::load(&paths.config)?;
-        let config: Config = read_json(&paths.config.join("config.json"))?.unwrap_or_default();
-        let list = plugins::plugins(&paths.config, &config, &paths.data)?;
+        let (config, list) = plugins::of_profile(paths)?;
         plugins::create_data_folders(&list.load)?;
         let profile = Self {
             providers: Rc::new(providers),
@@ -238,19 +237,8 @@ const RELOAD_QUIET: Duration = Duration::from_millis(300);
 /// The name and the text of the failure of each plugin that does not load.
 pub(crate) type FailedPlugins = Vec<(String, String)>;
 
-/// The plugins of the profile of `paths`, for an interface whose server runs in another process, and the name and the
-/// failure of each plugin that cannot load.
-///
-/// # Errors
-///
-/// Returns a text for the user when a file of the profile does not read.
-pub(crate) fn profile_plugins(paths: &Paths) -> Result<(Vec<yuke_js::Plugin>, FailedPlugins), String> {
-    let (profile, plugins) = Profile::load(paths)?;
-    Ok((plugins, failed_plugins(&profile.outcomes)))
-}
-
 /// The name and the failure of each plugin of `outcomes` that does not load.
-fn failed_plugins(outcomes: &[Outcome]) -> FailedPlugins {
+pub(crate) fn failed_plugins(outcomes: &[Outcome]) -> FailedPlugins {
     let failed = |outcome: &Outcome| Some((outcome.label().to_owned(), outcome.failure_text()?));
     outcomes.iter().filter_map(failed).collect()
 }

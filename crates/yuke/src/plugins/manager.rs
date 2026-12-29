@@ -14,9 +14,10 @@ use yuke_protocol::{
 
 use super::lock::Lock;
 use super::{
-    Failure, MANIFEST, Manifest, Outcome, git, git_folder, git_label, manifest_parts, repository_key, valid_name,
+    Failure, MANIFEST, Manifest, Outcome, git, git_folder, git_label, manifest_parts, read_config, repository_key,
+    valid_name,
 };
-use crate::config::{Config, add_plugin_item, git_source, read_json, remove_plugin_item, without_comments, write_text};
+use crate::config::{Config, add_plugin_item, git_source, remove_plugin_item, without_comments, write_text};
 use crate::paths::Paths;
 
 /// Why a call of the plugin manager failed.
@@ -251,7 +252,7 @@ pub(crate) async fn remove(paths: &Paths, name: &str) -> Result<(), Error> {
 ///
 /// Returns a text for a bad `config.json` or `plugins.lock`.
 pub(crate) fn outcomes(paths: &Paths) -> Result<Vec<Outcome>, String> {
-    Ok(super::plugins(&paths.config, &read_config(paths)?, &paths.data)?.outcomes)
+    Ok(super::of_profile(paths)?.1.outcomes)
 }
 
 /// Install the commit of `plugins.lock` of each Git plugin, and lock each new Git plugin at the commit of its ref. The
@@ -448,11 +449,6 @@ async fn install(paths: &Paths, source: &PluginSource, commit: &str, progress: &
 /// The cache repository of `url`: `<cache>/git/<key>.git`.
 fn cache(paths: &Paths, url: &str) -> PathBuf {
     paths.cache.join("git").join(format!("{}.git", repository_key(url)))
-}
-
-/// The settings of `config.json`. A missing file has no plugins.
-fn read_config(paths: &Paths) -> Result<Config, String> {
-    Ok(read_json::<Config>(&paths.config.join("config.json"))?.unwrap_or_default())
 }
 
 /// The Git plugins of `config`, in list order, each one once.

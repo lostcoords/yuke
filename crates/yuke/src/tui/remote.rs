@@ -13,8 +13,9 @@ use yuke_protocol::{ListPluginsResult, NoticeLevel, NoticeParams, PluginLoad};
 
 use super::Host;
 use super::terminal::{Settings, Terminal};
-use crate::app::{FailedPlugins, Loaded, Machine, Observer, SOURCE, failures_notice, profile_plugins};
+use crate::app::{FailedPlugins, Loaded, Machine, Observer, SOURCE, failed_plugins, failures_notice};
 use crate::paths::Paths;
+use crate::plugins;
 use crate::rpc::remote::{Connection, Remote};
 
 /// Gives the notices of the server to the display, and asks for a load of the terminal parts after each reload.
@@ -62,6 +63,14 @@ impl Follower {
         }
         Ok(matched.loaded)
     }
+}
+
+/// The plugins of the profile of `paths`, and the name and the failure of each plugin that cannot load. It makes the data
+/// folder of each plugin.
+fn profile_plugins(paths: &Paths) -> Result<(Vec<yuke_js::Plugin>, FailedPlugins), String> {
+    let (_, list) = plugins::of_profile(paths)?;
+    plugins::create_data_folders(&list.load)?;
+    Ok((list.load, failed_plugins(&list.outcomes)))
 }
 
 /// The plugins of the profile of a terminal against the ones that its server runs.
@@ -240,6 +249,20 @@ mod tests {
 
         assert_eq!(matched.waiting, ["added"]);
         assert_eq!((matched.failed_there, matched.failed_here), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    fn a_terminal_reads_its_plugins_with_a_bad_providers_file_because_it_uses_no_provider() {
+        let place = Place::new("tui", "remote_bad_providers");
+        place.plugin("both", "export function apply() {}");
+        place.use_plugins(&["both"]);
+        std::fs::write(place.paths.config.join("providers.json"), "{").unwrap();
+
+        let read = profile_plugins(&place.paths);
+
+        let (plugins, failed) = read.unwrap();
+        assert!(plugins.iter().any(|plugin| plugin.name == "both"));
+        assert_eq!(failed, []);
     }
 
     #[tokio::test(flavor = "local")]

@@ -16,6 +16,7 @@ use yuke_protocol::{FailedPlugin, ManagedPlugin, PluginLoad, PluginOrigin, Plugi
 
 use self::lock::Lock;
 use crate::config::{Config, ConfigPlugin, read_json};
+use crate::paths::Paths;
 
 /// The name of the manifest in each plugin folder.
 const MANIFEST: &str = "plugin.json";
@@ -278,6 +279,22 @@ fn last_part(text: &str) -> &str {
     last.strip_suffix(".git").unwrap_or(last)
 }
 
+/// The settings of `config.json` in the config folder of `paths`, and the plugins that they name.
+///
+/// # Errors
+///
+/// Returns a text for the user for a bad `config.json` or `plugins.lock`.
+pub(crate) fn of_profile(paths: &Paths) -> Result<(Config, PluginList), String> {
+    let config = read_config(paths)?;
+    let list = plugins(&paths.config, &config, &paths.data)?;
+    Ok((config, list))
+}
+
+/// The settings of `config.json`. A missing file has no plugins.
+fn read_config(paths: &Paths) -> Result<Config, String> {
+    Ok(read_json(&paths.config.join("config.json"))?.unwrap_or_default())
+}
+
 /// The plugins of the profile. The bundled plugins come first, without the ones that `config.disable` names. Each one
 /// gets its options from `config.bundled`. Then the plugins of `config.plugins` follow in their order. [`load_order`]
 /// moves each provider before the plugins that use it. A relative folder starts in `config_folder`. A Git plugin loads
@@ -288,7 +305,7 @@ fn last_part(text: &str) -> &str {
 /// # Errors
 ///
 /// Returns a text for a `disable` or `bundled` name that no bundled plugin has, or for a bad `plugins.lock`.
-pub(crate) fn plugins(config_folder: &Path, config: &Config, data: &Path) -> Result<PluginList, String> {
+fn plugins(config_folder: &Path, config: &Config, data: &Path) -> Result<PluginList, String> {
     with_bundled(BUNDLED, config_folder, config, data)
 }
 
