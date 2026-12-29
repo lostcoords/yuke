@@ -269,7 +269,7 @@ export interface ServerContext<O = Record<string, never>> extends PluginContext<
   readonly sendClientEvent: SendClientEvent;
   /**
    * Answer the requests `request` of the clients to this plugin for the whole process, in place of the handler before it.
-   * The terminal part of this plugin is a client too. The returned function removes the handler. For a request about one
+   * The terminal part of this plugin is a client too. The returned function brings that handler back. For a request about one
    * session, use `setRequestHandler` of `SessionContext`. See {@link RequestHandler}.
    */
   readonly setRequestHandler: (request: string, handler: RequestHandler) => () => void;
@@ -842,7 +842,7 @@ export interface SessionContext<O = Record<string, never>> {
   readonly setClientState: (state: unknown) => void;
   /**
    * Answer the requests `request` of the clients to this plugin for this session, in place of the handler before it. The
-   * returned function removes the handler. See {@link RequestHandler}.
+   * returned function brings that handler back. See {@link RequestHandler}.
    */
   readonly setRequestHandler: (request: string, handler: RequestHandler) => () => void;
   /**

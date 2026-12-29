@@ -1,8 +1,8 @@
 // The requests of the plugins to the client in a session of the test host.
 
-import { ClientRequestError, type PluginSession } from "yuke:plugins";
+import { ClientRequestError, type PluginSession, type RequestHandler } from "yuke:plugins";
 import type { ExtensionRequestParams } from "yuke:protocol";
-import { assertEquals, assertRejects, createHost, test, waitForSettled } from "yuke:test";
+import { assertEquals, assertRejects, createFrame, createHost, test, waitForSettled } from "yuke:test";
 
 /** A plugin whose tool `read_session` sends a request. It gives the result, the error, or an event of a failure. */
 const requester: PluginSession = (s) => {
@@ -90,4 +90,38 @@ test("a cancel of the plugin ends its wait while onClientRequest still runs", as
     host.events.map((event) => String(event.data).split(":")[0]),
     ["AbortError"],
   );
+});
+
+test("the remover of a request handler brings the earlier one back, also when both are one function", async () => {
+  const answers: unknown[] = [];
+  using frame = createFrame({ width: 20, height: 4 });
+  const same: RequestHandler = () => "same";
+  await using host = await createHost({
+    frame,
+    plugins: [
+      {
+        name: "p",
+        server: {
+          apply: (ctx) => {
+            ctx.setRequestHandler("twice", () => "first");
+            ctx.setRequestHandler("twice", () => "second")();
+            const remove = ctx.setRequestHandler("same", same);
+            ctx.setRequestHandler("same", same);
+            remove();
+            ctx.setRequestHandler("none", () => "gone")();
+          },
+        },
+        tui: {
+          apply: async (ctx) => {
+            for (const name of ["twice", "same", "none"]) {
+              answers.push(await ctx.server.request(name).catch(() => "no handler"));
+            }
+          },
+        },
+      },
+    ],
+  });
+  await waitForSettled();
+
+  assertEquals([answers, host.notices], [["first", "same", "no handler"], []]);
 });

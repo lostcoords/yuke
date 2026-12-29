@@ -15,6 +15,7 @@ import {
   unregister,
 } from "yuke:internal/native";
 import type { Options } from "yuke:internal/plugins";
+import { Stack } from "yuke:internal/stack";
 import { frozen, jsonCopy, mediaCopy } from "yuke:internal/values";
 import type {
   AskOptions,
@@ -57,7 +58,7 @@ import type { ObjectSchema, Tool, ToolMedia } from "yuke:tools";
 type HookLists = { readonly [K in keyof SessionHooks]: SessionHooks[K][] };
 
 /** The handlers of the requests of the clients to one plugin, by the name of the request. */
-type Handlers = Map<string, RequestHandler>;
+type Handlers = Map<string, Stack<RequestHandler>>;
 
 /** The part of one plugin in one open session. */
 interface Scope {
@@ -183,12 +184,12 @@ export async function waitForPlugins(open: number): Promise<void> {
 /** The handlers of each plugin for the whole process, by the name of the plugin. */
 const processRequests = new Map<string, Handlers>();
 
-/** Let `handler` answer `request` in `handlers`, in place of the handler before it. Give its remover. */
+/** Let `handler` answer `request` in `handlers`. Its remover brings back the handler before it. */
 function setHandler(handlers: Handlers, request: string, handler: RequestHandler): () => void {
-  handlers.set(request, handler);
-  return () => {
-    if (handlers.get(request) === handler) handlers.delete(request);
-  };
+  const stack = handlers.get(request) ?? new Stack<RequestHandler>();
+  handlers.set(request, stack);
+  const remove = stack.add(handler);
+  return () => void remove();
 }
 
 /** Let `handler` of the plugin `plugin` answer `request` for the whole process, until `signal` aborts. */
@@ -229,7 +230,7 @@ export function startExtensionRequest(call: ExtensionCall): Operation<ExtensionR
     if (open !== undefined) await waitForPlugins(open);
     const scope = open === undefined ? undefined : opens.get(open)?.scopes.find((known) => known.plugin === extension);
     const handlers = open === undefined ? processRequests.get(extension) : scope?.requests;
-    const handler = handlers?.get(request);
+    const handler = handlers?.get(request)?.top();
     if (handler === undefined || scope?.closed === true) return { kind: "unknown" };
     try {
       return { kind: "result", value: jsonCopy((await handler(frozen(data), Object.freeze({ signal }))) ?? null) };
