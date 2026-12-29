@@ -775,7 +775,7 @@ async fn a_reload_waits_for_the_work_of_the_old_view_which_draws_and_takes_keys_
                  return true;
                },
                waitForIdle: () => (waits ? promise : undefined),
-               snapshot: () => text,
+               snapshot: () => { ctx.notify('warn', 'told at the snapshot'); return text; },
              };
            });
          }",
@@ -793,6 +793,7 @@ async fn a_reload_waits_for_the_work_of_the_old_view_which_draws_and_takes_keys_
     display.send(DisplayInput::Event(Event::Paste("end".to_owned())));
 
     output.shows("after end: new").await;
+    output.contains("told at the snapshot").await;
     interface.stop().await;
 }
 

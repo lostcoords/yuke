@@ -398,8 +398,8 @@ declare module "yuke:tui" {
     readonly snapshot?: (() => JsonValue) | undefined;
     /**
      * The end of the work that the next `snapshot` must hold, such as an image that a paste stores, or `undefined`
-     * without such work. A reload waits for it for at most 5 seconds, and the view draws and takes keys meanwhile. The core
-     * calls it only on the main view.
+     * without such work. A reload waits for it for at most 5 seconds, and the view draws and takes keys meanwhile. Work
+     * that still runs at the `snapshot` ends, so tell the user there what is lost. The core calls it only on the main view.
      */
     readonly waitForIdle?: (() => Promise<void> | undefined) | undefined;
     /**
@@ -506,7 +506,13 @@ declare module "yuke:tui" {
   export type EditorSpan = OffsetRange &
     (
       | { readonly kind: "paste"; readonly label: string }
-      | { readonly kind: "image"; readonly label: string; readonly media: Readonly<Media> }
+      | {
+          readonly kind: "image";
+          readonly label: string;
+          readonly media: Readonly<Media>;
+          /** The session that holds the blob of `media`, when the owner of the editor knows it. */
+          readonly sessionId?: SessionId | undefined;
+        }
     );
 
   /** The draft of an editor: its text, its selection, and its spans. */

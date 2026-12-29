@@ -7,7 +7,7 @@ import type { ChatComposerOptions } from "yuke:chat";
 import type { ChatSession } from "yuke:internal/chat/session";
 import { fitImage } from "yuke:internal/native";
 import type { Frozen } from "yuke:plugins";
-import type { Block, Input, InputId } from "yuke:protocol";
+import type { Block, Input, InputId, SessionId } from "yuke:protocol";
 import type { Entry } from "yuke:transcript";
 import type { EditorSpan, EditorState, TextEditor } from "yuke:tui";
 
@@ -53,8 +53,31 @@ export function textOf(draft: EditorState): string | undefined {
   return text.trim() === "" ? undefined : text;
 }
 
-/** The draft of the blocks of an input, with an image span for each media block. The caret is at the end. */
-function draftOf(content: Extract<Entry, { kind: "input" }>["content"]): EditorState {
+/** `draft` without the images of another session than `id`, or `undefined` when it has no such image. */
+function withoutImagesOfOthers(draft: EditorState, id: SessionId): EditorState | undefined {
+  let text = "";
+  let from = 0;
+  const spans: EditorSpan[] = [];
+  for (const span of draft.spans) {
+    if (span.kind === "image" && span.sessionId !== undefined && span.sessionId !== id) {
+      text += draft.text.slice(from, span.from);
+      from = span.to;
+      continue;
+    }
+    // The part before `from` lost its images, and the rest keeps its place after them.
+    const shift = text.length - from;
+    spans.push({ ...span, from: span.from + shift, to: span.to + shift });
+  }
+  if (spans.length === draft.spans.length) return undefined;
+  text += draft.text.slice(from);
+  return { text, selection: { anchor: text.length, head: text.length }, spans };
+}
+
+/**
+ * The draft of the blocks of an input of the session `id`, with an image span for each media block. The caret is at the
+ * end.
+ */
+function draftOf(content: Extract<Entry, { kind: "input" }>["content"], id: SessionId | undefined): EditorState {
   let text = "";
   const spans: EditorSpan[] = [];
   for (const block of content) {
@@ -68,6 +91,7 @@ function draftOf(content: Extract<Entry, { kind: "input" }>["content"]): EditorS
         kind: "image",
         label: `[image ${spans.length + 1}]`,
         media,
+        sessionId: id,
       });
       text += IMAGE;
     }
@@ -101,6 +125,8 @@ export class ChatComposer {
   #recalling = false;
   // The attaches whose store has not ended. A send waits for them, so the image goes with its draft.
   #attaching = 0;
+  // The text on its way to or from the server, in time order, with the answer that it waits for. Until the answer, `draft` has it.
+  readonly #moving = new Map<EditorState, Promise<unknown>>();
 
   constructor(chat: ChatSession, editor: TextEditor, options: ChatComposerOptions) {
     this.#chat = chat;
@@ -134,6 +160,14 @@ export class ChatComposer {
     return this.#browse !== undefined;
   }
 
+  get draft(): EditorState {
+    return [...this.#moving.keys()].reduceRight((draft, moving) => joined(moving, draft), this.#editor.state);
+  }
+
+  waitForAnswers(): Promise<void> | undefined {
+    return this.#moving.size === 0 ? undefined : Promise.allSettled(this.#moving.values()).then(() => {});
+  }
+
   get canOlderMessage(): boolean {
     const text = this.#editor.state.text;
     return this.#recalling || this.#browse !== undefined || text === "" || this.#recallable() !== undefined;
@@ -152,16 +186,27 @@ export class ChatComposer {
     try {
       const target = await this.#options.handle();
       if (target === undefined || this.#options.signal.aborted) return;
+      // The new session of a gone one does not hold the images of the draft, and a turn fails on such an image.
+      const rest = withoutImagesOfOthers(this.#editor.state, target.id);
+      if (rest !== undefined) {
+        this.setDraft(rest);
+        throw new Error(
+          "the session with the images of the draft is gone. The text stays: attach the images again, or send it without them",
+        );
+      }
       // The draft of the send is the one after the setup, so text typed meanwhile goes with it.
       draft = this.#editor.state;
       const blocks = blocksOf(draft);
       if (blocks.length === 0) return;
       this.setDraft(EMPTY);
-      await target.sendMessage({ content: blocks });
+      const answer = target.sendMessage({ content: blocks });
+      this.#moving.set(draft, answer);
+      await answer;
     } catch (error) {
       if (draft !== undefined) this.setDraft(joined(draft, this.#editor.state));
       throw error;
     } finally {
+      if (draft !== undefined) this.#moving.delete(draft);
       this.#sending = false;
     }
   }
@@ -199,7 +244,14 @@ export class ChatComposer {
       const count = editor.state.spans.filter((span) => span.kind === "image").length;
       const selection = editor.selection;
       editor.replace(Math.min(selection.anchor, selection.head), Math.max(selection.anchor, selection.head), IMAGE, [
-        { from: 0, to: 1, kind: "image", label: `[image ${count + 1}]`, media: { blob, mimeType: fitted.mimeType } },
+        {
+          from: 0,
+          to: 1,
+          kind: "image",
+          label: `[image ${count + 1}]`,
+          media: { blob, mimeType: fitted.mimeType },
+          sessionId: target.id,
+        },
       ]);
     } finally {
       this.#attaching -= 1;
@@ -229,13 +281,17 @@ export class ChatComposer {
     if (target === undefined) return undefined;
     this.#recalling = true;
     this.#recalled = id;
+    const message = draftOf(input.content, target.id);
     try {
-      const removed = await target.removeInput(id);
+      const answer = target.removeInput(id);
+      this.#moving.set(message, answer);
+      const removed = await answer;
       if (this.#options.signal.aborted) return undefined;
       if (!removed) return "taken";
-      this.#editor.reset(joined(draftOf(input.content), this.#editor.state));
+      this.#editor.reset(joined(message, this.#editor.state));
       return undefined;
     } finally {
+      this.#moving.delete(message);
       this.#recalling = false;
     }
   }
@@ -254,7 +310,7 @@ export class ChatComposer {
       else if (step === -1) void this.#chat.loadOlderHistory();
       return;
     }
-    this.#editor.reset(draftOf(next.content));
+    this.#editor.reset(draftOf(next.content, this.#chat.id));
     this.#browse = next.id;
   }
 }

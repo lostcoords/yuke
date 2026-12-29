@@ -646,6 +646,7 @@ function checkSpans(text: string, spans: readonly EditorSpan[]): readonly Editor
         kind: "image",
         label,
         media: Object.freeze(media.filename === undefined ? copy : { ...copy, filename: media.filename }),
+        ...(span.sessionId === undefined ? {} : { sessionId: span.sessionId }),
       });
     }),
   );

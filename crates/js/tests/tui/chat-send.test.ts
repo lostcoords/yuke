@@ -988,7 +988,17 @@ test("a reload waits for a recall, and not for an open picker", async () => {
   assertEquals([recalling, recalled, keptDraft(frame)], [undefined, "one", "one"]);
 });
 
-test("a reload waits at most 5 seconds for a paste, and its notice tells the loss", async () => {
+/** The draft that a reload of `frame` keeps after its 5 seconds. */
+async function cutDraft(frame: ReturnType<typeof createFrame>): Promise<string | undefined> {
+  const wait = frame.waitForIdle();
+  frame.advance(4999);
+  assertEquals(keptDraft(frame), undefined);
+  frame.advance(1);
+  await wait;
+  return keptDraft(frame);
+}
+
+test("a reload waits at most 5 seconds for a paste, and a notice tells the loss", async () => {
   const sessions = fakeSessions();
   using ready = await openChat({ width: 40, height: 6 }, sessions);
   const { frame, chat } = ready;
@@ -998,16 +1008,122 @@ test("a reload waits at most 5 seconds for a paste, and its notice tells the los
   frame.paste("see ");
   frame.key("ctrl+v");
   await waitForSettled();
+  assertEquals(
+    [await cutDraft(frame), chat.notices],
+    ["see ", ["warn The reload ended the paste of the image: paste it again"]],
+  );
+});
+
+test("a reload waits for a send, so the draft keeps a refused message", async () => {
+  const sessions = fakeSessions();
+  using ready = await openChat({ width: 40, height: 6 }, sessions);
+  const { frame, chat } = ready;
+  await waitForSettled();
+  const { promise, reject } = Promise.withResolvers<void>();
+  sessions.state.accept = promise;
+  frame.paste("one");
+  frame.key("enter");
+  await waitForSettled();
+  const sending = keptDraft(frame);
   const wait = frame.waitForIdle();
-  frame.advance(4999);
-  const before = keptDraft(frame);
-  frame.advance(1);
+  reject(new Error("full"));
   await wait;
-  const kept = keptDraft(frame);
-  const text = "The reload waited 5 seconds and ended the work of the view, such as the paste of an image";
-  assertEquals([before, kept, chat.tui.notices.list().map((notice) => notice.text)], [undefined, "see ", [text]]);
-  // The new interface shows the notice again.
-  assertEquals(JSON.parse(frame.snapshot()).notices.length, 1);
+  assertEquals(
+    [sending, keptDraft(frame), chat.notices],
+    [undefined, "one", ["error yuke could not send the message: Error: full"]],
+  );
+});
+
+test("a reload does not wait for the picker of a first send, whose text is still in the draft", async () => {
+  using ready = await openChat({ width: 40, height: 14 }, undefined, { folder: "/w" });
+  const { frame } = ready;
+  frame.paste("one");
+  frame.key("enter");
+  await waitForSettled();
+  frame.draw();
+  assertEquals([frame.rows().includes("p/m"), keptDraft(frame)], [true, "one"]);
+});
+
+for (const move of ["send", "recall"] as const) {
+  test(`the draft of a cut reload has the message of a ${move} that the server did not answer, and a notice tells it`, async () => {
+    const sessions = fakeSessions();
+    using ready = await openChat({ width: 40, height: 8 }, sessions);
+    const { frame, chat } = ready;
+    await waitForSettled();
+    if (move === "send") {
+      sessions.state.accept = new Promise(() => {});
+      frame.paste("one");
+      frame.key("enter");
+    } else {
+      sessions.push(accepted(5, [{ kind: "userText", text: "one" }]));
+      sessions.state.removal = new Promise(() => {});
+      frame.key("up");
+    }
+    await waitForSettled();
+    frame.paste("two");
+    const unsaved = frame.unsavedText();
+    assertEquals(
+      [await cutDraft(frame), unsaved, chat.notices, sessions.inputs.length],
+      [
+        "one\ntwo",
+        "one\ntwo",
+        [
+          "warn The server did not answer for a message in time. The draft has the message, and the session can have it too: check it before you send",
+        ],
+        move === "send" ? 1 : 0,
+      ],
+    );
+  });
+}
+
+test("an image whose session is gone leaves the draft with a notice, and the text goes with the next send", async () => {
+  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
+    folder: folder(),
+  });
+  for (const reloaded of [false, true]) {
+    using first = createFrame({ width: 40, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
+    const before = fakeSessions();
+    let chat = await loadChat(first, before);
+    first.start();
+    await waitForSettled();
+    first.clipboard = PNG;
+    first.paste("see ");
+    first.key("ctrl+v");
+    await waitForSettled();
+    first.paste("x".repeat(301));
+    using second = createFrame({ width: 40, height: 6 }, undefined, { folder: "/w" });
+    let frame = first;
+    let sessions = before;
+    if (reloaded) {
+      frame = second;
+      sessions = fakeSessions();
+      chat = await loadChat(second, sessions);
+      sessions.state.openFails = 1;
+      second.start(first.snapshot());
+      await waitForSettled();
+      chat.notices.length = 0;
+    }
+    // The store has no row of the session, so it is gone after its close.
+    sessions.close("s1");
+    sessions.state.openFails = 1;
+    frame.key("enter");
+    await waitForSettled();
+    const refused = [[...sessions.inputs], draft(composerOf(chat).state), [...chat.notices]];
+    frame.key("enter");
+    await waitForSettled();
+
+    assertEquals(refused, [
+      [],
+      [`see ${"x".repeat(301)}`, [[4, 305, "[Pasted text · 301 chars]"]]],
+      [
+        "error yuke could not send the message: Error: the session with the images of the draft is gone. The text stays: attach the images again, or send it without them",
+      ],
+    ]);
+    assertEquals(
+      [chat.chat.sessionId(), sessions.inputs],
+      ["s-new", [[{ kind: "userText", text: `see ${"x".repeat(301)}` }]]],
+    );
+  }
 });
 
 test("the unsaved text is the whole draft with a label for each image, and an empty draft gives none", async () => {

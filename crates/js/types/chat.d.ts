@@ -114,6 +114,13 @@ declare module "yuke:chat" {
     get busy(): boolean;
     /** The editor shows an older message of the user. */
     get browsing(): boolean;
+    /**
+     * The draft of the editor below the text that is on its way: a sent message until the server takes it, and a recalled
+     * one until the server gives it back. Save this draft when the chat can close before the answer.
+     */
+    get draft(): EditorState;
+    /** The end of the wait for the server of the text on its way, or `undefined` without such text. It does not reject. */
+    waitForAnswers(): Promise<void> | undefined;
     /** `olderMessage()` has something to do: a recall, a browse, or an empty editor. */
     get canOlderMessage(): boolean;
     /** The waiting messages of the user in the queue of the session, oldest first. An input of a plugin is not one of them. */
@@ -121,7 +128,8 @@ declare module "yuke:chat" {
     /**
      * Send the draft. The draft of the send is the one after `handle()`, and the editor then empties. A refused input
      * comes back above the newer text, and the promise rejects. An empty draft does nothing. A send before the end of
-     * another send or of an attach does nothing.
+     * another send or of an attach does nothing. A draft with an image of another session than the one of the handle
+     * loses that image, and the promise rejects.
      */
     send(): Promise<void>;
     /**

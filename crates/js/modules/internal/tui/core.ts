@@ -376,7 +376,7 @@ export class Core {
 
   /**
    * The wait of a reload for the work of the main view, or `undefined` when `snapshot` can come now. The reload asks again
-   * after each wait. After 5 seconds, it waits no more, and a notice tells that the work ends.
+   * after each wait. After 5 seconds, it waits no more.
    */
   waitForIdle(): Promise<void> | undefined {
     const main = this.#main;
@@ -389,11 +389,7 @@ export class Core {
     if (work === undefined) return undefined;
     const now = this.driver.now();
     this.#idleBy ??= now + IDLE_WAIT_MS;
-    if (now >= this.#idleBy) {
-      const text = "The reload waited 5 seconds and ended the work of the view, such as the paste of an image";
-      this.notices.add("warn", main?.slot.owner ?? CORE, text);
-      return undefined;
-    }
+    if (now >= this.#idleBy) return undefined;
     const { promise, resolve } = Promise.withResolvers<void>();
     const cancel = this.driver.after(this.#idleBy - now, resolve);
     // The view tells its own failures.

@@ -440,24 +440,15 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
 
   const send = (): Promise<void> => exclusive("yuke could not send the message", () => chatComposer.send());
 
-  // The recalls and the image pastes that run. A reload waits for them, because the draft gets what they bring.
-  const drafting = new Set<Promise<void>>();
-  /** `run`, whose work a reload waits for. The work gives its own failure, so it does not reject. */
-  const drafted = (run: () => Promise<void>) => (): Promise<void> => {
-    const work = run().finally(() => drafting.delete(work));
-    drafting.add(work);
-    return work;
-  };
-
   /** Recall a waiting message or show an older message. A failed recall or a message that a turn took gives a notice. */
-  const olderMessage = drafted(async () => {
+  const olderMessage = async (): Promise<void> => {
     try {
       const result = await chatComposer.olderMessage();
       if (result === "taken") ctx.notify("info", "The turn already has the message");
     } catch (error) {
       fail("yuke could not get the message back", error);
     }
-  });
+  };
 
   /** Drop the selection of the transcript, else show the root again, else cancel the running turn of the root. */
   const interrupt = (): boolean => {
@@ -468,17 +459,22 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     return true;
   };
 
+  // The end of the image paste that runs.
+  let pasting: Promise<void> | undefined;
   /** Put the image of the clipboard at the caret of the composer. */
-  const pasteImage = drafted(() =>
+  const pasteImage = (): Promise<void> =>
     exclusive("yuke could not attach the image", async () => {
-      const image = await tui.clipboard.readImage();
-      if (image === undefined) {
-        ctx.notify("info", "There is no image on the clipboard");
-        return;
+      const pasted = Promise.withResolvers<void>();
+      pasting = pasted.promise;
+      try {
+        const image = await tui.clipboard.readImage();
+        if (image === undefined) ctx.notify("info", "There is no image on the clipboard");
+        else await chatComposer.attachImage(image);
+      } finally {
+        pasting = undefined;
+        pasted.resolve();
       }
-      await chatComposer.attachImage(image);
-    }),
-  );
+    });
 
   /** The row in place of the composer while a child shows. It takes the focus, and no key edits a draft. */
   const childRow: View = {
@@ -765,9 +761,16 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     get initialFocus(): View {
       return input();
     },
-    waitForIdle: () => (drafting.size === 0 ? undefined : Promise.all(drafting).then(() => {})),
-    unsavedText: () => textOf(composer.state),
+    waitForIdle: () => pasting ?? chatComposer.waitForAnswers(),
+    unsavedText: () => textOf(chatComposer.draft),
     snapshot: (): JsonValue => {
+      if (pasting !== undefined) ctx.notify("warn", "The reload ended the paste of the image: paste it again");
+      if (chatComposer.waitForAnswers() !== undefined) {
+        ctx.notify(
+          "warn",
+          "The server did not answer for a message in time. The draft has the message, and the session can have it too: check it before you send",
+        );
+      }
       // The folds and the place of a shown child do not fit the saved root, so a reload shows the root at the tail.
       const rootShows = child.id === undefined;
       const scroll = view.scroll.state;
@@ -775,7 +778,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
       return {
         ...(root.id === undefined ? {} : { session: root.id }),
         nextFolder: rootFolder(),
-        draft: composer.state as unknown as JsonValue,
+        draft: chatComposer.draft as unknown as JsonValue,
         ...(rootShows ? { folds: document.folds } : {}),
         ...(viewport === undefined ? {} : { viewport }),
       };
