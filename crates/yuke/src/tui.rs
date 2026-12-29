@@ -1,5 +1,6 @@
-//! The terminal interface: `yuke` with no `-p`. The terminal, its display, and the server live on the main thread. The
-//! terminal parts of the plugins have a thread of their own, and they are a client of the server.
+//! The terminal interface: `yuke` with no `-p`. The terminal and its display live on the main thread. The server lives
+//! there too, or in another process with `--connect`. The terminal parts of the plugins have a thread of their own, and
+//! they are a client of the server.
 
 mod remote;
 mod terminal;

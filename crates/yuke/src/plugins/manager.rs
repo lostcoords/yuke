@@ -103,7 +103,8 @@ pub(crate) fn list(paths: &Paths, running: &[Outcome]) -> Result<Vec<ManagedPlug
         .collect())
 }
 
-/// The plugins of the repository `url` at the commit of `reference`, with no change of a file of the profile.
+/// The plugins of the repository `url` at the newest commit of its default branch, with no change of a file of the
+/// profile.
 ///
 /// # Errors
 ///

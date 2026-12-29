@@ -1,6 +1,7 @@
-//! The `yuke` program. It has three modes: the terminal interface (no mode flag), the protocol server (`--rpc`), and
-//! one task with no view (`-p`). `--rpc` serves stdin and stdout. `--rpc --listen` serves a Unix socket. `--rpc
-//! --connect` joins stdin and stdout to such a socket. `-p` writes the answer to stdout, and the end of the turn picks
+//! The `yuke` program. It has four modes: the terminal interface (no mode flag), the protocol server (`--rpc`), the
+//! bridge to such a server (`--rpc --connect`), and one task with no view (`-p`). `--connect` alone runs the terminal
+//! interface with the sessions of a server. `--rpc` serves stdin and stdout, and `--rpc --listen` serves a Unix socket.
+//! The bridge joins stdin and stdout to such a socket. `-p` writes the answer to stdout, and the end of the turn picks
 //! the exit status. `yuke login` logs in to a provider, and `yuke logout` removes its stored login or API key.
 //! `yuke test` runs the plugin tests, `yuke plugin` manages the plugins of `config.json`, and `yuke update` installs
 //! another release.

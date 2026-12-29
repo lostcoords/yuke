@@ -91,7 +91,8 @@ pub(crate) struct Machine {
     /// Sends the requests of `fetch` in the plugins and of the remote MCP servers. Neither sets an idle timeout: the
     /// signal stops a fetch, and a tool call can work for long.
     pub(crate) http: Arc<yuke_http::Client>,
-    /// Stops the JavaScript of the server parts from another thread. The terminal interface arms it at a quit.
+    /// Stops the JavaScript of the server parts from another thread. A signal arms it in each mode, and the
+    /// terminal interface arms it at a quit too.
     pub(crate) interrupt: yuke_js::Interrupt,
     /// Every module can import the `yuke:internal/` modules, as in the tests of yuke. It is `false` in production.
     pub(crate) internal_imports: bool,
