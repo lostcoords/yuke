@@ -416,6 +416,24 @@ test("a failed session drops only its tools, aborts its signal, and sends one no
   assertEquals(after, "true plugin bad defines a tool after the end of its session");
 });
 
+test("a failed setup drops the report of its job and starts no turn", async () => {
+  const failing: PluginSession = async (s) => {
+    await s.jobs.start(
+      { id: "w", label: "watch" },
+      (signal) =>
+        new Promise((resolve) => {
+          signal.addEventListener("abort", () => resolve({ status: "ended", text: "late" }));
+        }),
+    );
+    throw new Error("broken");
+  };
+  await using host = await createHost({ plugins: [{ name: "bad", server: { session: failing } }] });
+  const session = await host.openSession();
+  await waitForSettled();
+
+  assertEquals([host.requests.length, session.transcript.entries.length, host.notices.length], [0, 0, 1]);
+});
+
 test("a close refuses definitions from the abort on, and awaits every cleanup", async () => {
   let cleaned = 0;
   let refused = "";

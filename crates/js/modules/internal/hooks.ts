@@ -86,8 +86,6 @@ interface Scope {
 
 /** A running job of a scope, as the close of the session needs it. */
 interface ScopeJob {
-  /** Tell the host that a stop came, so a report that comes later is dropped. */
-  readonly stop: () => void;
   /** Settles when the work of the job ends. */
   readonly ended: Promise<void>;
   /** End the job now. The work can still run, and its report is dropped. */
@@ -655,8 +653,8 @@ function hookFailure(point: string, plugin: string, error: unknown): Error {
 }
 
 /**
- * Close the open session `open`: mark each scope closed, stop each job, abort each signal, await each cleanup, and await
- * the work of each job. A plugin that ignores the abort has the time limit of `endsInTime`. A cleanup that fails or takes
+ * Close the open session `open`: mark each scope closed, abort each signal, which stops each job, await each cleanup, and
+ * await the work of each job. A plugin that ignores the abort has the time limit of `endsInTime`. A cleanup that fails or takes
  * too long gives a notice. A second close waits for the first.
  */
 export function closeSession(open: number): Promise<void> {
@@ -675,9 +673,6 @@ async function endSession(open: number): Promise<void> {
   if (state === undefined) return;
   opens.delete(open);
   for (const scope of state.scopes) scope.closed = true;
-  for (const scope of state.scopes) {
-    for (const job of scope.jobs) job.stop();
-  }
   for (const scope of state.scopes) scope.removeState();
   await Promise.all(
     state.scopes.map(async (scope) => {
@@ -753,12 +748,14 @@ function start(opened: OpenRequest, entry: SessionExport): Scope {
     const id = job.id;
     const native = startJob(plugin, id, job.label, call !== undefined);
     const stopped = new AbortController();
-    const stop = (): void => stopped.abort(new Error("the job stopped"));
+    const stop = (): void => {
+      // The host hears of the stop first, so it drops a report that the abort brings.
+      native.stop();
+      stopped.abort(new Error("the job stopped"));
+    };
     // The end of a call aborts its signal, so a cancel counts only while the call waits.
     const cancel = (): void => {
-      if (!native.inCall()) return;
-      native.stop();
-      stop();
+      if (native.inCall()) stop();
     };
     const outcome = Promise.withResolvers<JobOutcome>();
     let ended = false;
@@ -774,7 +771,7 @@ function start(opened: OpenRequest, entry: SessionExport): Scope {
       else outcome.resolve({ kind: "completed", report });
     };
     const workEnded = Promise.withResolvers<void>();
-    const running: ScopeJob = { stop: native.stop, ended: workEnded.promise, abandon: () => finish(undefined) };
+    const running: ScopeJob = { ended: workEnded.promise, abandon: () => finish(undefined) };
     scope.jobs.add(running);
     signal.addEventListener("abort", stop, { once: true });
     call?.addEventListener("abort", cancel, { once: true });
