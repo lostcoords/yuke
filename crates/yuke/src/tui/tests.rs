@@ -798,6 +798,29 @@ async fn a_reload_waits_for_the_work_of_the_old_view_which_draws_and_takes_keys_
 }
 
 #[tokio::test(flavor = "local")]
+async fn a_lone_surrogate_in_a_drawn_text_a_title_and_a_copy_reaches_the_terminal_as_a_replacement_character() {
+    let place = Place::new("tui", "lone_surrogates");
+    place.tui_plugin(
+        "broken",
+        r"export function apply(ctx) {
+           ctx.tui.wrapRoot(() => ({ draw: (canvas) => canvas.text(0, 0, 'text \ud800.') }));
+           ctx.tui.setTitle(() => 'title \ud800.');
+           ctx.tui.clipboard.writeText('\ud800');
+         }",
+    );
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["broken"] }"#).unwrap();
+    let (display, output) = display();
+    let interface = started(&place, &display).await;
+
+    output.shows("text \u{fffd}.").await;
+    let written = String::from_utf8(output.bytes.lock().unwrap().clone()).unwrap();
+    assert!(written.contains("title \u{fffd}."), "{written:?}");
+    // The base64 of U+FFFD in UTF-8.
+    assert!(written.contains("\x1b]52;c;77+9\x07"), "{written:?}");
+    interface.stop().await;
+}
+
+#[tokio::test(flavor = "local")]
 async fn the_stop_of_the_terminal_parts_gives_the_draft_of_the_chat() {
     for draft in [Some("a draft of the user"), None] {
         let place = Place::new("tui", "stop_gives_the_draft");

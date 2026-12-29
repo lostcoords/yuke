@@ -787,16 +787,12 @@ async fn styles_take_indices_hex_colors_and_reset() {
                () => native.termText(0, 0, 'a', {{ bold: 1 }}, 0, 9),
                () => native.termText(0, 0, 'a', {{ fg: 3, bg: '#102030', ul: 9, bold: true }}, 0, 9),
                () => native.termText(0, 0, 'a', {{ bg: 'reset' }}, 0, 9), () => native.termText(0, 0, 'a', null, 0, 9),
-               () => native.termText(0, 0, '\\ud800'.toWellFormed(), undefined, 0, 9),
              ]);"
         ),
     )
     .await
     .unwrap();
-    assert_eq!(
-        names,
-        "TypeError TypeError TypeError TypeError none none none none none"
-    );
+    assert_eq!(names, "TypeError TypeError TypeError TypeError none none none none");
 }
 
 /// A PNG of 4 × 2 pixels.
