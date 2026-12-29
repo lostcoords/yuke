@@ -2,7 +2,17 @@
 
 Each release has one section. The release job publishes the section of each tag as its release notes.
 
-## Unreleased
+## 0.6.1
+
+### Features
+
+- The report of a background job names its job: `source.job` of the input has the job id, in RPC updates, saved
+  commits, and `input.before`.
+
+### Fixes
+
+- `yuke plugin update --all` and the update check of `/plugins` name each Git plugin that is not installed, instead of
+  reporting it as up to date. The command then exits with an error. Run `yuke plugin sync` to install the plugin.
 
 ## 0.6.0
 
