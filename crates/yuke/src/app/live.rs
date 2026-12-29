@@ -881,7 +881,7 @@ impl Parts {
             .output
             .publish(SessionUpdate::Live(LiveUpdate::State(StateUpdate {
                 state: SessionState::Running,
-                started_at: Some(crate::auth::millis(std::time::SystemTime::now())),
+                started_at: Some(yuke_protocol::now_ms()),
             })));
         Some(token)
     }

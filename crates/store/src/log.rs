@@ -181,7 +181,7 @@ pub(crate) fn commit_body(commit: &Commit<'_>, consumed: &[ConsumedInput]) -> se
 /// so a reader of the file, such as `jq`, sees when each event came. The store does not read it.
 pub(crate) fn line(seq: u64, body: &[u8]) -> Vec<u8> {
     // No ordering depends on this value.
-    let at = u64::try_from(crate::since_epoch().as_millis()).unwrap_or(u64::MAX);
+    let at = yuke_protocol::now_ms();
     let mut line = format!("{{\"seq\":{seq},\"at\":{at},").into_bytes();
     line.extend_from_slice(body.get(1..).unwrap_or_default());
     line.push(b'\n');

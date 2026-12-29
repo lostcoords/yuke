@@ -3,10 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 use yuke_protocol::{
     CommitEvent, ConsumedInput, EventNumber, Input, InputId, PendingInput, SessionEvent, SessionId, SessionSettings,
-    SessionSummary, SessionTitle, StoredEvent,
+    SessionSummary, SessionTitle, StoredEvent, now_ms,
 };
 
 use async_trait::async_trait;
@@ -66,14 +65,6 @@ struct Saved {
     parent: Option<SessionId>,
     /// The time of the newest write that moved the session in the list, in milliseconds since the Unix epoch.
     updated_at: u64,
-}
-
-/// The time now, in milliseconds since the Unix epoch.
-pub(crate) fn now_ms() -> u64 {
-    // A clock before 1970 gives 0, as the times of a store need no more.
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
 }
 
 impl Saved {

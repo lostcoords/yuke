@@ -57,3 +57,11 @@ pub use update::{
     ResponseCompleted, RetryScheduled, RoundFailed, SessionOpened, SessionSnapshot, SessionState, SessionUpdate,
     SessionUpdateParams, StartedBlock, StateUpdate, TextDelta, ToolFinished, ToolInputDelta, ToolOutput, ToolStarted,
 };
+
+/// The time now, in milliseconds since the Unix epoch. A clock before 1970 gives 0, as the times of the protocol need
+/// no more.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+}
