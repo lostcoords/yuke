@@ -7,9 +7,10 @@ test("the first plugin sends its notice from its command and key binding", async
   using frame = createFrame({ width: 40, height: 10 });
   const tui = frame.surface("observer").tui;
   await using host = await createHost({ frame, plugins: [{ name: "hello", tui: hello }] });
+  const commands = tui.commands.list().filter((command) => command.name === "hello:hi");
   assertEquals(
-    tui.commands.list().filter((command) => command.name === "hello:hi"),
-    [{ name: "hello:hi", description: "Say hi", slash: "hi", enabled: true }],
+    commands.map((command) => [command.name, command.description, command.slash, command.enabled]),
+    [["hello:hi", "Say hi", "hi", true]],
   );
   assertEquals(tui.commands.run("hello:hi"), true);
   frame.key("ctrl+g");
