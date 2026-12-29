@@ -6,11 +6,9 @@ use std::cell::{Cell, RefCell};
 use std::error::Error as StdError;
 use std::fmt::Display;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use rquickjs::{Ctx, FromJs, Function, IntoJs, Module, Object, Promise, Value};
-use serde::Deserialize;
 use tokio::sync::{oneshot, watch};
 use yuke_agent::{InputDecision, InputHook, PromptSection};
 use yuke_ai::{Block, Failure, FinishReason, ProviderKind, ToolCall, ToolResult};
@@ -19,15 +17,15 @@ use yuke_engine::{
     ToolOutcome, answer_text, chain_text,
 };
 use yuke_protocol::{
-    Input, InputKind, InputSource, InteractionRequest, InteractionResponse, ModelReference, PendingInput,
+    Input, InputKind, InputSource, InteractionRequest, InteractionResponse, JobKind, ModelReference, PendingInput,
 };
 
-use crate::error::{Error, ErrorClass, caught, throw};
+use crate::error::{Error, ErrorClass, caught, import, throw};
 use crate::models::{Models, merge_settings};
 use crate::native::ai::{Round, context_tokens, side_request, tokens};
 use crate::native::delivery::Queue;
 use crate::native::{Operation, cancelled, reject};
-use crate::plugins::hooks;
+use crate::plugins::HOOKS;
 use crate::runtime::{EngineAccess, Handle};
 use crate::tools::{
     ExtensionAnswer, Json, JsonText, MediaFile, Registry, RequestFailure, ScriptTool, SessionHost, error_text,
@@ -55,9 +53,6 @@ impl std::fmt::Debug for ScriptSession {
             .finish_non_exhaustive()
     }
 }
-
-/// The number of the next open of the plugins. Every runtime counts here, so an open after a reload has a greater number.
-static NEXT_OWNER: AtomicU64 = AtomicU64::new(0);
 
 impl Handle {
     /// Give the request `request` with `data` to the part of the plugin `extension` for the whole process, after the
@@ -102,11 +97,10 @@ impl Handle {
         let request_host = Rc::clone(&host);
         let settings_host = Rc::clone(&host);
         let state_host = Rc::clone(&host);
-        let owner = NEXT_OWNER.fetch_add(1, Ordering::Relaxed);
         let open = self
             .access
             .run(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
-                let open_session: Function<'_> = caught(&ctx, hooks(&ctx).await?.get("openSession"))?;
+                let open_session: Function<'_> = caught(&ctx, import(&ctx, HOOKS).await?.get("openSession"))?;
                 let open = registry.open();
                 let request = OpenRequest {
                     open,
@@ -122,7 +116,7 @@ impl Handle {
                         Function::new(
                             ctx.clone(),
                             move |plugin: String, Json(state): Json<Option<serde_json::Value>>| {
-                                state_host.set_client_state(owner, &plugin, state);
+                                state_host.set_client_state(open, &plugin, state);
                             },
                         ),
                     )?,
@@ -164,7 +158,7 @@ impl ScriptSession {
         let entries = self
             .access
             .run(async move |ctx: Ctx<'_>, registry: Rc<Registry>| {
-                let wait: Function<'_> = caught(&ctx, hooks(&ctx).await?.get("waitForPlugins"))?;
+                let wait: Function<'_> = caught(&ctx, import(&ctx, HOOKS).await?.get("waitForPlugins"))?;
                 let promise: Promise<'_> = caught(&ctx, wait.call((open,)))?;
                 caught(&ctx, promise.into_future::<()>().await)?;
                 Ok(registry.entries(open))
@@ -286,9 +280,9 @@ impl std::fmt::Debug for ScriptHooks {
 }
 
 impl ScriptHooks {
-    /// The natives of a round event for `round`: one copy of the round serves `context` and `sideRequest`.
-    fn natives(&self, round: &RoundStart<'_>) -> RoundNatives {
-        let round = Round {
+    /// The facts of `round` for its handlers: one copy of the round serves `context`, `tokens`, and `sideRequest`.
+    fn facts(&self, round: &RoundStart<'_>) -> RoundFacts {
+        let copy = Round {
             model: round.model.clone(),
             system: round.system.to_owned(),
             tools: round.tools.to_vec(),
@@ -296,9 +290,16 @@ impl ScriptHooks {
             session_id: self.host.session_id(),
             context: round.context.to_vec(),
         };
-        RoundNatives {
-            round: Rc::new(round),
-            models: Rc::clone(&self.models),
+        RoundFacts {
+            open: self.open,
+            context_window: round.model.context_window,
+            input_tokens: round.input_tokens,
+            context_tokens: context_tokens(round.context, round.input_tokens),
+            blocks: round.context.len(),
+            round: RoundNatives {
+                round: Rc::new(copy),
+                models: Rc::clone(&self.models),
+            },
         }
     }
 }
@@ -308,15 +309,8 @@ impl Hooks for ScriptHooks {
     async fn before_round(&self, round: &RoundStart<'_>) -> Result<RoundPlan, Box<dyn StdError + Send + Sync>> {
         // Each round starts here, so its count of retries starts at zero.
         self.retries.set(0);
-        let request = RoundBeforeRequest {
-            open: self.open,
-            context_window: round.model.context_window,
-            input_tokens: round.input_tokens,
-            context_tokens: context_tokens(round.context, round.input_tokens),
-            blocks: round.context.len(),
-            round: self.natives(round),
-        };
-        let answer: Option<PlannedRound> = run_hook(&self.access, "startRoundBefore", request, self.token.clone())
+        let facts = self.facts(round);
+        let answer: Option<PlannedRound> = run_hook(&self.access, "startRoundBefore", facts, self.token.clone())
             .await
             .map_err(|error| failure_text("round.before", &error))?;
         // A cancel ends the turn, so the driver does not read this plan.
@@ -336,17 +330,12 @@ impl Hooks for ScriptHooks {
             return Ok(None);
         };
         let request = RoundRetryRequest {
-            open: self.open,
+            facts: self.facts(round),
             failure: RoundFailure {
                 kind,
                 text: chain_text(failure),
             },
             retries: self.retries.get(),
-            context_window: round.model.context_window,
-            input_tokens: round.input_tokens,
-            context_tokens: context_tokens(round.context, round.input_tokens),
-            blocks: round.context.len(),
-            round: self.natives(round),
         };
         let answer: Option<PlannedRound> = run_hook(&self.access, "startRoundRetry", request, self.token.clone())
             .await
@@ -576,13 +565,16 @@ fn start_job_function<'js>(
               label: String,
               in_call: bool|
               -> rquickjs::Result<Object<'js>> {
-            let job = processes
+            let running = processes
                 .jobs()
-                .start_plugin(Rc::clone(&host), plugin, id, &label, in_call)
+                .add(Rc::clone(&host), id, &label, JobKind::Plugin { plugin }, in_call)
                 .map_err(|message| throw(&ctx, ErrorClass::Error, &message))?;
-            let stopped = job.stop();
-            let (moved, in_call_now) = (job.moved(), job.moved());
-            let job = Rc::new(RefCell::new(Some(job)));
+            let job = Rc::clone(&running.job);
+            if !in_call {
+                job.announce();
+            }
+            let (stopped, moved, in_call_now) = (job.stop.clone(), job.moved.clone(), job.moved.clone());
+            let running = Rc::new(RefCell::new(Some(running)));
             let object = Object::new(ctx.clone())?;
             object.set(
                 "stopped",
@@ -598,13 +590,13 @@ fn start_job_function<'js>(
                     Ok::<_, rquickjs::Error>(())
                 })?,
             )?;
-            let cancelled = Rc::clone(&job);
+            let cancelled = Rc::clone(&running);
             object.set(
                 "stop",
                 Function::new(ctx.clone(), move || {
                     // A job that ended has nothing to stop.
-                    if let Some(job) = cancelled.borrow().as_ref() {
-                        job.cancel();
+                    if let Some(running) = cancelled.borrow().as_ref() {
+                        running.cancel();
                     }
                 })?,
             )?;
@@ -612,19 +604,14 @@ fn start_job_function<'js>(
                 "inCall",
                 Function::new(ctx.clone(), move || !in_call_now.is_cancelled())?,
             )?;
-            let shown = Rc::clone(&job);
-            object.set(
-                "announce",
-                Function::new(ctx.clone(), move || {
-                    if let Some(job) = shown.borrow().as_ref() {
-                        job.announce();
-                    }
-                })?,
-            )?;
+            object.set("announce", Function::new(ctx.clone(), move || job.announce())?)?;
             object.set(
                 "end",
                 Function::new(ctx.clone(), move |status: Option<String>, text: Option<String>| {
-                    job.borrow_mut().take().is_some_and(|job| job.end(status.zip(text)))
+                    running
+                        .borrow_mut()
+                        .take()
+                        .is_some_and(|running| running.end(status.zip(text)))
                 })?,
             )?;
             Ok(object)
@@ -774,19 +761,12 @@ struct HookMedia {
     size: usize,
 }
 
-/// What `startRoundRetry` gets: the facts of `startRoundBefore`, and why the round failed.
+/// What `startRoundRetry` gets: the facts of the round, and why it failed.
 #[derive(IntoJs)]
-#[qjs(rename_all = "camelCase")]
 struct RoundRetryRequest {
-    open: u64,
+    facts: RoundFacts,
     failure: RoundFailure,
     retries: u64,
-    context_window: Option<u64>,
-    input_tokens: Option<u64>,
-    /// The estimate of [`context_tokens`] for the context before the round.
-    context_tokens: u64,
-    blocks: usize,
-    round: RoundNatives,
 }
 
 /// Why a round failed, for `round.retry`.
@@ -825,10 +805,10 @@ fn failure_kind(failure: &RoundError) -> Option<&'static str> {
     })
 }
 
-/// What `startRoundBefore` gets.
+/// What `startRoundBefore` gets: the facts of a round.
 #[derive(IntoJs)]
 #[qjs(rename_all = "camelCase")]
-struct RoundBeforeRequest {
+struct RoundFacts {
     open: u64,
     context_window: Option<u64>,
     input_tokens: Option<u64>,
@@ -1059,7 +1039,7 @@ where
     access
         .post(async move |ctx: Ctx<'_>, _: Rc<Registry>| {
             let answer = async {
-                let function: Function<'_> = caught(&ctx, hooks(&ctx).await?.get(start))?;
+                let function: Function<'_> = caught(&ctx, import(&ctx, HOOKS).await?.get(start))?;
                 let Operation { promise, cancel } = caught(&ctx, function.call((request,)))?;
                 tokio::select! {
                     answer = promise.into_future::<Option<T>>() => caught(&ctx, answer),
@@ -1086,15 +1066,6 @@ struct ExtensionCall {
     data: Json<serde_json::Value>,
 }
 
-/// The answer of `startExtensionRequest`.
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-enum ExtensionReply {
-    Result { value: serde_json::Value },
-    Unknown,
-    Failed { text: String },
-}
-
 /// Run the handler of the plugin `extension` for `request`, in the open session `open` or for the whole process.
 async fn request_extension(
     access: &EngineAccess,
@@ -1116,19 +1087,14 @@ async fn request_extension(
         request: request.to_owned(),
         data: Json(data),
     };
-    let reply: Option<Json<ExtensionReply>> = run_hook(access, "startExtensionRequest", call, token).await?;
-    Ok(match reply {
-        Some(Json(ExtensionReply::Result { value })) => ExtensionAnswer::Result(value),
-        Some(Json(ExtensionReply::Unknown)) => ExtensionAnswer::Unknown,
-        Some(Json(ExtensionReply::Failed { text })) => ExtensionAnswer::Failed(text),
-        None => ExtensionAnswer::Cancelled,
-    })
+    let answer: Option<Json<ExtensionAnswer>> = run_hook(access, "startExtensionRequest", call, token).await?;
+    Ok(answer.map_or(ExtensionAnswer::Cancelled, |Json(answer)| answer))
 }
 
 /// Start the close of the open session `open` and return its cleanup promise.
 fn start_close<'js>(ctx: &Ctx<'js>, registry: &Registry, open: u64) -> Result<Promise<'js>, Error> {
     // An open session has loaded this module. Finish its import before later work enters the queue.
-    let imported = caught(ctx, Module::import(ctx, crate::plugins::HOOKS))?;
+    let imported = caught(ctx, Module::import(ctx, HOOKS))?;
     let module: Object<'_> = caught(ctx, imported.finish())?;
     let close_session: Function<'_> = caught(ctx, module.get("closeSession"))?;
     // No await comes between the two steps, so a dropped close cannot remove the tools without the close of the plugins.

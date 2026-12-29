@@ -14,7 +14,7 @@ use rquickjs::{AsyncContext, AsyncRuntime, Ctx, Module, Persistent, Value};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 use crate::display::Interface;
-use crate::error::{Error, Report, ScriptError, caught};
+use crate::error::{Error, Report, ScriptError, caught, import};
 use crate::loader::{ModuleLoader, NameResolver};
 use crate::models::Models;
 use crate::native;
@@ -64,8 +64,9 @@ impl Interrupt {
     }
 }
 
-/// The time that one stretch of JavaScript has while a close runs. The plugins have the same time for the whole close.
-const CLOSE_STRETCH: Duration = Duration::from_secs(5);
+/// The time that one stretch of JavaScript has while a close runs. The plugins have the same time for the whole close, and
+/// a tool has it after a cancel.
+pub(crate) const CLOSE_LIMIT: Duration = Duration::from_secs(5);
 
 /// Stops a loop that holds the engine while a close waits for the plugins.
 #[derive(Debug)]
@@ -102,7 +103,7 @@ impl CloseLimit {
 
     /// Whether the stretch that runs now must stop. The JavaScript after it has the whole time again.
     fn stops_now(&self) -> bool {
-        if self.closes.get() == 0 || self.stretch.get().elapsed() < CLOSE_STRETCH {
+        if self.closes.get() == 0 || self.stretch.get().elapsed() < CLOSE_LIMIT {
             return false;
         }
         self.start_stretch();
@@ -126,8 +127,7 @@ pub struct Options {
     /// The folder that keeps the JavaScript of each TypeScript file. The runtime makes it when it is missing.
     pub cache: PathBuf,
 
-    /// The child processes of the tools. Give every JavaScript runtime of the process the same value, so a job
-    /// outlives a reload.
+    /// The child processes of the tools. Give each runtime of a reload the same value, so a job outlives the reload.
     pub processes: Rc<Processes>,
 
     /// The models that the plugins call.
@@ -145,7 +145,7 @@ pub struct Options {
     /// The client of `fetch`, for the tokio runtime of this engine. The consumer chooses its idle timeout. With none, only the signal stops a slow fetch.
     pub http: Arc<yuke_http::Client>,
 
-    /// The terminal interface, or `None` for a runtime with no view, such as `yuke -p`. The runtime draws its frames
+    /// The terminal interface, or `None` for a runtime with no view, such as the one of the server. The runtime draws its frames
     /// on its display.
     pub interface: Option<Interface>,
 
@@ -173,17 +173,13 @@ impl fmt::Debug for Options {
 /// A QuickJS runtime with a local drive task. A drop of the runtime asks the task to stop and does not wait.
 /// [`Runtime::shutdown`] waits.
 pub struct Runtime {
-    access: EngineAccess,
-    /// The models of the plugins.
-    pub(crate) models: Rc<dyn Models>,
-    /// True while [`Handle::load_server_parts`] runs. A turn and a request of a client wait for its end.
-    loading: watch::Sender<bool>,
+    handle: Handle,
     /// Its drop asks the drive task to stop. Handles can still exist.
     stop: oneshot::Sender<()>,
     /// Its drop stops each later stretch of JavaScript, so the task ends at its next poll.
     stopping: Stopping,
-    /// The engine stops each stretch of JavaScript after this time. A busy loop holds the thread, so no timer can stop it.
-    deadline: Rc<Cell<Option<Instant>>>,
+    /// Stops the JavaScript at the time limit of a test. A busy loop holds the thread, so no timer can stop it.
+    pub(crate) interrupt: Interrupt,
     /// Starts the frame loop with the snapshot of the start event. [`Runtime::show`] takes it.
     show: Option<oneshot::Sender<Option<String>>>,
     task: tokio::task::JoinHandle<()>,
@@ -192,7 +188,7 @@ pub struct Runtime {
 impl fmt::Debug for Runtime {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Runtime")
-            .field("access", &self.access())
+            .field("handle", &self.handle)
             .finish_non_exhaustive()
     }
 }
@@ -212,6 +208,7 @@ impl Drop for Stopping {
 pub struct Handle {
     pub(crate) access: EngineAccess,
     pub(crate) models: Rc<dyn Models>,
+    /// True while [`Handle::load_server_parts`] runs. A turn and a request of a client wait for its end.
     pub(crate) loading: watch::Sender<bool>,
 }
 
@@ -246,29 +243,22 @@ impl Runtime {
         let (stop, stopped) = oneshot::channel();
         let (show, shown) = oneshot::channel();
         let stopping = Rc::new(Cell::new(false));
-        let deadline = Rc::new(Cell::new(None));
-        let engine = Rc::new(
-            Engine::new(
-                options,
-                Rc::clone(&stopping),
-                Rc::clone(&deadline),
-                shown,
-                reports.clone(),
-            )
-            .await?,
-        );
+        let interrupt = options.interrupt.clone();
+        let engine = Rc::new(Engine::new(options, Rc::clone(&stopping), shown, reports.clone()).await?);
         let access = EngineAccess {
             engine: Rc::downgrade(&engine),
         };
         let task = tokio::task::spawn_local(drive_engine(engine, stopped, reports));
 
         let runtime = Self {
-            access,
-            models,
-            loading: watch::Sender::new(false),
+            handle: Handle {
+                access,
+                models,
+                loading: watch::Sender::new(false),
+            },
             stop,
             stopping: Stopping(stopping),
-            deadline,
+            interrupt,
             show: Some(show),
             task,
         };
@@ -285,36 +275,17 @@ impl Runtime {
     pub async fn import(&self, name: &str) -> Result<(), Error> {
         let name = name.to_owned();
         self.access()
-            .run(async move |ctx: Ctx<'_>, _registry: Rc<Registry>| {
-                let promise = caught(&ctx, Module::import(&ctx, name))?;
-                caught(&ctx, promise.into_future::<Value<'_>>().await)?;
-                Ok(())
-            })
+            .run(async move |ctx: Ctx<'_>, _registry: Rc<Registry>| import(&ctx, &name).await.map(drop))
             .await
     }
 
-    /// Stop each later stretch of JavaScript. The task stays until [`Runtime::shutdown`].
-    /// A test that runs past its time limit calls it, so a cleanup does not wait for the loop of the test.
-    pub fn interrupt(&self) {
-        self.stopping.0.set(true);
-    }
-
-    /// Stop each stretch of JavaScript after `deadline`, or never with `None`.
-    pub(crate) fn set_deadline(&self, deadline: Option<Instant>) {
-        self.deadline.set(deadline);
-    }
-
     pub(crate) fn access(&self) -> EngineAccess {
-        self.access.clone()
+        self.handle.access.clone()
     }
 
     /// A handle that opens sessions on this runtime.
     pub fn handle(&self) -> Handle {
-        Handle {
-            access: self.access(),
-            models: Rc::clone(&self.models),
-            loading: self.loading.clone(),
-        }
+        self.handle.clone()
     }
 
     /// Start the frame loop on the display. Its start event has `snapshot` when the argument is `Some`. The inputs and
@@ -335,7 +306,7 @@ impl Runtime {
     ///
     /// Returns [`Error::Script`] when the handler throws, and [`Error::Stopped`] when the engine has ended.
     pub async fn leave(&self) -> Result<Option<String>, Error> {
-        let frames = Rc::clone(&self.access.engine.upgrade().ok_or(Error::Stopped)?.frames);
+        let frames = Rc::clone(&self.handle.access.engine.upgrade().ok_or(Error::Stopped)?.frames);
         self.access()
             .run(async move |ctx: Ctx<'_>, _registry: Rc<Registry>| {
                 // An input during a wait can start more work. No input comes between the last answer and the snapshot.
@@ -354,7 +325,7 @@ impl Runtime {
     ///
     /// Returns the errors of [`Runtime::leave`].
     pub async fn quit(&self) -> Result<Option<String>, Error> {
-        let frames = Rc::clone(&self.access.engine.upgrade().ok_or(Error::Stopped)?.frames);
+        let frames = Rc::clone(&self.handle.access.engine.upgrade().ok_or(Error::Stopped)?.frames);
         self.access()
             .run(async move |ctx: Ctx<'_>, _registry: Rc<Registry>| caught(&ctx, frames.quit(&ctx)))
             .await
@@ -367,19 +338,9 @@ impl Runtime {
     /// Returns [`Error::Panicked`] when the task panicked, and [`Error::Stopped`] when the tokio runtime of the caller
     /// ends during the wait.
     pub async fn shutdown(self) -> Result<(), Error> {
-        let Self {
-            access: _,
-            models: _,
-            loading: _,
-            stop,
-            stopping,
-            deadline: _,
-            show: _,
-            task,
-        } = self;
-        drop(stopping);
-        drop(stop);
-        task.await.map_err(|error| {
+        drop(self.stopping);
+        drop(self.stop);
+        self.task.await.map_err(|error| {
             if !error.is_panic() {
                 return Error::Stopped;
             }
@@ -431,7 +392,7 @@ impl EngineAccess {
     }
 
     /// Run `f` on the engine task, and return its answer. A drop of the returned future drops the future of `f` at
-    /// its next await. Only an interrupt or a deadline stops a loop without an await.
+    /// its next await. Only an interrupt stops a loop without an await.
     pub(crate) async fn run<F, R>(&self, f: F) -> Result<R, Error>
     where
         F: for<'js> AsyncFnOnce(Ctx<'js>, Rc<Registry>) -> Result<R, Error> + 'static,
@@ -526,7 +487,6 @@ impl Engine {
     async fn new(
         options: Options,
         stopping: Rc<Cell<bool>>,
-        deadline: Rc<Cell<Option<Instant>>>,
         shown: oneshot::Receiver<Option<String>>,
         reports: mpsc::UnboundedSender<Report>,
     ) -> Result<Self, Error> {
@@ -547,10 +507,7 @@ impl Engine {
         let close_limit = Rc::clone(&registry.close_limit);
         runtime
             .set_interrupt_handler(Some(Box::new(move || {
-                stopping.get()
-                    || interrupt.is_due()
-                    || close_limit.stops_now()
-                    || deadline.get().is_some_and(|deadline| Instant::now() >= deadline)
+                stopping.get() || interrupt.is_due() || close_limit.stops_now()
             })))
             .await;
 

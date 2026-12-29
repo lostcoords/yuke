@@ -2,8 +2,10 @@
 
 use rquickjs::{Ctx, Function, Object};
 use tokio::sync::mpsc;
+use yuke_protocol::NoticeLevel;
 
-use crate::error::{ErrorClass, Report, throw};
+use crate::error::Report;
+use crate::tools::Json;
 
 /// Add `writeConsole(level, text)` to `object`, the export object of the native module.
 pub(super) fn add<'js>(
@@ -13,17 +15,9 @@ pub(super) fn add<'js>(
 ) -> rquickjs::Result<()> {
     object.set(
         "writeConsole",
-        Function::new(ctx.clone(), move |ctx: Ctx<'js>, level: String, text: String| {
-            let Some(level) = super::notice_level(&level) else {
-                return Err(throw(
-                    &ctx,
-                    ErrorClass::TypeError,
-                    &format!("'{level}' is not a console level"),
-                ));
-            };
+        Function::new(ctx.clone(), move |Json(level): Json<NoticeLevel>, text: String| {
             // The owner dropped the receiver, so it ignores the console.
             _ = reports.send(Report::Console { level, text });
-            Ok(())
         })?,
     )
 }

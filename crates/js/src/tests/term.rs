@@ -31,6 +31,7 @@ const TRUECOLOR: Capabilities = Capabilities {
 };
 
 use super::{NAMES, evaluate, folder, next_fault, options, start};
+use crate::display::{Image, lock};
 use crate::error::caught;
 use crate::{Display, DisplayInput, DisplayRequest, Interface, Processes, Report, Runtime, Startup};
 
@@ -955,6 +956,35 @@ async fn after_a_suspend_only_a_drawn_kitty_image_uploads_again_before_its_place
         written.find(&upload).expect(&written) < written.find("\x1b_Ga=p").unwrap(),
         "{written:?}"
     );
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_end_of_a_runtime_frees_only_the_images_that_it_left_open() {
+    let images = Capabilities {
+        kitty_images: true,
+        ..TRUECOLOR
+    };
+    let (mut runtime, display, output) = image_runtime("the_end_of_a_runtime_frees_its_images", images).await;
+    evaluate::<()>(
+        &runtime,
+        &format!(
+            "const image = await native.termCreateImage(Uint8Array.from([{PNG}]));
+             native.termCreateLiveImage();
+             native.termRun({{ event() {{}}, draw: () => native.termImage(0, 0, image.id, 4, 1, [0, 0, 20, 3]) }});"
+        ),
+    )
+    .await
+    .unwrap();
+    runtime.show(None);
+    output.until("\u{10eeee}", 1).await;
+    // The next runtime of a reload starts before the end of this one.
+    let other = u32::MAX;
+    lock(&display.images).insert(other, Image::Failed);
+
+    runtime.shutdown().await.unwrap();
+
+    assert_eq!(lock(&display.images).keys().collect::<Vec<_>>(), [&other]);
+    assert_eq!(output.text(&display).matches("\x1b_Ga=d,d=I").count(), 1);
 }
 
 /// The bytes of a black PNG of `width` × `height` pixels, as a list for JavaScript.

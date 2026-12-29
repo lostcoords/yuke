@@ -1,6 +1,7 @@
 //! The TypeScript tests of `crates/js/tests`: each test of a `*.test.ts` file runs in its own runtime through
 //! `yuke:test`.
 
+use std::ops::Deref;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
@@ -8,16 +9,24 @@ use std::time::Duration;
 use super::{folder, options};
 use tokio::sync::mpsc;
 
-use crate::{
-    Options, Processes, Report, Runtime, TestError, TestFileError, TestOutcome, TestStatus, find_test_files,
-    run_test_file, run_test_files,
-};
+use crate::test_runner::{TestOutcome, TestStatus, run_test_file};
+use crate::{Options, Processes, Report, Runtime, TestError, TestRuntime, find_test_files, run_test_files};
 
 /// The time limit of an import, of a test, and of the end of a test.
 const TIME_LIMIT: Option<Duration> = Some(Duration::from_secs(5));
 
 /// The time limit of a test that must run out of time.
 const SHORT_LIMIT: Option<Duration> = Some(Duration::from_secs(1));
+
+impl TestRuntime for Runtime {
+    fn runtime(&self) -> impl Deref<Target = Runtime> {
+        self
+    }
+
+    async fn shutdown(self, _timed_out: bool) -> Result<(), TestError> {
+        Ok(Runtime::shutdown(self).await?)
+    }
+}
 
 /// Start a bare runtime in `place` with the TypeScript cache `cache`.
 async fn start(place: &Path, cache: &Path) -> Result<(Runtime, mpsc::UnboundedReceiver<Report>), TestError> {
@@ -52,7 +61,7 @@ async fn run_file(
     folder: &Path,
     cache: &Path,
     limit: Option<Duration>,
-) -> Result<Vec<TestOutcome>, TestFileError> {
+) -> Result<Vec<TestOutcome>, TestError> {
     run_test_file(file.to_str().unwrap(), folder, limit, async |place: &Path| {
         start(place, cache).await
     })
@@ -60,7 +69,7 @@ async fn run_file(
 }
 
 /// Write `source` to a test file in a new folder for the test `name`, and run it with the time limit `limit`.
-async fn ran(name: &str, source: &str, limit: Option<Duration>) -> Result<Vec<TestOutcome>, TestFileError> {
+async fn ran(name: &str, source: &str, limit: Option<Duration>) -> Result<Vec<TestOutcome>, TestError> {
     let place = folder(&format!("runner/{name}"));
     let file = place.join("a.test.ts");
     std::fs::write(&file, source).unwrap();
@@ -158,7 +167,7 @@ async fn a_file_that_fails_before_its_tests_runs_no_test() {
     .unwrap_err();
     let hung = ran(
         "a_file_that_fails_before_its_tests_runs_no_test/hung",
-        r#"import { test } from "yuke:test"; test("never", () => {}); await new Promise(() => {});"#,
+        r#"import { test } from "yuke:test"; test("never", () => {}); for (;;) {}"#,
         SHORT_LIMIT,
     )
     .await
@@ -210,5 +219,5 @@ async fn a_run_into_a_used_folder_fails_before_its_tests() {
     let second = run_file(&file, &place.join("tests"), &place.join("cache"), TIME_LIMIT).await;
 
     assert_eq!(statuses(&first.unwrap()), [("only".to_owned(), "passed".to_owned())]);
-    assert!(matches!(second, Err(TestFileError::Runtime(_))), "{second:?}");
+    assert!(second.is_err(), "{second:?}");
 }

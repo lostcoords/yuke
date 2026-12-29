@@ -707,18 +707,18 @@ impl Output {
         }
     }
 
-    /// Set the state of the plugin `extension` to `state`, or remove it, for the open `owner` of the plugins. A state of a
+    /// Set the state of the plugin `extension` to `state`, or remove it, for the open number `open` of the plugins. A state of a
     /// later open stays, and an equal state sends no update.
-    fn set_extension_state(&self, owner: u64, extension: &str, state: Option<serde_json::Value>) {
+    fn set_extension_state(&self, open: u64, extension: &str, state: Option<serde_json::Value>) {
         {
             let states = &mut self.sent.borrow_mut().extensions;
             let earlier = states.get(extension);
-            if earlier.is_some_and(|(earlier, _)| *earlier > owner) {
+            if earlier.is_some_and(|(earlier, _)| *earlier > open) {
                 return;
             }
             let changed = earlier.map(|(_, state)| state) != state.as_ref();
             match &state {
-                Some(state) => drop(states.insert(extension.to_owned(), (owner, state.clone()))),
+                Some(state) => drop(states.insert(extension.to_owned(), (open, state.clone()))),
                 None => drop(states.remove(extension)),
             }
             if !changed {
@@ -1235,10 +1235,10 @@ impl SessionHost for Host {
         self.output.set_background(available);
     }
 
-    fn set_client_state(&self, owner: u64, extension: &str, state: Option<serde_json::Value>) {
+    fn set_client_state(&self, open: u64, extension: &str, state: Option<serde_json::Value>) {
         // The end of the session ends each state, and its last update tells it.
         if !self.closed.is_cancelled() {
-            self.output.set_extension_state(owner, extension, state);
+            self.output.set_extension_state(open, extension, state);
         }
     }
 

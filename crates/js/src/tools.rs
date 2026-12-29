@@ -7,23 +7,26 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use rquickjs::{Ctx, FromJs, Function, IntoJs, Object, Persistent, Value};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use yuke_engine::{
     CancellationToken, Concurrency, DisplayBlock, MediaStore, Tool, ToolContent, ToolContext, ToolHints,
     check_tool_name,
 };
 
-use crate::error::{Error, caught};
+use crate::error::{Error, ErrorClass, caught, throw};
 use crate::models::Attachment;
 use crate::native::{Operation, call};
 use crate::processes::Processes;
-use crate::runtime::CloseLimit;
-use crate::runtime::EngineAccess;
+use crate::runtime::{CLOSE_LIMIT, CloseLimit, EngineAccess};
+
+/// The error of a cancelled call after [`CLOSE_LIMIT`].
+const LATE: &str = "The cancelled tool did not end in 5 seconds, so yuke goes on without it.";
 
 /// What the tools of one session need from the consumer. One process can serve sessions of several workspaces at
 /// once, so each session gives its own host. Give the same host to every
@@ -80,9 +83,9 @@ pub trait SessionHost: MediaStore {
     ) -> Result<serde_json::Value, RequestFailure>;
 
     /// Show the clients `state` as the state of the plugin `extension`, or remove its state. The call must not wait.
-    /// `owner` names one open of the plugins, and a later open has a greater one. The host ignores a change of an earlier
-    /// open than the one that owns the state, so the end of old plugins after a reload does not remove a new state.
-    fn set_client_state(&self, owner: u64, extension: &str, state: Option<serde_json::Value>);
+    /// `open` is the number of one open of the plugins, and a later open has a greater one. The host ignores a change of an
+    /// earlier open than the one that owns the state, so the end of old plugins after a reload does not remove a new state.
+    fn set_client_state(&self, open: u64, extension: &str, state: Option<serde_json::Value>);
 
     /// The model of `reference`, with the credential of its provider, for one round that a `round.before` hook plans.
     ///
@@ -99,15 +102,23 @@ pub trait SessionHost: MediaStore {
 }
 
 /// How a plugin answered a request of a client.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ExtensionAnswer {
-    /// The result of the handler.
-    Result(serde_json::Value),
+    /// The handler answered.
+    Result {
+        /// The result of the handler.
+        value: serde_json::Value,
+    },
     /// The plugin does not run, or it has no handler for the request.
     Unknown,
-    /// The handler failed with this text.
-    Failed(String),
+    /// The handler failed.
+    Failed {
+        /// Why it failed.
+        text: String,
+    },
     /// The caller cancelled the request.
+    #[serde(skip)]
     Cancelled,
 }
 
@@ -134,6 +145,9 @@ impl fmt::Display for RequestFailure {
 
 impl std::error::Error for RequestFailure {}
 
+/// The number of the next open of the plugins. Every runtime counts here.
+static NEXT_OPEN: AtomicU64 = AtomicU64::new(1);
+
 /// The state of the engine task: the tools that the JavaScript defined, the open sessions, and the processes that
 /// the calls start.
 pub(crate) struct Registry {
@@ -142,7 +156,6 @@ pub(crate) struct Registry {
     last_id: Cell<u64>,
     /// The open number of each open session.
     opens: RefCell<HashSet<u64>>,
-    last_open: Cell<u64>,
     /// Stops a loop in the work of a plugin at a close.
     pub(crate) close_limit: Rc<CloseLimit>,
 }
@@ -203,7 +216,6 @@ impl Registry {
             tools: RefCell::default(),
             last_id: Cell::default(),
             opens: RefCell::default(),
-            last_open: Cell::default(),
             close_limit: Rc::default(),
         }
     }
@@ -235,10 +247,9 @@ impl Registry {
     }
 
     /// Open a session, and return its open number. Each open gets a new number, so an old handle never reaches a new
-    /// open of the same session.
+    /// open of the same session. An open after a reload also has a greater number.
     pub(crate) fn open(&self) -> u64 {
-        let open = self.last_open.get() + 1;
-        self.last_open.set(open);
+        let open = NEXT_OPEN.fetch_add(1, Ordering::Relaxed);
         self.opens.borrow_mut().insert(open);
         open
     }
@@ -399,7 +410,7 @@ pub(crate) async fn forward<T, E>(
 
 impl ScriptTool {
     /// Run one call. Each text of `context.output` goes to `output`. A cancel of `token` aborts the signal of the
-    /// call, and the call still answers.
+    /// call, and the call still answers, at the latest after [`CLOSE_LIMIT`].
     pub(crate) async fn answer(
         &self,
         arguments: &str,
@@ -452,7 +463,8 @@ impl ScriptTool {
                     () = token.cancelled() => {
                         caught(&ctx, cancel.call::<_, ()>(()))?;
                         // The tool answers what the stopped work did.
-                        caught(&ctx, settled.await)
+                        let answer = tokio::time::timeout(CLOSE_LIMIT, settled).await;
+                        caught(&ctx, answer.unwrap_or_else(|_| Err(throw(&ctx, ErrorClass::Error, LATE))))
                     }
                 }
             })

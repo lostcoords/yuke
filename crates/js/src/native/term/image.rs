@@ -6,7 +6,7 @@
 use std::io::Cursor;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::imageops::FilterType as ScaleFilter;
@@ -61,23 +61,22 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>
             move |ctx: Ctx<'js>, bytes: TypedArray<'js, u8>| -> rquickjs::Result<Promise<'js>> {
                 let bytes = crate::bytes::copy(&bytes)?;
                 let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-                // Without a display, as in a test of frames, the image only reads its size.
-                let display = held.image_display();
-                let error_ctx = ctx.clone();
+                let held = Rc::clone(&held);
+                let work_ctx = ctx.clone();
                 Promise::wrap_future(&ctx, async move {
                     let read = tokio::task::spawn_blocking(move || match size(&bytes) {
                         Ok((width, height)) => Ok((bytes, width, height)),
                         Err(error) => Err(error.to_string()),
-                    })
-                    .await;
-                    let text = |error| format!("the image does not decode: {error}");
-                    let (bytes, width, height) = read
-                        .map_err(|error| error.to_string())
-                        .and_then(|read| read)
-                        .map_err(|error| throw(&error_ctx, ErrorClass::Error, &text(error)))?;
-                    if let Some(display) = display {
-                        lock(&display.images).insert(id, Image::Waiting(bytes));
-                    }
+                    });
+                    let read = read.await.unwrap_or_else(|error| Err(error.to_string()));
+                    let (bytes, width, height) = read.map_err(|error| {
+                        throw(
+                            &work_ctx,
+                            ErrorClass::Error,
+                            &format!("the image does not decode: {error}"),
+                        )
+                    })?;
+                    held.add_image(id, Image::Waiting(bytes));
                     rquickjs::Result::Ok(Created { id, width, height })
                 })
             },
@@ -89,17 +88,8 @@ pub(super) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>
         "termDeleteImage",
         Function::new(ctx.clone(), move |ctx: Ctx<'js>, id: f64| -> rquickjs::Result<()> {
             let display = held.display(&ctx)?;
-            let Some(id) = image_id(id) else {
-                return Ok(());
-            };
-            // A drop of a live image resolves the promises of its updates as replaced.
-            let removed = lock(&display.images).remove(&id);
-            if let Some(mut image) = removed
-                && matches!(image.decoded_mut(), Some(Decoded::Kitty { placed: Some(_), .. }))
-            {
-                let mut out = Vec::new();
-                kitty::delete(&mut out, id);
-                display.write(&out);
+            if let Some(id) = image_id(id) {
+                delete(display, id);
             }
             Ok(())
         })?,
@@ -157,6 +147,28 @@ impl Frames {
             .map(|interface| Arc::clone(&interface.display))
             .filter(|display| display.image_mode != ImageMode::None)
     }
+
+    /// Keep `image` as `id` in the display. Without a display that draws images, as in a test of frames, an image only
+    /// reads its size.
+    fn add_image(&self, id: u32, image: Image) {
+        if let Some(display) = self.image_display() {
+            self.images.borrow_mut().push(id);
+            lock(&display.images).insert(id, image);
+        }
+    }
+}
+
+/// Remove the image `id` from `display`, and from its terminal when the terminal holds it.
+pub(super) fn delete(display: &Display, id: u32) {
+    // A drop of a live image resolves the promises of its updates as replaced.
+    let removed = lock(&display.images).remove(&id);
+    if let Some(mut image) = removed
+        && matches!(image.decoded_mut(), Some(Decoded::Kitty { placed: Some(_), .. }))
+    {
+        let mut out = Vec::new();
+        kitty::delete(&mut out, id);
+        display.write(&out);
+    }
 }
 
 /// Add the functions of the live images to `object`.
@@ -166,9 +178,7 @@ fn add_live<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -> r
         "termCreateLiveImage",
         Function::new(ctx.clone(), move || -> u32 {
             let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-            if let Some(display) = held.image_display() {
-                lock(&display.images).insert(id, Image::Live(Live::default()));
-            }
+            held.add_image(id, Image::Live(Live::default()));
             id
         })?,
     )?;
@@ -306,7 +316,7 @@ fn decode_live(
 ) {
     loop {
         let frame = {
-            let _one = DECODE.lock().unwrap_or_else(PoisonError::into_inner);
+            let _one = lock(&DECODE);
             decode(&bytes, mode, fit)
         };
         let mut images = lock(&display.images);
@@ -340,7 +350,7 @@ impl Live {
 /// `display` for a frame that shows it. An image that a close removed meanwhile stays removed.
 fn decoded(display: &Display, id: u32, bytes: &[u8], mode: ImageMode, fit: (u32, u32)) {
     let image = {
-        let _one = DECODE.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock(&DECODE);
         decode(bytes, mode, fit).map_or(Image::Failed, Image::Decoded)
     };
     if let Some(entry) = lock(&display.images).get_mut(&id) {

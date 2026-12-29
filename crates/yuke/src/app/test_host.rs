@@ -451,10 +451,6 @@ impl TestRuntime for TestPlace {
     }
 
     async fn shutdown(self, timed_out: bool) -> Result<(), TestError> {
-        // A test past its time limit can still loop, and the close of the sessions would wait for it.
-        if timed_out {
-            self.runtime().interrupt();
-        }
         // A host that the test did not close checks its script here, so an unused reply still fails the test.
         let unchecked = self.host.created.get() && !self.host.closed.get();
         if unchecked && !timed_out {

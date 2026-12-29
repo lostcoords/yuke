@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-use rquickjs::{CatchResultExt, CaughtError, Coerced, Constructor, Ctx, Exception, FromJs, Function, Object, Value};
+use rquickjs::{
+    CatchResultExt, CaughtError, Coerced, Constructor, Ctx, Exception, FromJs, Function, Module, Object, Value,
+};
 
 use tokio::sync::mpsc;
 
@@ -186,6 +188,12 @@ pub(crate) fn caught<T>(ctx: &Ctx<'_>, result: rquickjs::Result<T>) -> Result<T,
         CaughtError::Value(value) => Error::Script(ScriptError::from_value(ctx, &value)),
         CaughtError::Error(error) => Error::Script(ScriptError::from_engine(&error)),
     })
+}
+
+/// Import the module `name`, and wait for its evaluation. Give its namespace.
+pub(crate) async fn import<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Object<'js>, Error> {
+    let promise = caught(ctx, Module::import(ctx, name))?;
+    caught(ctx, promise.into_future().await)
 }
 
 /// Add the global `reportError(error)` of the web: it reports `error` as a fault without a throw.

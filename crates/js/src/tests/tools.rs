@@ -152,7 +152,7 @@ impl SessionHost for TestHost {
         Err(RequestFailure::NoClient)
     }
 
-    fn set_client_state(&self, _owner: u64, _extension: &str, _state: Option<serde_json::Value>) {}
+    fn set_client_state(&self, _open: u64, _extension: &str, _state: Option<serde_json::Value>) {}
 
     fn model(
         &self,
@@ -427,4 +427,45 @@ async fn a_throw_of_an_abort_listener_is_a_fault_and_the_next_listener_runs() {
     assert_eq!(text, "x");
     assert_eq!(next_fault(&mut faults).await.message, "the listener broke");
     assert!(evaluate::<bool>(&runtime, "return globalThis.second;").await.unwrap());
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_tool_that_ignores_a_cancel_holds_its_call_for_five_seconds_and_no_later_call_or_close() {
+    let folder = folder("a_tool_that_ignores_a_cancel");
+    write(
+        &folder,
+        &[(
+            "tools.js",
+            "let first = true;
+             export function session(s) {
+               s.tools.add({ name: 'work', description: 'd', concurrency: 'serial',
+                 inputSchema: { type: 'object', properties: {} },
+                 async execute(_args, { jobs }) {
+                   if (!first) return (await jobs.run({ id: 'one', label: 'one' }, () => ({ text: 'again' }))).report.text;
+                   first = false;
+                   const end = new Promise((resolve) => { globalThis.end = resolve; });
+                   await jobs.run({ id: 'one', label: 'one' }, () => end).catch(() => {});
+                   return await end;
+                 } });
+             }",
+        )],
+    );
+    let (runtime, host, tools) = tools_of(&folder, &[&module(&folder, "tools.js")]).await;
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    let token = CancellationToken::new();
+    token.cancel();
+
+    let late = tools["work"].answer("{}", "call-1", token, mpsc::unbounded_channel().0);
+    let late = tokio::time::timeout(Duration::from_secs(60), late).await.unwrap();
+    let again = text_of(&tools["work"], "{}").await;
+    tools.session.close().await.unwrap();
+    let waited = start.elapsed().as_secs();
+    evaluate::<()>(&runtime, "end({ status: 'late', text: 'late' });")
+        .await
+        .unwrap();
+
+    assert!(late.unwrap_err().to_string().contains("did not end in 5 seconds"));
+    assert_eq!((again.as_str(), waited), ("again", 5));
+    assert!(host.inputs.borrow().is_empty());
 }

@@ -7,7 +7,7 @@ use rquickjs::{Ctx, Function, Object, Persistent};
 use yuke_engine::{Concurrency, ToolHints};
 
 use tokio::sync::mpsc;
-use yuke_protocol::{ExtensionEventParams, NoticeParams, SessionId};
+use yuke_protocol::{ExtensionEventParams, NoticeLevel, NoticeParams, SessionId};
 
 use crate::error::{ErrorClass, Report, throw};
 use crate::tools::{Json, Registration, Registry, ToolChange, ToolOwner};
@@ -78,8 +78,7 @@ pub(super) fn add<'js>(
                     .map_err(|message| throw(&ctx, ErrorClass::TypeError, &message))
             },
         )?,
-    )?;
-    Ok(())
+    )
 }
 
 /// Add `notify` and `emit` to `object`. Each sends its report to `reports`.
@@ -96,8 +95,7 @@ fn add_reports<'js>(
             move |extension: String,
                   event: String,
                   Json(data): Json<serde_json::Value>,
-                  session_id: Option<Json<SessionId>>|
-                  -> rquickjs::Result<()> {
+                  session_id: Option<Json<SessionId>>| {
                 let event = ExtensionEventParams {
                     session_id: session_id.map(|Json(id)| id),
                     extension,
@@ -106,7 +104,6 @@ fn add_reports<'js>(
                 };
                 // The owner dropped the receiver, so it ignores events.
                 _ = events.send(Report::Event(event));
-                Ok(())
             },
         )?,
     )?;
@@ -114,19 +111,7 @@ fn add_reports<'js>(
         "notify",
         Function::new(
             ctx.clone(),
-            move |ctx: Ctx<'js>,
-                  source: String,
-                  level: String,
-                  text: String,
-                  session_id: Option<Json<SessionId>>|
-                  -> rquickjs::Result<()> {
-                let Some(level) = super::notice_level(&level) else {
-                    return Err(throw(
-                        &ctx,
-                        ErrorClass::TypeError,
-                        &format!("notify: '{level}' is not debug, info, warn, or error"),
-                    ));
-                };
+            move |source: String, Json(level): Json<NoticeLevel>, text: String, session_id: Option<Json<SessionId>>| {
                 let notice = NoticeParams {
                     session_id: session_id.map(|Json(id)| id),
                     level,
@@ -135,9 +120,7 @@ fn add_reports<'js>(
                 };
                 // The owner dropped the receiver, so it ignores notices.
                 _ = reports.send(Report::Notice(notice));
-                Ok(())
             },
         )?,
-    )?;
-    Ok(())
+    )
 }

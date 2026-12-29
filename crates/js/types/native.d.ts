@@ -600,7 +600,7 @@ declare module "yuke:internal/native" {
     readonly sessionRemoveInput: (request: readonly [id: SessionId, inputId: InputId]) => Promise<boolean>;
     readonly sessionRespond: (
       request: readonly [id: SessionId, interactionId: InteractionId, response: InteractionResponse],
-    ) => Promise<void>;
+    ) => Promise<null>;
     /** Save `bytes` in the store of session `id`. */
     readonly sessionPutBlob: (id: SessionId, bytes: Uint8Array) => Promise<Blob>;
     readonly sessionIdle: (id: SessionId) => Promise<null>;
@@ -613,7 +613,7 @@ declare module "yuke:internal/native" {
     readonly mcpLogout: (request: readonly [id: SessionId, server: string]) => Promise<void>;
     readonly pluginsList: (nothing: null) => Promise<ListPluginsResult>;
     readonly pluginsSync: (nothing: null) => Operation<SyncPluginsResult>;
-    readonly pluginsRemove: (params: RemovePluginParams) => Promise<Record<string, never>>;
+    readonly pluginsRemove: (params: RemovePluginParams) => Promise<null>;
     readonly mcpCompleteLogin: (request: readonly [id: LoginId, redirectUrl: string]) => Promise<void>;
     readonly pluginsCheck: (params: CheckPluginsParams) => Operation<CheckPluginsResult>;
     readonly pluginsFind: (params: FindPluginsParams) => Operation<FindPluginsResult>;

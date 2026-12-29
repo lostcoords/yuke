@@ -12,7 +12,7 @@
 //! recursion throws and does not crash the thread. The thread needs [`THREAD_STACK`]. A shutdown stops the JavaScript
 //! and its commands. Process jobs need [`Processes::shutdown`].
 //!
-//! A plugin runs `apply` once per runtime and `session` once per session. [`Handle::open_session`] opens the session
+//! A part of a plugin runs `apply` once per runtime, and a server part runs `session` once per session. [`Handle::open_session`] opens the session
 //! of a [`SessionHost`]. [`ScriptSession::tools`] gives each effective tool as a [`ScriptTool`].
 //! Plugins can replace tools or remove names from their session. `yuke:internal/builtins` defines `read`, `write`,
 //! `edit`, `exec`, and `stop`. [`Processes`] runs the commands and the background jobs as local tasks of the host
@@ -55,8 +55,5 @@ pub use session::{ScriptHooks, ScriptSession};
 pub use sessions::{Fact, FactSink, Sessions, SessionsError, ViewEvent, ViewSink};
 pub use settled::wait_for_settled;
 pub use test_host::TestHost;
-pub use test_runner::{
-    TestError, TestFileError, TestOutcome, TestRuntime, TestStatus, TestSummary, find_test_files, run_test_file,
-    run_test_files,
-};
+pub use test_runner::{TestError, TestRuntime, TestSummary, find_test_files, run_test_files};
 pub use tools::{ExtensionAnswer, RequestFailure, ScriptTool, SessionHost};

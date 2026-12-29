@@ -1,4 +1,4 @@
-//! The wait until the runtime of the thread is settled, for tests. `yuke:test` exports it as `settled`.
+//! The wait until the runtime of the thread is settled, for tests. `yuke:test` exports it as `waitForSettled`.
 
 use std::cell::Cell;
 use std::time::Duration;

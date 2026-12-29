@@ -364,7 +364,7 @@ impl Engines {
     /// Run the cleanups of the plugins of [`Engines::other`], and stop it.
     async fn stop_other(&mut self) {
         if let Some(other) = &self.other
-            && let Err(error) = other.close_plugins().await
+            && let Err(error) = other.handle().close_plugins().await
         {
             // A drop during the cleanups keeps the engine, and a later stop waits for the same cleanups.
             self.observer

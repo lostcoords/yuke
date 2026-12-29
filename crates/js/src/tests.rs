@@ -891,7 +891,8 @@ async fn a_cleanup_that_never_ends_does_not_stop_other_javascript_at_its_limit()
         }
         Ok::<_, Error>(())
     };
-    let (closed, worked) = tokio::join!(runtime.close_plugins(), work);
+    let handle = runtime.handle();
+    let (closed, worked) = tokio::join!(handle.close_plugins(), work);
 
     assert!(closed.is_ok(), "{closed:?}");
     assert!(worked.is_ok(), "{worked:?}");

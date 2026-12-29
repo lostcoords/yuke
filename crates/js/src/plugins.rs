@@ -6,11 +6,11 @@ use std::fmt;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use rquickjs::{Ctx, Function, IntoJs, Module, Object, Promise};
+use rquickjs::{Ctx, Function, IntoJs, Promise};
 
-use crate::error::{Error, caught};
+use crate::Handle;
+use crate::error::{Error, caught, import};
 use crate::tools::{Json, Registry};
-use crate::{Handle, Runtime};
 
 /// The name of the internal module that loads a plugin.
 const LOADER: &str = "yuke:internal/plugins";
@@ -144,21 +144,10 @@ impl std::error::Error for PluginFailure {
     }
 }
 
-impl Runtime {
-    /// Close the loaded plugins, as [`Handle::close_plugins`] does.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Stopped`] when the engine task has ended or ends during the close.
-    pub async fn close_plugins(&self) -> Result<(), Error> {
-        self.handle().close_plugins().await
-    }
-}
-
 impl Handle {
     /// Close the loaded plugins: abort the signal of each one, then await the cleanup of each `apply`, newest plugin
     /// first. Each cleanup has 5 seconds. A cleanup that fails or takes longer is a notice. Call it after each session closed, before
-    /// [`Runtime::shutdown`]; a second call waits for the first.
+    /// [`Runtime::shutdown`](crate::Runtime::shutdown); a second call waits for the first.
     ///
     /// # Errors
     ///
@@ -166,7 +155,7 @@ impl Handle {
     pub async fn close_plugins(&self) -> Result<(), Error> {
         self.access
             .run_close(async move |ctx: Ctx<'_>, _registry: Rc<Registry>| {
-                let close: Function<'_> = caught(&ctx, loader(&ctx).await?.get("closePlugins"))?;
+                let close: Function<'_> = caught(&ctx, import(&ctx, LOADER).await?.get("closePlugins"))?;
                 let promise: Promise<'_> = caught(&ctx, close.call(()))?;
                 caught(&ctx, promise.into_future::<()>().await)
             })
@@ -253,7 +242,7 @@ impl Handle {
         let plugin = plugin.clone();
         self.access
             .run(async move |ctx: Ctx<'_>, _registry| {
-                let load: Function<'_> = caught(&ctx, loader(&ctx).await?.get("load"))?;
+                let load: Function<'_> = caught(&ctx, import(&ctx, LOADER).await?.get("load"))?;
                 let path = |path: &PathBuf| path.to_string_lossy().into_owned();
                 let entry = match &plugin.origin {
                     PluginCode::Folder { entry, .. } => entry.as_ref().map(path),
@@ -341,16 +330,4 @@ struct PluginSpec {
     given: bool,
     /// The services that the plugin may publish.
     provides: Vec<String>,
-}
-
-/// The internal module that loads the plugins.
-pub(crate) async fn loader<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>, Error> {
-    let promise = caught(ctx, Module::import(ctx, LOADER))?;
-    caught(ctx, promise.into_future().await)
-}
-
-/// The internal module that opens the sessions of the plugins and runs their hooks.
-pub(crate) async fn hooks<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>, Error> {
-    let promise = caught(ctx, Module::import(ctx, HOOKS))?;
-    caught(ctx, promise.into_future().await)
 }

@@ -23,13 +23,11 @@ use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use yuke_engine::CancellationToken;
-use yuke_protocol::{JobKind, JobState};
+use yuke_protocol::JobKind;
 
-use crate::jobs::{Jobs, RunningJob, report_input, short_label};
+use crate::display::lock;
+use crate::jobs::{Job, Jobs, RunningJob};
 use crate::tools::SessionHost;
-
-/// The plugin name of the input that a background job sends when it ends.
-const JOBS_SOURCE: &str = "host:jobs";
 
 /// The job numbers with four base-36 digits: from `1000` to `zzzz`.
 const FIRST_JOB_NUMBER: u32 = 36 * 36 * 36;
@@ -63,7 +61,7 @@ pub(crate) struct Request {
 }
 
 /// The child processes of the tools. Run commands on a local tokio runtime with I/O and time. Give the same value to
-/// every JavaScript runtime of the process. The full outputs of the commands and the logs of the jobs go to `folder`.
+/// each runtime of a reload. The full outputs of the commands and the logs of the jobs go to `folder`.
 /// [`Processes::shutdown`] removes the folder.
 pub struct Processes {
     folder: PathBuf,
@@ -156,53 +154,24 @@ impl Processes {
 
     /// Run `request.command` until it ends, `request.timeout` expires, the caller cancels `request.stop`, or a background
     /// request moves it to a job. Each chunk in `chunks` holds whole UTF-8 characters. The answer keeps at most
-    /// `request.max_bytes` output bytes. A dropped wait stops a command that has not moved.
+    /// `request.max_bytes` output bytes.
     pub(crate) async fn run(
         &self,
         request: Request,
         chunks: mpsc::UnboundedSender<String>,
     ) -> Result<CommandEnd, String> {
-        let Request {
-            command,
-            folder,
-            timeout,
-            max_bytes,
-            stop,
-            owner,
-        } = request;
         let number = self.last_number.get() + 1;
         self.last_number.set(number);
+        let mode = Mode::InCall {
+            max_bytes: request.max_bytes,
+            chunks,
+            deadline: tokio::time::Instant::now() + request.timeout,
+            stop: request.stop,
+        };
         let log = self.folder.join(format!("exec-{number}.log"));
         let id = self.next_job_id();
-        let label = short_label(&command);
-        let job = self
-            .jobs
-            .add_process(&owner, id.clone(), label.clone(), command.clone(), log.clone(), true)?;
-        // A dropped call stops a command that it waits for.
-        let _guard = stop.clone().drop_guard();
-        let (answer, answered) = oneshot::channel();
-        let task = CommandTask {
-            job,
-            label,
-            command,
-            log: log.clone(),
-            folder,
-            owner,
-        };
-        let mode = Mode::InCall {
-            max_bytes,
-            chunks,
-            deadline: tokio::time::Instant::now() + timeout,
-            stop,
-        };
-        tokio::task::spawn_local(task.run(mode, answer));
-        match answered.await.map_err(|_| ENDED.to_owned())?? {
-            Answer::Ended(end) => Ok(end),
-            Answer::Running => Ok(CommandEnd {
-                output: String::new(),
-                cause: EndCause::Moved { id, log },
-            }),
-        }
+        self.start(id, log, request.command, request.folder, request.owner, mode)
+            .await
     }
 
     /// Start `command` in the folder of `owner` as a job, which ends after `timeout` when it has one. A job that ends by
@@ -215,25 +184,35 @@ impl Processes {
     ) -> Result<StartedJob, String> {
         let id = self.next_job_id();
         let log = self.folder.join(format!("{id}.log"));
-        let label = short_label(&command);
-        let job = self
-            .jobs
-            .add_process(&owner, id.clone(), label.clone(), command.clone(), log.clone(), false)?;
-        let (answer, answered) = oneshot::channel();
-        let task = CommandTask {
-            job,
-            label,
-            command,
-            log: log.clone(),
-            folder: owner.folder(),
-            owner,
-        };
-        tokio::task::spawn_local(task.run(Mode::Job { timeout }, answer));
-        answered.await.map_err(|_| ENDED.to_owned())??;
-        Ok(StartedJob {
-            id,
+        let started = StartedJob {
+            id: id.clone(),
             log: log.to_string_lossy().into_owned(),
-        })
+        };
+        self.start(id, log, command, owner.folder(), owner, Mode::Job { timeout })
+            .await?;
+        Ok(started)
+    }
+
+    /// Start `command` as the job `id`, and wait until its call or its start has an answer.
+    async fn start(
+        &self,
+        id: String,
+        log: PathBuf,
+        command: String,
+        folder: PathBuf,
+        owner: Rc<dyn SessionHost>,
+        mode: Mode,
+    ) -> Result<CommandEnd, String> {
+        let kind = JobKind::Process {
+            command: command.clone(),
+            log: log.clone(),
+            exit_code: None,
+        };
+        let in_call = matches!(mode, Mode::InCall { .. });
+        let job = self.jobs.add(owner, id, &command, kind, in_call)?;
+        let (answer, answered) = oneshot::channel();
+        tokio::task::spawn_local(run_command(job, command, folder, log, mode, answer));
+        answered.await.map_err(|_| ENDED.to_owned())?
     }
 }
 
@@ -250,149 +229,98 @@ enum Mode {
     Job { timeout: Option<Duration> },
 }
 
-/// What the task of a command answers its call.
-enum Answer {
-    /// The command ended in its call.
-    Ended(CommandEnd),
-    /// The command runs on as a job.
-    Running,
-}
-
-/// The task of one command. It owns the process and its entry in the job list from the spawn to the delivery of the end,
+/// The task of one command. It holds the process and its entry in the job list from the spawn to the delivery of the end,
 /// so a close and a shutdown wait for the whole command, and a dropped call loses no child.
-struct CommandTask {
-    job: RunningJob,
-    label: String,
+async fn run_command(
+    entry: RunningJob,
     command: String,
-    log: PathBuf,
     folder: PathBuf,
-    owner: Rc<dyn SessionHost>,
-}
-
-impl CommandTask {
-    async fn run(self, mode: Mode, answer: oneshot::Sender<Result<Answer, String>>) {
-        let (max_bytes, chunks) = match &mode {
-            Mode::InCall { max_bytes, chunks, .. } => (*max_bytes, chunks.clone()),
-            Mode::Job { .. } => (0, mpsc::unbounded_channel().0),
-        };
-        let spawned = start_command(
-            self.command.clone(),
-            self.folder.clone(),
-            self.log.clone(),
-            max_bytes,
-            chunks,
-        )
-        .await;
-        let mut running = match spawned {
-            Ok(running) => running,
-            Err(error) => {
-                let text = match mode {
-                    Mode::InCall { .. } => format!("the command did not start: {error}"),
-                    Mode::Job { .. } => format!("the job did not start: {error}"),
-                };
-                reply(answer, Err(text));
-                return;
-            }
-        };
-        // Before the first wait, so a drop of the job list kills each process.
-        self.job.set_group(Some(running.group));
-        let timeout = match mode {
-            Mode::Job { timeout } => timeout,
-            Mode::InCall { deadline, stop, .. } => {
-                let ended = tokio::select! {
-                    // The job list accepted a move, so the entry already counts as a job. Nothing else can win.
-                    biased;
-                    () = self.job.moved.cancelled() => {
-                        self.show_running(&running);
-                        reply(answer, Ok(Answer::Running));
-                        // A person moved this command because it runs long, so its timeout ends here.
-                        return self.wait(running, None).await;
-                    }
-                    status = running.child.wait() => Ok(status),
-                    () = tokio::time::sleep_until(deadline) => Err(EndCause::Timeout),
-                    () = stop.cancelled() => Err(EndCause::Cancelled),
-                    () = self.job.stop.cancelled() => Err(EndCause::Cancelled),
-                };
-                self.job.settle();
+    log: PathBuf,
+    mode: Mode,
+    answer: oneshot::Sender<Result<CommandEnd, String>>,
+) {
+    let job = &*entry.job;
+    let (max_bytes, chunks) = match &mode {
+        Mode::InCall { max_bytes, chunks, .. } => (*max_bytes, chunks.clone()),
+        Mode::Job { .. } => (0, mpsc::unbounded_channel().0),
+    };
+    // A dropped call gets no answer, and the task still owns the command.
+    let reply = |value| _ = answer.send(value);
+    let mut running = match start_command(command, folder, log.clone(), max_bytes, chunks).await {
+        Ok(running) => running,
+        Err(error) => {
+            let what = match mode {
+                Mode::InCall { .. } => "command",
+                Mode::Job { .. } => "job",
+            };
+            return reply(Err(format!("the {what} did not start: {error}")));
+        }
+    };
+    // Before the first wait, so a drop of the job list kills each process.
+    job.started(running.group);
+    let timeout = match mode {
+        Mode::Job { timeout } => timeout,
+        Mode::InCall { deadline, stop, .. } => {
+            let ended = tokio::select! {
+                // The job list accepted a move, so the entry already counts as a job. Nothing else can win.
+                biased;
+                () = job.moved.cancelled() => None,
+                status = running.child.wait() => Some(Ok(status)),
+                () = tokio::time::sleep_until(deadline) => Some(Err(EndCause::Timeout)),
+                () = stop.cancelled() => Some(Err(EndCause::Cancelled)),
+                () = job.stop.cancelled() => Some(Err(EndCause::Cancelled)),
+            };
+            if let Some(ended) = ended {
+                entry.cancel();
                 let (status, stopped) = match ended {
                     Ok(status) => (status, None),
                     Err(cause) => (stop_group(running.group, &mut running.child).await, Some(cause)),
                 };
-                reply(
-                    answer,
-                    finish_in_call(running, status, stopped).await.map(Answer::Ended),
-                );
-                return;
+                return reply(finish_in_call(running, status, stopped).await);
             }
-        };
-        self.show_running(&running);
-        reply(answer, Ok(Answer::Running));
-        self.wait(running, timeout).await;
-    }
-
-    /// Show the job with its process. The log gets its file, so its path is valid before the first output.
-    fn show_running(&self, running: &Running) {
-        running
-            .capture
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .write_file(&[]);
-        self.owner.job_changed(self.protocol_job(JobState::Running, None));
-    }
-
-    /// Wait for the end of the process, a stop, or `timeout`, and deliver the end.
-    async fn wait(self, mut running: Running, timeout: Option<Duration>) {
-        let deadline = tokio::time::Instant::now() + timeout.unwrap_or_default();
-        let (status, stopped, timed_out) = tokio::select! {
-            // A stop can end the process at once, so both can be ready, and the stop must win.
-            biased;
-            () = self.job.stop.cancelled() => (stop_group(running.group, &mut running.child).await, true, false),
-            () = tokio::time::sleep_until(deadline), if timeout.is_some() => {
-                (stop_group(running.group, &mut running.child).await, false, true)
-            }
-            status = running.child.wait() => (status, false, false),
-        };
-        running.finish_read().await;
-        let status = status.ok();
-        let exit_code = status.and_then(|status| status.code());
-        // A process that ended by itself sends its report, also when a close came after the end. A stop of this one
-        // job sends none.
-        let silenced = self.job.set_group(None);
-        let state = if stopped { JobState::Stopped } else { JobState::Ended };
-        self.owner.job_changed(self.protocol_job(state, exit_code));
-        if !stopped && !silenced {
-            let signal = status.and_then(|status| std::os::unix::process::ExitStatusExt::signal(&status));
-            let end = match (exit_code, signal, timeout.filter(|_| timed_out)) {
-                (_, _, Some(timeout)) => format!("timed out after {} ms", timeout.as_millis()),
-                (Some(code), _, None) => format!("exited {code}"),
-                (None, Some(signal), None) => format!("signal {signal}"),
-                (None, None, None) => "failed".to_owned(),
-            };
-            let text = end_text(self.log.clone()).await;
-            let input = report_input(JOBS_SOURCE, &self.job.id, &self.label, &end, &text);
-            self.owner.accept_input(input).await;
+            // A person moved this command because it runs long, so its timeout ends here.
+            None
         }
-    }
-
-    /// The job in `state`, for its owner.
-    fn protocol_job(&self, state: JobState, exit_code: Option<i32>) -> yuke_protocol::Job {
-        yuke_protocol::Job {
-            id: yuke_protocol::JobId(self.job.id.clone()),
-            label: self.label.clone(),
-            state,
-            kind: JobKind::Process {
-                command: self.command.clone(),
-                log: self.log.clone(),
-                exit_code,
-            },
-        }
-    }
+    };
+    // The log gets its file, so its path is valid before the first output.
+    lock(&running.capture).write_file(&[]);
+    job.announce();
+    reply(Ok(CommandEnd {
+        output: String::new(),
+        cause: EndCause::Moved {
+            id: job.id.clone(),
+            log: log.clone(),
+        },
+    }));
+    wait(job, running, log, timeout).await;
 }
 
-/// Give a call its answer. A dropped call gets no answer, and the task still owns the command.
-fn reply(answer: oneshot::Sender<Result<Answer, String>>, value: Result<Answer, String>) {
-    // The call has left.
-    _ = answer.send(value);
+/// Wait for the end of the process of `job`, a stop, or `timeout`, and deliver the end.
+async fn wait(job: &Job, mut running: Running, log: PathBuf, timeout: Option<Duration>) {
+    let deadline = tokio::time::Instant::now() + timeout.unwrap_or_default();
+    let (status, stopped, timed_out) = tokio::select! {
+        // A stop can end the process at once, so both can be ready, and the stop must win.
+        biased;
+        () = job.stop.cancelled() => (stop_group(running.group, &mut running.child).await, true, false),
+        () = tokio::time::sleep_until(deadline), if timeout.is_some() => {
+            (stop_group(running.group, &mut running.child).await, false, true)
+        }
+        status = running.child.wait() => (status, false, false),
+    };
+    running.finish_read().await;
+    let status = status.ok();
+    let exit_code = status.and_then(|status| status.code());
+    // A process that ended by itself sends its report, also when a close came after the end.
+    if job.finish(stopped, exit_code) {
+        let signal = status.and_then(|status| std::os::unix::process::ExitStatusExt::signal(&status));
+        let end = match (exit_code, signal, timeout.filter(|_| timed_out)) {
+            (_, _, Some(timeout)) => format!("timed out after {} ms", timeout.as_millis()),
+            (Some(code), _, None) => format!("exited {code}"),
+            (None, Some(signal), None) => format!("signal {signal}"),
+            (None, None, None) => "failed".to_owned(),
+        };
+        job.report(&end, &end_text(log).await).await;
+    }
 }
 
 /// What a job start gives: the id of the job and its log file.
@@ -724,14 +652,9 @@ async fn finish_in_call(
     };
     let capture = running.capture;
     // The removal of an unneeded file is blocking work.
-    let output = tokio::task::spawn_blocking(move || {
-        capture
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .finish()
-    })
-    .await
-    .map_err(|error| error.to_string())?;
+    let output = tokio::task::spawn_blocking(move || lock(&capture).finish())
+        .await
+        .map_err(|error| error.to_string())?;
     Ok(CommandEnd { output, cause })
 }
 
@@ -751,13 +674,9 @@ async fn read_output(
         let bytes = buffer[..count].to_vec();
         let keep = Arc::clone(&capture);
         // The write of the file is blocking work.
-        tokio::task::spawn_blocking(move || {
-            keep.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .add(&bytes);
-        })
-        .await
-        .map_err(io::Error::other)?;
+        tokio::task::spawn_blocking(move || lock(&keep).add(&bytes))
+            .await
+            .map_err(io::Error::other)?;
         // A job has no reader of its chunks.
         if chunks.is_closed() {
             continue;

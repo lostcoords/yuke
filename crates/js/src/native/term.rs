@@ -37,6 +37,8 @@ pub(crate) struct Frames {
     changed: Notify,
     /// Another runtime took the display, so the loop ends.
     left: Cell<bool>,
+    /// The images that this runtime made. The display outlives the runtime.
+    images: RefCell<Vec<u32>>,
 }
 
 /// The object of `termRun` with the functions of the loop.
@@ -58,6 +60,7 @@ impl Frames {
             last: Cell::new(None),
             changed: Notify::new(),
             left: Cell::new(false),
+            images: RefCell::default(),
         }
     }
 
@@ -85,9 +88,15 @@ impl Frames {
         handler.map_or(Ok(None), |handler| handler.function(ctx, last)?.call(()))
     }
 
-    /// Drop the saved functions before the runtime ends. A saved value that outlives the runtime aborts the process.
+    /// Drop the saved functions before the runtime ends, and free the images that it left open. A saved value that outlives
+    /// the runtime aborts the process.
     pub(crate) fn clear(&self) {
         self.handler.take();
+        if let Some(interface) = &self.interface {
+            for id in self.images.take() {
+                image::delete(&interface.display, id);
+            }
+        }
     }
 
     fn interface(&self, ctx: &Ctx<'_>) -> rquickjs::Result<&Interface> {
@@ -469,7 +478,7 @@ fn paint<'js>(ctx: &Ctx<'js>, display: &Display, draw: &Function<'js>, faults: &
 
 /// Send the throw of a handler as a fault. The loop goes on, so one broken handler does not stop the interface.
 fn report(ctx: &Ctx<'_>, result: rquickjs::Result<()>, faults: &mpsc::UnboundedSender<Report>) {
-    // The main loop reports each interrupt once, so a handler reports only its throw.
+    // The one who arms an interrupt tells the user, so a handler reports only its throw.
     if let Err(Error::Script(error)) = caught(ctx, result) {
         // The owner dropped the receiver, so it ignores faults.
         _ = faults.send(Report::Fault(error));

@@ -865,11 +865,11 @@ impl SessionService {
             plugins.request_extension(&extension, &request, data, token).await
         };
         match answer {
-            Ok(ExtensionAnswer::Result(value)) => Ok(value),
+            Ok(ExtensionAnswer::Result { value }) => Ok(value),
             Ok(ExtensionAnswer::Unknown) => Err(AppError::NoExtension(format!(
                 "no plugin {extension} answers the request {request}"
             ))),
-            Ok(ExtensionAnswer::Failed(text)) => Err(AppError::Extension(text)),
+            Ok(ExtensionAnswer::Failed { text }) => Err(AppError::Extension(text)),
             Ok(ExtensionAnswer::Cancelled) => Err(AppError::Cancelled),
             Err(yuke_js::Error::Stopped) => Err(AppError::Extension(format!(
                 "the plugin {extension} ended before its answer"

@@ -2,10 +2,9 @@
 //! plugin. A job in a call stays hidden until a background request moves it. When a job without a call ends by itself, its
 //! session gets one report. A stop ends it without a report. The list outlives a reload of the JavaScript.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
-use std::path::PathBuf;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
 use rustix::process::{Pid, Signal};
 use yuke_engine::CancellationToken;
@@ -13,6 +12,9 @@ use yuke_protocol::{Input, JobKind, JobState, SessionId};
 
 use crate::processes::signal_group;
 use crate::tools::SessionHost;
+
+/// The source of the report of a process.
+const PROCESS_SOURCE: &str = "host:jobs";
 
 /// The answer to a job start after the shutdown.
 const SHUTTING_DOWN: &str = "the job did not start: yuke is shutting down";
@@ -38,7 +40,7 @@ impl fmt::Debug for Jobs {
 /// The jobs, and whether the list still takes a job.
 struct List {
     /// Each job from its start to the delivery of its end, so a close and a shutdown wait for the whole job.
-    running: Vec<Job>,
+    running: Vec<Rc<Job>>,
     /// The consumer shut the jobs down, so a job start fails.
     closed: bool,
     /// Whether a job can start. A process that ends with its turn has no one to receive the end of a job.
@@ -58,61 +60,82 @@ fn tell_movable(list: &RefCell<List>, owner: &dyn SessionHost) {
     owner.background_changed(available);
 }
 
-/// A background job.
-struct Job {
-    id: String,
+/// A background job. The list and the [`RunningJob`] share it.
+pub(crate) struct Job {
+    pub(crate) id: String,
     label: String,
-    session: SessionId,
-    /// The task of the job holds its owner, so the list needs no hold.
-    owner: Weak<dyn SessionHost>,
-    work: Work,
-    stop: CancellationToken,
+    kind: JobKind,
+    owner: Rc<dyn SessionHost>,
+    /// Whether the process runs, or the plugin has not ended the job yet.
+    live: Cell<bool>,
+    /// The process group of a live process.
+    group: Cell<Option<Pid>>,
+    pub(crate) stop: CancellationToken,
     /// A stop of this one job came, so the job sends no report.
-    silenced: bool,
+    silenced: Cell<bool>,
     /// Cancelled after the job left the list.
     ended: CancellationToken,
-    /// The call stopped waiting for the end of the job, as at a timeout, so no request moves the job.
-    settled: bool,
     /// Cancelled when the job runs without a call. Until then a call waits for the job, and neither a list nor a stop
     /// finds it.
-    moved: CancellationToken,
-}
-
-/// What a job runs.
-enum Work {
-    Process {
-        command: String,
-        log: PathBuf,
-        /// The process group while the process runs. `None` before the spawn and after the end of the process.
-        group: Option<Pid>,
-    },
-    Plugin {
-        plugin: String,
-        /// Whether the plugin has not ended the job yet.
-        running: bool,
-    },
+    pub(crate) moved: CancellationToken,
 }
 
 impl Job {
-    /// Whether a call still waits for the job.
-    fn in_call(&self) -> bool {
-        !self.moved.is_cancelled()
-    }
-
     /// Whether a background request of `session` moves the job. A stopped job ends with its call.
     fn movable(&self, session: SessionId) -> bool {
-        self.session == session && self.in_call() && !self.settled && !self.stop.is_cancelled()
+        self.owner.session_id() == session && !self.moved.is_cancelled() && !self.stop.is_cancelled()
     }
 
-    /// Whether the job counts as running: a stop finds it, and a list shows it.
-    fn runs(&self) -> bool {
-        if self.in_call() {
-            return false;
+    /// Whether a stop of `session` finds the job, and a list shows it.
+    fn listed(&self, session: SessionId) -> bool {
+        self.owner.session_id() == session && self.moved.is_cancelled() && self.live.get()
+    }
+
+    /// The process of the job started in `group`.
+    pub(crate) fn started(&self, group: Pid) {
+        self.group.set(Some(group));
+        self.live.set(true);
+    }
+
+    fn in_state(&self, state: JobState, code: Option<i32>) -> yuke_protocol::Job {
+        let mut kind = self.kind.clone();
+        if let JobKind::Process { exit_code, .. } = &mut kind {
+            *exit_code = code;
         }
-        match self.work {
-            Work::Process { group, .. } => group.is_some(),
-            Work::Plugin { running, .. } => running,
+        yuke_protocol::Job {
+            id: yuke_protocol::JobId(self.id.clone()),
+            label: self.label.clone(),
+            state,
+            kind,
         }
+    }
+
+    /// Show the job in the lists of its session.
+    pub(crate) fn announce(&self) {
+        self.owner.job_changed(self.in_state(JobState::Running, None));
+    }
+
+    /// Show the end of the job. A later stop finds no job. Answer whether the session gets a report: not after a stop.
+    pub(crate) fn finish(&self, stopped: bool, exit_code: Option<i32>) -> bool {
+        self.live.set(false);
+        let state = if stopped { JobState::Stopped } else { JobState::Ended };
+        self.owner.job_changed(self.in_state(state, exit_code));
+        !stopped && !self.silenced.get()
+    }
+
+    /// Send the one report of the job to its session. The user reads `{label} · {status}`.
+    pub(crate) async fn report(&self, status: &str, text: &str) {
+        let source = match &self.kind {
+            JobKind::Process { .. } => PROCESS_SOURCE,
+            JobKind::Plugin { plugin } => plugin,
+        };
+        let (id, label) = (&self.id, &self.label);
+        let input = Input::notification(
+            source,
+            Some(&format!("{label} · {status}")),
+            &format!("{id} {label}: {status}.\n{text}"),
+        );
+        self.owner.accept_input(input).await;
     }
 }
 
@@ -128,73 +151,19 @@ impl Jobs {
         }
     }
 
-    /// Add a process job of `owner` to the list, so a close or a shutdown finds it in each state. With `in_call`, a call
-    /// waits for it. The caller runs the job, and the drop of the answer ends it. An error is a text for the model.
-    pub(crate) fn add_process(
-        &self,
-        owner: &Rc<dyn SessionHost>,
-        id: String,
-        label: String,
-        command: String,
-        log: PathBuf,
-        in_call: bool,
-    ) -> Result<RunningJob, String> {
-        let work = Work::Process {
-            command,
-            log,
-            group: None,
-        };
-        self.add(owner, id, label, work, in_call)
-    }
-
-    /// Start a job of the plugin `plugin` for `owner`. With `in_call`, a call waits for it. An error is a text for the
-    /// plugin.
-    pub(crate) fn start_plugin(
+    /// Add a job of `owner` to the list, so a close or a shutdown finds it in each state. With `in_call`, a call waits for
+    /// it. The caller runs the job, and the drop of the answer ends it. An error is a text for the caller.
+    pub(crate) fn add(
         &self,
         owner: Rc<dyn SessionHost>,
-        plugin: String,
         id: String,
         label: &str,
-        in_call: bool,
-    ) -> Result<PluginJob, String> {
-        let label = short_label(label);
-        let work = Work::Plugin {
-            plugin: plugin.clone(),
-            running: true,
-        };
-        let job = self.add(&owner, id, label.clone(), work, in_call)?;
-        let job = PluginJob {
-            job,
-            plugin,
-            label,
-            owner,
-        };
-        if !in_call {
-            job.announce();
-        }
-        Ok(job)
-    }
-
-    fn add(
-        &self,
-        owner: &Rc<dyn SessionHost>,
-        id: String,
-        label: String,
-        work: Work,
+        kind: JobKind,
         in_call: bool,
     ) -> Result<RunningJob, String> {
         // A job in a call ends with its call, so a process that ends with its turn can run it.
         if !self.list.borrow().starts && !in_call {
             return Err(NO_JOBS.to_owned());
-        }
-        let session = owner.session_id();
-        let (stop, ended, moved) = (
-            CancellationToken::new(),
-            CancellationToken::new(),
-            CancellationToken::new(),
-        );
-        if !in_call {
-            moved.cancel();
         }
         let closed = owner.is_closed();
         let mut list = self.list.borrow_mut();
@@ -204,30 +173,36 @@ impl Jobs {
         if closed {
             return Err(SESSION_CLOSED.to_owned());
         }
-        if list.running.iter().any(|job| job.session == session && job.id == id) {
+        let session = owner.session_id();
+        if list
+            .running
+            .iter()
+            .any(|job| job.owner.session_id() == session && job.id == id)
+        {
             return Err(format!("the job did not start: the job {id} still runs"));
         }
-        list.running.push(Job {
-            id: id.clone(),
-            label,
-            session,
-            owner: Rc::downgrade(owner),
-            work,
-            stop: stop.clone(),
-            silenced: false,
-            settled: false,
-            ended: ended.clone(),
-            moved: moved.clone(),
-        });
-        drop(list);
-        tell_movable(&self.list, owner.as_ref());
-        Ok(RunningJob {
+        let job = Rc::new(Job {
             id,
-            session,
+            label: short_label(label),
+            // A process is live after its spawn.
+            live: Cell::new(matches!(kind, JobKind::Plugin { .. })),
+            kind,
+            owner,
+            group: Cell::default(),
+            stop: CancellationToken::new(),
+            silenced: Cell::default(),
+            ended: CancellationToken::new(),
+            moved: CancellationToken::new(),
+        });
+        if !in_call {
+            job.moved.cancel();
+        }
+        list.running.push(Rc::clone(&job));
+        drop(list);
+        tell_movable(&self.list, &*job.owner);
+        Ok(RunningJob {
+            job,
             list: Rc::clone(&self.list),
-            stop,
-            ended,
-            moved,
         })
     }
 
@@ -242,12 +217,12 @@ impl Jobs {
             let mut owner = None;
             for job in list.running.iter().filter(|job| job.movable(session)) {
                 job.moved.cancel();
-                owner = job.owner.upgrade();
+                owner = Some(Rc::clone(&job.owner));
             }
             owner
         };
         if let Some(owner) = owner {
-            tell_movable(&self.list, owner.as_ref());
+            tell_movable(&self.list, &*owner);
         }
     }
 
@@ -256,15 +231,11 @@ impl Jobs {
     /// the stop makes this wait, so a caller that must not block drops the wait.
     pub async fn stop(&self, session: SessionId, id: &str) -> bool {
         let ended = {
-            let mut list = self.list.borrow_mut();
-            let found = list
-                .running
-                .iter_mut()
-                .find(|job| job.id == id && job.runs() && job.session == session);
-            let Some(job) = found else {
+            let list = self.list.borrow();
+            let Some(job) = list.running.iter().find(|job| job.id == id && job.listed(session)) else {
                 return false;
             };
-            job.silenced = true;
+            job.silenced.set(true);
             job.stop.cancel();
             job.ended.clone()
         };
@@ -280,7 +251,7 @@ impl Jobs {
             .borrow()
             .running
             .iter()
-            .filter(|job| job.session == session)
+            .filter(|job| job.owner.session_id() == session)
             .map(|job| {
                 job.stop.cancel();
                 job.ended.clone()
@@ -297,20 +268,8 @@ impl Jobs {
             .borrow()
             .running
             .iter()
-            .filter(|job| job.runs() && job.session == session)
-            .map(|job| yuke_protocol::Job {
-                id: yuke_protocol::JobId(job.id.clone()),
-                label: job.label.clone(),
-                state: JobState::Running,
-                kind: match &job.work {
-                    Work::Process { command, log, .. } => JobKind::Process {
-                        command: command.clone(),
-                        log: log.clone(),
-                        exit_code: None,
-                    },
-                    Work::Plugin { plugin, .. } => JobKind::Plugin { plugin: plugin.clone() },
-                },
-            })
+            .filter(|job| job.listed(session))
+            .map(|job| job.in_state(JobState::Running, None))
             .collect()
     }
 
@@ -339,10 +298,10 @@ impl Drop for Jobs {
     fn drop(&mut self) {
         let mut list = self.list.borrow_mut();
         list.closed = true;
-        for job in &mut list.running {
-            job.silenced = true;
+        for job in &list.running {
+            job.silenced.set(true);
             job.stop.cancel();
-            if let Work::Process { group: Some(group), .. } = job.work {
+            if let Some(group) = job.group.get().filter(|_| job.live.get()) {
                 // The system refused the kill, and the consumer has nothing left to tell.
                 _ = signal_group(group, Signal::KILL);
             }
@@ -350,144 +309,48 @@ impl Drop for Jobs {
     }
 }
 
-/// The part of a job that its owner holds. The drop removes the job from the list, then tells each waiter, so a waiter
-/// finds the list without it.
+/// The hold of the one who runs a job. The drop removes the job from the list, then tells each waiter, so a waiter finds
+/// the list without it.
 pub(crate) struct RunningJob {
-    pub(crate) id: String,
-    session: SessionId,
+    pub(crate) job: Rc<Job>,
     list: Rc<RefCell<List>>,
-    pub(crate) stop: CancellationToken,
-    pub(crate) moved: CancellationToken,
-    ended: CancellationToken,
 }
 
 impl RunningJob {
-    /// Tell that the call of the job no longer waits for its end, so no request moves the job.
-    pub(crate) fn settle(&self) {
-        let owner = self
-            .list
-            .borrow_mut()
-            .running
-            .iter_mut()
-            .find(|job| job.id == self.id && job.session == self.session)
-            .and_then(|job| {
-                job.settled = true;
-                job.owner.upgrade()
-            });
-        if let Some(owner) = owner {
-            tell_movable(&self.list, owner.as_ref());
-        }
+    /// Ask the job to stop, as the cancel of its call does. The call no longer waits, so no request moves the job.
+    pub(crate) fn cancel(&self) {
+        self.job.stop.cancel();
+        tell_movable(&self.list, &*self.job.owner);
     }
 
-    /// Set the process group of a process job. Return whether this job received a stop.
-    pub(crate) fn set_group(&self, new: Option<Pid>) -> bool {
-        let mut list = self.list.borrow_mut();
-        let job = list
-            .running
-            .iter_mut()
-            .find(|job| job.id == self.id && job.session == self.session);
-        job.is_some_and(|job| {
-            if let Work::Process { group, .. } = &mut job.work {
-                *group = new;
-            }
-            job.silenced
-        })
+    /// End a job of a plugin. Answer `true` when a call still waits for it: the call takes the answer, and the job never
+    /// showed. Else `report` goes to the session as the status and the text of the one report, unless a stop came. The list
+    /// keeps the job until the session receives its report.
+    pub(crate) fn end(self, report: Option<(String, String)>) -> bool {
+        if !self.job.moved.is_cancelled() {
+            return true;
+        }
+        if self.job.finish(self.job.stop.is_cancelled(), None)
+            && let Some((status, text)) = report
+        {
+            tokio::task::spawn_local(async move { self.job.report(&status, &text).await });
+        }
+        false
     }
 }
 
 impl Drop for RunningJob {
     fn drop(&mut self) {
-        let left: Vec<Job> = self
-            .list
-            .borrow_mut()
-            .running
-            .extract_if(.., |job| job.id == self.id && job.session == self.session)
-            .collect();
-        for owner in left.iter().filter_map(|job| job.owner.upgrade()) {
-            tell_movable(&self.list, owner.as_ref());
-        }
-        self.stop.cancel();
-        self.moved.cancel();
-        self.ended.cancel();
-    }
-}
-
-/// A running job of a plugin.
-pub(crate) struct PluginJob {
-    job: RunningJob,
-    plugin: String,
-    label: String,
-    owner: Rc<dyn SessionHost>,
-}
-
-impl PluginJob {
-    /// The token that a stop cancels.
-    pub(crate) fn stop(&self) -> CancellationToken {
-        self.job.stop.clone()
-    }
-
-    /// Ask the job to stop, as the cancel of its call does. A stopped job does not move.
-    pub(crate) fn cancel(&self) {
+        self.list.borrow_mut().running.retain(|job| !Rc::ptr_eq(job, &self.job));
+        tell_movable(&self.list, &*self.job.owner);
         self.job.stop.cancel();
-        tell_movable(&self.job.list, self.owner.as_ref());
-    }
-
-    /// The token that a move out of the call cancels.
-    pub(crate) fn moved(&self) -> CancellationToken {
-        self.job.moved.clone()
-    }
-
-    /// Show the job in the lists of its session.
-    pub(crate) fn announce(&self) {
-        self.owner.job_changed(self.protocol_job(JobState::Running));
-    }
-
-    /// End the job. Answer `true` when a call still waits for it: the call takes the answer, and the job never showed.
-    /// Else `report` goes to the session as the status and the text of the one report, unless a stop came. The list keeps
-    /// the job until the session receives its report. A later stop finds no job. A later move finds no job for that call.
-    pub(crate) fn end(self, report: Option<(String, String)>) -> bool {
-        let (in_call, stopped) = {
-            let mut list = self.job.list.borrow_mut();
-            let job = list
-                .running
-                .iter_mut()
-                .find(|job| job.id == self.job.id && job.session == self.job.session);
-            let in_call = job.is_some_and(|job| {
-                if let Work::Plugin { running, .. } = &mut job.work {
-                    *running = false;
-                }
-                job.in_call()
-            });
-            (in_call, self.job.stop.is_cancelled())
-        };
-        if in_call {
-            return true;
-        }
-        let state = if stopped { JobState::Stopped } else { JobState::Ended };
-        self.owner.job_changed(self.protocol_job(state));
-        if let Some((status, text)) = report.filter(|_| !stopped) {
-            tokio::task::spawn_local(async move {
-                let input = report_input(&self.plugin, &self.job.id, &self.label, &status, &text);
-                self.owner.accept_input(input).await;
-            });
-        }
-        false
-    }
-
-    fn protocol_job(&self, state: JobState) -> yuke_protocol::Job {
-        yuke_protocol::Job {
-            id: yuke_protocol::JobId(self.job.id.clone()),
-            label: self.label.clone(),
-            state,
-            kind: JobKind::Plugin {
-                plugin: self.plugin.clone(),
-            },
-        }
+        self.job.moved.cancel();
+        self.job.ended.cancel();
     }
 }
 
 /// The first line of `text`, at most 60 characters, so that a report and a list show one row for a job.
-pub(crate) fn short_label(text: &str) -> String {
+fn short_label(text: &str) -> String {
     let text = text.trim();
     let (line, more) = text.split_once('\n').map_or((text, false), |(line, _)| (line, true));
     if more || line.chars().count() > 60 {
@@ -495,13 +358,4 @@ pub(crate) fn short_label(text: &str) -> String {
     } else {
         line.to_owned()
     }
-}
-
-/// Make the report of the job `id` from `source`. Each job uses this frame. The user reads `{label} · {status}`.
-pub(crate) fn report_input(source: &str, id: &str, label: &str, status: &str, text: &str) -> Input {
-    Input::notification(
-        source,
-        Some(&format!("{label} · {status}")),
-        &format!("{id} {label}: {status}.\n{text}"),
-    )
 }

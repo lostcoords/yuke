@@ -361,8 +361,8 @@ export function startInputBefore(
   }, TURN_CANCELLED);
 }
 
-/** What `startRoundBefore` gets. A Rust `None` crosses as `undefined`. */
-interface RoundBeforeRequest {
+/** What `startRoundBefore` gets: the facts of a round. A Rust `None` crosses as `undefined`. */
+interface RoundFacts {
   readonly open: number;
   readonly contextWindow: number | undefined;
   readonly inputTokens: number | undefined;
@@ -372,8 +372,9 @@ interface RoundBeforeRequest {
   readonly round: RoundNatives;
 }
 
-/** What `startRoundRetry` gets: the facts of `startRoundBefore`, and why the round failed. */
-interface RoundRetryRequest extends RoundBeforeRequest {
+/** What `startRoundRetry` gets: the facts of the round, and why it failed. */
+interface RoundRetryRequest {
+  readonly facts: RoundFacts;
   readonly failure: RoundFailure;
   readonly retries: number;
 }
@@ -407,27 +408,27 @@ async function sideRequest(
 }
 
 /** Start the `round.before` handlers of the open session `open` before one round, as `startRoundPlan` says. */
-export function startRoundBefore(request: RoundBeforeRequest): Operation<RoundBeforePlan | undefined> {
-  return startRoundPlan("round.before", request, {});
+export function startRoundBefore(facts: RoundFacts): Operation<RoundBeforePlan | undefined> {
+  return startRoundPlan("round.before", facts, {});
 }
 
 /** Start the `round.retry` handlers of the open session `open` after a failed round, as `startRoundPlan` says. */
 export function startRoundRetry(request: RoundRetryRequest): Operation<RoundBeforePlan | undefined> {
-  const { failure, retries, ...facts } = request;
-  return startRoundPlan("round.retry", facts, { failure: Object.freeze({ ...failure }), retries });
+  const failure = Object.freeze({ ...request.failure });
+  return startRoundPlan("round.retry", request.facts, { failure, retries: request.retries });
 }
 
 /**
- * Start the handlers of `point` of the open session `open`. Each handler gets the facts of the round, `facts`, and the
+ * Start the handlers of `point` of the open session of `facts`. Each handler gets the facts of the round, `more`, and the
  * context after the replacements before it. The answer is the plan of all handlers, or `undefined` when no handler
  * answered.
  */
 function startRoundPlan<K extends RoundPoint>(
   point: K,
-  request: RoundBeforeRequest,
-  facts: Omit<EventOf<K>, keyof RoundBeforeEvent>,
+  facts: RoundFacts,
+  more: Omit<EventOf<K>, keyof RoundBeforeEvent>,
 ): Operation<RoundBeforePlan | undefined> {
-  const { open, contextWindow, inputTokens, contextTokens, blocks, round } = request;
+  const { open, contextWindow, inputTokens, contextTokens, blocks, round } = facts;
   return hostOperation(async (signal) => {
     // The replacements so far make the context `head`, then the last `kept` blocks of the context before the round.
     let head: readonly Block[] = [];
@@ -444,7 +445,7 @@ function startRoundPlan<K extends RoundPoint>(
         // `inputTokens` counts the old context, so after a replacement only the estimate of each block holds.
         const replaced = seen.head.length > 0 || seen.kept !== blocks;
         const event = Object.freeze({
-          ...facts,
+          ...more,
           ...(contextWindow === undefined ? {} : { contextWindow }),
           ...(inputTokens === undefined ? {} : { inputTokens }),
           contextTokens: replaced ? tokens().reduce((sum, count) => sum + count, 0) : contextTokens,
@@ -755,7 +756,12 @@ function start(opened: OpenRequest, entry: SessionExport): Scope {
     };
     // The end of a call aborts its signal, so a cancel counts only while the call waits.
     const cancel = (): void => {
-      if (native.inCall()) stop();
+      if (!native.inCall()) return;
+      stop();
+      // Else the work would hold its id, and the close of the session.
+      void endsInTime(() => workEnded.promise).then((inTime) => {
+        if (!inTime) finish(undefined, { error: new Error(`The work of the job ${STOPPED}`) });
+      });
     };
     const outcome = Promise.withResolvers<JobOutcome>();
     let ended = false;

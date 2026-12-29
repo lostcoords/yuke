@@ -1200,7 +1200,7 @@ async fn start_server_engine(shared: &Rc<Shared>, sessions: &Rc<SessionService>)
 
 /// Run the cleanups of the plugins of `runtime`.
 async fn close_plugins(shared: &Shared, runtime: &Runtime) {
-    if let Err(error) = runtime.close_plugins().await {
+    if let Err(error) = runtime.handle().close_plugins().await {
         shared.warn(&chain_text(&error));
     }
 }

@@ -134,7 +134,7 @@ impl crate::SessionHost for Scripted {
     fn model(&self, _: &ModelReference) -> Result<yuke_engine::ModelAccess, SessionsError> {
         Err("unused".into())
     }
-    fn set_client_state(&self, _owner: u64, _extension: &str, _state: Option<serde_json::Value>) {}
+    fn set_client_state(&self, _open: u64, _extension: &str, _state: Option<serde_json::Value>) {}
 
     fn settings(&self) -> SessionSettings {
         settings()
@@ -649,7 +649,7 @@ async fn the_stop_of_the_plugin_ends_its_handles() {
     let signal = evaluate::<bool>(&runtime, "globalThis.signal = handle.signal; return signal.aborted;")
         .await
         .unwrap();
-    runtime.close_plugins().await.unwrap();
+    runtime.handle().close_plugins().await.unwrap();
     let ended = evaluate::<bool>(&runtime, "return signal.aborted;").await.unwrap();
 
     assert!(!signal && ended);

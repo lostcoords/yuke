@@ -89,13 +89,13 @@ pub(crate) fn add<'js>(ctx: &Ctx<'js>, object: &Object<'js>, host: Option<&Rc<dy
         object,
         "testHostCreate",
         host,
-        |host, request: Json<serde_json::Value>, _token| async move { host.create(request.0).await.map(Json) },
+        |host, request: Json<serde_json::Value>, _token| async move { host.create(request.0).await },
     )?;
     add_operation(
         object,
         "testHostClose",
         host,
-        |host, _request: Json<()>, _token| async move { host.close().await.map(Json) },
+        |host, _request: Json<()>, _token| async move { host.close().await },
     )?;
     add_operation(
         object,

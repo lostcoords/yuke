@@ -160,8 +160,9 @@ export interface ToolContext {
   readonly folder: string;
   /**
    * Aborts when the turn cancels the call, and when the call ends. The reason is a `DOMException` named `AbortError`.
-   * After a cancel, the host still waits until `execute` settles. Its result goes into the context of the session, and
-   * then the turn ends. Thus `execute` must stop its work when the signal aborts.
+   * After a cancel, the host waits at most 5 seconds until `execute` settles. Its result goes into the context of the
+   * session, and then the turn ends. After the limit, an error result takes its place, and the host drops the late
+   * result. Thus `execute` must stop its work when the signal aborts.
    */
   readonly signal: AbortSignal;
   /** Show `text` to the user while the call runs. The model does not receive it. */
