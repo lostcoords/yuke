@@ -158,9 +158,9 @@ async fn serve(
     // the terminal, and the app shuts down before the terminal restores.
     let ended = {
         let mut serve = std::pin::pin!(host.serve(shutdown));
-        match interface.app.load_plugins(plugins, serve.as_mut()).await {
-            None => serve.await,
-            Some(ended) => ended,
+        tokio::select! {
+            () = interface.app.load_plugins(plugins) => serve.await,
+            ended = &mut serve => ended,
         }
     };
     // The host has its thread again, so the cleanups of the plugins run without the interrupt of a quit.

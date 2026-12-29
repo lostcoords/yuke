@@ -50,7 +50,7 @@ pub(crate) struct Finished {
 }
 
 /// Run `task` on `machine`, in the current folder `cwd` without links. A cancel of `cancellation_token` stops the
-/// plugin load or the turn. The result is `None` after a stop of the load, because the run has no session then. An error
+/// plugin load or the turn. The result is `None` after a stop of the load, because the run opened no session. An error
 /// before the turn is a text for the user.
 pub(crate) async fn run(
     task: &Task,
@@ -69,9 +69,14 @@ pub(crate) async fn run(
     )
     .await?;
     // The shutdown must also run after an error.
-    let finished = match app.load_plugins(plugins, cancellation_token.cancelled()).await {
-        Some(()) => Ok(None),
-        None => run_turn(task, &app, cwd, &watcher, &cancellation_token).await.map(Some),
+    let loaded = tokio::select! {
+        () = app.load_plugins(plugins) => true,
+        () = cancellation_token.cancelled() => false,
+    };
+    let finished = if loaded {
+        run_turn(task, &app, cwd, &watcher, &cancellation_token).await.map(Some)
+    } else {
+        Ok(None)
     };
     app.shutdown().await;
     finished

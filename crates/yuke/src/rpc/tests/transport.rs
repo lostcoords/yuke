@@ -384,13 +384,25 @@ async fn the_end_of_stdin_ends_a_plugin_load_that_hangs_and_each_request_gets_an
     place.use_plugins(&["older", "stuck"]);
     let mut client = Client::start_draining(&place, Duration::from_millis(100));
     place.until_written("loading").await;
+    let params = json!({ "protocolVersion": 1, "clientInfo": { "name": "test", "version": "1" } });
+    let initialize = client.request("initialize", params).await;
     let list = client.request("session/list", json!({})).await;
 
     client.input = Box::new(tokio::io::sink());
-    let answer = client.until(|message| is_response(message, list)).await.pop().unwrap();
+    let mut codes = BTreeMap::new();
+    while codes.len() < 2 {
+        let message = client.next().await;
+        if message.get("method").is_none() {
+            codes.insert(message["id"].as_i64().unwrap(), message["error"]["code"].clone());
+        }
+    }
     client.end().await;
 
-    assert_eq!(answer["error"]["code"], json!(ResponseError::STOPPING));
+    let stopping = json!(ResponseError::STOPPING);
+    assert_eq!(
+        codes,
+        BTreeMap::from([(initialize, stopping.clone()), (list, stopping)])
+    );
     assert!(place.work.join("cleaned").exists());
 }
 
@@ -432,7 +444,7 @@ async fn a_client_that_ends_stdin_during_the_plugin_load_still_gets_its_answers(
     assert!(answer["result"]["sessions"].is_array(), "{answer}");
 }
 
-/// A plugin whose `session` writes the file `session` of the work folder of `place` and never ends.
+/// A plugin whose `session` writes a file with the id of the session to the work folder of `place` and never ends.
 fn hanging_session(place: &Place) -> String {
     format!(
         "import {{ writeTextFile }} from 'yuke:fs';
@@ -487,4 +499,47 @@ async fn a_socket_client_that_comes_during_the_plugin_load_gets_its_answers_afte
 
     assert!(early.is_err(), "{early:?}");
     assert_eq!(answer["result"]["plugins"][0]["load"]["kind"], "loaded", "{answer}");
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_requests_that_come_during_the_plugin_load_get_their_answers_in_their_order() {
+    let place = Place::new("rpc", "order_after_load");
+    slow_plugin(&place);
+    place.use_plugins(&["slow"]);
+    let mut client = Client::start(&place, Box::new(ScriptedTransport::default()));
+    place.until_written("loading").await;
+    let params = json!({ "protocolVersion": 1, "clientInfo": { "name": "test", "version": "1" } });
+    let mut sent = vec![client.request("initialize", params).await];
+    for _ in 0..8 {
+        // The server answers it at once, so only the wait for the load can change the order.
+        sent.push(client.request("extension/serve", json!({ "extensions": [] })).await);
+    }
+
+    std::fs::write(place.work.join("go"), "").unwrap();
+    let last = *sent.last().unwrap();
+    let messages = client.until(|message| is_response(message, last)).await;
+    let answered = messages.iter().filter(|message| message.get("method").is_none());
+    let answers: Vec<i64> = answered.map(|message| message["id"].as_i64().unwrap()).collect();
+    client.end().await;
+
+    assert_eq!(answers, sent);
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_cancel_of_a_plugin_request_gets_its_answer_during_a_load_that_hangs() {
+    let place = Place::new("rpc", "cancel_during_load");
+    slow_plugin(&place);
+    place.use_plugins(&["slow"]);
+    let mut client = Client::start(&place, Box::new(ScriptedTransport::default()));
+    place.until_written("loading").await;
+    let params = json!({ "protocolVersion": 1, "clientInfo": { "name": "test", "version": "1" } });
+    client.request("initialize", params).await;
+    let sync = client.request("plugin/sync", json!({})).await;
+
+    client.notify("request/cancel", json!({ "requestId": sync })).await;
+    let answer = client.until(|message| is_response(message, sync)).await.pop().unwrap();
+    std::fs::write(place.work.join("go"), "").unwrap();
+    client.end().await;
+
+    assert_eq!(answer["error"]["code"], ResponseError::REQUEST_CANCELLED, "{answer}");
 }

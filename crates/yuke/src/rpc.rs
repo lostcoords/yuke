@@ -23,7 +23,6 @@ use std::future::Future;
 use std::io;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -157,7 +156,7 @@ pub(crate) async fn serve(
 ) -> Result<(), String> {
     let hub = Hub::new();
     // The one client connects before the start, so it gets the notices of the start.
-    let (mut only, socket) = match clients {
+    let (only, socket) = match clients {
         Clients::One(stream) => (Some(Connection::open(stream, &hub, true)), None),
         Clients::Socket(socket) => (None, Some(socket)),
     };
@@ -173,21 +172,6 @@ pub(crate) async fn serve(
             return Err(error);
         }
     };
-    tokio::pin!(shutdown);
-    let input_end = async {
-        let Some(connection) = &mut only else {
-            return std::future::pending().await;
-        };
-        connection.read_ahead().await;
-        tokio::time::sleep(drain_limit).await;
-    };
-    let stop = async {
-        tokio::select! {
-            () = &mut shutdown => {}
-            () = input_end => {}
-        }
-    };
-    let stopped = app.load_plugins(plugins, stop).await.is_some();
     hub.set_sessions(app.sessions());
     let server = Rc::new(Server {
         sessions: Rc::clone(app.sessions()),
@@ -195,67 +179,33 @@ pub(crate) async fn serve(
         app: Rc::clone(&app),
         hub: Rc::clone(&hub),
         instance_id: InstanceId::generate(),
-        stopping: Cell::new(stopped),
+        stopping: Cell::new(false),
+        waits_for_load: true,
     });
     let running = Rc::new(Running::default());
+    let loading = Rc::clone(&app);
+    running.start(async move { loading.load_plugins(plugins).await });
     // The drop of the set ends each reader, and the end of the readers ends the requests.
     let mut readers = JoinSet::new();
-    if !stopped {
-        serve_clients(
-            &server,
-            &running,
-            &mut readers,
-            only,
-            socket.as_ref(),
-            drain_limit,
-            shutdown,
-        )
-        .await;
-    } else if let Some(mut connection) = only {
-        // Each request that came during the load gets an error.
-        server.handle_early(&mut connection, &running);
-    }
-    // No client comes during the shutdown. The connected ones can still answer a plugin that a running request waits for.
-    drop(socket);
-    server.stopping.set(true);
-    // A reload that hangs holds the requests that wait for it.
-    app.end_reload();
-    running.wait().await;
-    app.shutdown().await;
-    drop(readers);
-    hub.disconnect_all(drain_limit).await;
-    Ok(())
-}
-
-/// Read the client `only` and each client of `socket` with a task of `readers`, until `shutdown` comes, or until `only`
-/// ends.
-async fn serve_clients(
-    server: &Rc<Server>,
-    running: &Rc<Running>,
-    readers: &mut JoinSet<ClientId>,
-    only: Option<Connection>,
-    socket: Option<&Socket>,
-    drain_limit: Duration,
-    mut shutdown: Pin<&mut impl Future<Output = ()>>,
-) {
     if let Some(connection) = only {
         readers.spawn_local(read(
             connection,
-            Rc::clone(server),
-            Rc::clone(running),
+            Rc::clone(&server),
+            Rc::clone(&running),
             Some(drain_limit),
         ));
     }
+    tokio::pin!(shutdown);
     let mut accept_after = None;
     loop {
         tokio::select! {
             () = &mut shutdown => break,
-            stream = accept(socket, accept_after) => {
+            stream = accept(socket.as_ref(), accept_after) => {
                 accept_after = None;
                 match stream {
                     Ok(stream) => {
-                        let connection = Connection::open(stream, &server.hub, false);
-                        readers.spawn_local(read(connection, Rc::clone(server), Rc::clone(running), None));
+                        let connection = Connection::open(stream, &hub, false);
+                        readers.spawn_local(read(connection, Rc::clone(&server), Rc::clone(&running), None));
                     }
                     // The connected clients go on, and the cause can pass.
                     Err(error) => {
@@ -266,7 +216,7 @@ async fn serve_clients(
             },
             Some(ended) = readers.join_next() => match ended {
                 Ok(client) if socket.is_some() => {
-                    let hub = Rc::clone(&server.hub);
+                    let hub = Rc::clone(&hub);
                     tokio::task::spawn_local(async move { hub.disconnect(client, drain_limit).await });
                 }
                 // The one client still reads the updates of the shutdown.
@@ -280,19 +230,28 @@ async fn serve_clients(
             },
         }
     }
+    // No client comes during the shutdown. The connected ones can still answer a plugin that a running request waits for.
+    drop(socket);
+    server.stopping.set(true);
+    // A load that hangs holds the requests that wait for it.
+    app.end_loading();
+    running.wait().await;
+    app.shutdown().await;
+    drop(readers);
+    hub.disconnect_all(drain_limit).await;
+    Ok(())
 }
 
 /// Handle each line of `connection` until its end, and give its client. The client answers no plugin after its input
-/// ended, but it can still read, so its requests end first. With `reload_limit`, a reload has this time after the end of
-/// the input, because the end of this client ends the server.
+/// ended, but it can still read, so its requests end first. With `load_limit`, a plugin load has this time after the end
+/// of the input, because the end of this client ends the server.
 async fn read(
     mut connection: Connection,
     server: Rc<Server>,
     running: Rc<Running>,
-    reload_limit: Option<Duration>,
+    load_limit: Option<Duration>,
 ) -> ClientId {
-    server.handle_early(&mut connection, &running);
-    while !connection.input_ended {
+    loop {
         let message = tokio::select! {
             message = async {
                 connection.in_flight.fall_below(REQUEST_LIMIT).await;
@@ -314,10 +273,10 @@ async fn read(
             () = connection.writer.closed() => {}
         }
     };
-    if let Some(limit) = reload_limit
+    if let Some(limit) = load_limit
         && tokio::time::timeout(limit, requests_end()).await.is_err()
     {
-        server.app.end_reload();
+        server.app.end_loading();
     }
     requests_end().await;
     connection.client
@@ -381,7 +340,8 @@ impl Drop for Reply {
     }
 }
 
-/// The requests that run now. The methods of the app are not cancel safe, so the shutdown waits for them.
+/// The first plugin load and the requests that run now. The methods of the app are not cancel safe, so the shutdown
+/// waits for them.
 #[derive(Default)]
 struct Running(RefCell<JoinSet<()>>);
 
@@ -463,16 +423,11 @@ struct Server {
     instance_id: InstanceId,
     /// The shutdown started, so each new request fails.
     stopping: Cell<bool>,
+    /// The requests wait for the end of the first plugin load, so its notices come before each answer.
+    waits_for_load: bool,
 }
 
 impl Server {
-    /// Start what each message of [`Connection::read_ahead`] asks.
-    fn handle_early(self: &Rc<Self>, connection: &mut Connection, running: &Running) {
-        for message in std::mem::take(&mut connection.early) {
-            self.handle(connection, running, message);
-        }
-    }
-
     /// Start what one message of `connection` asks. A request gets a response. A notification, and an answer to a request
     /// of a plugin, get none.
     fn handle(self: &Rc<Self>, connection: &mut Connection, running: &Running, message: Result<ClientMessage, Unread>) {
@@ -487,6 +442,35 @@ impl Server {
         }
     }
 
+    /// Run `work` for a request of `connection` after the first plugin load, and send its result. `cancel` ends the wait and
+    /// drops `work`.
+    fn start(
+        self: &Rc<Self>,
+        connection: &Connection,
+        running: &Running,
+        reply: Reply,
+        cancel: Option<(CancellableCall, CancellationToken)>,
+        work: impl Future<Output = Result<ServerResult, AppError>> + 'static,
+    ) {
+        let (server, counted) = (Rc::clone(self), connection.in_flight.enter());
+        running.start(async move {
+            let _counted = counted;
+            let work = async {
+                if server.waits_for_load {
+                    server.app.first_load().await?;
+                }
+                work.await
+            };
+            reply.send(match cancel {
+                Some((_running, token)) => tokio::select! {
+                    result = work => result,
+                    () = token.cancelled() => Err(AppError::Cancelled),
+                },
+                None => work.await,
+            });
+        });
+    }
+
     /// Start the request `call` of `connection`.
     fn requested(self: &Rc<Self>, connection: &mut Connection, running: &Running, id: RequestId, call: ClientRequest) {
         let reply = Reply::new(&connection.writer, id.clone());
@@ -496,23 +480,27 @@ impl Server {
         match call {
             ClientRequest::Initialize(_) => {
                 connection.initialized = true;
-                self.hub.initialized(connection.client);
-                // The server speaks one version, so it answers that one.
-                reply.send(Ok(ServerResult::Initialize(InitializeResult {
-                    protocol_version: PROTOCOL_VERSION,
-                    agent_info: Implementation {
-                        name: "yuke".to_owned(),
-                        title: None,
-                        version: env!("YUKE_VERSION").to_owned(),
-                    },
-                    instance_id: self.instance_id,
-                })));
+                let (server, client) = (Rc::clone(self), connection.client);
+                self.start(connection, running, reply, None, async move {
+                    server.hub.initialized(client);
+                    // The server speaks one version, so it answers that one.
+                    Ok(ServerResult::Initialize(InitializeResult {
+                        protocol_version: PROTOCOL_VERSION,
+                        agent_info: Implementation {
+                            name: "yuke".to_owned(),
+                            title: None,
+                            version: env!("YUKE_VERSION").to_owned(),
+                        },
+                        instance_id: server.instance_id,
+                    }))
+                });
             }
             _ if !connection.initialized => reply.send(Err(AppError::NotInitialized)),
             // It takes effect at once, so the next request of the client can need it.
             ClientRequest::ServeExtensions(params) => {
                 let served = self.hub.serve_extensions(connection.client, params);
-                reply.send(served.map(|()| ServerResult::ServeExtensions(EmptyResult {})));
+                let result = served.map(|()| ServerResult::ServeExtensions(EmptyResult {}));
+                self.start(connection, running, reply, None, async move { result });
             }
             // A plugin sets no limit on its answer. The shutdown ends the plugin, so it must not wait for this.
             ClientRequest::RequestExtension(params) => {
@@ -568,28 +556,17 @@ impl Server {
                         | ClientRequest::AddPlugins(_)
                 )
                 .then(|| connection.cancellable(id, false));
-                let (server, client, counted) = (Rc::clone(self), connection.client, connection.in_flight.enter());
-                running.start(async move {
-                    let _counted = counted;
-                    let work = async {
-                        let _turn = match turn {
-                            Some(turn) => Some(turn.wait().await),
-                            None => None,
-                        };
-                        // A request that waited for its turn until the shutdown does not start any more.
-                        if server.stopping.get() {
-                            return Err(AppError::Stopped);
-                        }
-                        server.dispatch(client, call).await
+                let (server, client) = (Rc::clone(self), connection.client);
+                self.start(connection, running, reply, cancel, async move {
+                    let _turn = match turn {
+                        Some(turn) => Some(turn.wait().await),
+                        None => None,
                     };
-                    let result = match cancel {
-                        Some((_running, token)) => tokio::select! {
-                            result = work => result,
-                            () = token.cancelled() => Err(AppError::Cancelled),
-                        },
-                        None => work.await,
-                    };
-                    reply.send(result);
+                    // A request that waited for its turn until the shutdown does not start any more.
+                    if server.stopping.get() {
+                        return Err(AppError::Stopped);
+                    }
+                    server.dispatch(client, call).await
                 });
             }
         }
@@ -901,10 +878,6 @@ impl Source {
 struct Connection {
     client: ClientId,
     source: Source,
-    /// The messages that [`Connection::read_ahead`] read.
-    early: Vec<Result<ClientMessage, Unread>>,
-    /// [`Connection::read_ahead`] read the end of the input.
-    input_ended: bool,
     writer: Writer,
     lanes: Lanes,
     in_flight: InFlight,
@@ -921,8 +894,6 @@ impl Connection {
         Connection {
             client: hub.connect(writer.clone(), Some(written), only),
             source: Source::Lines(BufReader::new(stream.input).lines()),
-            early: Vec::new(),
-            input_ended: false,
             writer,
             lanes: Lanes::default(),
             in_flight: InFlight::default(),
@@ -933,23 +904,6 @@ impl Connection {
 }
 
 impl Connection {
-    /// Read the messages before the server can answer them, and keep them for [`Server::handle_early`]. It returns at the
-    /// end of the input or of the output. A drop loses no message.
-    async fn read_ahead(&mut self) {
-        while self.early.len() < REQUEST_LIMIT {
-            let message = tokio::select! {
-                message = self.source.next() => message,
-                () = self.writer.closed() => return,
-            };
-            let Some(message) = message else {
-                self.input_ended = true;
-                return;
-            };
-            self.early.push(message);
-        }
-        self.writer.closed().await;
-    }
-
     /// Let a `request/cancel` cancel the token until the drop of the first result. The end of the input also cancels a
     /// request that has no limit.
     fn cancellable(&self, id: RequestId, unlimited: bool) -> (CancellableCall, CancellationToken) {

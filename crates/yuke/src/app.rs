@@ -701,7 +701,9 @@ pub(crate) struct App {
     server: tokio::sync::Mutex<Option<Slot>>,
     /// The last load of the server parts, for the terminal parts.
     loaded: watch::Sender<Option<Loaded>>,
-    /// The shutdown starts. It ends a reload.
+    /// The first load ended. It wakes its waiters in their order, and a `watch` does not.
+    first_loaded: CancellationToken,
+    /// The shutdown starts. It ends the first load and a reload.
     stopping: CancellationToken,
     processes_folder: PathBuf,
     sessions: Rc<SessionService>,
@@ -767,7 +769,7 @@ impl App {
         timer: Rc<dyn Timer>,
     ) -> Result<Rc<App>, String> {
         let (app, plugins) = Self::prepare(machine, mode, observer, store, timer).await?;
-        app.load_plugins(plugins, std::future::pending::<()>()).await;
+        app.load_plugins(plugins).await;
         Ok(app)
     }
 
@@ -847,6 +849,7 @@ impl App {
             shared,
             server: tokio::sync::Mutex::new(Some(Slot::new(server))),
             loaded: watch::Sender::new(None),
+            first_loaded: CancellationToken::new(),
             stopping: CancellationToken::new(),
             processes_folder,
             sessions,
@@ -856,13 +859,9 @@ impl App {
 
     /// Load the server parts of `plugins`. The plugins that do not load give one notice, and the other plugins load.
     ///
-    /// A load has no limit, so the end of `stop` ends it, and the result is then the output of `stop`. The caller still
-    /// shuts the app down, which runs the cleanups of the plugins that loaded.
-    pub(crate) async fn load_plugins<T>(
-        &self,
-        plugins: Vec<yuke_js::Plugin>,
-        stop: impl Future<Output = T>,
-    ) -> Option<T> {
+    /// A load has no limit. [`App::end_loading`] or a drop ends it, and the shutdown still runs the cleanups of the
+    /// plugins that loaded.
+    pub(crate) async fn load_plugins(&self, plugins: Vec<yuke_js::Plugin>) {
         let load = async {
             let server = self.server.lock().await;
             let Some(slot) = server.as_ref() else { return };
@@ -870,8 +869,21 @@ impl App {
             self.finish_load(plugins, load);
         };
         tokio::select! {
-            () = load => None,
-            stopped = stop => Some(stopped),
+            () = load => {}
+            () = self.stopping.cancelled() => {}
+        }
+    }
+
+    /// Wait for the end of the first load of the server parts. The waits end in the order of their first polls.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::Stopped`] when [`App::end_loading`] came first.
+    pub(crate) async fn first_load(&self) -> Result<(), AppError> {
+        tokio::select! {
+            biased;
+            () = self.first_loaded.cancelled() => Ok(()),
+            () = self.stopping.cancelled() => Err(AppError::Stopped),
         }
     }
 
@@ -885,6 +897,7 @@ impl App {
             plugins,
             parts: load.parts,
         }));
+        self.first_loaded.cancel();
     }
 
     /// Gives each load of the server parts, for the terminal parts.
@@ -1054,15 +1067,15 @@ impl App {
         &self.shared
     }
 
-    /// End a reload at any point, and refuse each later one. The caller shuts the app down next, because the end can
-    /// leave the profile without its plugins.
-    pub(crate) fn end_reload(&self) {
+    /// End the first load or a reload at any point, and refuse each later one. The caller shuts the app down next, because
+    /// the end can leave the profile without its plugins.
+    pub(crate) fn end_loading(&self) {
         self.stopping.cancel();
     }
 
-    /// End a reload, close each session, close the plugins, stop the runtime, and stop the jobs.
+    /// End the first load or a reload, close each session, close the plugins, stop the runtime, and stop the jobs.
     pub(crate) async fn shutdown(&self) {
-        self.end_reload();
+        self.end_loading();
         let slot = self.server.lock().await.take();
         self.sessions.close_all().await;
         if let Some(slot) = slot {

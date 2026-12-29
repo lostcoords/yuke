@@ -48,8 +48,6 @@ pub(crate) fn local() -> (ClientEnd, LocalServer) {
     let connection = Connection {
         client: hub.connect(writer.clone(), None, true),
         source: Source::Local(requests),
-        early: Vec::new(),
-        input_ended: false,
         writer,
         lanes: Lanes::default(),
         in_flight: InFlight::default(),
@@ -82,6 +80,8 @@ impl LocalServer {
             hub: Rc::clone(&self.hub),
             instance_id: InstanceId::generate(),
             stopping: Cell::new(false),
+            // The interface shows its sessions during the load, and a turn waits for the plugins itself.
+            waits_for_load: false,
         });
         let (hub, tasks) = (Rc::clone(&self.hub), Rc::new(Running::default()));
         LocalTasks {
