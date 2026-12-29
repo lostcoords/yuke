@@ -159,3 +159,51 @@ test("ctrl+k n during a send keeps the session and its handle", async () => {
     ["s1", [["s1", false]]],
   );
 });
+
+test("/new during the first open of the chat shows a new session and not the one that still loads", async () => {
+  await savedPick();
+  const sessions = fakeSessions(SAVED);
+  const load = Promise.withResolvers<void>();
+  const open = sessions.open;
+  sessions.open = async (id, options) => {
+    if (id === "s1") await load.promise;
+    options.signal.throwIfAborted();
+    return open(id, options);
+  };
+  using ready = await openChat({ width: 80, height: 20 }, sessions, { folder: "/start", sessionId: "s1" });
+  const { frame, chat } = ready;
+  await waitForSettled();
+  frame.key("/ n e w enter");
+  await waitForSettled();
+  load.resolve();
+  await waitForSettled();
+  frame.key("h i enter");
+  await waitForSettled();
+
+  assertEquals(
+    [chat.chat.sessionId(), chat.opened.map((entry) => entry.id), sessions.closes, sessions.inputs, chat.notices],
+    ["s-new", ["s-new"], ["s1"], [[{ kind: "userText", text: "hi" }]], []],
+  );
+});
+
+test("after a reload, a message to a session that is gone starts a new one in the folder of that session", async () => {
+  await savedPick();
+  using before = createFrame({ width: 80, height: 20 }, undefined, { folder: "/start", sessionId: "s1" });
+  await loadChat(before, fakeSessions());
+  before.start();
+  await waitForSettled();
+  const snapshot = before.snapshot();
+  using after = createFrame({ width: 80, height: 20 }, undefined, { folder: "/start" });
+  const sessions = fakeSessions();
+  sessions.state.openFails = 2;
+  const chat = await loadChat(after, sessions);
+  after.start(snapshot);
+  await waitForSettled();
+  after.key("h i enter");
+  await waitForSettled();
+
+  assertEquals(
+    [chat.chat.sessionId(), sessions.created.map((settings) => settings.folder), sessions.inputs, chat.notices],
+    ["s-new", ["/w"], [[{ kind: "userText", text: "hi" }]], ["error The session s1 did not open: Error: busy"]],
+  );
+});

@@ -12,6 +12,9 @@ const TAIL = 200;
 /** The most saved events of one page of history. */
 const PAGE = 100;
 
+/** The code of the error of a request for a session that the store does not have, as `ResponseError` of the protocol. */
+const SESSION_NOT_FOUND = -32_002;
+
 /**
  * The session of one chat view, with no terminal interface: its id, its handle, its transcript, and the pages of its
  * history. It holds one handle at a time, and gives no notices: a failure rejects to the caller.
@@ -25,6 +28,8 @@ export class ChatSession {
   #transcript = new Transcript();
   // The end of the hold of the current handle.
   #release: AbortController | undefined;
+  // `leave` aborts it, so each open and each `ensure` that started before ends.
+  #left = new AbortController();
   // The last open, so the next open and `ensure` wait for it.
   #opening: Promise<void> | undefined;
   // The running `ensure`, so a second call shares its first session.
@@ -67,6 +72,7 @@ export class ChatSession {
 
   open(id: SessionId): Promise<void> {
     const previous = this.#opening;
+    const left = this.#left.signal;
     const next = (async () => {
       // One open at a time, so the last one wins. The failure of an earlier open belongs to its caller. Without an
       // earlier open, the request goes out at once.
@@ -77,10 +83,11 @@ export class ChatSession {
         );
       }
       if (this.#signal.aborted) throw this.#signal.reason;
+      if (left.aborted) return;
       if (id === this.#id && this.#handle !== undefined) return;
       // The end of the owner ends the hold at once, also during the open.
       const release = new AbortController();
-      const held = AbortSignal.any([release.signal, this.#signal]);
+      const held = AbortSignal.any([release.signal, left, this.#signal]);
       // The target fills its own transcript. The snapshot comes only after a successful open, so the chat shows the
       // target from its snapshot on, and a failure before it leaves the shown session as it is.
       const transcript = new Transcript();
@@ -102,12 +109,14 @@ export class ChatSession {
         });
       } catch (error) {
         release.abort();
+        if (left.aborted) return;
         // An end after the snapshot, as by a close of another client, leaves the target shown without a handle.
         if (!current || this.#signal.aborted) throw error;
         this.#closed = true;
         this.#changed();
         return;
       }
+      if (left.aborted) return;
       if (held.aborted) throw this.#signal.reason;
       this.#handle = handle;
       handle.signal.addEventListener(
@@ -134,36 +143,21 @@ export class ChatSession {
 
   ensure(settings: () => Promise<SessionSettings | undefined>): Promise<SessionHandle | undefined> {
     if (this.#ensuring !== undefined) return this.#ensuring;
+    const left = this.#left.signal;
     const next = (async () => {
       while (this.#opening !== undefined) await this.#opening;
       if (this.#signal.aborted) throw this.#signal.reason;
+      if (left.aborted) return undefined;
       if (this.#handle !== undefined) return this.#handle;
-      if (this.#id === undefined) {
-        const chosen = await settings();
-        if (chosen === undefined || this.#signal.aborted) return undefined;
+      if (this.#id === undefined || !(await this.#reopen(this.#id))) {
+        // The next session keeps the settings of a gone one that showed.
+        const chosen = (this.#transcript.settings as SessionSettings | undefined) ?? (await settings());
+        if (chosen === undefined || this.#signal.aborted || left.aborted) return undefined;
         const id = await this.#sessions.create(chosen);
-        if (this.#signal.aborted) return undefined;
+        if (this.#signal.aborted || left.aborted) return undefined;
         await this.open(id);
-      } else {
-        const closed = this.#id;
-        const transcript = this.#transcript;
-        try {
-          await this.open(closed);
-        } catch (error) {
-          // The store gets a session with its first content, so an empty one can be gone after its close.
-          const settings = transcript.settings;
-          const empty = transcript.entries.length === 0 && transcript.pending.size === 0;
-          if (!this.#closed || !empty || settings === undefined) throw error;
-          const gone = await this.#sessions.get(closed).then(
-            () => false,
-            () => true,
-          );
-          if (!gone || this.#signal.aborted) throw error;
-          const id = await this.#sessions.create(settings as SessionSettings);
-          if (this.#signal.aborted) return undefined;
-          await this.open(id);
-        }
       }
+      if (left.aborted) return undefined;
       if (this.#handle === undefined) throw new Error(`the session ${this.#id} closed`);
       return this.#handle;
     })();
@@ -176,9 +170,14 @@ export class ChatSession {
   }
 
   leave(): void {
-    if (this.#id === undefined) return;
-    this.#show(undefined, new Transcript(), undefined);
-    this.#changed();
+    const shown = this.#id !== undefined;
+    if (shown) this.#show(undefined, new Transcript(), undefined);
+    this.#left.abort();
+    this.#left = new AbortController();
+    // The next open or `ensure` does not wait for one that ends.
+    this.#opening = undefined;
+    this.#ensuring = undefined;
+    if (shown) this.#changed();
   }
 
   async loadOlderHistory(): Promise<void> {
@@ -218,6 +217,27 @@ export class ChatSession {
 
   addChangeListener(listener: () => void): () => void {
     return this.#listeners.add(listener);
+  }
+
+  /**
+   * Open the shown session `id` again. `false` when it is gone and this chat knows no message of it: the store gets a
+   * session with its first content, so an empty one is gone after its close.
+   */
+  async #reopen(id: SessionId): Promise<boolean> {
+    const transcript = this.#transcript;
+    try {
+      await this.open(id);
+      return true;
+    } catch (error) {
+      if (this.#signal.aborted || transcript.entries.length > 0 || transcript.pending.size > 0) throw error;
+      // The draft can name an image in a session that the store has, so another failure keeps the session.
+      const gone = await this.#sessions.get(id).then(
+        () => false,
+        (failure: { readonly code?: unknown }) => failure.code === SESSION_NOT_FOUND,
+      );
+      if (!gone) throw error;
+      return false;
+    }
   }
 
   /** Switch to `id`, or to no session, and its transcript, and end the hold of the session before. */

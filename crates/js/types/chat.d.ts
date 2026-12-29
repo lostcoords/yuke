@@ -58,18 +58,19 @@ declare module "yuke:chat" {
     /**
      * Open the session `id` and show it, in place of the shown one. The shown session stays when the open fails before
      * the snapshot. An end of the handle after the snapshot leaves `id` shown without a handle. One open runs at a time.
-     * An open of the shown session with a live handle does nothing.
+     * An open of the shown session with a live handle does nothing. An open that `leave` ends resolves and shows nothing.
      */
     open(id: SessionId): Promise<void>;
     /**
-     * The handle of the shown session. It opens the session again after the end of its handle. When a closed session
-     * without a message is gone, it creates one with the same settings. Without a session, it creates one with `settings()`. `undefined` when `settings()` gives `undefined`. A call during another call gets
-     * the result of the first call. It rejects with the failure of a running open.
+     * The handle of the shown session. It opens the session again after the end of its handle. Without a session, it
+     * creates one with `settings()`. An empty session that is gone counts as no session, and the new one takes its
+     * settings when it showed. `undefined` when `settings()` gives `undefined`, and after a `leave`. A call during
+     * another call gets the result of the first call. It rejects with the failure of a running open.
      */
     ensure(settings: () => Promise<SessionSettings | undefined>): Promise<SessionHandle | undefined>;
     /**
      * Show no session: end the hold of the shown session and start an empty transcript. The session itself goes on, and
-     * a turn of it keeps running. The next `ensure` creates a session. Without a shown session, it does nothing.
+     * a turn of it keeps running. It also ends a running open and a running `ensure`. The next `ensure` creates a session.
      */
     leave(): void;
     /**

@@ -13,6 +13,7 @@ import {
   loadChat,
   openChat,
   replies,
+  row,
   SETTINGS,
   transcriptRows,
 } from "./chat.ts";
@@ -907,6 +908,8 @@ test("text typed while the first send sets up the session goes with the message"
 test("ctrl+k m after a failed open gives the notice of the open only", async () => {
   using frame = createFrame({ width: 30, height: 14 }, undefined, { folder: "/w", sessionId: "s1" });
   const sessions = fakeSessions();
+  // The store has the session, so the chat keeps it.
+  sessions.rows.push(row("s1"));
   sessions.state.openFails = 2;
   const chat = await loadChat(frame, sessions);
   frame.start();

@@ -66,8 +66,8 @@ type Viewport = {
 };
 
 /**
- * The saved state of the chat: its root, the draft of its composer, its fold choices, the place of a transcript that
- * does not follow the tail, and the folder of the next root of a chat without one.
+ * The saved state of the chat: its root, the folder of a new root in its place, the draft of its composer, its fold
+ * choices, and the place of a transcript that does not follow the tail.
  */
 export interface SavedChat {
   readonly session?: SessionId | undefined;
@@ -186,7 +186,9 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
   const shown = (): ChatSession => (child.id === undefined ? root : child);
   let bound = root.id;
   // The folder that `/new` left keeps the next root there, also after a reload.
-  let nextFolder = state.nextFolder;
+  let nextFolder = state.nextFolder ?? tui.startup.folder;
+  /** The folder of the root, else of the next root. */
+  const rootFolder = (): string => root.transcript.settings?.folder ?? nextFolder;
   // The events of the session change the transcript, and the next layout projects it once.
   let dirty = true;
   const changed = (): void => {
@@ -301,7 +303,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
   // Only the composer shows the list, and a chat without a row above the frame shows no list.
   const completions = new ChatCompletions(composer, {
     providers: () => chat.completionProviders(),
-    folder: () => root.transcript.settings?.folder ?? nextFolder ?? tui.startup.folder,
+    folder: rootFolder,
     signal: mount.signal,
     enabled: () => composing() && frameRow > 0,
     onError: (error) => ctx.notify("error", `A completion failed: ${failureOf(error)}`),
@@ -392,7 +394,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     return {
       model: { provider: chosen.provider, model: chosen.model.id },
       settings: { reasoning: reasoning.settings, toolChoice: "auto" },
-      folder: nextFolder ?? tui.startup.folder,
+      folder: rootFolder(),
     };
   };
 
@@ -777,7 +779,8 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
       const scroll = view.scroll.state;
       const viewport = rootShows ? (restore ?? (scroll.following ? undefined : scroll.anchor)) : undefined;
       return {
-        ...(root.id !== undefined ? { session: root.id } : nextFolder !== undefined ? { nextFolder } : {}),
+        ...(root.id === undefined ? {} : { session: root.id }),
+        nextFolder: rootFolder(),
         draft: composer.state as unknown as JsonValue,
         ...(rootShows ? { folds: document.folds } : {}),
         ...(viewport === undefined ? {} : { viewport }),
@@ -833,7 +836,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     } finally {
       busy = false;
     }
-    nextFolder = root.transcript.settings?.folder ?? nextFolder;
+    nextFolder = rootFolder();
     chatComposer.setDraft(EMPTY);
     child.leave();
     root.leave();
@@ -847,7 +850,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     show,
     status: () => ({
       bound: root.id !== undefined,
-      nextFolder: nextFolder ?? tui.startup.folder,
+      nextFolder,
       settings: shown().transcript.settings,
       usage: shown().transcript.usage,
       // A plugin shows its own jobs, as a subagent list does, so the bar counts only the commands. The transcript has the

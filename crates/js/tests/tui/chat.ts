@@ -89,7 +89,7 @@ export function fakeSessions(saved: StoredEvent[] = []) {
   // The end of each handle, by its open. A close by another client ends the handles of its session.
   const ends = new Map<Opened, AbortController>();
   /**
-   * `failing` fails each page. `accept` holds each input until it settles, and a rejection refuses the input.
+   * `failing` fails each page and each `get`. `accept` holds each input until it settles, and a rejection refuses the input.
    * `cancels` counts the cancels of the handles. `removal` holds each removal until it settles, and `removed` is its
    * answer. `refuseAnswer` makes each answer throw, as for a question that another client answered. `store` holds each
    * put of a blob until it settles, and a rejection refuses the blob. `jobs` are the running jobs of each handle, and
@@ -157,8 +157,10 @@ export function fakeSessions(saved: StoredEvent[] = []) {
       return { sessions: shown.slice(0, params.limit ?? 50) };
     },
     async get(id: string): Promise<SessionRow> {
+      if (state.failing) throw new Error("disk");
       const row = rows.find((candidate) => candidate.sessionId === id);
-      if (row === undefined) throw new Error(`no session ${id}`);
+      // As the host does, the error of an unknown session has the code of the server.
+      if (row === undefined) throw Object.assign(new Error(`no session ${id}`), { code: -32_002 });
       return row;
     },
     async rename(id: string, title: string): Promise<void> {

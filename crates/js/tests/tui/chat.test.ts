@@ -41,7 +41,10 @@ test("the chat starts on the session of the startup, and a reload keeps its sess
   const restored = await loadChat(after);
   after.start(snapshot);
   assertEquals([chat.opened.map((open) => open.id), restored.opened.map((open) => open.id)], [["s1"], ["s1"]]);
-  assertEquals(JSON.parse(snapshot).main, { owner: "chat", state: { session: "s1", draft: EMPTY, folds: [] } });
+  assertEquals(JSON.parse(snapshot).main, {
+    owner: "chat",
+    state: { session: "s1", nextFolder: "/w", draft: EMPTY, folds: [] },
+  });
 });
 
 test("a saved session that does not open gives one notice, and the chat keeps it for the next reload", async () => {

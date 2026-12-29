@@ -87,6 +87,114 @@ test("ensure replaces a closed session only when it is empty and gone", async ()
   );
 });
 
+test("ensure creates a session in place of one that is gone and never showed, and keeps one after an error of the store", async () => {
+  /** The result of the first `ensure` of a chat that a reload starts on `s1`, when each open of it fails. */
+  const ensured = async (failing: boolean): Promise<unknown[]> => {
+    const sessions = fakeSessions();
+    sessions.state.openFails = 2;
+    sessions.state.failing = failing;
+    const chat = new ChatSession(sessions as unknown as Sessions, { signal: new AbortController().signal, id: "s1" });
+    await chat.open("s1").catch(() => {});
+    const opened = await chat
+      .ensure(async () => SETTINGS)
+      .then(
+        (handle) => handle !== undefined,
+        (error) => String(error),
+      );
+    return [opened, chat.id, sessions.created];
+  };
+  assertEquals(
+    [await ensured(false), await ensured(true)],
+    [
+      [true, "s-new", [SETTINGS]],
+      ["Error: busy", "s1", []],
+    ],
+  );
+});
+
+/**
+ * Fake sessions whose opens wait. `show(at)` gives the snapshot of the open `at`, and `finish(at)` gives its handle. As
+ * the host does, an open whose signal aborts gives no more events, and it rejects at its end.
+ */
+function heldSessions() {
+  const sessions = fakeSessions(replies(1));
+  const waiting: { readonly show: () => void; readonly finish: () => void }[] = [];
+  const store = {
+    ...sessions,
+    open: async (id: string, options: { readonly signal: AbortSignal; readonly onEvent: (event: never) => void }) => {
+      const shown = Promise.withResolvers<void>();
+      const finished = Promise.withResolvers<void>();
+      waiting.push({ show: shown.resolve, finish: finished.resolve });
+      await shown.promise;
+      options.signal.throwIfAborted();
+      const handle = await sessions.open(id, options as never);
+      await finished.promise;
+      options.signal.throwIfAborted();
+      return handle;
+    },
+  };
+  const chat = new ChatSession(store as unknown as Sessions, { signal: new AbortController().signal, id: "old" });
+  return {
+    chat,
+    created: sessions.created,
+    opens: waiting,
+    show: async (at: number) => {
+      waiting[at]?.show();
+      await waitForSettled();
+    },
+    finish: async (at: number) => {
+      waiting[at]?.finish();
+      await waitForSettled();
+    },
+  };
+}
+
+test("a leave ends an open before its snapshot and before its handle, and the chat stays empty and not closed", async () => {
+  const states: unknown[] = [];
+  for (const shown of [false, true]) {
+    const { chat, show, finish } = heldSessions();
+    const opening = chat.open("old");
+    if (shown) await show(0);
+    chat.leave();
+    await show(0);
+    await finish(0);
+    // The caller of the open made no error, so the open resolves.
+    await opening;
+    states.push([chat.id, chat.handle, chat.closed]);
+  }
+  assertEquals(states, [
+    [undefined, undefined, false],
+    [undefined, undefined, false],
+  ]);
+});
+
+test("a leave drops an open that waits for another one", async () => {
+  const { chat, opens, show, finish } = heldSessions();
+  const first = chat.open("old");
+  const second = chat.open("next");
+  chat.leave();
+  await show(0);
+  await finish(0);
+  await Promise.all([first, second]);
+  assertEquals([chat.id, opens.length], [undefined, 1]);
+});
+
+test("an ensure after a leave creates a session at once, also while the open or the ensure before it still runs", async () => {
+  const { chat, created, show, finish } = heldSessions();
+  const opening = chat.open("old");
+  const before = chat.ensure(async () => SETTINGS);
+  chat.leave();
+  const ensured = chat.ensure(async () => SETTINGS);
+  await waitForSettled();
+  await show(1);
+  await finish(1);
+  assertEquals([(await ensured) === chat.handle, chat.id, created.length], [true, "s-new", 1]);
+  await show(0);
+  await finish(0);
+  await opening;
+  assertEquals([await before, chat.id, created.length], [undefined, "s-new", 1]);
+});
+
 test("a page that fails after the open of another session leaves the history of that session open", async () => {
   const sessions = fakeSessions(replies(250));
   const { promise, reject } = Promise.withResolvers<readonly StoredEvent[]>();
