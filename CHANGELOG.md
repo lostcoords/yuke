@@ -73,9 +73,8 @@ Each release has one section. The release job publishes the section of each tag 
 - When the interface ends with an error, such as at the end of the server of `--connect`, yuke prints the unsaved text
   of the draft, without its control characters.
 - A cancelled turn waits at most 5 seconds for a tool or a job that ignores the cancel, then goes on.
-- A reload of the terminal parts waits for a running send, a recall, and an image paste of the chat, with no time
-  limit, and the draft keeps what they bring. The terminal that reloads does not wait for the cleanups of the old
-  plugins.
+- A terminal reload waits up to 5 seconds for a send, a recall, or an image paste. If time runs out, yuke warns
+  you and keeps the message text in the draft. Paste the image again if the paste did not finish.
 - An image of a session that is gone leaves the draft without the image, with a notice; the text stays.
 - A reload frees the images that the old plugins left open.
 - A failed setup of a plugin's session drops the job report and starts no turn.

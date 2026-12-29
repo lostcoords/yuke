@@ -21,7 +21,7 @@ The server parts of the plugins load in this mode, and their terminal parts do n
 | `yuke --rpc --connect unix://PATH` | Join stdin and stdout to the server of a Unix socket. |
 | `yuke --connect unix://PATH` | Join the TUI to the server of a Unix socket. See [Use one server in many terminals](use.md#use-one-server-in-many-terminals). |
 
-- Each message is one line. The end of stdin ends the server. After the end of stdin, a plugin load or a reload has 5 seconds, then the requests that wait for it get an error.
+- Each message is one line. The end of stdin ends the server. When stdin closes, the server cancels a `profile/reload` that waits for a turn. If a plugin load still blocks requests after 5 seconds, those requests get an error.
 - A server on a socket keeps the sessions, turns, and jobs when a client leaves.
 - Many clients can use a socket at the same time. The socket has mode 0600, so each process of the user can connect. The server holds `PATH.lock`, so a second server on the path fails.
 - SIGINT, SIGTERM, and SIGHUP end the server. Each client gets the updates of the shutdown.
