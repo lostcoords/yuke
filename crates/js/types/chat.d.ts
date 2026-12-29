@@ -62,8 +62,8 @@ declare module "yuke:chat" {
      */
     open(id: SessionId): Promise<void>;
     /**
-     * The handle of the shown session. It opens the session again after the end of its handle. Without a session, it
-     * creates one with `settings()`. `undefined` when `settings()` gives `undefined`. A call during another call gets
+     * The handle of the shown session. It opens the session again after the end of its handle. When a closed session
+     * without a message is gone, it creates one with the same settings. Without a session, it creates one with `settings()`. `undefined` when `settings()` gives `undefined`. A call during another call gets
      * the result of the first call. It rejects with the failure of a running open.
      */
     ensure(settings: () => Promise<SessionSettings | undefined>): Promise<SessionHandle | undefined>;

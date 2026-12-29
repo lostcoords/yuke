@@ -1687,7 +1687,8 @@ mod tests {
             state: SessionState::Running,
             started_at: Some(5),
         }));
-        let failed = SessionUpdate::Live(LiveUpdate::RoundFailed(yuke_protocol::RoundFailed {
+        let failed = SessionUpdate::Live(LiveUpdate::RetryScheduled(yuke_protocol::RetryScheduled {
+            after_ms: 0,
             error: "overloaded".to_owned(),
         }));
         let (sink, events) = collector();

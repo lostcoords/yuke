@@ -9,11 +9,11 @@ use std::sync::Arc;
 use tokio::sync::{Notify, watch};
 use yuke_engine::CancellationToken;
 use yuke_js::{Display, DisplayInput, Interface, Part, PluginCode, ServerParts, Startup};
-use yuke_protocol::{NoticeLevel, NoticeParams, PluginLoad, PluginOrigin};
+use yuke_protocol::{ListPluginsResult, NoticeLevel, NoticeParams, PluginLoad};
 
 use super::Host;
 use super::terminal::{Settings, Terminal};
-use crate::app::{Loaded, Machine, Observer, SOURCE, failures_notice, profile_plugins};
+use crate::app::{FailedPlugins, Loaded, Machine, Observer, SOURCE, failures_notice, profile_plugins};
 use crate::paths::Paths;
 use crate::rpc::remote::{Connection, Remote};
 
@@ -43,17 +43,48 @@ impl Follower {
         });
     }
 
-    /// Read the plugins of the profile, and what the server runs of them. A terminal part does not run without its server
-    /// part. The server tells each reload what failed in it, so only the `first` load tells the failures of the server.
+    /// Read the plugins of the profile, and what the server runs of them. The server tells each reload what failed in it,
+    /// so only the `first` load tells the failures of the server.
     async fn load(&self, paths: &Paths, remote: &Remote, first: bool) -> Result<Loaded, String> {
-        let (plugins, mut failed) = profile_plugins(paths)?;
-        let (mut runs, mut without_options) = (HashSet::new(), HashSet::new());
-        let (mut pending, mut failed_there) = (HashSet::new(), Vec::new());
-        for plugin in remote.list_plugins().await?.plugins {
-            let name = plugin.name.unwrap_or(match plugin.source {
-                PluginOrigin::Folder(folder) => folder,
-                PluginOrigin::Git(git) => git.git,
-            });
+        let (plugins, failed) = profile_plugins(paths)?;
+        let matched = Matched::of(plugins, failed, remote.list_plugins().await?);
+        if !matched.waiting.is_empty() {
+            let text = format!(
+                "The server does not run {} yet · /reload loads it",
+                matched.waiting.join(", ")
+            );
+            self.tell(NoticeLevel::Warn, text);
+        }
+        let mut failed = if first { matched.failed_there } else { Vec::new() };
+        failed.extend(matched.failed_here);
+        if let Some(notice) = failures_notice(&failed) {
+            self.notice(notice);
+        }
+        Ok(matched.loaded)
+    }
+}
+
+/// The plugins of the profile of a terminal against the ones that its server runs.
+struct Matched {
+    loaded: Loaded,
+    /// The plugins that the server has and does not run yet.
+    waiting: Vec<String>,
+    /// The failures of the server.
+    failed_there: FailedPlugins,
+    /// The failures that only the terminal has.
+    failed_here: FailedPlugins,
+}
+
+impl Matched {
+    /// Match `plugins` and the failures `failed` of the profile with what the server lists. A terminal part does not run
+    /// without its server part.
+    fn of(plugins: Vec<yuke_js::Plugin>, mut failed: FailedPlugins, listed: ListPluginsResult) -> Matched {
+        let failures = listed.failures.into_iter();
+        let mut failed_there: FailedPlugins = failures.map(|failure| (failure.name, failure.error)).collect();
+        let (mut runs, mut without_options, mut pending) = (HashSet::new(), HashSet::new(), HashSet::new());
+        for plugin in listed.plugins {
+            // A plugin without a name has a failure and no part here.
+            let Some(name) = plugin.name else { continue };
             match plugin.load {
                 PluginLoad::Loaded { ignores_options } => {
                     if ignores_options {
@@ -61,45 +92,46 @@ impl Follower {
                     }
                     runs.insert(name);
                 }
-                PluginLoad::Failed { error } => failed_there.push((name, error)),
                 PluginLoad::Pending => drop(pending.insert(name)),
+                // The plugin can break on disk after the last load.
+                PluginLoad::Failed { error } => {
+                    if !names(&failed_there, &name) {
+                        failed_there.push((name, error));
+                    }
+                }
             }
         }
-        failed.retain(|(name, _)| failed_there.iter().all(|(there, _)| there != name));
-        let missing: HashSet<String> = plugins
-            .iter()
-            .filter(|plugin| plugin.part == Part::Server && matches!(plugin.origin, PluginCode::Folder { .. }))
-            .filter(|plugin| !runs.contains(&plugin.name))
-            .map(|plugin| plugin.name.clone())
-            .collect();
-        let mut waiting: Vec<&str> = Vec::new();
-        for name in &missing {
+        failed.retain(|(name, _)| !names(&failed_there, name));
+        let (mut missing, mut waiting) = (HashSet::new(), Vec::new());
+        for plugin in &plugins {
+            let name = &plugin.name;
+            if plugin.part != Part::Server || !matches!(plugin.origin, PluginCode::Folder { .. }) || runs.contains(name)
+            {
+                continue;
+            }
+            missing.insert(name.clone());
             if pending.contains(name) {
-                waiting.push(name);
-            } else if failed_there.iter().all(|(there, _)| there != name) {
+                waiting.push(name.clone());
+            } else if !names(&failed_there, name) {
                 let text = format!("Plugin {name} did not load: the profile of the server does not have it");
                 failed.push((name.clone(), text));
             }
         }
-        if !waiting.is_empty() {
-            waiting.sort_unstable();
-            self.tell(
-                NoticeLevel::Warn,
-                format!("The server does not run {} yet · /reload loads it", waiting.join(", ")),
-            );
+        Matched {
+            loaded: Loaded {
+                plugins,
+                parts: ServerParts::new(missing, without_options),
+            },
+            waiting,
+            failed_there,
+            failed_here: failed,
         }
-        if first {
-            failed.extend(failed_there);
-        }
-        failed.sort_unstable();
-        if let Some(notice) = failures_notice(&failed) {
-            self.notice(notice);
-        }
-        Ok(Loaded {
-            plugins,
-            parts: ServerParts::new(missing, without_options),
-        })
     }
+}
+
+/// Whether `failed` has the plugin `name`.
+fn names(failed: &FailedPlugins, name: &str) -> bool {
+    failed.iter().any(|(failed, _)| failed == name)
 }
 
 /// Run the interface on the display of `host` with the server of `connection`, until a quit, `shutdown`, or the end of the
@@ -152,4 +184,69 @@ pub(super) async fn serve(
     terminal.stop().await;
     remote.finish().await;
     ended
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Place;
+
+    /// The names of `failed`.
+    fn names_of(failed: &FailedPlugins) -> Vec<&str> {
+        failed.iter().map(|(name, _)| name.as_str()).collect()
+    }
+
+    /// What a terminal with the profile of `here` finds on a server that loaded the profile of `there`.
+    async fn matched(here: &Place, there: &Place) -> Matched {
+        let (display, _output) = super::super::tests::display();
+        let server = super::super::tests::started(there, &display).await;
+        let listed = server.app.shared().list_plugins().unwrap();
+        let (plugins, failed) = profile_plugins(&here.paths).unwrap();
+        let matched = Matched::of(plugins, failed, listed);
+        server.stop().await;
+        matched
+    }
+
+    #[tokio::test(flavor = "local")]
+    async fn each_failure_of_a_shared_profile_comes_once_and_from_the_server() {
+        let place = Place::new("tui", "remote_shared_profile");
+        place.plugin("throws", "export function apply() { throw new Error('no'); }");
+        std::fs::create_dir(place.paths.config.join("bad")).unwrap();
+        std::fs::write(place.paths.config.join("bad/plugin.json"), "{").unwrap();
+        std::fs::write(
+            place.paths.config.join("config.json"),
+            r#"{ "plugins": ["./bad", "throws", { "git": "https://example.invalid/clock.git" }],
+                 "bundled": { "compaction": { "x": 1 } } }"#,
+        )
+        .unwrap();
+
+        let matched = matched(&place, &place).await;
+
+        assert_eq!(
+            (names_of(&matched.failed_there), names_of(&matched.failed_here)),
+            (vec!["compaction", "bad", "throws", "clock"], Vec::new())
+        );
+    }
+
+    #[tokio::test(flavor = "local")]
+    async fn a_terminal_with_another_profile_names_its_own_failures_and_the_plugins_that_the_server_lacks() {
+        let (here, there) = (Place::new("tui", "remote_here"), Place::new("tui", "remote_there"));
+        for place in [&here, &there] {
+            place.plugin("both", "export function apply() {}");
+        }
+        here.plugin("only", "export function apply() {}");
+        std::fs::write(
+            here.paths.config.join("config.json"),
+            r#"{ "plugins": ["both", "only", "./gone"] }"#,
+        )
+        .unwrap();
+        std::fs::write(there.paths.config.join("config.json"), r#"{ "plugins": ["both"] }"#).unwrap();
+
+        let matched = matched(&here, &there).await;
+
+        assert_eq!(
+            (names_of(&matched.failed_there), names_of(&matched.failed_here)),
+            (Vec::new(), vec!["gone", "only"])
+        );
+    }
 }

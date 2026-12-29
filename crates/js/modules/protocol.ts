@@ -438,11 +438,11 @@ extension: string,
 state?: unknown, };
 
 /**
- * A plugin that `plugin/check` could not check.
+ * A plugin that did not load, or that `plugin/check` could not check.
  */
 export type FailedPlugin = { 
 /**
- * The name of its `plugin.json`.
+ * The name of its `plugin.json`, else the last part of its folder or of its URL.
  */
 name: string, 
 /**
@@ -673,7 +673,12 @@ export type ListPluginsResult = {
 /**
  * The plugins in the order of `config.json`.
  */
-plugins: Array<ManagedPlugin>, };
+plugins: Array<ManagedPlugin>, 
+/**
+ * Each plugin that did not load at the last load of the server, also a bundled one. A client that connects later gets
+ * no notice of them.
+ */
+failures: Array<FailedPlugin>, };
 
 /**
  * The params of `session/list`.

@@ -7,7 +7,7 @@ use yuke_protocol::{
     ToolOutput,
 };
 
-/// The most bytes of the output of one tool that a snapshot has. The end of the output counts.
+/// The bytes of the end of a tool output that a cut keeps. A snapshot has at most twice as many.
 const OUTPUT_BYTES: usize = 64 * 1024;
 
 /// The unsaved work of a session.
@@ -213,7 +213,7 @@ mod tests {
     fn one_large_output_keeps_only_its_end() {
         let mut unsaved = Unsaved::default();
         unsaved.apply(&output(0, "before"));
-        unsaved.apply(&output(0, &format!("start{}end", "x".repeat(5 * OUTPUT_BYTES))));
+        unsaved.apply(&output(0, &format!("start{}end", "x".repeat(OUTPUT_BYTES))));
 
         let kept = output(0, &format!("{}end", "x".repeat(OUTPUT_BYTES - 3)));
         assert!(unsaved.updates().eq([kept]));

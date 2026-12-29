@@ -108,7 +108,7 @@ test("each kind of entry draws its rows, and a click on a thought opens it", asy
     " Failed: boom",
     " Context replaced",
     " Stopped",
-    " Retrying in 3s: overloaded",
+    " Attempt failed: overloaded",
   ]);
   frame.click(2, 3);
   assertEquals(

@@ -59,6 +59,28 @@ test("ensure opens the session again after the end of its handle", async () => {
   assertEquals([changes.slice(0, 1), handle === chat.handle, sessions.opened.length], [[false], true, 2]);
 });
 
+test("ensure replaces a closed session that the store never had, and not one with messages", async () => {
+  const results: unknown[] = [];
+  for (const saved of [replies(1), replies(2)]) {
+    const sessions = fakeSessions(saved);
+    const chat = new ChatSession(sessions as unknown as Sessions, { signal: new AbortController().signal, id: "s1" });
+    await chat.open("s1");
+    sessions.close("s1");
+    sessions.state.openFails = 1;
+    const opened = await chat
+      .ensure(async () => undefined)
+      .then(
+        (handle) => handle !== undefined,
+        (error) => String(error),
+      );
+    results.push([opened, chat.id, sessions.created]);
+  }
+  assertEquals(results, [
+    [true, "s-new", [SETTINGS]],
+    ["Error: busy", "s1", []],
+  ]);
+});
+
 test("a page that fails after the open of another session leaves the history of that session open", async () => {
   const sessions = fakeSessions(replies(250));
   const { promise, reject } = Promise.withResolvers<readonly StoredEvent[]>();

@@ -202,12 +202,10 @@ function hasText(entry: ReasoningEntry): boolean {
   return entry.text.trim() !== "";
 }
 
-/** The item of a failure of the running turn. */
+/** The item of a failure of the running turn. The working row counts the wait of a retry down. */
 function failureItem(failure: TurnFailure): TextItem {
   const text =
-    failure.kind === "retryScheduled"
-      ? `Retrying in ${Math.ceil(failure.afterMs / 1000)}s: ${failure.error}`
-      : `Round failed: ${failure.error}`;
+    failure.kind === "retryScheduled" ? `Attempt failed: ${failure.error}` : `Round failed: ${failure.error}`;
   return item(FAILURE, label(text, STYLE.error));
 }
 

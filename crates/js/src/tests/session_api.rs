@@ -357,7 +357,10 @@ impl Sessions for Scripted {
     }
     async fn list_plugins(&self) -> Result<ListPluginsResult, SessionsError> {
         self.record("plugins list".to_owned());
-        Ok(ListPluginsResult { plugins: Vec::new() })
+        Ok(ListPluginsResult {
+            plugins: Vec::new(),
+            failures: Vec::new(),
+        })
     }
     async fn sync_plugins(&self) -> Result<SyncPluginsResult, SessionsError> {
         self.record("plugins sync".to_owned());
@@ -903,7 +906,7 @@ async fn the_plugin_requests_reach_the_consumer_and_an_abort_of_a_check_drops_it
 
     assert_eq!(
         answers,
-        r#"[{"plugins":[]},true,[{"name":"clock","folder":"plugins/clock"}],"clock"]"#
+        r#"[{"plugins":[],"failures":[]},true,[{"name":"clock","folder":"plugins/clock"}],"clock"]"#
     );
     assert!(aborted);
     assert_eq!(scripted.released.get(), 1);

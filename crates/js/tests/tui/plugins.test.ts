@@ -63,7 +63,7 @@ function manager(fake: Fake = {}) {
   const plugins: PluginManager = {
     list: async () => {
       calls.push("list");
-      return { plugins: [...LISTED] };
+      return { plugins: [...LISTED], failures: [] };
     },
     sync: async () => {
       calls.push("sync");
@@ -462,7 +462,7 @@ test("the dashboard draws with the looks of the theme, and a failure has the loo
 
 test("an empty dashboard tells how to add a plugin", async () => {
   using frame = createFrame({ width: 100, height: 20 });
-  load(frame, { ...manager().plugins, list: async () => ({ plugins: [] }) });
+  load(frame, { ...manager().plugins, list: async () => ({ plugins: [], failures: [] }) });
 
   const shown = await open(frame);
 

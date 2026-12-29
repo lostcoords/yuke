@@ -19,7 +19,7 @@ use crate::testing::{Place, with_key};
 
 /// An output that keeps what the frames write.
 #[derive(Clone, Default)]
-struct Output {
+pub(super) struct Output {
     bytes: Arc<Mutex<Vec<u8>>>,
     flushed: Arc<tokio::sync::Notify>,
 }
@@ -96,7 +96,7 @@ const COLUMNS: usize = 200;
 const ROWS: usize = 12;
 
 /// A wide display, so a notice fits on its row.
-fn display() -> (Arc<Display>, Output) {
+pub(super) fn display() -> (Arc<Display>, Output) {
     let (display, output, _requests) = display_with_requests();
     (display, output)
 }
@@ -121,7 +121,7 @@ fn display_with_requests() -> (Arc<Display>, Output, mpsc::UnboundedReceiver<Dis
 }
 
 /// Start the app of `place` on `display` as the interface does: show the runtime, then load the plugins.
-async fn started(place: &Place, display: &Arc<Display>) -> Running {
+pub(super) async fn started(place: &Place, display: &Arc<Display>) -> Running {
     started_on(place, display, None).await
 }
 

@@ -95,7 +95,8 @@ pub enum PluginLoad {
         /// Its server part does not take the options of `config.json`, so its terminal part must take them.
         ignores_options: bool,
     },
-    /// The plugin does not run yet, for example after `plugin/add` or a sync. `profile/reload` loads it.
+    /// The plugin does not run yet, for example after `plugin/add` or a sync. `profile/reload` loads it, but a plugin with
+    /// the state `notInstalled` needs a `plugin/sync` first.
     Pending,
     /// The plugin does not load.
     Failed {
@@ -111,6 +112,9 @@ pub enum PluginLoad {
 pub struct ListPluginsResult {
     /// The plugins in the order of `config.json`.
     pub plugins: Vec<ManagedPlugin>,
+    /// Each plugin that did not load at the last load of the server, also a bundled one. A client that connects later gets
+    /// no notice of them.
+    pub failures: Vec<FailedPlugin>,
 }
 
 /// A Git plugin and its commit in `plugins.lock`.
@@ -201,12 +205,12 @@ pub struct CheckPluginsResult {
     pub failed: Vec<FailedPlugin>,
 }
 
-/// A plugin that `plugin/check` could not check.
+/// A plugin that did not load, or that `plugin/check` could not check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct FailedPlugin {
-    /// The name of its `plugin.json`.
+    /// The name of its `plugin.json`, else the last part of its folder or of its URL.
     pub name: String,
     /// The reason of the failure.
     pub error: String,

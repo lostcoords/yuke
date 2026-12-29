@@ -36,7 +36,7 @@ async fn a_server_starts_without_a_missing_git_plugin_and_a_sync_and_a_reload_lo
     assert_eq!(
         listed,
         Ok(
-            json!({ "plugins": [{ "source": source, "state": { "kind": "notInstalled" }, "load": { "kind": "pending" } }] })
+            json!({ "plugins": [{ "source": source, "state": { "kind": "notInstalled" }, "load": { "kind": "pending" } }], "failures": [{ "name": "clock", "error": "Plugin clock did not load: it is not installed · /plugins or `yuke plugin sync` installs it" }] })
         )
     );
     assert_eq!(synced, json!({ "written": true }));
@@ -44,7 +44,7 @@ async fn a_server_starts_without_a_missing_git_plugin_and_a_sync_and_a_reload_lo
     assert_eq!(
         loaded,
         Ok(
-            json!({ "plugins": [{ "source": source, "name": "clock", "state": { "kind": "installed", "commit": commit }, "load": { "kind": "loaded", "ignoresOptions": true } }] })
+            json!({ "plugins": [{ "source": source, "name": "clock", "state": { "kind": "installed", "commit": commit }, "load": { "kind": "loaded", "ignoresOptions": true } }], "failures": [] })
         )
     );
     client.end().await;

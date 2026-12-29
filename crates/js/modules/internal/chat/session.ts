@@ -144,7 +144,18 @@ export class ChatSession {
         const id = await this.#sessions.create(chosen);
         if (this.#signal.aborted) return undefined;
         await this.open(id);
-      } else await this.open(this.#id);
+      } else {
+        const transcript = this.#transcript;
+        try {
+          await this.open(this.#id);
+        } catch (error) {
+          // The store gets a session with its first input, so an empty one can be gone after its close.
+          const empty = transcript.entries.length === 0 && transcript.pending.size === 0;
+          const same = transcript.settings;
+          if (!this.#closed || !empty || same === undefined || this.#signal.aborted) throw error;
+          await this.open(await this.#sessions.create(same as SessionSettings));
+        }
+      }
       if (this.#handle === undefined) throw new Error(`the session ${this.#id} closed`);
       return this.#handle;
     })();

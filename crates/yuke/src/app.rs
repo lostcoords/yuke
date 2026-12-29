@@ -37,8 +37,8 @@ use yuke_js::{Options, PluginCode, PluginFailure, Processes, Report, Runtime, Se
 use yuke_mcp::{LoginError, PendingLogin, Servers};
 use yuke_protocol::{
     AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult,
-    ExtensionEventParams, ExtensionRequestParams, FindPluginsParams, FindPluginsResult, InteractionId, JobId,
-    ListCatalogResult, ListPluginsResult, LoginFinishedParams, LoginId, LoginOutcome, LoginResult,
+    ExtensionEventParams, ExtensionRequestParams, FailedPlugin, FindPluginsParams, FindPluginsResult, InteractionId,
+    JobId, ListCatalogResult, ListPluginsResult, LoginFinishedParams, LoginId, LoginOutcome, LoginResult,
     McpLoginFinishedParams, McpLoginResult, ModelReference, NoticeLevel, NoticeParams, ProviderCredential,
     ProviderState, ResponseError, SessionEvent, SessionId, SessionSettings, StoredEvent, SyncPluginsResult,
     UpdateCredentialParams,
@@ -190,6 +190,8 @@ struct Profile {
     plugin_folders: Rc<[PathBuf]>,
     /// The outcome of each plugin of `config.json` at the last load, with the failures of the runtime.
     outcomes: Vec<Outcome>,
+    /// The plugins that did not load at the last load, also the bundled ones.
+    failed: FailedPlugins,
     /// The wait of a session with running jobs and no holder before it closes, from `sessionIdleMinutes`.
     session_idle: Duration,
 }
@@ -206,6 +208,7 @@ impl Profile {
             providers: Rc::new(providers),
             plugin_folders: Self::plugin_folders(&list.load),
             outcomes: list.outcomes,
+            failed: Vec::new(),
             session_idle: Duration::from_secs(
                 60 * u64::from(config.session_idle_minutes.unwrap_or(SESSION_IDLE_MINUTES)),
             ),
@@ -233,7 +236,7 @@ impl Profile {
 const RELOAD_QUIET: Duration = Duration::from_millis(300);
 
 /// The name and the text of the failure of each plugin that does not load.
-type FailedPlugins = Vec<(String, String)>;
+pub(crate) type FailedPlugins = Vec<(String, String)>;
 
 /// The plugins of the profile of `paths`, for an interface whose server runs in another process, and the name and the
 /// failure of each plugin that cannot load.
@@ -277,6 +280,7 @@ impl Shared {
         if let Some(notice) = failures_notice(&failed) {
             self.observer.notice(notice);
         }
+        self.profile.borrow_mut().failed = failed;
     }
 
     /// Send `text` to the observer as a warning of yuke.
@@ -631,8 +635,11 @@ impl Shared {
 
     /// The plugins of `config.json` with their state, for `plugin/list`.
     pub(crate) fn list_plugins(&self) -> Result<ListPluginsResult, AppError> {
-        let plugins = plugins::manager::list(&self.machine.paths, &self.profile.borrow().outcomes)?;
-        Ok(ListPluginsResult { plugins })
+        let profile = self.profile.borrow();
+        let plugins = plugins::manager::list(&self.machine.paths, &profile.outcomes)?;
+        let failed = profile.failed.iter().cloned();
+        let failures = failed.map(|(name, error)| FailedPlugin { name, error }).collect();
+        Ok(ListPluginsResult { plugins, failures })
     }
 
     /// Install the locked commits and lock the new Git plugins, for `plugin/sync`.

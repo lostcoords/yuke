@@ -112,7 +112,7 @@ The background jobs of a session run while the session is open. `job/list` lists
 
 ## Plugins
 
-- `plugin/list` gives each plugin of `config.json` with its `source`, its `state` on disk, and its `load`. The `source` is the folder text of a local plugin, or the `{ git, folder?, ref? }` object of a Git plugin. The `state` kind is `local`, `notInstalled` with the `commit?` of the lock, or `installed` with its `commit`. The `load` kind is `loaded`, `pending` until the next `profile/reload`, or `failed` with its `error`. It uses no network.
+- `plugin/list` gives each plugin of `config.json` with its `source`, its `state` on disk, and its `load`. The `source` is the folder text of a local plugin, or the `{ git, folder?, ref? }` object of a Git plugin. The `state` kind is `local`, `notInstalled` with the `commit?` of the lock, or `installed` with its `commit`. The `load` kind is `loaded`, `pending` until the next `profile/reload`, or `failed` with its `error`. `ignoresOptions` of `loaded` tells that the server part does not take the options of `config.json`. `failures` has the `name` and the `error` of each plugin that did not load at the last load, also of a bundled one. It uses no network.
 - `plugin/sync` installs the commits of `plugins.lock` and locks each new Git plugin at the commit of its ref.
 - `plugin/check { target }` takes `{ "kind": "all" }` or `{ "kind": "names", "names": [...] }`. It installs each new commit of an installed Git plugin, and answers the `changes` with their `log`. It checks the others, and answers each plugin that it cannot check in `failed` with its `error`.
 - `plugin/apply { plugins }` writes the `{ source, commit }` of each plugin into `plugins.lock`. It fails for a plugin that the lock does not have.
