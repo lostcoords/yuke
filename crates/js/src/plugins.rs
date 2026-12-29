@@ -247,9 +247,9 @@ impl Handle {
         load
     }
 
-    /// Load `plugin` on the engine task, and tell whether it exports an `optionsSchema`. With `takes_options`, no other part
+    /// Load `plugin` on the engine task, and tell whether it exports an `optionsSchema`. With `must_take_options`, no other part
     /// takes the options, so a part without the schema fails when options come.
-    pub(crate) async fn load_plugin(&self, plugin: &Plugin, takes_options: bool) -> Result<bool, Error> {
+    pub(crate) async fn load_plugin(&self, plugin: &Plugin, must_take_options: bool) -> Result<bool, Error> {
         let plugin = plugin.clone();
         self.access
             .run(async move |ctx: Ctx<'_>, _registry| {
@@ -263,7 +263,7 @@ impl Handle {
                 let spec = PluginSpec {
                     name: plugin.name,
                     part: plugin.part.name(),
-                    takes_options,
+                    must_take_options,
                     data_dir: path(&plugin.data_dir),
                     options: Json(plugin.options),
                     given: matches!(plugin.origin, PluginCode::Given),
@@ -333,7 +333,7 @@ struct PluginSpec {
     name: String,
     /// `server` or `tui`.
     part: &'static str,
-    takes_options: bool,
+    must_take_options: bool,
     data_dir: String,
     options: Json<serde_json::Map<String, serde_json::Value>>,
     entry: Option<String>,
