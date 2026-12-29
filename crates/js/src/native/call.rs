@@ -62,19 +62,15 @@ pub(crate) fn object<'js>(
             ctx.clone(),
             move |ctx: Ctx<'js>, command: String, timeout_ms: Option<u32>| {
                 let (processes, host) = (Rc::clone(&start_processes), Rc::clone(&start_host));
-                let (promise, _abort) = Queue::of(&ctx).request(
+                let job = Queue::of(&ctx).request(
                     &ctx,
                     async move {
                         let timeout = timeout_ms.map(|ms| Duration::from_millis(ms.into()));
                         processes.start_job(command, timeout, host).await
                     },
-                    |ctx, result| {
-                        result
-                            .map_err(|error| throw(ctx, ErrorClass::Error, &error.to_string()))?
-                            .map_err(|message| throw(ctx, ErrorClass::Error, &message))
-                    },
+                    |ctx, result| result.map_err(|message| throw(ctx, ErrorClass::Error, &message)),
                 )?;
-                Ok::<_, rquickjs::Error>(promise)
+                Ok::<_, rquickjs::Error>(job.promise)
             },
         )?,
     )?;
@@ -85,7 +81,7 @@ pub(crate) fn object<'js>(
         Function::new(ctx.clone(), move |ctx: Ctx<'js>, id: String| {
             let (processes, host, call) = (Rc::clone(&stop_processes), Rc::clone(&stop_host), stop_call.clone());
             // The answer goes through the queue, so the `job_changed` event of the stop reaches JavaScript first.
-            let (promise, _abort) = Queue::of(&ctx).request(
+            let stopped = Queue::of(&ctx).request(
                 &ctx,
                 async move {
                     // A plugin can take long to end its job, and a cancel of the call ends this wait, not the stop. The
@@ -96,9 +92,9 @@ pub(crate) fn object<'js>(
                         () = call.cancelled() => "stopping",
                     }
                 },
-                |ctx, result| result.map_err(|error| throw(ctx, ErrorClass::Error, &error.to_string())),
+                |_, answer| Ok(answer),
             )?;
-            Ok::<_, rquickjs::Error>(promise)
+            Ok::<_, rquickjs::Error>(stopped.promise)
         })?,
     )?;
 

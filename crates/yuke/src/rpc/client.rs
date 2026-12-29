@@ -11,20 +11,12 @@ use std::rc::{Rc, Weak};
 
 use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot};
-use yuke_ai::Blob;
 use yuke_js::{Fact, FactSink, Sessions, SessionsError, ViewEvent, ViewSink};
 use yuke_protocol::{
-    AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CancelLoginParams, CancelRequestParams, CheckPluginsParams,
-    CheckPluginsResult, ClientNotification, ClientRequest, EmptyParams, EventNumber, ExtensionResult,
-    FindPluginsParams, FindPluginsResult, ForkSessionParams, GetBlobParams, Input, InputId, InputKind, InputParams,
-    InputSource, InteractionId, InteractionRespondParams, InteractionResponse, JobId, ListCatalogParams,
-    ListCatalogResult, ListEventsParams, ListPluginsResult, ListSessionsParams, ListSessionsResult, LiveUpdate,
-    LoadHistory, LoadSessionParams, LoginId, LoginOutcome, LoginParams, LoginResult, LogoutParams,
-    McpCompleteLoginParams, McpLoginParams, McpLoginResult, McpLogoutParams, NewSessionParams, NoticeParams,
-    PluginLoad, PutBlobParams, RemoveInputParams, RemovePluginParams, RenameSessionParams, RequestExtensionParams,
-    RequestId, ResponseError, ServerNotification, ServerResult, SessionId, SessionParams, SessionRow, SessionSettings,
-    SessionSnapshot, SessionState, SessionTitle, SessionUpdate, SessionUpdateParams, SetApiKeyParams,
-    SetSettingsParams, StateUpdate, StopJobParams, StoredEvent, SyncPluginsResult,
+    CancelRequestParams, ClientNotification, ClientRequest, EmptyParams, ListEventsParams, ListPluginsResult,
+    LiveUpdate, LoadHistory, LoadSessionParams, LoginId, LoginOutcome, NoticeParams, PluginLoad, RequestId,
+    ResponseError, ServerNotification, ServerResult, SessionId, SessionParams, SessionSnapshot, SessionState,
+    SessionUpdate, SessionUpdateParams, StateUpdate, StoredEvent,
 };
 
 use super::mirror::Mirror;
@@ -169,21 +161,6 @@ impl Drop for Waiting<'_> {
     }
 }
 
-/// The error of an answer of the wrong type. The server answers each request with its own result.
-fn wrong_answer() -> SessionsError {
-    "the server gave the answer of another request".into()
-}
-
-/// The result of `$request` as the variant `$variant`.
-macro_rules! answer {
-    ($client:ident, $variant:ident($params:expr)) => {
-        match $client.request(ClientRequest::$variant($params)).await? {
-            ServerResult::$variant(result) => Ok(result),
-            _ => Err(wrong_answer()),
-        }
-    };
-}
-
 impl Client {
     /// The client of `end`, on this thread.
     pub(crate) fn start(end: ClientEnd) -> Rc<Client> {
@@ -218,9 +195,24 @@ impl Client {
         self.state.borrow_mut().failed_parts = failed.into_iter().collect();
     }
 
+    /// Mark each plugin of `listed` whose terminal part did not load.
+    fn add_failed_parts(&self, listed: &mut ListPluginsResult) {
+        let state = self.state.borrow();
+        for plugin in &mut listed.plugins {
+            let failure = plugin.name.as_ref().and_then(|name| state.failed_parts.get(name));
+            if let Some(error) = failure
+                && matches!(plugin.load, PluginLoad::Loaded { .. })
+            {
+                plugin.load = PluginLoad::Failed { error: error.clone() };
+            }
+        }
+    }
+
     /// Load the server parts of the plugins and the providers again. A drop of the wait ends a reload that waits for a turn.
     pub(crate) async fn reload_profile(&self) -> Result<(), SessionsError> {
-        answer!(self, ReloadProfile(EmptyParams {})).map(drop)
+        self.request(ClientRequest::ReloadProfile(EmptyParams {}))
+            .await
+            .map(drop)
     }
 
     /// The server has gone: fail each wait, and close each session.
@@ -251,11 +243,6 @@ impl Client {
         self.server.send(message).is_ok()
     }
 
-    fn notify(&self, notification: ClientNotification) {
-        // A server that has gone runs no turn and no request.
-        _ = self.send(ClientMessage::Notification(notification));
-    }
-
     /// The id of the next request.
     fn next_request(&self) -> i64 {
         let mut state = self.state.borrow_mut();
@@ -268,22 +255,6 @@ impl Client {
         let id = RequestId::Number(self.next_request());
         // A server that has gone holds nothing for the client.
         _ = self.send(ClientMessage::Request(id, call));
-    }
-
-    /// Send `call`, and wait for its result. A drop of the wait cancels the request.
-    async fn request(&self, call: ClientRequest) -> Result<ServerResult, SessionsError> {
-        let (answer, answered) = oneshot::channel();
-        let id = self.next_request();
-        // The wait starts first, so the answer finds it.
-        self.state.borrow_mut().waiting.insert(id, answer);
-        let _waiting = Waiting { client: self, id };
-        if self.state.borrow().ended || !self.send(ClientMessage::Request(RequestId::Number(id), call)) {
-            self.state.borrow_mut().waiting.remove(&id);
-        }
-        match answered.await {
-            Ok(result) => result.map_err(Into::into),
-            Err(_) => Err("the server ended the connection".into()),
-        }
     }
 
     /// Handle one message of the server.
@@ -491,21 +462,28 @@ impl Client {
             .get(&session)
             .is_some_and(|known| known.held && known.mirror.last.is_some());
         self.state.borrow_mut().loading.insert(session, Vec::new());
-        let read = match tail {
-            0 if loaded => Ok(Vec::new()),
-            _ if loaded => self.events_before(session, None, tail).await,
-            _ => {
-                let params = LoadSessionParams {
-                    session_id: session,
-                    // The mirror needs the number of the last event, also when the view wants none.
-                    history: LoadHistory::Tail {
-                        limit: page_limit(tail.max(1)),
-                    },
-                };
-                // The events come with the snapshot.
-                let loaded = self.request(ClientRequest::LoadSession(params)).await;
-                loaded.map(|_| Vec::new())
-            }
+        let call = if loaded {
+            ClientRequest::ListEvents(ListEventsParams {
+                session_id: session,
+                before: None,
+                limit: page_limit(tail),
+            })
+        } else {
+            ClientRequest::LoadSession(LoadSessionParams {
+                session_id: session,
+                // The mirror needs the number of the last event, also when the view wants none.
+                history: LoadHistory::Tail {
+                    limit: page_limit(tail.max(1)),
+                },
+            })
+        };
+        let read = match call {
+            ClientRequest::ListEvents(_) if tail == 0 => Ok(Vec::new()),
+            call => self.request(call).await.map(|result| match result {
+                ServerResult::ListEvents(page) => page.events,
+                // The events of a load come with the snapshot.
+                _ => Vec::new(),
+            }),
         };
         let mut state = self.state.borrow_mut();
         let came = state.loading.remove(&session).unwrap_or_default();
@@ -541,36 +519,32 @@ fn page_limit(limit: usize) -> u32 {
 
 #[async_trait(?Send)]
 impl Sessions for Client {
-    async fn create(&self, settings: SessionSettings, parent: Option<SessionId>) -> Result<SessionId, SessionsError> {
-        let id = answer!(self, NewSession(NewSessionParams { settings, parent }))?.session_id;
-        self.keep_created(id);
-        Ok(id)
-    }
-
-    async fn fork(&self, id: SessionId, through: Option<EventNumber>) -> Result<SessionId, SessionsError> {
-        let params = ForkSessionParams {
-            session_id: id,
-            through,
+    async fn request(&self, call: ClientRequest) -> Result<ServerResult, SessionsError> {
+        let (answer, answered) = oneshot::channel();
+        let id = self.next_request();
+        // The wait starts first, so the answer finds it.
+        self.state.borrow_mut().waiting.insert(id, answer);
+        let _waiting = Waiting { client: self, id };
+        if self.state.borrow().ended || !self.send(ClientMessage::Request(RequestId::Number(id), call)) {
+            self.state.borrow_mut().waiting.remove(&id);
+        }
+        let mut result = match answered.await {
+            Ok(result) => result?,
+            Err(_) => return Err("the server ended the connection".into()),
         };
-        let id = answer!(self, ForkSession(params))?.session_id;
-        self.keep_created(id);
-        Ok(id)
+        match &mut result {
+            ServerResult::NewSession(created) | ServerResult::ForkSession(created) => {
+                self.keep_created(created.session_id);
+            }
+            ServerResult::ListPlugins(listed) => self.add_failed_parts(listed),
+            _ => {}
+        }
+        Ok(result)
     }
 
-    async fn list(&self, params: ListSessionsParams) -> Result<ListSessionsResult, SessionsError> {
-        answer!(self, ListSessions(params))
-    }
-
-    async fn get(&self, id: SessionId) -> Result<SessionRow, SessionsError> {
-        answer!(self, GetSession(yuke_protocol::GetSessionParams { session_id: id }))
-    }
-
-    async fn remove(&self, id: SessionId) -> Result<(), SessionsError> {
-        answer!(
-            self,
-            RemoveSession(yuke_protocol::RemoveSessionParams { session_id: id })
-        )
-        .map(drop)
+    fn notify(&self, notification: ClientNotification) {
+        // A server that has gone runs no turn and no request.
+        _ = self.send(ClientMessage::Notification(notification));
     }
 
     async fn open(&self, id: SessionId, tail: usize, sink: ViewSink) -> Result<Box<dyn Any>, SessionsError> {
@@ -607,118 +581,6 @@ impl Sessions for Client {
         })
     }
 
-    async fn request_extension(&self, params: RequestExtensionParams) -> Result<serde_json::Value, SessionsError> {
-        let ExtensionResult(value) = answer!(self, RequestExtension(params))?;
-        Ok(value)
-    }
-
-    async fn events_before(
-        &self,
-        id: SessionId,
-        before: Option<EventNumber>,
-        limit: usize,
-    ) -> Result<Vec<StoredEvent>, SessionsError> {
-        let params = ListEventsParams {
-            session_id: id,
-            before,
-            limit: page_limit(limit),
-        };
-        Ok(answer!(self, ListEvents(params))?.events)
-    }
-
-    async fn input(&self, id: SessionId, input: Input) -> Result<InputId, SessionsError> {
-        if *input.source() != InputSource::User || input.kind() != InputKind::Message {
-            return Err("only the server part of a plugin can notify the model".into());
-        }
-        let model_content = (input.model_content() != input.content()).then(|| input.model_content().to_vec());
-        let params = InputParams {
-            session_id: id,
-            content: input.content().to_vec(),
-            model_content,
-        };
-        Ok(answer!(self, Input(params))?.input_id)
-    }
-
-    fn cancel(&self, id: SessionId) {
-        self.notify(ClientNotification::Cancel(SessionParams { session_id: id }));
-    }
-
-    fn background(&self, id: SessionId) {
-        self.notify(ClientNotification::Background(SessionParams { session_id: id }));
-    }
-
-    async fn idle(&self, id: SessionId) -> Result<(), SessionsError> {
-        answer!(self, WaitForIdle(SessionParams { session_id: id })).map(drop)
-    }
-
-    async fn set_settings(&self, id: SessionId, settings: SessionSettings) -> Result<(), SessionsError> {
-        let params = SetSettingsParams {
-            session_id: id,
-            settings,
-        };
-        answer!(self, SetSettings(params)).map(drop)
-    }
-
-    async fn rename(&self, id: SessionId, title: SessionTitle) -> Result<(), SessionsError> {
-        answer!(self, RenameSession(RenameSessionParams { session_id: id, title })).map(drop)
-    }
-
-    async fn put_blob(&self, id: SessionId, bytes: Vec<u8>) -> Result<Blob, SessionsError> {
-        answer!(
-            self,
-            PutBlob(PutBlobParams {
-                session_id: id,
-                data: bytes
-            })
-        )
-    }
-
-    async fn get_blob(&self, id: SessionId, blob: Blob) -> Result<Vec<u8>, SessionsError> {
-        Ok(answer!(self, GetBlob(GetBlobParams { session_id: id, blob }))?.data)
-    }
-
-    async fn remove_input(&self, id: SessionId, input_id: InputId) -> Result<bool, SessionsError> {
-        let params = RemoveInputParams {
-            session_id: id,
-            input_id,
-        };
-        Ok(answer!(self, RemoveInput(params))?.removed)
-    }
-
-    async fn respond(
-        &self,
-        id: SessionId,
-        interaction_id: InteractionId,
-        response: InteractionResponse,
-    ) -> Result<(), SessionsError> {
-        let params = InteractionRespondParams {
-            session_id: id,
-            interaction_id,
-            response,
-        };
-        answer!(self, InteractionRespond(params)).map(drop)
-    }
-
-    async fn stop_job(&self, id: SessionId, job_id: &str) -> Result<(), SessionsError> {
-        let params = StopJobParams {
-            session_id: id,
-            job_id: JobId(job_id.to_owned()),
-        };
-        answer!(self, StopJob(params)).map(drop)
-    }
-
-    async fn close(&self, id: SessionId) -> Result<(), SessionsError> {
-        answer!(self, CloseSession(SessionParams { session_id: id })).map(drop)
-    }
-
-    async fn catalog(&self, all: bool) -> Result<ListCatalogResult, SessionsError> {
-        answer!(self, ListCatalog(ListCatalogParams { all }))
-    }
-
-    async fn login(&self, provider: String) -> Result<LoginResult, SessionsError> {
-        answer!(self, Login(LoginParams { provider }))
-    }
-
     async fn wait_for_login(&self, id: LoginId) -> Result<LoginOutcome, SessionsError> {
         let ended = {
             let mut state = self.state.borrow_mut();
@@ -735,72 +597,5 @@ impl Sessions for Client {
             }
         };
         ended.await.map_err(|_| "the server ended the connection".into())
-    }
-
-    fn cancel_login(&self, id: LoginId) {
-        // The login ended, so it has nothing to stop.
-        self.post(ClientRequest::CancelLogin(CancelLoginParams { login_id: id }));
-    }
-
-    async fn mcp_login(&self, id: SessionId, server: String) -> Result<McpLoginResult, SessionsError> {
-        answer!(self, McpLogin(McpLoginParams { session_id: id, server }))
-    }
-
-    async fn complete_mcp_login(&self, id: LoginId, redirect_url: &str) -> Result<(), SessionsError> {
-        let params = McpCompleteLoginParams {
-            login_id: id,
-            redirect_url: redirect_url.to_owned(),
-        };
-        answer!(self, McpCompleteLogin(params)).map(drop)
-    }
-
-    async fn mcp_logout(&self, id: SessionId, server: String) -> Result<(), SessionsError> {
-        answer!(self, McpLogout(McpLogoutParams { session_id: id, server })).map(drop)
-    }
-
-    async fn set_api_key(&self, params: SetApiKeyParams) -> Result<(), SessionsError> {
-        answer!(self, SetApiKey(params)).map(drop)
-    }
-
-    async fn logout(&self, provider: String) -> Result<(), SessionsError> {
-        answer!(self, Logout(LogoutParams { provider })).map(drop)
-    }
-
-    async fn list_plugins(&self) -> Result<ListPluginsResult, SessionsError> {
-        let mut listed = answer!(self, ListPlugins(EmptyParams {}))?;
-        let state = self.state.borrow();
-        for plugin in &mut listed.plugins {
-            let failure = plugin.name.as_ref().and_then(|name| state.failed_parts.get(name));
-            if let Some(error) = failure
-                && matches!(plugin.load, PluginLoad::Loaded { .. })
-            {
-                plugin.load = PluginLoad::Failed { error: error.clone() };
-            }
-        }
-        Ok(listed)
-    }
-
-    async fn sync_plugins(&self) -> Result<SyncPluginsResult, SessionsError> {
-        answer!(self, SyncPlugins(EmptyParams {}))
-    }
-
-    async fn check_plugins(&self, params: CheckPluginsParams) -> Result<CheckPluginsResult, SessionsError> {
-        answer!(self, CheckPlugins(params))
-    }
-
-    async fn apply_plugins(&self, params: ApplyPluginsParams) -> Result<(), SessionsError> {
-        answer!(self, ApplyPlugins(params)).map(drop)
-    }
-
-    async fn find_plugins(&self, params: FindPluginsParams) -> Result<FindPluginsResult, SessionsError> {
-        answer!(self, FindPlugins(params))
-    }
-
-    async fn add_plugins(&self, params: AddPluginsParams) -> Result<AddPluginsResult, SessionsError> {
-        answer!(self, AddPlugins(params))
-    }
-
-    async fn remove_plugin(&self, params: RemovePluginParams) -> Result<(), SessionsError> {
-        answer!(self, RemovePlugin(params)).map(drop)
     }
 }

@@ -90,46 +90,15 @@ fn no_sessions<T>() -> Result<T, crate::SessionsError> {
 
 #[async_trait::async_trait(?Send)]
 impl crate::Sessions for NoSessions {
-    async fn request_extension(
+    async fn request(
         &self,
-        _: yuke_protocol::RequestExtensionParams,
-    ) -> Result<serde_json::Value, crate::SessionsError> {
+        _: yuke_protocol::ClientRequest,
+    ) -> Result<yuke_protocol::ServerResult, crate::SessionsError> {
         no_sessions()
-    }
-    async fn create(
-        &self,
-        _: yuke_protocol::SessionSettings,
-        _: Option<yuke_protocol::SessionId>,
-    ) -> Result<yuke_protocol::SessionId, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn fork(
-        &self,
-        _: yuke_protocol::SessionId,
-        _: Option<yuke_protocol::EventNumber>,
-    ) -> Result<yuke_protocol::SessionId, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn list(
-        &self,
-        _: yuke_protocol::ListSessionsParams,
-    ) -> Result<yuke_protocol::ListSessionsResult, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn rename(
-        &self,
-        _id: yuke_protocol::SessionId,
-        _title: yuke_protocol::SessionTitle,
-    ) -> Result<(), crate::SessionsError> {
-        Err("no sessions".into())
     }
 
-    async fn get(&self, _: yuke_protocol::SessionId) -> Result<yuke_protocol::SessionRow, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn remove(&self, _: yuke_protocol::SessionId) -> Result<(), crate::SessionsError> {
-        no_sessions()
-    }
+    fn notify(&self, _: yuke_protocol::ClientNotification) {}
+
     async fn open(
         &self,
         _: yuke_protocol::SessionId,
@@ -138,124 +107,9 @@ impl crate::Sessions for NoSessions {
     ) -> Result<Box<dyn Any>, crate::SessionsError> {
         no_sessions()
     }
+
     fn watch_facts(&self, _: crate::FactSink) -> Box<dyn Any> {
         Box::new(())
-    }
-    async fn events_before(
-        &self,
-        _: yuke_protocol::SessionId,
-        _: Option<yuke_protocol::EventNumber>,
-        _: usize,
-    ) -> Result<Vec<yuke_protocol::StoredEvent>, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn input(
-        &self,
-        _: yuke_protocol::SessionId,
-        _: yuke_protocol::Input,
-    ) -> Result<yuke_protocol::InputId, crate::SessionsError> {
-        no_sessions()
-    }
-    fn cancel(&self, _: yuke_protocol::SessionId) {}
-    fn background(&self, _: yuke_protocol::SessionId) {}
-    async fn idle(&self, _: yuke_protocol::SessionId) -> Result<(), crate::SessionsError> {
-        no_sessions()
-    }
-    async fn set_settings(
-        &self,
-        _: yuke_protocol::SessionId,
-        _: yuke_protocol::SessionSettings,
-    ) -> Result<(), crate::SessionsError> {
-        no_sessions()
-    }
-    async fn put_blob(&self, _: yuke_protocol::SessionId, _: Vec<u8>) -> Result<yuke_ai::Blob, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn get_blob(&self, _: yuke_protocol::SessionId, _: yuke_ai::Blob) -> Result<Vec<u8>, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn remove_input(
-        &self,
-        _: yuke_protocol::SessionId,
-        _: yuke_protocol::InputId,
-    ) -> Result<bool, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn respond(
-        &self,
-        _: yuke_protocol::SessionId,
-        _: yuke_protocol::InteractionId,
-        _: yuke_protocol::InteractionResponse,
-    ) -> Result<(), crate::SessionsError> {
-        no_sessions()
-    }
-    async fn stop_job(&self, _: yuke_protocol::SessionId, _: &str) -> Result<(), crate::SessionsError> {
-        no_sessions()
-    }
-    async fn close(&self, _: yuke_protocol::SessionId) -> Result<(), crate::SessionsError> {
-        no_sessions()
-    }
-    async fn list_plugins(&self) -> Result<yuke_protocol::ListPluginsResult, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn sync_plugins(&self) -> Result<yuke_protocol::SyncPluginsResult, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn check_plugins(
-        &self,
-        _: yuke_protocol::CheckPluginsParams,
-    ) -> Result<yuke_protocol::CheckPluginsResult, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn apply_plugins(&self, _: yuke_protocol::ApplyPluginsParams) -> Result<(), crate::SessionsError> {
-        no_sessions()
-    }
-    async fn find_plugins(
-        &self,
-        _: yuke_protocol::FindPluginsParams,
-    ) -> Result<yuke_protocol::FindPluginsResult, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn add_plugins(
-        &self,
-        _: yuke_protocol::AddPluginsParams,
-    ) -> Result<yuke_protocol::AddPluginsResult, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn remove_plugin(&self, _: yuke_protocol::RemovePluginParams) -> Result<(), crate::SessionsError> {
-        no_sessions()
-    }
-    async fn catalog(&self, _: bool) -> Result<yuke_protocol::ListCatalogResult, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn login(&self, _: String) -> Result<yuke_protocol::LoginResult, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn wait_for_login(
-        &self,
-        _: yuke_protocol::LoginId,
-    ) -> Result<yuke_protocol::LoginOutcome, crate::SessionsError> {
-        no_sessions()
-    }
-    fn cancel_login(&self, _: yuke_protocol::LoginId) {}
-    async fn mcp_login(
-        &self,
-        _: yuke_protocol::SessionId,
-        _: String,
-    ) -> Result<yuke_protocol::McpLoginResult, crate::SessionsError> {
-        no_sessions()
-    }
-    async fn complete_mcp_login(&self, _: yuke_protocol::LoginId, _: &str) -> Result<(), crate::SessionsError> {
-        no_sessions()
-    }
-    async fn mcp_logout(&self, _: yuke_protocol::SessionId, _: String) -> Result<(), crate::SessionsError> {
-        no_sessions()
-    }
-    async fn set_api_key(&self, _: yuke_protocol::SetApiKeyParams) -> Result<(), crate::SessionsError> {
-        no_sessions()
-    }
-    async fn logout(&self, _: String) -> Result<(), crate::SessionsError> {
-        no_sessions()
     }
 }
 
@@ -265,8 +119,8 @@ fn options(folder: &Path, processes: Rc<Processes>) -> Options {
         cache: folder.join("cache"),
         processes,
         models: Rc::new(NoModels),
-        sessions: Rc::new(NoSessions),
-        client: None,
+        server: Some(Rc::new(NoSessions)),
+        client: Some(Rc::new(NoSessions)),
         interrupt: crate::Interrupt::default(),
         http: Arc::new(yuke_http::Client::new(yuke_http::http::HeaderValue::from_static(
             "yuke-js-test",

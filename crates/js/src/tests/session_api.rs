@@ -7,11 +7,16 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use yuke_protocol::{
-    ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult, EventNumber, Input, InputId, InputKind, InputRemoved,
-    InputSource, InteractionClosed, InteractionId, InteractionRequested, InteractionResponse, Job, JobUpdate,
-    ListCatalogResult, ListPluginsResult, ListSessionsParams, ListSessionsResult, LiveUpdate, LoginId, LoginOutcome,
-    LoginResult, McpLoginResult, ModelReference, SessionId, SessionRow, SessionSettings, SessionSnapshot, SessionState,
-    SessionTitle, SessionUpdate, SetApiKeyParams, StateUpdate, StoredEvent, SyncPluginsResult,
+    AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CancelLoginParams, CheckPluginsParams, ClientNotification,
+    ClientRequest, EmptyParams, EmptyResult, FindPluginsParams, FindPluginsResult, ForkSessionParams, GetBlobParams,
+    GetBlobResult, GetSessionParams, Input, InputId, InputKind, InputParams, InputRemoved, InputResult, InputSource,
+    InteractionClosed, InteractionId, InteractionRequested, InteractionResponse, Job, JobUpdate, ListCatalogParams,
+    ListCatalogResult, ListEventsParams, ListEventsResult, ListPluginsResult, ListSessionsParams, ListSessionsResult,
+    LiveUpdate, LoginId, LoginOutcome, LoginParams, LoginResult, LogoutParams, McpCompleteLoginParams, McpLoginParams,
+    McpLoginResult, McpLogoutParams, ModelReference, PutBlobParams, RemoveInputParams, RemoveInputResult,
+    RemovePluginParams, RemoveSessionParams, RenameSessionParams, ServerResult, SessionId, SessionParams,
+    SessionResult, SessionSettings, SessionSnapshot, SessionState, SessionUpdate, SetApiKeyParams, SetSettingsParams,
+    StateUpdate, StopJobParams, SyncPluginsResult,
 };
 
 use super::{evaluate, folder, load_entry, options, write};
@@ -171,36 +176,238 @@ fn session() -> SessionId {
     SessionId::from_bytes([7; 16])
 }
 
+impl Scripted {
+    /// Record the input `input` of the session `id`, as the old requests did.
+    fn record_input(&self, id: SessionId, input: &Input) {
+        let source = match input.source() {
+            InputSource::User => "user".to_owned(),
+            InputSource::Plugin { name } => name.clone(),
+        };
+        self.record(format!(
+            "input {id} {source} {:?} {}",
+            input.kind(),
+            serde_json::to_string(input.model_content()).unwrap()
+        ));
+    }
+}
+
 #[async_trait::async_trait(?Send)]
 impl Sessions for Scripted {
-    async fn request_extension(
-        &self,
-        _params: yuke_protocol::RequestExtensionParams,
-    ) -> Result<serde_json::Value, SessionsError> {
-        Err("the script answers no plugin request".into())
-    }
-
-    async fn create(&self, _: SessionSettings, _: Option<SessionId>) -> Result<SessionId, SessionsError> {
-        Err("unused".into())
-    }
-    async fn fork(&self, id: SessionId, through: Option<EventNumber>) -> Result<SessionId, SessionsError> {
-        self.record(format!("fork {id} {through:?}"));
-        Ok(id)
-    }
-    async fn list(&self, params: ListSessionsParams) -> Result<ListSessionsResult, SessionsError> {
-        self.record(format!("list {:?}", params.limit));
-        Ok(ListSessionsResult {
-            sessions: Vec::new(),
-            next_cursor: None,
+    #[expect(clippy::too_many_lines, reason = "one short arm per request of the protocol")]
+    async fn request(&self, call: ClientRequest) -> Result<ServerResult, SessionsError> {
+        Ok(match call {
+            ClientRequest::ForkSession(ForkSessionParams {
+                session_id: id,
+                through,
+            }) => {
+                self.record(format!("fork {id} {through:?}"));
+                ServerResult::ForkSession(SessionResult { session_id: id })
+            }
+            ClientRequest::ListSessions(ListSessionsParams { limit, .. }) => {
+                self.record(format!("list {limit:?}"));
+                ServerResult::ListSessions(ListSessionsResult {
+                    sessions: Vec::new(),
+                    next_cursor: None,
+                })
+            }
+            ClientRequest::GetSession(GetSessionParams { session_id: id }) => {
+                return Err(format!("no session {id}").into());
+            }
+            ClientRequest::RemoveSession(RemoveSessionParams { session_id: id }) => {
+                self.record(format!("remove {id}"));
+                ServerResult::RemoveSession(EmptyResult {})
+            }
+            ClientRequest::ListEvents(ListEventsParams {
+                session_id: id,
+                before,
+                limit,
+            }) => {
+                self.record(format!("events {id} {before:?} {limit}"));
+                ServerResult::ListEvents(ListEventsResult { events: Vec::new() })
+            }
+            ClientRequest::Input(InputParams {
+                session_id: id,
+                content,
+                model_content,
+            }) => {
+                let input = Input::new(InputSource::User, InputKind::Message, content)?;
+                let input = match model_content {
+                    Some(model_content) => input.with_model_content(model_content)?,
+                    None => input,
+                };
+                self.record_input(id, &input);
+                ServerResult::Input(InputResult { input_id: InputId(3) })
+            }
+            ClientRequest::WaitForIdle(SessionParams { .. }) => {
+                // The reply must follow updates across several delivery batches.
+                let facts = self.facts.borrow_mut();
+                for sink in self.sinks.borrow_mut().iter() {
+                    for _ in 0..600 {
+                        for session_state in [SessionState::Running, SessionState::Idle] {
+                            let update = state(session_state);
+                            if let Some(fact) = facts.as_ref() {
+                                fact(Fact::Update {
+                                    session_id: session(),
+                                    update: Box::new(update.clone()),
+                                });
+                            }
+                            sink(ViewEvent::Update(update));
+                        }
+                    }
+                }
+                ServerResult::WaitForIdle(EmptyResult {})
+            }
+            ClientRequest::SetSettings(SetSettingsParams { .. }) => ServerResult::SetSettings(EmptyResult {}),
+            ClientRequest::RenameSession(RenameSessionParams { session_id: id, title }) => {
+                self.record(format!("rename {id} {title}"));
+                ServerResult::RenameSession(EmptyResult {})
+            }
+            ClientRequest::PutBlob(PutBlobParams {
+                session_id: id,
+                data: bytes,
+            }) => {
+                // The digest of the answer proves the bytes, so the record keeps their count.
+                self.record(format!("put blob {id} {}", bytes.len()));
+                ServerResult::PutBlob(yuke_agent::blob_of(&bytes))
+            }
+            ClientRequest::GetBlob(GetBlobParams { session_id: id, blob }) => {
+                self.record(format!("get blob {id} {}", blob.len));
+                ServerResult::GetBlob(GetBlobResult { data: vec![4, 5, 6] })
+            }
+            ClientRequest::RemoveInput(RemoveInputParams {
+                session_id: id,
+                input_id,
+            }) => {
+                self.record(format!("remove input {id} {}", input_id.0));
+                ServerResult::RemoveInput(RemoveInputResult { removed: false })
+            }
+            ClientRequest::InteractionRespond(_) => return Err("no open question 4".into()),
+            ClientRequest::StopJob(StopJobParams { session_id: id, job_id }) => {
+                self.record(format!("stop job {id} {}", job_id.0));
+                ServerResult::StopJob(EmptyResult {})
+            }
+            ClientRequest::CloseSession(SessionParams { session_id: id }) => {
+                self.record(format!("close {id}"));
+                for sink in self.sinks.borrow_mut().iter() {
+                    sink(ViewEvent::Closed);
+                }
+                ServerResult::CloseSession(EmptyResult {})
+            }
+            ClientRequest::ListCatalog(ListCatalogParams { all }) => {
+                self.record(format!("catalog {all}"));
+                ServerResult::ListCatalog(ListCatalogResult { providers: Vec::new() })
+            }
+            ClientRequest::Login(LoginParams { provider }) => {
+                self.record(format!("login {provider}"));
+                ServerResult::Login(LoginResult {
+                    login_id: LoginId(7),
+                    verification_url: "https://example.com/device".to_owned(),
+                    user_code: "CODE".to_owned(),
+                })
+            }
+            ClientRequest::CancelLogin(CancelLoginParams { login_id: id }) => {
+                self.record(format!("cancel login {}", id.0));
+                self.login_end.notify_one();
+                ServerResult::CancelLogin(EmptyResult {})
+            }
+            ClientRequest::McpLogin(McpLoginParams { session_id: id, server }) => {
+                self.record(format!("mcp login {id} {server}"));
+                ServerResult::McpLogin(McpLoginResult {
+                    login_id: LoginId(8),
+                    url: "https://example.com/authorize".to_owned(),
+                })
+            }
+            ClientRequest::McpCompleteLogin(McpCompleteLoginParams { login_id, redirect_url }) => {
+                self.record(format!("complete mcp login {} {redirect_url}", login_id.0));
+                if redirect_url == "bad" {
+                    return Err("not the redirect of this login".into());
+                }
+                ServerResult::McpCompleteLogin(EmptyResult {})
+            }
+            ClientRequest::McpLogout(McpLogoutParams { session_id: id, server }) => {
+                self.record(format!("mcp logout {id} {server}"));
+                ServerResult::McpLogout(EmptyResult {})
+            }
+            ClientRequest::SetApiKey(SetApiKeyParams { provider, api_key }) => {
+                self.record(format!("set api key {provider} {api_key}"));
+                ServerResult::SetApiKey(EmptyResult {})
+            }
+            ClientRequest::Logout(LogoutParams { provider }) => {
+                self.record(format!("logout {provider}"));
+                ServerResult::Logout(EmptyResult {})
+            }
+            ClientRequest::ListPlugins(EmptyParams {}) => {
+                self.record("plugins list".to_owned());
+                ServerResult::ListPlugins(ListPluginsResult {
+                    plugins: Vec::new(),
+                    failures: Vec::new(),
+                })
+            }
+            ClientRequest::SyncPlugins(EmptyParams {}) => {
+                self.record("plugins sync".to_owned());
+                ServerResult::SyncPlugins(SyncPluginsResult { written: true })
+            }
+            ClientRequest::CheckPlugins(CheckPluginsParams { target }) => {
+                self.record(format!("plugins check {target:?}"));
+                let _hold = Hold(Rc::clone(&self.released));
+                std::future::pending().await
+            }
+            ClientRequest::ApplyPlugins(ApplyPluginsParams { plugins }) => {
+                self.record(format!("plugins apply {}", plugins[0].commit));
+                ServerResult::ApplyPlugins(EmptyResult {})
+            }
+            ClientRequest::FindPlugins(FindPluginsParams { git }) => {
+                self.record(format!("plugins find {git}"));
+                ServerResult::FindPlugins(FindPluginsResult {
+                    plugins: vec![yuke_protocol::FoundPlugin {
+                        name: "clock".to_owned(),
+                        folder: Some("plugins/clock".to_owned()),
+                    }],
+                })
+            }
+            ClientRequest::AddPlugins(AddPluginsParams { git, names, .. }) => {
+                self.record(format!("plugins add {git} {names:?}"));
+                ServerResult::AddPlugins(AddPluginsResult {
+                    plugins: vec![yuke_protocol::AddedPlugin {
+                        name: "clock".to_owned(),
+                        commit: "c".repeat(40),
+                    }],
+                })
+            }
+            ClientRequest::RemovePlugin(RemovePluginParams { name }) => {
+                self.record(format!("plugins remove {name}"));
+                ServerResult::RemovePlugin(EmptyResult {})
+            }
+            ClientRequest::RequestExtension(_) => return Err("the script answers no plugin request".into()),
+            ClientRequest::NewSession(_)
+            | ClientRequest::UpdateCredential(_)
+            | ClientRequest::Initialize(_)
+            | ClientRequest::LoadSession(_)
+            | ClientRequest::UnsubscribeSession(_)
+            | ClientRequest::ServeExtensions(_)
+            | ClientRequest::ReloadProfile(_) => return Err("unused".into()),
         })
     }
-    async fn get(&self, id: SessionId) -> Result<SessionRow, SessionsError> {
-        Err(format!("no session {id}").into())
+
+    fn notify(&self, notification: ClientNotification) {
+        match notification {
+            ClientNotification::Cancel(SessionParams { session_id: id }) => {
+                if self.follow_up_on_cancel.replace(false) {
+                    self.send(
+                        0,
+                        SessionUpdate::Live(LiveUpdate::InputRemoved(InputRemoved { input_id: InputId(9) })),
+                    );
+                } else {
+                    self.record(format!("cancel {id}"));
+                }
+            }
+            ClientNotification::Background(SessionParams { session_id: id }) => {
+                self.record(format!("background {id}"));
+            }
+            ClientNotification::CancelRequest(_) => {}
+        }
     }
-    async fn remove(&self, id: SessionId) -> Result<(), SessionsError> {
-        self.record(format!("remove {id}"));
-        Ok(())
-    }
+
     async fn open(&self, id: SessionId, tail: usize, sink: ViewSink) -> Result<Box<dyn Any>, SessionsError> {
         self.record(format!("open {id} {tail}"));
         sink(ViewEvent::Snapshot(SessionSnapshot {
@@ -213,192 +420,21 @@ impl Sessions for Scripted {
         self.sinks.borrow_mut().push(sink);
         Ok(Box::new(Hold(Rc::clone(&self.released))))
     }
+
     fn watch_facts(&self, sink: FactSink) -> Box<dyn Any> {
         *self.facts.borrow_mut() = Some(sink);
         Box::new(())
     }
-    async fn events_before(
-        &self,
-        id: SessionId,
-        before: Option<EventNumber>,
-        limit: usize,
-    ) -> Result<Vec<StoredEvent>, SessionsError> {
-        self.record(format!("events {id} {before:?} {limit}"));
-        Ok(Vec::new())
-    }
-    async fn input(&self, id: SessionId, input: Input) -> Result<InputId, SessionsError> {
-        let source = match input.source() {
-            InputSource::User => "user".to_owned(),
-            InputSource::Plugin { name } => name.clone(),
-        };
-        self.record(format!(
-            "input {id} {source} {:?} {}",
-            input.kind(),
-            serde_json::to_string(input.model_content()).unwrap()
-        ));
+
+    async fn notify_model(&self, id: SessionId, input: Input) -> Result<InputId, SessionsError> {
+        self.record_input(id, &input);
         Ok(InputId(3))
     }
-    fn background(&self, id: SessionId) {
-        self.record(format!("background {id}"));
-    }
-    fn cancel(&self, id: SessionId) {
-        if self.follow_up_on_cancel.replace(false) {
-            self.send(
-                0,
-                SessionUpdate::Live(LiveUpdate::InputRemoved(InputRemoved { input_id: InputId(9) })),
-            );
-        } else {
-            self.record(format!("cancel {id}"));
-        }
-    }
-    async fn idle(&self, _: SessionId) -> Result<(), SessionsError> {
-        // The reply must follow updates across several delivery batches.
-        let facts = self.facts.borrow_mut();
-        for sink in self.sinks.borrow_mut().iter() {
-            for _ in 0..600 {
-                for session_state in [SessionState::Running, SessionState::Idle] {
-                    let update = state(session_state);
-                    if let Some(fact) = facts.as_ref() {
-                        fact(Fact::Update {
-                            session_id: session(),
-                            update: Box::new(update.clone()),
-                        });
-                    }
-                    sink(ViewEvent::Update(update));
-                }
-            }
-        }
-        Ok(())
-    }
-    async fn set_settings(&self, _: SessionId, _: SessionSettings) -> Result<(), SessionsError> {
-        Ok(())
-    }
-    async fn rename(&self, id: SessionId, title: SessionTitle) -> Result<(), SessionsError> {
-        self.record(format!("rename {id} {title}"));
-        Ok(())
-    }
-    async fn put_blob(&self, id: SessionId, bytes: Vec<u8>) -> Result<yuke_ai::Blob, SessionsError> {
-        // The digest of the answer proves the bytes, so the record keeps their count.
-        self.record(format!("put blob {id} {}", bytes.len()));
-        Ok(yuke_agent::blob_of(&bytes))
-    }
-    async fn get_blob(&self, id: SessionId, blob: yuke_ai::Blob) -> Result<Vec<u8>, SessionsError> {
-        self.record(format!("get blob {id} {}", blob.len));
-        Ok(vec![4, 5, 6])
-    }
-    async fn remove_input(&self, id: SessionId, input_id: InputId) -> Result<bool, SessionsError> {
-        self.record(format!("remove input {id} {}", input_id.0));
-        Ok(false)
-    }
-    async fn respond(&self, _: SessionId, _: InteractionId, _: InteractionResponse) -> Result<(), SessionsError> {
-        Err("no open question 4".into())
-    }
-    async fn stop_job(&self, id: SessionId, job: &str) -> Result<(), SessionsError> {
-        self.record(format!("stop job {id} {job}"));
-        Ok(())
-    }
-    async fn close(&self, id: SessionId) -> Result<(), SessionsError> {
-        self.record(format!("close {id}"));
-        for sink in self.sinks.borrow_mut().iter() {
-            sink(ViewEvent::Closed);
-        }
-        Ok(())
-    }
-    async fn catalog(&self, all: bool) -> Result<ListCatalogResult, SessionsError> {
-        self.record(format!("catalog {all}"));
-        Ok(ListCatalogResult { providers: Vec::new() })
-    }
-    async fn login(&self, provider: String) -> Result<LoginResult, SessionsError> {
-        self.record(format!("login {provider}"));
-        Ok(LoginResult {
-            login_id: LoginId(7),
-            verification_url: "https://example.com/device".to_owned(),
-            user_code: "CODE".to_owned(),
-        })
-    }
+
     async fn wait_for_login(&self, id: LoginId) -> Result<LoginOutcome, SessionsError> {
         self.record(format!("wait for login {}", id.0));
         self.login_end.notified().await;
         Ok(LoginOutcome::Cancelled)
-    }
-    fn cancel_login(&self, id: LoginId) {
-        self.record(format!("cancel login {}", id.0));
-        self.login_end.notify_one();
-    }
-    async fn mcp_login(&self, id: SessionId, server: String) -> Result<McpLoginResult, SessionsError> {
-        self.record(format!("mcp login {id} {server}"));
-        Ok(McpLoginResult {
-            login_id: LoginId(8),
-            url: "https://example.com/authorize".to_owned(),
-        })
-    }
-    async fn complete_mcp_login(&self, id: LoginId, redirect_url: &str) -> Result<(), SessionsError> {
-        self.record(format!("complete mcp login {} {redirect_url}", id.0));
-        if redirect_url == "bad" {
-            return Err("not the redirect of this login".into());
-        }
-        Ok(())
-    }
-    async fn mcp_logout(&self, id: SessionId, server: String) -> Result<(), SessionsError> {
-        self.record(format!("mcp logout {id} {server}"));
-        Ok(())
-    }
-    async fn set_api_key(&self, params: SetApiKeyParams) -> Result<(), SessionsError> {
-        self.record(format!("set api key {} {}", params.provider, params.api_key));
-        Ok(())
-    }
-    async fn logout(&self, provider: String) -> Result<(), SessionsError> {
-        self.record(format!("logout {provider}"));
-        Ok(())
-    }
-    async fn list_plugins(&self) -> Result<ListPluginsResult, SessionsError> {
-        self.record("plugins list".to_owned());
-        Ok(ListPluginsResult {
-            plugins: Vec::new(),
-            failures: Vec::new(),
-        })
-    }
-    async fn sync_plugins(&self) -> Result<SyncPluginsResult, SessionsError> {
-        self.record("plugins sync".to_owned());
-        Ok(SyncPluginsResult { written: true })
-    }
-    /// A check that never ends. Its drop ends a hold, so a test sees the cancel of its task.
-    async fn check_plugins(&self, params: CheckPluginsParams) -> Result<CheckPluginsResult, SessionsError> {
-        self.record(format!("plugins check {:?}", params.target));
-        let _hold = Hold(Rc::clone(&self.released));
-        std::future::pending().await
-    }
-    async fn apply_plugins(&self, params: ApplyPluginsParams) -> Result<(), SessionsError> {
-        self.record(format!("plugins apply {}", params.plugins[0].commit));
-        Ok(())
-    }
-    async fn find_plugins(
-        &self,
-        params: yuke_protocol::FindPluginsParams,
-    ) -> Result<yuke_protocol::FindPluginsResult, SessionsError> {
-        self.record(format!("plugins find {}", params.git));
-        Ok(yuke_protocol::FindPluginsResult {
-            plugins: vec![yuke_protocol::FoundPlugin {
-                name: "clock".to_owned(),
-                folder: Some("plugins/clock".to_owned()),
-            }],
-        })
-    }
-    async fn add_plugins(
-        &self,
-        params: yuke_protocol::AddPluginsParams,
-    ) -> Result<yuke_protocol::AddPluginsResult, SessionsError> {
-        self.record(format!("plugins add {} {:?}", params.git, params.names));
-        Ok(yuke_protocol::AddPluginsResult {
-            plugins: vec![yuke_protocol::AddedPlugin {
-                name: "clock".to_owned(),
-                commit: "c".repeat(40),
-            }],
-        })
-    }
-    async fn remove_plugin(&self, params: yuke_protocol::RemovePluginParams) -> Result<(), SessionsError> {
-        self.record(format!("plugins remove {}", params.name));
-        Ok(())
     }
 }
 
@@ -408,8 +444,8 @@ async fn started(name: &str, scripted: &Rc<Scripted>) -> Runtime {
     let folder = folder(name);
     let processes = Rc::new(Processes::new(folder.join("processes")));
     let (runtime, _reports) = Runtime::start(crate::Options {
-        sessions: Rc::clone(scripted) as Rc<dyn Sessions>,
-        client: None,
+        server: Some(Rc::clone(scripted) as Rc<dyn Sessions>),
+        client: Some(Rc::clone(scripted) as Rc<dyn Sessions>),
         interrupt: crate::Interrupt::default(),
         // The plugin of the test reaches the credentials and the plugin manager, as the bundled plugins do.
         internal_imports: true,
@@ -707,8 +743,9 @@ async fn the_requests_reach_the_consumer_with_the_arguments_of_the_plugin() {
              handle.cancelTurn();
              handle.moveJobsToBackground();
              await sessions.rename(id, '  renamed   session ');
-             await sessions.fork(id);
-             await sessions.events(id, {{ limit: 3 }});
+             await sessions.fork(id, {{ sessionId: 'ignored' }});
+             await sessions.events(id, {{ sessionId: 'ignored', limit: 3 }});
+             await sessions.events(id, {{ limit: 2 ** 32 }});
              await sessions.list();
              await catalog.list();
              await auth.setApiKey('opencode', 'the-key');
@@ -744,6 +781,7 @@ async fn the_requests_reach_the_consumer_with_the_arguments_of_the_plugin() {
             format!("rename {id} renamed session"),
             format!("fork {id} None"),
             format!("events {id} None 3"),
+            format!("events {id} None 4294967295"),
             "list None".to_owned(),
             "catalog false".to_owned(),
             "set api key opencode the-key".to_owned(),

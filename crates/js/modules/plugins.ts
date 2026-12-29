@@ -71,6 +71,7 @@ export interface Services {
 /**
  * The sessions of yuke. A session that a plugin creates is an ordinary session: each client can load it and send it
  * input. A session with a parent stays out of the default list. A failed request rejects with an `Error` that tells why.
+ * Its `code` is the code of the protocol, such as -32002 for an unknown session.
  */
 export interface Sessions {
   /**

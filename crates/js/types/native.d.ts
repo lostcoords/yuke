@@ -4,42 +4,16 @@
 declare module "yuke:internal/native" {
   import type { HostEvents } from "yuke:plugins";
   import type {
-    AddPluginsParams,
-    AddPluginsResult,
-    ApplyPluginsParams,
     Blob,
-    Block,
-    CheckPluginsParams,
-    CheckPluginsResult,
-    EventNumber,
     ExtensionEventParams,
-    FindPluginsParams,
-    FindPluginsResult,
     InputId,
-    InteractionId,
-    InteractionResponse,
-    JobId,
-    ListCatalogResult,
-    ListPluginsResult,
-    ListSessionsParams,
-    ListSessionsResult,
     LoginId,
     LoginOutcome,
-    LoginResult,
-    McpLoginResult,
     NoticeLevel,
     NoticeParams,
-    RemovePluginParams,
-    RequestExtensionParams,
     SessionId,
-    SessionRow,
-    SessionSettings,
     SessionSnapshot,
-    SessionTitle,
     SessionUpdate,
-    SetApiKeyParams,
-    StoredEvent,
-    SyncPluginsResult,
   } from "yuke:protocol";
   import type { Frame, ModelRequest, TestCallResult } from "yuke:test";
   import type { ObjectSchema, ToolDisplayHints, ToolExecuteResult, ToolMedia } from "yuke:tools";
@@ -566,72 +540,40 @@ declare module "yuke:internal/native" {
     | { readonly kind: "snapshot"; readonly snapshot: SessionSnapshot }
     | { readonly kind: "update"; readonly update: SessionUpdate }
     | "closed";
+  type ClientNotification = import("../../protocol/bindings/ClientNotification.ts").ClientNotification;
+  type ClientRequest = import("../../protocol/bindings/ClientRequest.ts").ClientRequest;
+  export type ClientRequestResults = import("../../protocol/bindings/ClientRequestResults.ts").ClientRequestResults;
+  /** The params of the request `M`. */
+  export type ParamsOf<M> = Extract<ClientRequest, { method: M }>["params"];
   /** The session functions of one part of the plugins. */
   export interface SessionNatives {
+    /** Make one request of the protocol. Cancel ends the wait. Some requests can still finish. */
+    readonly request: <K extends keyof ClientRequestResults>(call: {
+      readonly method: K;
+      readonly params: ParamsOf<K>;
+    }) => Operation<ClientRequestResults[K]>;
+    readonly notify: (notification: ClientNotification) => void;
+    /** Send a notification of `plugin`: the user sees `display`, and the model reads `text`. A terminal part cannot. */
+    readonly notifyModel: (id: SessionId, plugin: string, display: string, text: string) => Operation<InputId>;
+    /** Wait for the end of a login that this part started. */
+    readonly waitForLogin: (id: LoginId) => Operation<LoginOutcome>;
+    /** The request `blob/put` without the base64 of its JSON. */
+    readonly putBlob: (id: SessionId, bytes: Uint8Array) => Operation<Blob>;
+    /** The request `blob/get` without the base64 of its JSON. */
+    readonly getBlob: (params: ParamsOf<"blob/get">) => Operation<Uint8Array>;
     /** Open the session `id` when it is not open, hold it, and watch it as the view `key` with its last `tail` events. */
-    readonly sessionsOpen: (request: readonly [key: number, id: SessionId, tail: number]) => Promise<void>;
+    readonly sessionsOpen: (key: number, id: SessionId, tail: number) => Operation<undefined>;
     /** End the hold and the view `key`. */
     readonly sessionsRelease: (key: number) => void;
-    readonly sessionsRemove: (id: SessionId) => Promise<null>;
-    readonly sessionsRename: (request: readonly [id: SessionId, title: SessionTitle]) => Promise<null>;
     /** Watch the facts of `event` as the watch `key`. The open sessions come first, as `session.opened` facts. */
     readonly factsWatch: (key: number, event: string) => void;
-    readonly sessionsCreate: (
-      request: readonly [settings: SessionSettings, parent: SessionId | undefined],
-    ) => Promise<SessionId>;
-    readonly sessionsFork: (request: readonly [id: SessionId, through: EventNumber | undefined]) => Promise<SessionId>;
-    readonly sessionsList: (params: ListSessionsParams) => Promise<ListSessionsResult>;
-    readonly sessionsGet: (id: SessionId) => Promise<SessionRow>;
     /** End the watch `key`. */
     readonly factsRelease: (key: number) => void;
-    readonly sessionsEvents: (
-      request: readonly [id: SessionId, before: EventNumber | undefined, limit: number],
-    ) => Promise<StoredEvent[]>;
-    /** Send `content` as a message of the user. The model reads `modelContent` in place of `content` when it is set. */
-    readonly sessionInput: (
-      request: readonly [id: SessionId, content: readonly Block[], modelContent: readonly Block[] | undefined],
-    ) => Promise<InputId>;
-    /** Send a notification of `plugin`: the user sees `display`, and the model reads `text`. */
-    readonly sessionNotify: (
-      request: readonly [id: SessionId, plugin: string, display: string, text: string],
-    ) => Promise<InputId>;
-    readonly sessionSetSettings: (request: readonly [id: SessionId, settings: SessionSettings]) => Promise<null>;
-    readonly sessionStopJob: (request: readonly [id: SessionId, jobId: JobId]) => Promise<null>;
-    readonly sessionRemoveInput: (request: readonly [id: SessionId, inputId: InputId]) => Promise<boolean>;
-    readonly sessionRespond: (
-      request: readonly [id: SessionId, interactionId: InteractionId, response: InteractionResponse],
-    ) => Promise<null>;
-    /** Save `bytes` in the store of session `id`. */
-    readonly sessionPutBlob: (id: SessionId, bytes: Uint8Array) => Promise<Blob>;
-    readonly sessionIdle: (id: SessionId) => Promise<null>;
-    /** The bytes of `blob` in the store of the session `id`. */
-    readonly sessionGetBlob: (id: SessionId, blob: Blob) => Promise<Uint8Array>;
-    readonly sessionClose: (id: SessionId) => Promise<null>;
-    readonly sessionCancel: (id: SessionId) => void;
-    readonly sessionBackground: (id: SessionId) => void;
-    readonly mcpLogin: (request: readonly [id: SessionId, server: string]) => Promise<McpLoginResult>;
-    readonly mcpLogout: (request: readonly [id: SessionId, server: string]) => Promise<void>;
-    readonly pluginsList: (nothing: null) => Promise<ListPluginsResult>;
-    readonly pluginsSync: (nothing: null) => Operation<SyncPluginsResult>;
-    readonly pluginsRemove: (params: RemovePluginParams) => Promise<null>;
-    readonly mcpCompleteLogin: (request: readonly [id: LoginId, redirectUrl: string]) => Promise<void>;
-    readonly pluginsCheck: (params: CheckPluginsParams) => Operation<CheckPluginsResult>;
-    readonly pluginsFind: (params: FindPluginsParams) => Operation<FindPluginsResult>;
-    readonly pluginsApply: (params: ApplyPluginsParams) => Promise<null>;
-    readonly catalogList: (all: boolean) => Promise<ListCatalogResult>;
-    /** Send a request to the server part of a plugin. The cancel aborts its handler. */
-    readonly extensionRequest: (params: RequestExtensionParams) => Operation<unknown>;
-    readonly pluginsAdd: (params: AddPluginsParams) => Operation<AddPluginsResult>;
-    readonly authLogin: (provider: string) => Promise<LoginResult>;
-    readonly authWaitForLogin: (id: LoginId) => Promise<LoginOutcome>;
-    readonly authSetApiKey: (params: SetApiKeyParams) => Promise<void>;
-    readonly cancelLogin: (id: LoginId) => void;
-    readonly authLogout: (provider: string) => Promise<void>;
   }
   /** The functions of the server parts: they call the app. */
-  export const serverSessions: SessionNatives;
+  export const serverSessions: SessionNatives | undefined;
   /** The functions of the terminal parts: they go through the client of the server. */
-  export const clientSessions: SessionNatives;
+  export const clientSessions: SessionNatives | undefined;
   /** Settles after the listeners of the views and of the facts got each event so far. */
   export function delivered(): Promise<void>;
   /** Deliver the events of the views of this runtime to `deliver` with each view key. Call it once. */

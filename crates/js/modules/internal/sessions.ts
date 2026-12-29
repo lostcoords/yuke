@@ -5,9 +5,11 @@ import { underStop } from "yuke:internal/events";
 import { failureOf } from "yuke:internal/failure";
 import { Listeners } from "yuke:internal/listeners";
 import {
+  type ClientRequestResults,
   clientSessions,
   type ViewEvent as NativeViewEvent,
   notify,
+  type ParamsOf,
   type SessionNatives,
   serverSessions,
   sessionsListen,
@@ -81,7 +83,24 @@ function follow(live: LiveState, update: Frozen<SessionUpdate>): void {
 /** The part of a plugin: the server part reaches the app, and the terminal part is a client of the server. */
 export type Part = "server" | "tui";
 
-const nativesOf = (part: Part): SessionNatives => (part === "server" ? serverSessions : clientSessions);
+/** Give the requested part, or the active client or server for a bundled command. */
+export function nativesOf(part?: Part): SessionNatives {
+  const natives =
+    part === "server" ? serverSessions : part === "tui" ? clientSessions : (clientSessions ?? serverSessions);
+  if (natives === undefined) throw new Error(`no ${part ?? "session"} host in this runtime`);
+  return natives;
+}
+
+/**
+ * Make the request `method` with `params`. The call is async, so params that the native refuses
+ * reject the promise.
+ */
+const send = async <K extends keyof ClientRequestResults>(
+  natives: SessionNatives,
+  method: K,
+  params: ParamsOf<K>,
+  signal?: AbortSignal,
+) => await underStop(signal, () => natives.request({ method, params }));
 
 /** The route of each view of this runtime, by its key. */
 const routes = new Map<number, Route>();
@@ -151,13 +170,12 @@ function dropStates(id: SessionId): void {
 
 /** The server part of the plugin `plugin`, for its terminal part, until `signal` aborts. */
 export function serverOf(plugin: string, signal: AbortSignal): PluginServer {
-  const natives = clientSessions;
   return {
     async request(request, data, options) {
       const stop = options?.signal === undefined ? signal : AbortSignal.any([signal, options.signal]);
       const params = { extension: plugin, request, data: data ?? null };
       const target = options?.sessionId === undefined ? params : { ...params, sessionId: options.sessionId };
-      return await underStop(stop, () => natives.extensionRequest(target));
+      return await send(nativesOf("tui"), "extension/request", target, stop);
     },
     state: (sessionId) => states.get(sessionId)?.get(plugin),
     addStateListener(listener) {
@@ -211,7 +229,7 @@ async function open(
   };
   routes.set(key, route);
   try {
-    await natives.sessionsOpen([key, id, options.tail]);
+    await natives.sessionsOpen(key, id, options.tail).promise;
     ended.signal.throwIfAborted();
   } catch (error) {
     end(error);
@@ -228,21 +246,24 @@ async function open(
     signal: ended.signal,
     async sendMessage(message) {
       live();
-      return natives.sessionInput([id, message.content, message.modelContent]);
+      const { content, modelContent } = message;
+      const params = { sessionId: id, content: [...content] };
+      const sent = modelContent === undefined ? params : { ...params, modelContent: [...modelContent] };
+      return (await send(natives, "session/input", sent)).inputId;
     },
     async notifyModel(notification) {
       live();
-      return natives.sessionNotify([id, plugin, notification.display, notification.text]);
+      return natives.notifyModel(id, plugin, notification.display, notification.text).promise;
     },
     close,
     [Symbol.dispose]: close,
     cancelTurn() {
       live();
-      natives.sessionCancel(id);
+      natives.notify({ method: "session/cancel", params: { sessionId: id } });
     },
     moveJobsToBackground() {
       live();
-      natives.sessionBackground(id);
+      natives.notify({ method: "session/background", params: { sessionId: id } });
     },
     canMoveJobsToBackground() {
       live();
@@ -250,27 +271,27 @@ async function open(
     },
     async waitForIdle() {
       live();
-      await natives.sessionIdle(id);
+      await send(natives, "session/waitForIdle", { sessionId: id });
     },
     async setSettings(settings) {
       live();
-      await natives.sessionSetSettings([id, settings]);
+      await send(natives, "session/setSettings", { ...settings, sessionId: id });
     },
     async putBlob(bytes) {
       live();
-      return await natives.sessionPutBlob(id, bytes);
+      return await natives.putBlob(id, bytes).promise;
     },
     async getBlob(blob) {
       live();
-      return await natives.sessionGetBlob(id, blob);
+      return await natives.getBlob({ sessionId: id, blob }).promise;
     },
     async removeInput(inputId) {
       live();
-      return await natives.sessionRemoveInput([id, inputId]);
+      return (await send(natives, "session/removeInput", { sessionId: id, inputId })).removed;
     },
     async respond(interactionId, response) {
       live();
-      await natives.sessionRespond([id, interactionId, response]);
+      await send(natives, "interaction/respond", { sessionId: id, interactionId, response });
     },
     jobs() {
       live();
@@ -278,7 +299,7 @@ async function open(
     },
     async stopJob(jobId) {
       live();
-      await natives.sessionStopJob([id, jobId]);
+      await send(natives, "job/stop", { sessionId: id, jobId });
     },
     mcpServers() {
       live();
@@ -291,28 +312,34 @@ async function open(
 export function sessionsOf(part: Part, plugin: string, signal: AbortSignal): Sessions {
   const natives = nativesOf(part);
   return {
-    // Each request is async, so an argument that the native refuses rejects the promise and throws at no call.
-    create: async (settings, options) => await natives.sessionsCreate([settings, options?.parent]),
-    fork: async (id, options) => await natives.sessionsFork([id, options?.through]),
-    list: async (params) => await natives.sessionsList(params ?? {}),
-    get: async (id) => await natives.sessionsGet(id),
+    async create(settings, options) {
+      const params = { ...options, model: settings.model, settings: settings.settings, folder: settings.folder };
+      return (await send(natives, "session/new", params)).sessionId;
+    },
+    fork: async (id, options) => (await send(natives, "session/fork", { ...options, sessionId: id })).sessionId,
+    list: (params) => send(natives, "session/list", params ?? {}),
+    get: (id) => send(natives, "session/get", { sessionId: id }),
     async rename(id, title) {
-      await natives.sessionsRename([id, title]);
+      await send(natives, "session/rename", { sessionId: id, title });
     },
     async remove(id) {
-      await natives.sessionsRemove(id);
+      await send(natives, "session/remove", { sessionId: id });
     },
     open: (id, options) => open(natives, plugin, signal, id, options),
-    events: async (id, page) => await natives.sessionsEvents([id, page.before, page.limit]),
+    events: async (id, page) =>
+      (await send(natives, "session/events", { ...page, sessionId: id, limit: Math.min(page.limit, 0xff_ff_ff_ff) }))
+        .events,
     async closeForAll(id) {
-      await natives.sessionClose(id);
+      await send(natives, "session/close", { sessionId: id });
     },
   } satisfies Sessions;
 }
 
 /** The catalog of the providers and their models, for the part `part`. */
 export function catalogOf(part: Part): Catalog {
-  return { list: async (options) => await nativesOf(part).catalogList(options?.all === true) } satisfies Catalog;
+  return {
+    list: (options) => send(nativesOf(part), "catalog/list", { all: options?.all === true }),
+  } satisfies Catalog;
 }
 
 /** A device login that has started. The user opens the URL and enters the code. */
@@ -394,20 +421,20 @@ export interface PluginManager {
   readonly remove: (name: string) => Promise<void>;
 }
 
-/** The bundled plugins that use the logins and the plugin manager are terminal parts. */
-const natives = clientSessions;
-
 /**
  * Cancel the login `loginId` when `signal` aborts, or at once when it aborted already. Give the memoized wait for its end.
  * The ids of the logins of providers and of MCP servers come from one counter, so one cancel and one wait serve both.
  */
 function watchLogin(signal: AbortSignal | undefined, loginId: number): () => Promise<LoginOutcome> {
-  const cancel = () => natives.cancelLogin(loginId);
+  const cancel = (): void => {
+    // A login that ended has nothing to stop.
+    send(nativesOf(), "login/cancel", { loginId }).catch(() => {});
+  };
   if (signal?.aborted) cancel();
   else signal?.addEventListener("abort", cancel, { once: true });
   let end: Promise<LoginOutcome> | undefined;
   return () => {
-    end ??= natives.authWaitForLogin(loginId);
+    end ??= nativesOf().waitForLogin(loginId).promise;
     return end;
   };
 }
@@ -417,15 +444,19 @@ export const auth: Auth = {
   async login(provider, options) {
     const signal = options?.signal;
     signal?.throwIfAborted();
-    const started = await natives.authLogin(provider);
+    const started = await send(nativesOf(), "auth/login", { provider });
     return {
       verificationUrl: started.verificationUrl,
       userCode: started.userCode,
       waitForEnd: watchLogin(signal, started.loginId),
     };
   },
-  setApiKey: (provider, apiKey) => natives.authSetApiKey({ provider, apiKey }),
-  logout: (provider) => natives.authLogout(provider),
+  async setApiKey(provider, apiKey) {
+    await send(nativesOf(), "auth/setApiKey", { provider, apiKey });
+  },
+  async logout(provider) {
+    await send(nativesOf(), "auth/logout", { provider });
+  },
 } satisfies Auth;
 
 /** The logins of the MCP servers. */
@@ -433,27 +464,31 @@ export const mcp: McpLogins = {
   async login(sessionId, server, options) {
     const signal = options?.signal;
     signal?.throwIfAborted();
-    const started = await natives.mcpLogin([sessionId, server]);
+    const started = await send(nativesOf(), "mcp/login", { sessionId, server });
     return {
       url: started.url,
-      complete: (redirectUrl) => natives.mcpCompleteLogin([started.loginId, redirectUrl]),
+      async complete(redirectUrl) {
+        await send(nativesOf(), "mcp/completeLogin", { loginId: started.loginId, redirectUrl });
+      },
       waitForEnd: watchLogin(signal, started.loginId),
     };
   },
-  logout: (sessionId, server) => natives.mcpLogout([sessionId, server]),
+  async logout(sessionId, server) {
+    await send(nativesOf(), "mcp/logout", { sessionId, server });
+  },
 } satisfies McpLogins;
 
 /** The plugin manager of the profile. */
 export const plugins: PluginManager = {
-  list: () => natives.pluginsList(null),
-  sync: (options) => underStop(options?.signal, () => natives.pluginsSync(null)),
-  check: (target, options) => underStop(options?.signal, () => natives.pluginsCheck({ target })),
+  list: () => send(nativesOf(), "plugin/list", {}),
+  sync: (options) => send(nativesOf(), "plugin/sync", {}, options?.signal),
+  check: (target, options) => send(nativesOf(), "plugin/check", { target }, options?.signal),
   async apply(entries) {
-    await natives.pluginsApply({ plugins: [...entries] });
+    await send(nativesOf(), "plugin/apply", { plugins: [...entries] });
   },
-  find: (params, options) => underStop(options?.signal, () => natives.pluginsFind(params)),
-  add: (params, options) => underStop(options?.signal, () => natives.pluginsAdd(params)),
+  find: (params, options) => send(nativesOf(), "plugin/find", params, options?.signal),
+  add: (params, options) => send(nativesOf(), "plugin/add", params, options?.signal),
   async remove(name) {
-    await natives.pluginsRemove({ name });
+    await send(nativesOf(), "plugin/remove", { name });
   },
 } satisfies PluginManager;

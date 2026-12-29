@@ -7,6 +7,7 @@ mod facts;
 mod live;
 mod models;
 mod plugin_sessions;
+mod requests;
 mod sessions;
 mod test_host;
 mod trust;
@@ -36,12 +37,10 @@ use yuke_engine::{CancellationToken, CredentialSource, ModelAccess, Timer, chain
 use yuke_js::{Options, PluginCode, PluginFailure, Processes, Report, Runtime, ServerLoad, ServerParts};
 use yuke_mcp::{LoginError, PendingLogin, Servers};
 use yuke_protocol::{
-    AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult, EmptyParams,
-    ExtensionRequestParams, FailedPlugin, FindPluginsParams, FindPluginsResult, InteractionId, JobId,
-    ListCatalogResult, ListPluginsResult, LoginFinishedParams, LoginId, LoginOutcome, LoginResult,
-    McpLoginFinishedParams, McpLoginResult, ModelReference, NoticeLevel, NoticeParams, ProviderCredential,
-    ProviderState, ResponseError, ServerNotification, SessionEvent, SessionId, SessionSettings, StoredEvent,
-    SyncPluginsResult, UpdateCredentialParams,
+    EmptyParams, ExtensionRequestParams, FailedPlugin, InteractionId, JobId, ListCatalogResult, ListPluginsResult,
+    LoginFinishedParams, LoginId, LoginOutcome, LoginResult, McpLoginFinishedParams, McpLoginResult, ModelReference,
+    NoticeLevel, NoticeParams, ProviderCredential, ProviderState, ResponseError, ServerNotification, SessionEvent,
+    SessionId, SessionSettings, StoredEvent, UpdateCredentialParams,
 };
 use yuke_store::FileStore;
 
@@ -50,6 +49,7 @@ pub(crate) use self::live::{Audience, View};
 use self::models::PluginModels;
 pub(crate) use self::models::ServerOnly;
 use self::plugin_sessions::PluginSessions;
+pub(crate) use self::requests::Caller;
 pub(crate) use self::sessions::{Attachment, GRACE, SessionService};
 pub(crate) use self::test_host::{TestPlace, TestSetup};
 pub(crate) use self::unsaved::Unsaved;
@@ -430,7 +430,7 @@ impl Shared {
                     }
                 }
             };
-            // A client of `auth/login` learns the end from the notification.
+            // A server part of a plugin learns the end from the receiver, and a client from the notification.
             _ = end.send(outcome.clone());
             {
                 let mut pending = shared.pending_logins.borrow_mut();
@@ -476,8 +476,8 @@ impl Shared {
         Ok(())
     }
 
-    /// Start the login of the MCP server `server` of session `session`, and give its page and a receiver of its end. A
-    /// login in progress of the same server ends as cancelled first. A task waits for the end of the login, and it
+    /// Start the login of the MCP server `server` of session `session`, and give its page and a receiver of its end.
+    /// A login in progress of the same server ends as cancelled first. A task waits for the end of the login, and it
     /// sends `mcp/loginFinished`.
     ///
     /// # Errors
@@ -509,7 +509,7 @@ impl Shared {
                     error: error.to_string(),
                 },
             };
-            // A plugin learns the end from the receiver, and a client from the notification.
+            // A server part of a plugin learns the end from the receiver, and a client from the notification.
             _ = end.send(outcome.clone());
             shared.mcp_logins.borrow_mut().remove(&login_id);
             let finished = McpLoginFinishedParams {
@@ -621,56 +621,6 @@ impl Shared {
         let bundled = bundled.map(|(name, error)| FailedPlugin { name, error });
         let failures = bundled.chain(plugins.iter().filter_map(plugins::failure_of)).collect();
         Ok(ListPluginsResult { plugins, failures })
-    }
-
-    /// Install the locked commits and lock the new Git plugins, for `plugin/sync`.
-    pub(crate) async fn sync_plugins(&self) -> Result<SyncPluginsResult, AppError> {
-        plugins::manager::sync(&self.machine.paths, false, &|_| {})
-            .await
-            .map_err(AppError::from)
-    }
-
-    /// The new commits of the Git plugins of the target, for `plugin/check`.
-    pub(crate) async fn check_plugins(&self, params: CheckPluginsParams) -> Result<CheckPluginsResult, AppError> {
-        plugins::manager::check(&self.machine.paths, &params.target, &|_| {})
-            .await
-            .map_err(AppError::from)
-    }
-
-    /// Write the new commits of changes into `plugins.lock`, for `plugin/apply`.
-    pub(crate) async fn apply_plugins(&self, params: ApplyPluginsParams) -> Result<(), AppError> {
-        plugins::manager::apply(&self.machine.paths, &params.plugins)
-            .await
-            .map_err(AppError::from)
-    }
-
-    /// The plugins of a Git repository, for `plugin/find`.
-    pub(crate) async fn find_plugins(&self, params: FindPluginsParams) -> Result<FindPluginsResult, AppError> {
-        let plugins = plugins::manager::find(&self.machine.paths, &params.git)
-            .await
-            .map_err(AppError::from)?;
-        Ok(FindPluginsResult { plugins })
-    }
-
-    /// Add plugins of a Git repository to `config.json`, and install and lock them, for `plugin/add`.
-    pub(crate) async fn add_plugins(&self, params: AddPluginsParams) -> Result<AddPluginsResult, AppError> {
-        let plugins = plugins::manager::add(
-            &self.machine.paths,
-            &params.git,
-            &params.names,
-            params.reference.as_deref(),
-            &|_| {},
-        )
-        .await
-        .map_err(AppError::from)?;
-        Ok(AddPluginsResult { plugins })
-    }
-
-    /// Remove a plugin from `config.json` and `plugins.lock`, for `plugin/remove`.
-    pub(crate) async fn remove_plugin(&self, params: yuke_protocol::RemovePluginParams) -> Result<(), AppError> {
-        plugins::manager::remove(&self.machine.paths, &params.name)
-            .await
-            .map_err(AppError::from)
     }
 
     /// The plugin folders now.
@@ -1039,6 +989,7 @@ impl App {
     }
 
     /// The parts that the open sessions share: the logins, the credentials, and the plugin manager calls.
+    #[cfg(test)]
     pub(crate) fn shared(&self) -> &Rc<Shared> {
         &self.shared
     }
@@ -1103,6 +1054,41 @@ pub(crate) enum AppError {
     Store(StoreError),
     /// A part of yuke failed. The text tells why.
     Internal(String),
+}
+
+/// The response error of a refusal or a failure of the app.
+impl From<AppError> for ResponseError {
+    fn from(error: AppError) -> ResponseError {
+        let code = match &error {
+            AppError::NotOpen(_) => ResponseError::SESSION_NOT_FOUND,
+            AppError::Invalid(_) => ResponseError::INVALID_PARAMS,
+            AppError::Open(_) => ResponseError::SESSION_OPEN,
+            AppError::Busy => ResponseError::TURN_ACTIVE,
+            AppError::Changing(_) | AppError::Reloading => ResponseError::TRY_AGAIN,
+            AppError::Stopped => ResponseError::STOPPING,
+            AppError::NoJob(_) => ResponseError::JOB_NOT_FOUND,
+            AppError::NoInteraction(_) => ResponseError::INTERACTION_NOT_FOUND,
+            AppError::NoLogin(_) => ResponseError::LOGIN_NOT_FOUND,
+            AppError::NoBlob => ResponseError::BLOB_NOT_FOUND,
+            AppError::NoExtension(_) => ResponseError::METHOD_NOT_FOUND,
+            AppError::ExtensionOwned(_) => ResponseError::EXTENSION_OWNED,
+            AppError::Cancelled => ResponseError::REQUEST_CANCELLED,
+            AppError::NotInitialized => ResponseError::NOT_INITIALIZED,
+            AppError::Extension(_) => ResponseError::EXTENSION_FAILED,
+            AppError::Store(error) => match error {
+                StoreError::NotFound => ResponseError::SESSION_NOT_FOUND,
+                StoreError::Owned => ResponseError::SESSION_OWNED,
+                StoreError::NotACompletedTurn | StoreError::InputNotPending(_) => ResponseError::INVALID_PARAMS,
+                StoreError::Failed(_) => ResponseError::INTERNAL_ERROR,
+            },
+            AppError::Internal(_) => ResponseError::INTERNAL_ERROR,
+        };
+        ResponseError {
+            code,
+            message: chain_text(&error),
+            data: None,
+        }
+    }
 }
 
 impl From<LoginError> for AppError {
@@ -1175,11 +1161,10 @@ async fn start_server_engine(shared: &Rc<Shared>, sessions: &Rc<SessionService>)
         cache: test.map_or_else(|| shared.machine.paths.typescript_cache(), |test| test.cache.clone()),
         processes: Rc::clone(&shared.processes),
         models: Rc::new(PluginModels(Rc::clone(shared))),
-        sessions: Rc::new(PluginSessions {
+        server: Some(Rc::new(PluginSessions {
             login_ends: RefCell::default(),
             service: Rc::downgrade(sessions),
-            shared: Rc::clone(shared),
-        }),
+        })),
         client: test.map(|test| Rc::clone(&test.client)),
         http: Arc::clone(&shared.machine.http),
         interface: None,

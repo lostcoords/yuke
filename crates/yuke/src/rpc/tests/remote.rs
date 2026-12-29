@@ -1,7 +1,10 @@
 //! The client of the terminal interface on the server of another process: the connection of `yuke --connect`.
 
 use yuke_js::{Sessions, ViewEvent};
-use yuke_protocol::{LiveUpdate, ModelUpdate, PluginLoad, ServerNotification, SessionUpdate};
+use yuke_protocol::{
+    ClientNotification, ClientRequest, EmptyParams, InputParams, LiveUpdate, ModelUpdate, PluginLoad,
+    ServerNotification, SessionParams, SessionUpdate,
+};
 
 use super::*;
 use crate::rpc::client::Client as LocalClient;
@@ -79,7 +82,7 @@ async fn a_client_that_joins_during_an_answer_sees_its_text_and_its_cancel_reach
         Some(ViewEvent::Snapshot(snapshot)) => text_of(&snapshot.updates),
         other => panic!("{other:?}"),
     };
-    second.cancel(id);
+    second.notify(ClientNotification::Cancel(SessionParams { session_id: id }));
     first.until(is_idle).await;
 
     assert_eq!(shown, "Hello from the turn");
@@ -137,7 +140,8 @@ async fn the_end_of_the_server_ends_the_connection_and_fails_each_request() {
         ended.starts_with(&format!("the server at {} ended", path.display())),
         "{ended}"
     );
-    assert!(client.list_plugins().await.is_err() && remote.list_plugins().await.is_err());
+    let listed = client.request(ClientRequest::ListPlugins(EmptyParams {}));
+    assert!(listed.await.is_err() && remote.list_plugins().await.is_err());
     tokio::time::timeout(Duration::from_secs(5), async {
         drop(client);
         remote.finish().await;
@@ -162,10 +166,15 @@ async fn the_last_message_of_a_client_reaches_the_server_before_the_end_of_the_c
     )
     .unwrap();
     let id: SessionId = serde_json::from_value(session).unwrap();
+    let call = ClientRequest::Input(InputParams {
+        session_id: id,
+        content: input.content().to_vec(),
+        model_content: (input.model_content() != input.content()).then(|| input.model_content().to_vec()),
+    });
     // The quit comes before the answer of the request.
     tokio::select! {
         biased;
-        _ = second.input(id, input) => panic!("the answer came"),
+        _ = second.request(call) => panic!("the answer came"),
         () = std::future::ready(()) => {}
     }
     drop(second);

@@ -131,7 +131,7 @@ pub(crate) fn install(
 ) -> rquickjs::Result<()> {
     let object = Object::new(ctx.clone())?;
     let queue = delivery::Queue::new(ctx, &object, reports.clone())?;
-    sessions::add(ctx, &object, &options.sessions, options.client.as_ref())?;
+    sessions::add(ctx, &object, options.server.as_ref(), options.client.as_ref())?;
     term::add(ctx, &object, frames)?;
     ai::add(ctx, &object, &options.models)?;
     fs::add(ctx, &object)?;

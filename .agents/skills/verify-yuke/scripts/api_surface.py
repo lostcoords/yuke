@@ -161,7 +161,7 @@ def emit_declarations(crate: Path, output: Path) -> dict[str, str]:
             "paths": {"yuke:*": [str(crate / "modules" / "*.ts")]},
         },
         "include": [str(crate / "modules" / f"{name}.ts") for name in PUBLIC_SOURCES]
-        + [str(crate / "types" / "*.d.ts")],
+        + [str(path) for path in (crate / "types").glob("*.d.ts") if path.name != "native.d.ts"],
     }))
     result = subprocess.run(["tsc", "-p", str(configuration)], capture_output=True, text=True)
     declarations = {}

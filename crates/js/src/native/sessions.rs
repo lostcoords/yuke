@@ -1,31 +1,25 @@
-//! The session functions of the native module: the requests of `ctx.get("sessions")`, `ctx.get("catalog")`, and the
-//! credentials and the plugin manager of `yuke:internal/sessions`. The queue delivers host view events and host facts
-//! and resolves the asynchronous request promises. Facts that start in JavaScript go to listeners at once.
+//! The session functions of the native module: the requests of the protocol, the views, and the facts. The queue delivers
+//! the events of the host and resolves the promises. Facts that start in JavaScript go to listeners at once.
 
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::future::Future;
 use std::rc::Rc;
 
-use rquickjs::{Ctx, Function, Object, Promise, TypedArray};
-use serde::de::DeserializeOwned;
+use rquickjs::{Ctx, Function, IntoJs, Object, TypedArray};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
-use yuke_ai::Block;
 use yuke_engine::chain_text;
 use yuke_protocol::{
-    ApplyPluginsParams, CheckPluginsParams, EventNumber, Input, InputId, InputKind, InputSource, InteractionId,
-    InteractionResponse, ListSessionsParams, LoginId, RequestExtensionParams, ResponseError, SessionId,
-    SessionSettings, SessionTitle, SetApiKeyParams,
+    ClientNotification, ClientRequest, GetBlobParams, Input, LoginId, PutBlobParams, ResponseError, ServerResult,
+    SessionId,
 };
 
+use super::Operation;
 use super::delivery::{Delivery, Queue};
-use super::{Operation, cancelled};
 use crate::error::{ErrorClass, throw};
 use crate::native::fs::Bytes;
 use crate::sessions::{FactSink, Sessions, SessionsError, ViewEvent};
-
 use crate::tools::Json;
 
 /// The JSON of an event for JavaScript: `{ kind: "snapshot", snapshot }`, `{ kind: "update", update }`, or `"closed"`.
@@ -51,71 +45,142 @@ impl Serialize for ViewEvent {
 }
 
 /// Add `delivered()`, and the session functions of each part of the plugins to `object`, the export object of the native
-/// module: `serverSessions` with `sessions`, and `clientSessions` with `client`, or with `sessions` without one.
+/// module: `serverSessions` with `server`, and `clientSessions` with `client`. A part that the engine does not run has
+/// `undefined`.
 pub(super) fn add<'js>(
     ctx: &Ctx<'js>,
     object: &Object<'js>,
-    sessions: &Rc<dyn Sessions>,
+    server: Option<&Rc<dyn Sessions>>,
     client: Option<&Rc<dyn Sessions>>,
 ) -> rquickjs::Result<()> {
     object.set(
         "delivered",
         Function::new(ctx.clone(), |ctx: Ctx<'js>| {
-            let (promise, _abort) = Queue::of(&ctx).request(&ctx, async {}, |_, _| Ok(()))?;
-            Ok::<_, rquickjs::Error>(promise)
+            Ok::<_, rquickjs::Error>(start(&ctx, async { Ok(()) })?.promise)
         })?,
     )?;
-    object.set("serverSessions", functions(ctx, sessions)?)?;
-    object.set("clientSessions", functions(ctx, client.unwrap_or(sessions))?)
+    object.set(
+        "serverSessions",
+        server.map(|sessions| functions(ctx, sessions)).transpose()?,
+    )?;
+    object.set(
+        "clientSessions",
+        client.map(|sessions| functions(ctx, sessions)).transpose()?,
+    )
 }
 
-/// The session functions for `sessions`. Each request runs as a local task, so a request that JavaScript stops awaiting
-/// still ends.
+/// Run `request` as a local task, so a request that JavaScript stops awaiting still ends. The `cancel` of the operation
+/// drops the task.
+fn start<'js, T: IntoJs<'js> + 'static>(
+    ctx: &Ctx<'js>,
+    request: impl Future<Output = Result<T, SessionsError>> + 'static,
+) -> rquickjs::Result<Operation<'js>> {
+    Queue::of(ctx).request(ctx, request, |ctx, result| result.map_err(|error| failure(ctx, &error)))
+}
+
+/// The session functions for `sessions`.
 fn functions<'js>(ctx: &Ctx<'js>, sessions: &Rc<dyn Sessions>) -> rquickjs::Result<Object<'js>> {
     let object = Object::new(ctx.clone())?;
-    // The hold and the view of each open handle, by its key. The drop of an entry ends both.
-    let held: Rc<RefCell<HashMap<u32, Box<dyn Any>>>> = Rc::default();
-
     add_facts(ctx, &object, sessions)?;
+    add_views(ctx, &object, sessions)?;
 
-    let (open_sessions, open_held) = (Rc::clone(sessions), Rc::clone(&held));
+    let calls = Rc::clone(sessions);
+    object.set(
+        "request",
+        Function::new(ctx.clone(), move |ctx: Ctx<'js>, call: Json<ClientRequest>| {
+            let sessions = Rc::clone(&calls);
+            start(&ctx, async move { sessions.request(call.0).await.map(Json) })
+        })?,
+    )?;
+    let calls = Rc::clone(sessions);
+    object.set(
+        "notify",
+        Function::new(ctx.clone(), move |notification: Json<ClientNotification>| {
+            calls.notify(notification.0);
+        })?,
+    )?;
+    let calls = Rc::clone(sessions);
+    object.set(
+        "notifyModel",
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>, id: Json<SessionId>, plugin: String, display: String, text: String| {
+                let sessions = Rc::clone(&calls);
+                let input = Input::notification(&plugin, Some(&display), &text);
+                start(&ctx, async move { sessions.notify_model(id.0, input).await.map(Json) })
+            },
+        )?,
+    )?;
+    let calls = Rc::clone(sessions);
+    object.set(
+        "waitForLogin",
+        Function::new(ctx.clone(), move |ctx: Ctx<'js>, id: Json<LoginId>| {
+            let sessions = Rc::clone(&calls);
+            start(&ctx, async move { sessions.wait_for_login(id.0).await.map(Json) })
+        })?,
+    )?;
+    // The bytes of a blob cross as a `Uint8Array`, not as the base64 of the JSON.
+    let calls = Rc::clone(sessions);
+    object.set(
+        "putBlob",
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>, id: Json<SessionId>, bytes: TypedArray<'js, u8>| {
+                let params = PutBlobParams {
+                    session_id: id.0,
+                    data: crate::bytes::copy(&bytes)?,
+                };
+                let sessions = Rc::clone(&calls);
+                start(&ctx, async move {
+                    sessions.request(ClientRequest::PutBlob(params)).await.map(Json)
+                })
+            },
+        )?,
+    )?;
+    let calls = Rc::clone(sessions);
+    object.set(
+        "getBlob",
+        Function::new(ctx.clone(), move |ctx: Ctx<'js>, params: Json<GetBlobParams>| {
+            let sessions = Rc::clone(&calls);
+            start(&ctx, async move {
+                match sessions.request(ClientRequest::GetBlob(params.0)).await? {
+                    ServerResult::GetBlob(blob) => Ok(Bytes(blob.data)),
+                    _ => Err("the answer has no bytes".into()),
+                }
+            })
+        })?,
+    )?;
+    Ok(object)
+}
+
+/// Add `sessionsOpen(key, id, tail)` and `sessionsRelease(key)` for the hold and the view of each handle.
+fn add_views<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn Sessions>) -> rquickjs::Result<()> {
+    // The drop of an entry ends the hold and the view.
+    let held: Rc<RefCell<HashMap<u32, Box<dyn Any>>>> = Rc::default();
+    let (sessions, opened) = (Rc::clone(sessions), Rc::clone(&held));
     object.set(
         "sessionsOpen",
         Function::new(
             ctx.clone(),
-            move |ctx: Ctx<'js>, arguments: Json<(u32, SessionId, usize)>| -> rquickjs::Result<Promise<'js>> {
-                let (key, id, tail) = arguments.0;
-                let (sessions, held) = (Rc::clone(&open_sessions), Rc::clone(&open_held));
-                let queue = Queue::of(&ctx);
-                let sender = queue.sender.clone();
+            move |ctx: Ctx<'js>, key: u32, id: Json<SessionId>, tail: usize| {
+                let (sessions, held) = (Rc::clone(&sessions), Rc::clone(&opened));
+                let sender = Queue::of(&ctx).sender;
                 let sink = Rc::new(move |event| {
                     // The engine stopped, so it takes no more events.
                     _ = sender.send(Delivery::View(key, Box::new(event)));
                 });
-                let (promise, _abort) = queue.request(
-                    &ctx,
-                    async move { sessions.open(id, tail, sink).await },
-                    move |ctx, result| {
-                        let guard = joined(ctx, result)?;
-                        held.borrow_mut().insert(key, guard);
-                        Ok(())
-                    },
-                )?;
-                Ok(promise)
+                start(&ctx, async move {
+                    let guard = sessions.open(id.0, tail, sink).await?;
+                    held.borrow_mut().insert(key, guard);
+                    Ok(())
+                })
             },
         )?,
     )?;
     object.set(
         "sessionsRelease",
-        Function::new(ctx.clone(), move |key: u32| {
-            // The drop ends the hold and the view.
-            drop(held.borrow_mut().remove(&key));
-        })?,
-    )?;
-
-    add_requests(&object, sessions)?;
-    add_calls(ctx, &object, sessions)?;
-    Ok(object)
+        Function::new(ctx.clone(), move |key: u32| drop(held.borrow_mut().remove(&key)))?,
+    )
 }
 
 /// Add `factsWatch(key, event)` and `factsRelease(key)` for the facts of `ctx.addListener`. Each key is one watch that
@@ -143,253 +208,6 @@ fn add_facts<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn Sessio
     )
 }
 
-/// Add the asynchronous requests, which run as local tasks.
-fn add_requests(object: &Object<'_>, sessions: &Rc<dyn Sessions>) -> rquickjs::Result<()> {
-    add_put_blob(object, sessions)?;
-    add_get_blob(object, sessions)?;
-    let request = Requests {
-        sessions: Rc::clone(sessions),
-    };
-    request.add(
-        object,
-        "sessionsCreate",
-        |sessions, (settings, parent): (SessionSettings, Option<SessionId>)| async move {
-            sessions.create(settings, parent).await
-        },
-    )?;
-    request.add(
-        object,
-        "sessionsFork",
-        |sessions, (id, through): (SessionId, Option<EventNumber>)| async move { sessions.fork(id, through).await },
-    )?;
-    request.add(
-        object,
-        "sessionsList",
-        |sessions, params: ListSessionsParams| async move { sessions.list(params).await },
-    )?;
-    request.add(object, "sessionsGet", |sessions, id: SessionId| async move {
-        sessions.get(id).await
-    })?;
-    request.add(object, "sessionsRemove", |sessions, id: SessionId| async move {
-        sessions.remove(id).await
-    })?;
-    request.add(
-        object,
-        "sessionsEvents",
-        |sessions, (id, before, limit): (SessionId, Option<EventNumber>, usize)| async move {
-            sessions.events_before(id, before, limit).await
-        },
-    )?;
-    request.add(
-        object,
-        "sessionInput",
-        |sessions, (id, content, model_content): (SessionId, Vec<Block>, Option<Vec<Block>>)| async move {
-            let input = Input::new(InputSource::User, InputKind::Message, content)?;
-            let input = match model_content {
-                Some(model_content) => input.with_model_content(model_content)?,
-                None => input,
-            };
-            sessions.input(id, input).await
-        },
-    )?;
-    request.add(
-        object,
-        "sessionNotify",
-        |sessions, (id, plugin, display, text): (SessionId, String, String, String)| async move {
-            sessions
-                .input(id, Input::notification(&plugin, Some(&display), &text))
-                .await
-        },
-    )?;
-    request.add(object, "sessionIdle", |sessions, id: SessionId| async move {
-        sessions.idle(id).await
-    })?;
-    request.add(
-        object,
-        "sessionSetSettings",
-        |sessions, (id, settings): (SessionId, SessionSettings)| async move { sessions.set_settings(id, settings).await },
-    )?;
-    request.add(
-        object,
-        "sessionsRename",
-        |sessions, (id, title): (SessionId, SessionTitle)| async move { sessions.rename(id, title).await },
-    )?;
-    request.add(
-        object,
-        "sessionRemoveInput",
-        |sessions, (id, input_id): (SessionId, InputId)| async move { sessions.remove_input(id, input_id).await },
-    )?;
-    request.add(
-        object,
-        "sessionStopJob",
-        |sessions, (id, job_id): (SessionId, String)| async move { sessions.stop_job(id, &job_id).await },
-    )?;
-    request.add(
-        object,
-        "sessionRespond",
-        |sessions, (id, interaction_id, response): (SessionId, InteractionId, InteractionResponse)| async move {
-            sessions.respond(id, interaction_id, response).await
-        },
-    )?;
-    request.add(object, "sessionClose", |sessions, id: SessionId| async move {
-        sessions.close(id).await
-    })?;
-    request.add(object, "catalogList", |sessions, all: bool| async move {
-        sessions.catalog(all).await
-    })?;
-    request.add_operation(
-        object,
-        "extensionRequest",
-        |sessions, params: RequestExtensionParams| async move { sessions.request_extension(params).await },
-    )?;
-    add_credential_requests(&request, object)?;
-    add_plugin_requests(&request, object)
-}
-
-/// Add the requests of the credentials and of the MCP logins of `yuke:internal/sessions`.
-fn add_credential_requests(request: &Requests, object: &Object<'_>) -> rquickjs::Result<()> {
-    request.add(object, "authLogin", |sessions, provider: String| async move {
-        sessions.login(provider).await
-    })?;
-    request.add(object, "authWaitForLogin", |sessions, id: LoginId| async move {
-        sessions.wait_for_login(id).await
-    })?;
-    request.add(
-        object,
-        "authSetApiKey",
-        |sessions, params: SetApiKeyParams| async move { sessions.set_api_key(params).await },
-    )?;
-    request.add(object, "authLogout", |sessions, provider: String| async move {
-        sessions.logout(provider).await
-    })?;
-    request.add(
-        object,
-        "mcpLogin",
-        |sessions, (id, server): (SessionId, String)| async move { sessions.mcp_login(id, server).await },
-    )?;
-    request.add(
-        object,
-        "mcpCompleteLogin",
-        |sessions, (id, redirect_url): (LoginId, String)| async move {
-            sessions.complete_mcp_login(id, &redirect_url).await
-        },
-    )?;
-    request.add(
-        object,
-        "mcpLogout",
-        |sessions, (id, server): (SessionId, String)| async move { sessions.mcp_logout(id, server).await },
-    )?;
-    Ok(())
-}
-
-/// Add the requests of the plugin manager of `yuke:internal/sessions`. A sync, a check, and an add fetch, so each one
-/// answers an operation.
-fn add_plugin_requests(request: &Requests, object: &Object<'_>) -> rquickjs::Result<()> {
-    request.add(object, "pluginsList", |sessions, (): ()| async move {
-        sessions.list_plugins().await
-    })?;
-    request.add_operation(object, "pluginsSync", |sessions, (): ()| async move {
-        sessions.sync_plugins().await
-    })?;
-    request.add_operation(
-        object,
-        "pluginsCheck",
-        |sessions, params: CheckPluginsParams| async move { sessions.check_plugins(params).await },
-    )?;
-    request.add(
-        object,
-        "pluginsApply",
-        |sessions, params: ApplyPluginsParams| async move { sessions.apply_plugins(params).await },
-    )?;
-    request.add_operation(
-        object,
-        "pluginsFind",
-        |sessions, params: yuke_protocol::FindPluginsParams| async move { sessions.find_plugins(params).await },
-    )?;
-    request.add_operation(
-        object,
-        "pluginsAdd",
-        |sessions, params: yuke_protocol::AddPluginsParams| async move { sessions.add_plugins(params).await },
-    )?;
-    request.add(
-        object,
-        "pluginsRemove",
-        |sessions, params: yuke_protocol::RemovePluginParams| async move { sessions.remove_plugin(params).await },
-    )?;
-
-    Ok(())
-}
-
-/// Add the calls without an answer.
-fn add_calls<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn Sessions>) -> rquickjs::Result<()> {
-    let calls = Rc::clone(sessions);
-    object.set(
-        "sessionCancel",
-        Function::new(ctx.clone(), move |id: Json<SessionId>| calls.cancel(id.0))?,
-    )?;
-    let calls = Rc::clone(sessions);
-    object.set(
-        "cancelLogin",
-        Function::new(ctx.clone(), move |id: Json<LoginId>| calls.cancel_login(id.0))?,
-    )?;
-    let calls = Rc::clone(sessions);
-    object.set(
-        "sessionBackground",
-        Function::new(ctx.clone(), move |id: Json<SessionId>| calls.background(id.0))?,
-    )?;
-    Ok(())
-}
-
-/// Add `sessionPutBlob(id, bytes)`. The bytes come as a `Uint8Array`, not as JSON, so the call copies them before the
-/// task runs.
-fn add_put_blob<'js>(object: &Object<'js>, sessions: &Rc<dyn Sessions>) -> rquickjs::Result<()> {
-    let sessions = Rc::clone(sessions);
-    object.set(
-        "sessionPutBlob",
-        Function::new(
-            object.ctx().clone(),
-            move |ctx: Ctx<'js>, id: Json<SessionId>, bytes: TypedArray<'js, u8>| -> rquickjs::Result<Promise<'js>> {
-                let bytes = crate::bytes::copy(&bytes)?;
-                let sessions = Rc::clone(&sessions);
-                let (promise, _abort) = Queue::of(&ctx).request(
-                    &ctx,
-                    async move { sessions.put_blob(id.0, bytes).await },
-                    |ctx, result| joined(ctx, result).map(Json),
-                )?;
-                Ok(promise)
-            },
-        )?,
-    )
-}
-
-fn add_get_blob<'js>(object: &Object<'js>, sessions: &Rc<dyn Sessions>) -> rquickjs::Result<()> {
-    let sessions = Rc::clone(sessions);
-    object.set(
-        "sessionGetBlob",
-        Function::new(
-            object.ctx().clone(),
-            move |ctx: Ctx<'js>, id: Json<SessionId>, blob: Json<yuke_ai::Blob>| -> rquickjs::Result<Promise<'js>> {
-                let sessions = Rc::clone(&sessions);
-                let (promise, _abort) = Queue::of(&ctx).request(
-                    &ctx,
-                    async move { sessions.get_blob(id.0, blob.0).await },
-                    |ctx, result| joined(ctx, result).map(Bytes),
-                )?;
-                Ok(promise)
-            },
-        )?,
-    )
-}
-
-/// The answer of a request task for JavaScript: its value, or a throw with the text of its failure.
-fn joined<T>(ctx: &Ctx<'_>, joined: Result<Result<T, SessionsError>, tokio::task::JoinError>) -> rquickjs::Result<T> {
-    match joined {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(error)) => Err(failure(ctx, &error)),
-        Err(error) => Err(throw(ctx, ErrorClass::Error, &error.to_string())),
-    }
-}
-
 /// The throw of a failed request. The error has the `code` of a refusal of the server.
 fn failure(ctx: &Ctx<'_>, error: &SessionsError) -> rquickjs::Error {
     let thrown = throw(ctx, ErrorClass::Error, &chain_text(&**error));
@@ -403,72 +221,4 @@ fn failure(ctx: &Ctx<'_>, error: &SessionsError) -> rquickjs::Error {
         return error;
     }
     ctx.throw(value)
-}
-
-/// Adds the asynchronous requests: each one takes its arguments as one JSON value, runs as a local task, and answers a
-/// promise of its JSON.
-struct Requests {
-    sessions: Rc<dyn Sessions>,
-}
-
-impl Requests {
-    fn add<'js, A, T, F>(
-        &self,
-        object: &Object<'js>,
-        name: &str,
-        run: impl Fn(Rc<dyn Sessions>, A) -> F + 'js,
-    ) -> rquickjs::Result<()>
-    where
-        A: DeserializeOwned + 'js,
-        T: Serialize + 'static,
-        F: Future<Output = Result<T, SessionsError>> + 'static,
-    {
-        let sessions = Rc::clone(&self.sessions);
-        object.set(
-            name,
-            Function::new(
-                object.ctx().clone(),
-                move |ctx: Ctx<'js>, arguments: Json<A>| -> rquickjs::Result<Promise<'js>> {
-                    let (promise, _abort) =
-                        Queue::of(&ctx).request(&ctx, run(Rc::clone(&sessions), arguments.0), |ctx, result| {
-                            joined(ctx, result).map(Json)
-                        })?;
-                    Ok(promise)
-                },
-            )?,
-        )
-    }
-
-    /// Add a request as [`Requests::add`] does, which answers an operation. Its `cancel` drops the task, so a child
-    /// process of the task stops, and the promise rejects with `{ cancelled: true }`.
-    fn add_operation<'js, A, T, F>(
-        &self,
-        object: &Object<'js>,
-        name: &str,
-        run: impl Fn(Rc<dyn Sessions>, A) -> F + 'js,
-    ) -> rquickjs::Result<()>
-    where
-        A: DeserializeOwned + 'js,
-        T: Serialize + 'static,
-        F: Future<Output = Result<T, SessionsError>> + 'static,
-    {
-        let sessions = Rc::clone(&self.sessions);
-        object.set(
-            name,
-            Function::new(
-                object.ctx().clone(),
-                move |ctx: Ctx<'js>, arguments: Json<A>| -> rquickjs::Result<Operation<'js>> {
-                    let (promise, abort) =
-                        Queue::of(&ctx).request(&ctx, run(Rc::clone(&sessions), arguments.0), |ctx, result| {
-                            match result {
-                                Err(error) if error.is_cancelled() => Err(cancelled(ctx)),
-                                result => joined(ctx, result).map(Json),
-                            }
-                        })?;
-                    let cancel = Function::new(ctx, move || abort.abort())?;
-                    Ok(Operation { promise, cancel })
-                },
-            )?,
-        )
-    }
 }

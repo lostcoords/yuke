@@ -158,8 +158,8 @@ async fn serve(
             processes: Rc::new(Processes::without_jobs(PathBuf::new())),
             models: Rc::new(ServerOnly),
             // The engine has no way to the server but its client.
-            sessions: Rc::clone(&client) as Rc<dyn Sessions>,
-            client: None,
+            server: None,
+            client: Some(Rc::clone(&client) as Rc<dyn Sessions>),
             interrupt: display.drawing_interrupt().clone(),
             http: settings.http,
             interface: Some(settings.interface),

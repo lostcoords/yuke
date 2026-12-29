@@ -2,8 +2,9 @@
 
 use yuke_js::{Fact, FactSink, Sessions, ViewEvent, ViewSink};
 use yuke_protocol::{
-    CommitEvent, FindPluginsParams, LiveUpdate, LoginOutcome, SessionEvent, SessionOpened, SessionState, SessionUpdate,
-    StateUpdate,
+    CancelLoginParams, ClientRequest, CommitEvent, FindPluginsParams, ListCatalogParams, ListEventsResult, LiveUpdate,
+    LoginOutcome, NewSessionParams, SessionEvent, SessionOpened, SessionParams, SessionResult, SessionState,
+    SessionUpdate, StateUpdate,
 };
 
 use super::*;
@@ -54,13 +55,25 @@ impl Local {
 
     async fn new_session(&self, place: &Place, parent: Option<SessionId>) -> SessionId {
         let settings = serde_json::from_value(settings(place)).unwrap();
-        self.client.create(settings, parent).await.unwrap()
+        let call = ClientRequest::NewSession(NewSessionParams { settings, parent });
+        match self.client.request(call).await.unwrap() {
+            ServerResult::NewSession(SessionResult { session_id }) => session_id,
+            _ => panic!("the server answered another request"),
+        }
     }
 
     async fn say(&self, session: SessionId, text: &str) {
-        let block = yuke_ai::Block::UserText { text: text.to_owned() };
-        let input = Input::new(InputSource::User, InputKind::Message, vec![block]).unwrap();
-        self.client.input(session, input).await.unwrap();
+        let call = ClientRequest::Input(yuke_protocol::InputParams {
+            session_id: session,
+            content: vec![yuke_ai::Block::UserText { text: text.to_owned() }],
+            model_content: None,
+        });
+        self.client.request(call).await.unwrap();
+    }
+
+    async fn idle(&self, session: SessionId) {
+        let call = ClientRequest::WaitForIdle(SessionParams { session_id: session });
+        self.client.request(call).await.unwrap();
     }
 }
 
@@ -125,7 +138,7 @@ async fn a_second_handle_that_opens_during_a_turn_misses_and_repeats_no_event() 
     let (sink, first): (ViewSink, _) = kept();
     let first_handle = local.client.open(session, 100, sink).await.unwrap();
     local.say(session, "hi").await;
-    local.client.idle(session).await.unwrap();
+    local.idle(session).await;
     local.say(session, "again").await;
     // The call saved its commit, and the command runs.
     until(|| {
@@ -149,7 +162,7 @@ async fn a_second_handle_that_opens_during_a_turn_misses_and_repeats_no_event() 
     let (sink, tail): (ViewSink, _) = kept();
     let tail_handle = local.client.open(session, 1, sink).await.unwrap();
     std::fs::write(&go, "").unwrap();
-    local.client.idle(session).await.unwrap();
+    local.idle(session).await;
 
     let (first, second, tail) = (first.borrow().clone(), second.borrow().clone(), tail.borrow().clone());
     let numbers = commits(&first);
@@ -238,7 +251,7 @@ async fn a_handle_on_a_child_ends_and_the_parent_still_brings_the_child() {
 
     drop(handle);
     local.say(child, "hi").await;
-    local.client.idle(child).await.unwrap();
+    local.idle(child).await;
 
     let ViewEvent::Snapshot(snapshot) = events.borrow()[0].clone() else {
         panic!("no snapshot");
@@ -266,9 +279,10 @@ async fn a_close_ends_each_handle_and_a_later_open_loads_the_session_again() {
     let (sink, events): (ViewSink, _) = kept();
     let handle = local.client.open(session, 10, sink).await.unwrap();
     local.say(session, "hi").await;
-    local.client.idle(session).await.unwrap();
+    local.idle(session).await;
 
-    local.client.close(session).await.unwrap();
+    let call = ClientRequest::CloseSession(SessionParams { session_id: session });
+    local.client.request(call).await.unwrap();
     let ended = events.borrow().last().cloned();
     drop(handle);
     let (sink, again): (ViewSink, _) = kept();
@@ -314,12 +328,24 @@ async fn a_login_gives_its_end_to_its_wait_and_a_dropped_request_stops_its_work(
     let remote = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let git = format!("git://{}/slow", remote.local_addr().unwrap());
 
-    let started = local.client.login("xai-grok".to_owned()).await.unwrap();
-    local.client.cancel_login(started.login_id);
+    let login = ClientRequest::Login(yuke_protocol::LoginParams {
+        provider: "xai-grok".to_owned(),
+    });
+    let ServerResult::Login(started) = local.client.request(login).await.unwrap() else {
+        panic!("the server answered another request");
+    };
+    let cancel = ClientRequest::CancelLogin(CancelLoginParams {
+        login_id: started.login_id,
+    });
+    _ = local.client.request(cancel).await;
     let outcome = local.client.wait_for_login(started.login_id).await.unwrap();
     let again = local.client.wait_for_login(started.login_id).await;
     let client = Rc::clone(&local.client);
-    let find = tokio::task::spawn_local(async move { client.find_plugins(FindPluginsParams { git }).await });
+    let find = tokio::task::spawn_local(async move {
+        client
+            .request(ClientRequest::FindPlugins(FindPluginsParams { git }))
+            .await
+    });
     let (mut stream, _) = remote.accept().await.unwrap();
     find.abort();
 
@@ -346,21 +372,30 @@ async fn the_end_of_the_server_fails_each_wait_and_closes_each_session() {
     let (sink, facts): (FactSink, _) = kept();
     let _watch = local.client.watch_facts(sink);
     local.say(session, "hi").await;
-    let started = local.client.login("xai-grok".to_owned()).await.unwrap();
+    let login = ClientRequest::Login(yuke_protocol::LoginParams {
+        provider: "xai-grok".to_owned(),
+    });
+    let ServerResult::Login(started) = local.client.request(login).await.unwrap() else {
+        panic!("the server answered another request");
+    };
     let Local {
         client,
         app,
         _tasks: tasks,
     } = local;
     let (idles, logs_in) = (Rc::clone(&client), Rc::clone(&client));
-    let idle = tokio::task::spawn_local(async move { idles.idle(session).await.is_err() });
+    let idle = tokio::task::spawn_local(async move {
+        let call = ClientRequest::WaitForIdle(SessionParams { session_id: session });
+        idles.request(call).await.is_err()
+    });
     let login = tokio::task::spawn_local(async move { logs_in.wait_for_login(started.login_id).await.is_err() });
     yuke_js::wait_for_settled().await;
 
     drop(tasks);
     let ended = tokio::time::timeout(Duration::from_secs(5), async {
         let waits = (idle.await.unwrap(), login.await.unwrap());
-        (waits, client.catalog(false).await.is_err())
+        let catalog = client.request(ClientRequest::ListCatalog(ListCatalogParams { all: false }));
+        (waits, catalog.await.is_err())
     })
     .await;
 

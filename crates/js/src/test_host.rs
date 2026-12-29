@@ -132,30 +132,26 @@ where
             move |ctx: Ctx<'js>, argument: A| -> rquickjs::Result<Operation<'js>> {
                 let host = host.clone().ok_or_else(|| throw(&ctx, ErrorClass::Error, NO_HOST))?;
                 let token = CancellationToken::new();
-                let (promise, _abort) = Queue::of(&ctx).request(&ctx, run(host, argument, token.clone()), joined)?;
+                let started = Queue::of(&ctx).request(&ctx, run(host, argument, token.clone()), answered)?;
                 let cancel = Function::new(ctx, move || token.cancel())?;
-                Ok(Operation { promise, cancel })
+                Ok(Operation { cancel, ..started })
             },
         )?,
     )
 }
 
 /// The answer of a host task for JavaScript: its value, or a throw with the text of its failure.
-fn joined<T>(ctx: &Ctx<'_>, joined: Result<Result<T, TestError>, tokio::task::JoinError>) -> rquickjs::Result<T> {
-    match joined {
-        Ok(Ok(value)) => Ok(value),
-        // A throw of a plugin keeps its name, its message, and its stack, as in the plugin.
-        Ok(Err(error)) => Err(match error.downcast_ref::<crate::Error>() {
-            Some(crate::Error::Script(script)) => script.rethrow(ctx),
-            _ => throw(ctx, ErrorClass::Error, &yuke_engine::chain_text(error.as_ref())),
-        }),
-        Err(error) => Err(throw(ctx, ErrorClass::Error, &error.to_string())),
-    }
+fn answered<T>(ctx: &Ctx<'_>, answer: Result<T, TestError>) -> rquickjs::Result<T> {
+    // A throw of a plugin keeps its name, its message, and its stack, as in the plugin.
+    answer.map_err(|error| match error.downcast_ref::<crate::Error>() {
+        Some(crate::Error::Script(script)) => script.rethrow(ctx),
+        _ => throw(ctx, ErrorClass::Error, &yuke_engine::chain_text(error.as_ref())),
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::joined;
+    use super::answered;
 
     /// A host error with an I/O cause.
     #[derive(Debug)]
@@ -179,7 +175,7 @@ mod tests {
         let context = rquickjs::Context::full(&runtime).unwrap();
         context.with(|ctx| {
             let failure = HostFailed(std::io::Error::other("the cause"));
-            let result = joined::<()>(&ctx, Ok(Err(failure.into())));
+            let result = answered::<()>(&ctx, Err(failure.into()));
             let error = crate::error::caught(&ctx, result).unwrap_err();
 
             assert_eq!(error.to_string(), "Error: the host failed: the cause");

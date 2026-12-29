@@ -781,7 +781,7 @@ async fn the_removal_of_an_input_of_an_unsaved_session_answers_not_removed() {
     let sessions = app.sessions();
     let id = sessions.create(settings(&place), None).await.unwrap();
 
-    let removed = sessions.remove_input(id, InputId(1)).await;
+    let removed = sessions.live(id).unwrap().remove_input(InputId(1)).await;
 
     assert!(matches!(removed, Ok(false)), "{removed:?}");
     assert_eq!(saved(sessions).await, 0);

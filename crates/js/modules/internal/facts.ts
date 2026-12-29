@@ -2,8 +2,8 @@
 // while no such listener exists.
 
 import { failureOf } from "yuke:internal/failure";
-import { clientSessions, type Fact, factsListen, notify, serverSessions } from "yuke:internal/native";
-import type { Part } from "yuke:internal/sessions";
+import { type Fact, factsListen, notify } from "yuke:internal/native";
+import { nativesOf, type Part } from "yuke:internal/sessions";
 import { frozen } from "yuke:internal/values";
 import type { HostEvents } from "yuke:plugins";
 
@@ -60,7 +60,7 @@ export function addListener<K extends Event>(
   listener: (data: HostEvents[K]) => void,
 ): () => void {
   if (signal.aborted) return () => {};
-  const natives = part === "server" ? serverSessions : clientSessions;
+  const natives = nativesOf(part);
   lastKey += 1;
   const key = lastKey;
   listeners.set(key, { plugin, event, signal, call: listener as (data: never) => void });

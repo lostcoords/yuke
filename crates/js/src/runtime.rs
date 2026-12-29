@@ -133,10 +133,10 @@ pub struct Options {
     /// The models that the plugins call.
     pub models: Rc<dyn Models>,
 
-    /// The sessions and the catalog that the server parts of the plugins use.
-    pub sessions: Rc<dyn Sessions>,
+    /// The app, for the server parts of the plugins. An engine without it runs no server part.
+    pub server: Option<Rc<dyn Sessions>>,
 
-    /// The sessions and the catalog that the terminal parts use: a client of the server. With none, they use `sessions`.
+    /// The client of the server, for the terminal parts. An engine without it runs no terminal part.
     pub client: Option<Rc<dyn Sessions>>,
 
     /// Stops the JavaScript from another thread. The default never does.

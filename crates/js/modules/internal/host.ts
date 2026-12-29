@@ -6,7 +6,6 @@ import { addListener } from "yuke:internal/facts";
 import { setResponder } from "yuke:internal/hooks";
 import {
   type Operation,
-  serverSessions,
   testHostCall,
   testHostClose,
   testHostCreate,
@@ -15,12 +14,18 @@ import {
   testWaitForSettled,
 } from "yuke:internal/native";
 import { give } from "yuke:internal/plugins";
-import { sessionsOf } from "yuke:internal/sessions";
+import { nativesOf, sessionsOf } from "yuke:internal/sessions";
 import { folder } from "yuke:internal/test";
 import { setSurfaces } from "yuke:internal/tui/host";
 import { jsonCopy } from "yuke:internal/values";
 import { ClientRequestError, type Frozen, type SessionHandleEvent } from "yuke:plugins";
-import type { ExtensionRequestParams, SessionId, SessionSettings, SessionUpdate } from "yuke:protocol";
+import type {
+  ExtensionRequestParams,
+  InteractionResponse,
+  SessionId,
+  SessionSettings,
+  SessionUpdate,
+} from "yuke:protocol";
 import type {
   HookEvents,
   HookResults,
@@ -121,6 +126,11 @@ export async function createHost(options: HostOptions): Promise<Host> {
     if (update.kind !== "interactionRequested") return;
     const question: TestQuestion = Object.freeze({ sessionId: id, source: update.source, request: update.request });
     questions.push(question);
+    const respond = (response: InteractionResponse) =>
+      nativesOf("server").request({
+        method: "interaction/respond",
+        params: { sessionId: id, interactionId: update.interactionId, response },
+      }).promise;
     // A rejection that no code handles is a fault, so a failed `onQuestion` fails the test.
     void (async () => {
       // A close ends the question, so a later answer or failure has no question to reach.
@@ -128,16 +138,12 @@ export async function createHost(options: HostOptions): Promise<Host> {
       try {
         const answers = await options.onQuestion?.(question);
         if (open()) {
-          await serverSessions.sessionRespond([
-            id,
-            update.interactionId,
-            answers === undefined ? { kind: "cancelled" } : { kind: "questions", answers: [...answers] },
-          ]);
+          await respond(answers === undefined ? { kind: "cancelled" } : { kind: "questions", answers: [...answers] });
         }
       } catch (error) {
         if (!open()) return;
         // The cancel ends the operation that asked.
-        await serverSessions.sessionRespond([id, update.interactionId, { kind: "cancelled" }]);
+        await respond({ kind: "cancelled" });
         throw error;
       }
     })();

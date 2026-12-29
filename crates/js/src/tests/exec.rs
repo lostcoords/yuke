@@ -448,7 +448,16 @@ async fn the_native_module_declares_the_names_that_it_exports() {
     };
     let declared = names(declarations, &["export function ", "export class ", "export const "]);
     let sessions = declarations.split("export interface SessionNatives {").nth(1).unwrap();
-    let declared_sessions = names(sessions.split("\n  }\n").next().unwrap(), &["readonly "]);
+    let mut declared_sessions: Vec<String> = sessions
+        .split("\n  }\n")
+        .next()
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix("    readonly "))
+        .map(|rest| rest.split(['(', '<', ' ', ':']).next().unwrap_or_default().to_owned())
+        .collect();
+    declared_sessions.sort_unstable();
+    declared_sessions.dedup();
 
     let (mut exported, server, client) = runtime
         .access()

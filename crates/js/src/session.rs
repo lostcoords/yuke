@@ -631,15 +631,15 @@ fn ask_function<'js>(ctx: &Ctx<'js>, host: Rc<dyn SessionHost>) -> rquickjs::Res
             let host = Rc::clone(&host);
             Operation::start(&ctx, move |ctx, stop| async move {
                 let _guard = stop.clone().drop_guard();
-                let (promise, _abort) = Queue::of(&ctx).request(
+                let answered = Queue::of(&ctx).request(
                     &ctx,
                     async move { host.ask(&source, request, stop).await },
-                    |ctx, result| match result.map_err(|error| throw(ctx, ErrorClass::Error, &error.to_string()))? {
+                    |ctx, answer| match answer {
                         InteractionResponse::Questions { answers } => Json(answers).into_js(ctx),
                         InteractionResponse::Cancelled => Ok(Value::new_undefined(ctx.clone())),
                     },
                 )?;
-                promise.into_future::<Value>().await
+                answered.promise.into_future::<Value>().await
             })
         },
     )
@@ -659,7 +659,7 @@ fn request_function<'js>(ctx: &Ctx<'js>, host: Rc<dyn SessionHost>) -> rquickjs:
             let host = Rc::clone(&host);
             Operation::start(&ctx, move |ctx, stop| async move {
                 let _guard = stop.clone().drop_guard();
-                let (promise, _abort) = Queue::of(&ctx).request(
+                let answered = Queue::of(&ctx).request(
                     &ctx,
                     async move {
                         tokio::select! {
@@ -667,8 +667,7 @@ fn request_function<'js>(ctx: &Ctx<'js>, host: Rc<dyn SessionHost>) -> rquickjs:
                             () = stop.cancelled() => None,
                         }
                     },
-                    |ctx, result| {
-                        let answer = result.map_err(|error| throw(ctx, ErrorClass::Error, &error.to_string()))?;
+                    |ctx, answer| {
                         let Some(answer) = answer else {
                             return Err(cancelled(ctx));
                         };
@@ -688,7 +687,7 @@ fn request_function<'js>(ctx: &Ctx<'js>, host: Rc<dyn SessionHost>) -> rquickjs:
                         Err(reject(ctx, failure))
                     },
                 )?;
-                promise.into_future::<Value>().await
+                answered.promise.into_future::<Value>().await
             })
         },
     )

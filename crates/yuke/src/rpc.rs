@@ -30,18 +30,17 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
-use yuke_agent::{EventPage, StoreError};
+use yuke_agent::EventPage;
 use yuke_protocol::{
-    ClientNotification, ClientRequest, EmptyParams, EmptyResult, ExtensionResult, GetBlobResult, Implementation,
-    InitializeResult, Input, InputKind, InputResult, InputSource, InstanceId, ListEventsResult, LoadHistory,
-    PROTOCOL_VERSION, RemoveInputResult, RequestId, ResponseError, ServerResult, SessionId, SessionResult,
+    ClientNotification, ClientRequest, EmptyParams, EmptyResult, ExtensionResult, Implementation, InitializeResult,
+    InstanceId, LoadHistory, PROTOCOL_VERSION, RequestId, ResponseError, ServerResult, SessionId, SessionResult,
 };
 
 pub(crate) use self::client::{Client, ClientEnd};
 use self::hub::{ClientId, Hub};
 use self::wire::{ClientMessage, Unread, Writer};
-use crate::app::{App, AppError, Machine, Observer, RunMode, SessionService, Shared, TokioTimer, open_store, warn};
-use yuke_engine::{CancellationToken, DropGuard, chain_text};
+use crate::app::{App, AppError, Caller, Machine, Observer, RunMode, SessionService, TokioTimer, open_store, warn};
+use yuke_engine::{CancellationToken, DropGuard};
 
 /// The most requests of one client that run or wait for their turn. The server reads no more of its lines until one ends.
 /// An answer to a plugin waits behind them too, so the limit is far above what a client sends at once.
@@ -175,7 +174,6 @@ pub(crate) async fn serve(
     hub.set_sessions(app.sessions());
     let server = Rc::new(Server {
         sessions: Rc::clone(app.sessions()),
-        shared: Rc::clone(app.shared()),
         app: Rc::clone(&app),
         hub: Rc::clone(&hub),
         instance_id: InstanceId::generate(),
@@ -325,8 +323,7 @@ impl Reply {
 
     fn send(mut self, result: Result<ServerResult, AppError>) {
         if let Some(id) = self.id.take() {
-            self.writer
-                .respond(Some(id), result.map_err(|error| response_error(&error)));
+            self.writer.respond(Some(id), result.map_err(ResponseError::from));
         }
     }
 }
@@ -417,7 +414,6 @@ pub(crate) async fn connect(
 /// Answers the requests of the clients with the app.
 struct Server {
     sessions: Rc<SessionService>,
-    shared: Rc<Shared>,
     app: Rc<App>,
     hub: Rc<Hub>,
     instance_id: InstanceId,
@@ -513,16 +509,16 @@ impl Server {
                 });
             }
             // A plugin sets no limit on the end of its job. The shutdown stops the job, so it must not wait for this.
-            ClientRequest::StopJob(params) => {
+            ClientRequest::StopJob(_) => {
                 let sessions = Rc::clone(&self.sessions);
                 let (ends, token) = connection.cancellable(id, true);
                 tokio::task::spawn_local(async move {
                     let stopped = tokio::select! {
-                        stopped = sessions.stop_job(params.session_id, &params.job_id) => stopped,
+                        stopped = sessions.answer(call, Caller::Client) => stopped,
                         () = token.cancelled() => Err(AppError::Cancelled),
                     };
                     drop(ends);
-                    reply.send(stopped.map(|()| ServerResult::StopJob(EmptyResult {})));
+                    reply.send(stopped);
                 });
             }
             // A turn has no limit. The shutdown ends it, so it must not wait for this.
@@ -593,9 +589,8 @@ impl Server {
 
     /// Do what `notification` asks. One for a session comes after the earlier requests of `connection` for it.
     fn notified(&self, connection: &mut Connection, running: &Running, notification: ClientNotification) {
-        let (session, act): (SessionId, fn(&SessionService, SessionId)) = match notification {
-            ClientNotification::Cancel(params) => (params.session_id, SessionService::cancel),
-            ClientNotification::Background(params) => (params.session_id, SessionService::background),
+        let session = match &notification {
+            ClientNotification::Cancel(params) | ClientNotification::Background(params) => params.session_id,
             ClientNotification::CancelRequest(params) => {
                 drop(connection.calls.borrow_mut().remove(&params.request_id));
                 return;
@@ -606,23 +601,15 @@ impl Server {
         running.start(async move {
             let _counted = counted;
             let _turn = turn.wait().await;
-            act(&sessions, session);
+            sessions.notified(&notification);
         });
     }
 
-    /// Do what `call` of `client` asks of the app, and answer its result.
-    #[expect(clippy::too_many_lines, reason = "one short arm per method of the protocol")]
+    /// Do what `call` of `client` asks, and give its result. A request that changes the subscriptions of the client goes to
+    /// the hub.
     async fn dispatch(&self, client: ClientId, call: ClientRequest) -> Result<ServerResult, AppError> {
-        let (sessions, shared) = (&self.sessions, &self.shared);
+        let sessions = &self.sessions;
         match call {
-            ClientRequest::Initialize(_)
-            | ClientRequest::ServeExtensions(_)
-            | ClientRequest::StopJob(_)
-            | ClientRequest::WaitForIdle(_)
-            | ClientRequest::ReloadProfile(_)
-            | ClientRequest::RequestExtension(_) => {
-                unreachable!("`requested` answers this request")
-            }
             ClientRequest::NewSession(params) => {
                 // The client gets the notices and the events of the session while it opens.
                 let mut opening = None;
@@ -655,96 +642,7 @@ impl Server {
                 self.hub.unsubscribe(client, params.session_id);
                 Ok(ServerResult::UnsubscribeSession(EmptyResult {}))
             }
-            ClientRequest::ListEvents(params) => Ok(ServerResult::ListEvents(ListEventsResult {
-                events: sessions
-                    .events_before(params.session_id, params.before, params.limit as usize)
-                    .await?,
-            })),
-            ClientRequest::CloseSession(params) => {
-                sessions.close(params.session_id).await?;
-                Ok(ServerResult::CloseSession(EmptyResult {}))
-            }
-            ClientRequest::ListSessions(params) => Ok(ServerResult::ListSessions(sessions.list(params).await?)),
-            ClientRequest::GetSession(params) => Ok(ServerResult::GetSession(sessions.get(params.session_id).await?)),
-            ClientRequest::Login(params) => Ok(ServerResult::Login(shared.login(params.provider).await?.0)),
-            ClientRequest::CancelLogin(params) => {
-                shared.cancel_login(params.login_id)?;
-                Ok(ServerResult::CancelLogin(EmptyResult {}))
-            }
-            ClientRequest::Logout(params) => {
-                shared.logout(&params.provider).await?;
-                Ok(ServerResult::Logout(EmptyResult {}))
-            }
-            ClientRequest::SetApiKey(params) => {
-                shared.set_api_key(&params.provider, params.api_key).await?;
-                Ok(ServerResult::SetApiKey(EmptyResult {}))
-            }
-            ClientRequest::ListCatalog(params) => Ok(ServerResult::ListCatalog(shared.catalog(params.all).await?)),
-            ClientRequest::RemoveSession(params) => {
-                sessions.remove(params.session_id).await?;
-                Ok(ServerResult::RemoveSession(EmptyResult {}))
-            }
-            ClientRequest::Input(params) => {
-                let input = Input::new(InputSource::User, InputKind::Message, params.content);
-                let input = match params.model_content {
-                    Some(model_content) => input.and_then(|input| input.with_model_content(model_content)),
-                    None => input,
-                }
-                .map_err(|error| AppError::Invalid(chain_text(&error)))?;
-                Ok(ServerResult::Input(InputResult {
-                    input_id: sessions.input(params.session_id, input).await?,
-                }))
-            }
-            // The discovery of the OAuth metadata makes this future large.
-            ClientRequest::McpLogin(params) => Ok(ServerResult::McpLogin(
-                Box::pin(sessions.mcp_login(params.session_id, &params.server)).await?.0,
-            )),
-            ClientRequest::McpCompleteLogin(params) => {
-                shared.complete_mcp_login(params.login_id, &params.redirect_url)?;
-                Ok(ServerResult::McpCompleteLogin(EmptyResult {}))
-            }
-            ClientRequest::McpLogout(params) => {
-                sessions.mcp_logout(params.session_id, &params.server).await?;
-                Ok(ServerResult::McpLogout(EmptyResult {}))
-            }
-            ClientRequest::InteractionRespond(params) => {
-                sessions.respond(params.session_id, params.interaction_id, params.response)?;
-                Ok(ServerResult::InteractionRespond(EmptyResult {}))
-            }
-            ClientRequest::RemoveInput(params) => Ok(ServerResult::RemoveInput(RemoveInputResult {
-                removed: sessions.remove_input(params.session_id, params.input_id).await?,
-            })),
-            ClientRequest::SetSettings(params) => {
-                sessions.set_settings(params.session_id, params.settings).await?;
-                Ok(ServerResult::SetSettings(EmptyResult {}))
-            }
-            ClientRequest::RenameSession(params) => {
-                sessions.rename(params.session_id, params.title).await?;
-                Ok(ServerResult::RenameSession(EmptyResult {}))
-            }
-            ClientRequest::UpdateCredential(params) => {
-                shared.update_credential(params)?;
-                Ok(ServerResult::UpdateCredential(EmptyResult {}))
-            }
-            ClientRequest::ListPlugins(EmptyParams {}) => Ok(ServerResult::ListPlugins(shared.list_plugins()?)),
-            ClientRequest::SyncPlugins(EmptyParams {}) => Ok(ServerResult::SyncPlugins(shared.sync_plugins().await?)),
-            ClientRequest::CheckPlugins(params) => Ok(ServerResult::CheckPlugins(shared.check_plugins(params).await?)),
-            ClientRequest::ApplyPlugins(params) => {
-                shared.apply_plugins(params).await?;
-                Ok(ServerResult::ApplyPlugins(EmptyResult {}))
-            }
-            ClientRequest::FindPlugins(params) => Ok(ServerResult::FindPlugins(shared.find_plugins(params).await?)),
-            ClientRequest::AddPlugins(params) => Ok(ServerResult::AddPlugins(shared.add_plugins(params).await?)),
-            ClientRequest::RemovePlugin(params) => {
-                shared.remove_plugin(params).await?;
-                Ok(ServerResult::RemovePlugin(EmptyResult {}))
-            }
-            ClientRequest::PutBlob(params) => Ok(ServerResult::PutBlob(
-                sessions.put_blob(params.session_id, params.data).await?,
-            )),
-            ClientRequest::GetBlob(params) => Ok(ServerResult::GetBlob(GetBlobResult {
-                data: sessions.read_blob(params.session_id, params.blob).await?,
-            })),
+            call => sessions.answer(call, Caller::Client).await,
         }
     }
 }
@@ -939,33 +837,4 @@ fn error_with(code: i32, message: &str) -> ResponseError {
         message: message.to_owned(),
         data: None,
     }
-}
-
-/// The response error of a refusal or a failure of the app.
-fn response_error(error: &AppError) -> ResponseError {
-    let code = match error {
-        AppError::NotOpen(_) => ResponseError::SESSION_NOT_FOUND,
-        AppError::Invalid(_) => ResponseError::INVALID_PARAMS,
-        AppError::Open(_) => ResponseError::SESSION_OPEN,
-        AppError::Busy => ResponseError::TURN_ACTIVE,
-        AppError::Changing(_) | AppError::Reloading => ResponseError::TRY_AGAIN,
-        AppError::Stopped => ResponseError::STOPPING,
-        AppError::NoJob(_) => ResponseError::JOB_NOT_FOUND,
-        AppError::NoInteraction(_) => ResponseError::INTERACTION_NOT_FOUND,
-        AppError::NoLogin(_) => ResponseError::LOGIN_NOT_FOUND,
-        AppError::NoBlob => ResponseError::BLOB_NOT_FOUND,
-        AppError::NoExtension(_) => ResponseError::METHOD_NOT_FOUND,
-        AppError::ExtensionOwned(_) => ResponseError::EXTENSION_OWNED,
-        AppError::Cancelled => ResponseError::REQUEST_CANCELLED,
-        AppError::NotInitialized => ResponseError::NOT_INITIALIZED,
-        AppError::Extension(_) => ResponseError::EXTENSION_FAILED,
-        AppError::Store(error) => match error {
-            StoreError::NotFound => ResponseError::SESSION_NOT_FOUND,
-            StoreError::Owned => ResponseError::SESSION_OWNED,
-            StoreError::NotACompletedTurn | StoreError::InputNotPending(_) => ResponseError::INVALID_PARAMS,
-            StoreError::Failed(_) => ResponseError::INTERNAL_ERROR,
-        },
-        AppError::Internal(_) => ResponseError::INTERNAL_ERROR,
-    };
-    error_with(code, &chain_text(error))
 }

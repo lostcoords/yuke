@@ -7,16 +7,15 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::Notify;
 use tokio::task::JoinSet;
 
 use yuke_agent::{EventPage, ListPosition, Session};
 use yuke_engine::{CancellationToken, chain_text};
 use yuke_js::{ExtensionAnswer, FactSink, Handle, ViewSink};
 use yuke_protocol::{
-    EventNumber, Input, InputId, InteractionId, InteractionResponse, JobId, ListSessionsParams, ListSessionsResult,
-    LoginOutcome, McpLoginResult, NoticeLevel, RequestExtensionParams, SessionId, SessionRow, SessionSettings,
-    SessionState, SessionSummary, SessionTitle, StoredEvent,
+    EventNumber, Input, InputId, ListSessionsParams, ListSessionsResult, NoticeLevel, RequestExtensionParams,
+    SessionId, SessionRow, SessionSettings, SessionState, SessionSummary, SessionTitle, StoredEvent,
 };
 
 use super::facts::Watch;
@@ -33,7 +32,7 @@ use crate::providers::Providers;
 pub(crate) struct SessionService {
     /// The service itself, for the countdown tasks and the attachments.
     this: Weak<SessionService>,
-    shared: Rc<Shared>,
+    pub(super) shared: Rc<Shared>,
     /// Opens the plugins of a session in the runtime now, or `None` before the first runtime starts. A reload replaces
     /// it.
     runtime: RefCell<Option<Handle>>,
@@ -713,11 +712,6 @@ impl SessionService {
         Ok(())
     }
 
-    /// Move each job that a call of session `id` waits for out of its call. A session without such a job does nothing.
-    pub(crate) fn background(&self, id: SessionId) {
-        self.shared.processes.jobs().move_to_background(id);
-    }
-
     /// Cancel the running turn of session `id`. A session that is not open or runs no turn has nothing to cancel.
     pub(crate) fn cancel(&self, id: SessionId) {
         if let Ok(live) = self.live(id) {
@@ -776,15 +770,6 @@ impl SessionService {
         super::blocking(move || store.read_blob(id, &blob.digest)?.ok_or(AppError::NoBlob)).await
     }
 
-    /// Remove the pending input `input_id` of session `id`. Return `false` when the input is not pending.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AppError::NotOpen`], and [`AppError::Store`] when the store fails.
-    pub(crate) async fn remove_input(&self, id: SessionId, input_id: InputId) -> Result<bool, AppError> {
-        Ok(self.live(id)?.remove_input(input_id).await?)
-    }
-
     /// Save `settings` for session `id`. The session keeps its system prompt.
     ///
     /// # Errors
@@ -793,49 +778,6 @@ impl SessionService {
     /// folder or a model that cannot work, and [`AppError::Store`] when the store fails.
     pub(crate) async fn set_settings(&self, id: SessionId, settings: SessionSettings) -> Result<(), AppError> {
         self.live(id)?.set_settings(settings).await
-    }
-
-    /// Stop the job `job_id` of session `id`, and wait for its end. The `job` update with the end comes first.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AppError::NotOpen`], and [`AppError::NoJob`] when the session runs no such job.
-    pub(crate) async fn stop_job(&self, id: SessionId, job_id: &JobId) -> Result<(), AppError> {
-        self.live(id)?;
-        if self.shared.processes.jobs().stop(id, &job_id.0).await {
-            Ok(())
-        } else {
-            Err(AppError::NoJob(job_id.clone()))
-        }
-    }
-
-    /// Start the login of the MCP server `server` of session `id`, and give its page and a receiver of its end. See
-    /// [`Shared::mcp_login`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AppError::NotOpen`], and the errors of [`Shared::mcp_login`].
-    pub(crate) async fn mcp_login(
-        &self,
-        id: SessionId,
-        server: &str,
-    ) -> Result<(McpLoginResult, oneshot::Receiver<LoginOutcome>), AppError> {
-        let live = self.live(id)?;
-        self.shared.mcp_login(id, server, live.servers()).await
-    }
-
-    /// Remove the stored login of the remote MCP server `server` of session `id`. A login in progress of the server
-    /// ends first. A server that had a login gets the state `needsLogin`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AppError::NotOpen`], [`AppError::Invalid`] when the session has no remote server of this name, and
-    /// [`AppError::Internal`] when the stored logins do not read or write.
-    pub(crate) async fn mcp_logout(&self, id: SessionId, server: &str) -> Result<(), AppError> {
-        let live = self.live(id)?;
-        // A login that goes on would store its tokens after the logout.
-        self.shared.cancel_mcp_logins(id, Some(server));
-        Ok(live.servers().logout(server).await?)
     }
 
     /// Give a request of a client to a plugin: to its part for the session of `params`, or to its part for the whole
@@ -876,21 +818,6 @@ impl SessionService {
             ))),
             Err(error) => Err(AppError::Internal(chain_text(&error))),
         }
-    }
-
-    /// Give `response` to the open question `interaction_id` of session `id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AppError::NotOpen`], [`AppError::NoInteraction`] when the session has no such open question, and
-    /// [`AppError::Invalid`] when the answer does not fit the question.
-    pub(crate) fn respond(
-        &self,
-        id: SessionId,
-        interaction_id: InteractionId,
-        response: InteractionResponse,
-    ) -> Result<(), AppError> {
-        self.live(id)?.answer(interaction_id, response)
     }
 
     /// Open `session`, which is new, and whose model the caller checked. A failed start drops the session, so its

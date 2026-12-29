@@ -27,13 +27,11 @@ pub(crate) async fn exec<'js>(
         ..request
     };
     let _guard = request.stop.clone().drop_guard();
-    let (promise, _abort) = Queue::of(&ctx).request(
+    let command = Queue::of(&ctx).request(
         &ctx,
         async move { processes.run(request, chunks).await },
         |ctx, result| {
-            let end = result
-                .map_err(|error| throw(ctx, ErrorClass::Error, &error.to_string()))?
-                .map_err(|message| throw(ctx, ErrorClass::Error, &message))?;
+            let end = result.map_err(|message| throw(ctx, ErrorClass::Error, &message))?;
             let object = Object::new(ctx.clone())?;
             object.set("output", end.output)?;
             match end.cause {
@@ -56,7 +54,7 @@ pub(crate) async fn exec<'js>(
             Ok(object)
         },
     )?;
-    forward(promise.into_future::<Object>(), texts, |text| {
+    forward(command.promise.into_future::<Object>(), texts, |text| {
         on_output.call::<_, ()>((text,))
     })
     .await?

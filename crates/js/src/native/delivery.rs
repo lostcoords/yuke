@@ -7,8 +7,9 @@ use std::rc::{Rc, Weak};
 
 use rquickjs::{Ctx, Function, IntoJs, Object, Promise};
 use tokio::sync::mpsc;
-use tokio::task::{AbortHandle, JoinError};
+use tokio::task::JoinError;
 
+use super::{Operation, cancelled};
 use crate::error::{Error, ErrorClass, Report, caught, throw};
 use crate::sessions::{Fact, ViewEvent};
 use crate::tools::Json;
@@ -85,12 +86,13 @@ impl<'js> Queue<'js> {
     }
 
     /// Run the host future in a local task. Resolve its promise in queue order, after each record queued before the reply.
+    /// The `cancel` of the operation drops the task, and the promise rejects with `{ cancelled: true }`.
     pub(crate) fn request<T, R>(
         &self,
         ctx: &Ctx<'js>,
         run: impl Future<Output = T> + 'static,
-        finish: impl FnOnce(&Ctx<'js>, Result<T, JoinError>) -> rquickjs::Result<R> + 'js,
-    ) -> rquickjs::Result<(Promise<'js>, AbortHandle)>
+        finish: impl FnOnce(&Ctx<'js>, T) -> rquickjs::Result<R> + 'js,
+    ) -> rquickjs::Result<Operation<'js>>
     where
         T: 'static,
         R: IntoJs<'js>,
@@ -111,7 +113,12 @@ impl<'js> Queue<'js> {
                     let result = *result
                         .downcast::<Result<T, JoinError>>()
                         .unwrap_or_else(|_| unreachable!("the reply type matches its request"));
-                    match finish(ctx, result).and_then(|value| value.into_js(ctx)) {
+                    let value = match result {
+                        Ok(value) => finish(ctx, value).and_then(|value| value.into_js(ctx)),
+                        Err(error) if error.is_cancelled() => Err(cancelled(ctx)),
+                        Err(error) => Err(throw(ctx, ErrorClass::Error, &error.to_string())),
+                    };
+                    match value {
                         Ok(value) => resolve.call((value,)),
                         Err(error) => {
                             let value = if error.is_exception() {
@@ -135,7 +142,8 @@ impl<'js> Queue<'js> {
             // The engine stopped, so it takes no more replies.
             _ = sender.send(Delivery::Reply(key, Box::new(result)));
         });
-        Ok((promise, abort))
+        let cancel = Function::new(ctx.clone(), move || abort.abort())?;
+        Ok(Operation { promise, cancel })
     }
 }
 

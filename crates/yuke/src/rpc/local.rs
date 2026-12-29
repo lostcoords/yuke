@@ -77,7 +77,6 @@ impl LocalServer {
         self.hub.set_sessions(app.sessions());
         let server = Rc::new(Server {
             sessions: Rc::clone(app.sessions()),
-            shared: Rc::clone(app.shared()),
             app: Rc::clone(app),
             hub: Rc::clone(&self.hub),
             instance_id: InstanceId::generate(),
