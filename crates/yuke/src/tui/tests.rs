@@ -797,6 +797,26 @@ async fn a_reload_waits_for_the_work_of_the_old_view_which_draws_and_takes_keys_
 }
 
 #[tokio::test(flavor = "local")]
+async fn the_stop_of_the_terminal_parts_gives_the_draft_of_the_chat() {
+    for draft in [Some("a draft of the user"), None] {
+        let place = Place::new("tui", "stop_gives_the_draft");
+        let (display, output) = display();
+        let Running { app, terminal, server } = started(&place, &display).await;
+        output.shows("Message").await;
+        if let Some(draft) = draft {
+            display.send(DisplayInput::Event(Event::Paste(draft.to_owned())));
+            output.contains(draft).await;
+        }
+
+        let unsaved = terminal.stop().await;
+
+        assert_eq!(unsaved.as_deref(), draft);
+        app.shutdown().await;
+        drop(server);
+    }
+}
+
+#[tokio::test(flavor = "local")]
 async fn a_reload_during_a_turn_waits_for_its_end_and_then_loads_both_parts() {
     let place = Place::new("tui", "reload_after_a_turn");
     let id = saved_session(&place).await;

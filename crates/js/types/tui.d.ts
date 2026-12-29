@@ -402,6 +402,11 @@ declare module "yuke:tui" {
      * calls it only on the main view.
      */
     readonly waitForIdle?: (() => Promise<void> | undefined) | undefined;
+    /**
+     * The text of the user that only this view holds, such as a draft, or `undefined` without one. When the interface ends
+     * with an error, as at the end of its server, yuke writes the text to stderr. The core calls it only on the main view.
+     */
+    readonly unsavedText?: (() => string | undefined) | undefined;
   }
 
   /** A selection from `anchor`, where it started, to `head`, where the caret is. */

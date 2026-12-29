@@ -20,7 +20,7 @@ import type {
 import type { SavedChoice } from "yuke:internal/bundled/chat/choice";
 import { commandWordLength } from "yuke:internal/chat/commands";
 import { ChatCompletions } from "yuke:internal/chat/completions";
-import { ChatComposer, EMPTY } from "yuke:internal/chat/composer";
+import { ChatComposer, EMPTY, textOf } from "yuke:internal/chat/composer";
 import { ChatDocument, inputText } from "yuke:internal/chat/document";
 import { ChatImages } from "yuke:internal/chat/images";
 import { ChatQuestions } from "yuke:internal/chat/questions";
@@ -784,6 +784,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
       return input();
     },
     waitForIdle: () => (drafting.size === 0 ? undefined : Promise.all(drafting).then(() => {})),
+    unsavedText: () => textOf(composer.state),
     snapshot: (): JsonValue => {
       // The folds and the place of a shown child do not fit the saved root, so a reload shows the root at the tail.
       const rootShows = child.id === undefined;

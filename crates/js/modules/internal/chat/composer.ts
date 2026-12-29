@@ -44,6 +44,15 @@ function blocksOf(draft: EditorState): Block[] {
   return blocks.filter((block) => block.kind !== "userText" || block.text.trim() !== "");
 }
 
+/** The text of `draft` for a person, with the label of each image, or `undefined` for white space alone. */
+export function textOf(draft: EditorState): string | undefined {
+  let text = draft.text;
+  for (const span of draft.spans.toReversed()) {
+    if (span.kind === "image") text = text.slice(0, span.from) + span.label + text.slice(span.to);
+  }
+  return text.trim() === "" ? undefined : text;
+}
+
 /** The draft of the blocks of an input, with an image span for each media block. The caret is at the end. */
 function draftOf(content: Extract<Entry, { kind: "input" }>["content"]): EditorState {
   let text = "";

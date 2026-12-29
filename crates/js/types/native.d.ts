@@ -440,6 +440,8 @@ declare module "yuke:internal/native" {
     readonly waitForIdle: () => Promise<void> | undefined;
     /** Give what the next runtime of a reload keeps. No event and no draw come after it. */
     readonly snapshot: () => string;
+    /** Give the text of the user that a quit loses. No event and no draw come after it. */
+    readonly unsavedText: () => string | undefined;
   }
   /**
    * Start the frame loop with `handler`. The events that came earlier wait for it. A second call throws. Without a

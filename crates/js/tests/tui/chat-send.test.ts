@@ -1009,3 +1009,23 @@ test("a reload waits at most 5 seconds for a paste, and its notice tells the los
   // The new interface shows the notice again.
   assertEquals(JSON.parse(frame.snapshot()).notices.length, 1);
 });
+
+test("the unsaved text is the whole draft with a label for each image, and an empty draft gives none", async () => {
+  using ready = await openChat({ width: 40, height: 6 });
+  const { frame } = ready;
+  await waitForSettled();
+  const empty = frame.unsavedText();
+  frame.paste(" \n");
+  const blank = frame.unsavedText();
+  frame.clipboard = PNG;
+  frame.paste("see ");
+  frame.key("ctrl+v");
+  await waitForSettled();
+  frame.key("ctrl+v");
+  await waitForSettled();
+  frame.paste("x".repeat(301));
+  assertEquals(
+    [empty, blank, frame.unsavedText()],
+    [undefined, undefined, ` \nsee [image 1][image 2]${"x".repeat(301)}`],
+  );
+});

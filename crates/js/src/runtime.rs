@@ -347,6 +347,19 @@ impl Runtime {
             .await
     }
 
+    /// End the frame loop with no wait for the work of its handler, and give the text of the user that only the handler
+    /// holds, such as a draft. The JavaScript goes on, as after [`Runtime::leave`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Runtime::leave`].
+    pub async fn quit(&self) -> Result<Option<String>, Error> {
+        let frames = Rc::clone(&self.access.engine.upgrade().ok_or(Error::Stopped)?.frames);
+        self.access()
+            .run(async move |ctx: Ctx<'_>, _registry: Rc<Registry>| caught(&ctx, frames.quit(&ctx)))
+            .await
+    }
+
     /// Stop the JavaScript and wait for the end of the task.
     ///
     /// # Errors

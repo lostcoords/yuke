@@ -418,6 +418,11 @@ export class Core {
     return JSON.stringify(snapshot);
   }
 
+  /** The text of the user that only the main view holds. */
+  unsavedText(): string | undefined {
+    return this.#main?.view?.unsavedText?.();
+  }
+
   /** Lay out and draw each view, and give the terminal the window title. */
   draw(): void {
     this.#stale = false;

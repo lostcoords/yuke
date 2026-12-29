@@ -57,7 +57,8 @@ impl Settings {
 /// The handle of the thread. Its drop ends the thread without the cleanups of the plugins; [`Terminal::stop`] runs them.
 pub(super) struct Terminal {
     stop: oneshot::Sender<()>,
-    thread: JoinHandle<()>,
+    /// Its end gives the text of [`Terminal::stop`].
+    thread: JoinHandle<Option<String>>,
     /// Stops a loop that would keep the thread from the stop.
     interrupt: Interrupt,
 }
@@ -87,14 +88,15 @@ impl Terminal {
         }
     }
 
-    /// Run the cleanups of the plugins, stop each engine, and end the thread. Its last notices are on the display.
-    pub(super) async fn stop(self) {
+    /// Run the cleanups of the plugins, stop each engine, and end the thread. Its last notices are on the display. Give the
+    /// text of the user that only the interface held, such as a draft.
+    pub(super) async fn stop(self) -> Option<String> {
         self.interrupt.arm(STOP_WAIT);
         // A thread that panicked reads no stop.
         _ = self.stop.send(());
         let thread = self.thread;
         // `EndOnPanic` told the panic of the thread.
-        _ = tokio::task::spawn_blocking(move || thread.join()).await;
+        tokio::task::spawn_blocking(move || thread.join()).await.ok()?.ok()?
     }
 }
 
@@ -114,8 +116,12 @@ impl Drop for EndOnPanic {
     }
 }
 
-/// Run the thread until `stopped`.
-fn run(settings: Settings, started: oneshot::Sender<Result<(), String>>, stopped: oneshot::Receiver<()>) {
+/// Run the thread until `stopped`. Give the text of the user that only the interface held.
+fn run(
+    settings: Settings,
+    started: oneshot::Sender<Result<(), String>>,
+    stopped: oneshot::Receiver<()>,
+) -> Option<String> {
     let _end = EndOnPanic(Arc::clone(&settings.interface.display));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -125,15 +131,20 @@ fn run(settings: Settings, started: oneshot::Sender<Result<(), String>>, stopped
         Err(error) => {
             // The app stopped its wait.
             _ = started.send(Err(error.to_string()));
-            return;
+            return None;
         }
     };
-    runtime.block_on(serve(settings, started, stopped));
+    let unsaved = runtime.block_on(serve(settings, started, stopped));
     // A read of the clipboard or of a file can block a thread for long, and the quit must not wait for it.
     runtime.shutdown_background();
+    unsaved
 }
 
-async fn serve(settings: Settings, started: oneshot::Sender<Result<(), String>>, stopped: oneshot::Receiver<()>) {
+async fn serve(
+    settings: Settings,
+    started: oneshot::Sender<Result<(), String>>,
+    stopped: oneshot::Receiver<()>,
+) -> Option<String> {
     let display = Arc::clone(&settings.interface.display);
     let client = Client::start(settings.client);
     let observer: Rc<dyn Observer> = Rc::new(Local {
@@ -170,26 +181,32 @@ async fn serve(settings: Settings, started: oneshot::Sender<Result<(), String>>,
         Err(error) => {
             // The app stopped its wait.
             _ = started.send(Err(chain_text(&error)));
-            return;
+            return None;
         }
     }
     if started.send(Ok(())).is_err() {
-        return;
+        return None;
     }
     tokio::select! {
         () = engines.follow(settings.loaded, &display) => {}
         () = reload_server(&client, observer.as_ref(), &display) => {}
         stop = stopped => if stop.is_err() {
-            return;
+            return None;
         },
     }
     // The view ends first, so the host writes the notices of the cleanups after the terminal closed.
-    if let Some(current) = &engines.current {
-        // Nothing reads the snapshot of a view at a quit.
-        _ = current.leave().await;
-    }
+    let unsaved = match &engines.current {
+        Some(current) => current.quit().await,
+        None => Ok(None),
+    };
+    let unsaved = unsaved.unwrap_or_else(|error| {
+        let text = format!("The view gave no unsaved text: {}", chain_text(&error));
+        observer.notice(host_notice(None, NoticeLevel::Warn, text));
+        None
+    });
     display.end_drawing();
     engines.stop().await;
+    unsaved
 }
 
 /// Load the server parts again at each `termReload(true)`. The thread sends the request, because it outlives the engine

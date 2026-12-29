@@ -169,9 +169,17 @@ pub(super) async fn serve(
         text = remote.ended() => Err(text),
         text = load => Err(text),
     };
-    terminal.stop().await;
+    let unsaved = terminal.stop().await;
     remote.finish().await;
-    ended
+    ended.map_err(|error| with_unsaved(error, unsaved))
+}
+
+/// The text of `error` with the text of the user that ends with the interface, so the user can copy it.
+fn with_unsaved(error: String, unsaved: Option<String>) -> String {
+    match unsaved {
+        Some(text) => format!("{error}\nThe interface had this unsaved text:\n{text}"),
+        None => error,
+    }
 }
 
 #[cfg(test)]

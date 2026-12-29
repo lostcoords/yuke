@@ -69,12 +69,20 @@ impl Frames {
 
     /// End the loop, and give the snapshot of the handler. No input reaches the handler after its snapshot.
     pub(crate) fn leave(&self, ctx: &Ctx<'_>) -> rquickjs::Result<Option<String>> {
+        self.end(ctx, "snapshot")
+    }
+
+    /// End the loop, and give the text of the user that only the handler holds.
+    pub(crate) fn quit(&self, ctx: &Ctx<'_>) -> rquickjs::Result<Option<String>> {
+        self.end(ctx, "unsavedText")
+    }
+
+    /// End the loop, and give the answer of the last call of the handler: its function `last`.
+    fn end(&self, ctx: &Ctx<'_>, last: &str) -> rquickjs::Result<Option<String>> {
         self.left.set(true);
         self.changed.notify_one();
         let handler = self.handler.take();
-        handler
-            .map(|handler| handler.function(ctx, "snapshot")?.call(()))
-            .transpose()
+        handler.map_or(Ok(None), |handler| handler.function(ctx, last)?.call(()))
     }
 
     /// Drop the saved functions before the runtime ends. A saved value that outlives the runtime aborts the process.

@@ -142,6 +142,8 @@ declare module "yuke:test" {
      * See `waitForIdle` of `View`.
      */
     waitForIdle: () => Promise<void> | undefined;
+    /** The text that yuke writes when the interface ends with an error. See `unsavedText` of `View`. */
+    unsavedText: () => string | undefined;
     /** Send a notice of the host or of a plugin, as the terminal does. */
     notice: (notice: NoticeParams) => void;
     /**

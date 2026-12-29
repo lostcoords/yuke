@@ -72,4 +72,5 @@ termRun({
   draw: () => core.draw(),
   waitForIdle: () => core.waitForIdle(),
   snapshot: () => core.snapshot(),
+  unsavedText: () => core.unsavedText(),
 });
