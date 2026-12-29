@@ -47,10 +47,18 @@ def cache_breakpoint:
   (.cache == "anthropic_breakpoint" and .protocol == "anthropic_messages")
   or (.cache == "openai_breakpoint" and .protocol == "openai_responses");
 
+# The wire names the real header, and a bearer token goes into `authorization`.
+def credential_header:
+  {"x-api-key": "XApiKey", "authorization": "AuthorizationBearer"}[.] // error("unknown auth header \(.)");
+
+def session_header:
+  if . == null then "None"
+  else {"session-id": "SessionId", "x-opencode-session": "XOpencodeSession"}[.] // error("unknown session header \(.)") end;
+
 def endpoint($auth):
   "Endpoint { protocol: Protocol::" + (.protocol | variant)
   + ", credential_header: " + (if $auth.kind == "oauth" then "Some(CredentialHeader::AuthorizationBearer)"
-      elif .key_header == null then "None" else "Some(CredentialHeader::" + (.key_header | variant) + ")" end)
+      elif .auth_header == null then "None" else "Some(CredentialHeader::" + (.auth_header | credential_header) + ")" end)
   + ", cache_breakpoint: " + (cache_breakpoint | bool)
   + ", responses_dialect: ResponsesDialect::"
       + (if .protocol == "openai_responses" then .responses_dialect | variant else "Standard" end)
@@ -71,30 +79,30 @@ def band:
 
 # The Chat Completions controls nest as the wire settings the request takes.
 def dialect:
-  "Dialect { chat: ChatFlags { thinking_format: ThinkingFormat::" + (.thinking_format // "none" | variant)
+  "Dialect { chat: ChatFlags { thinking_format: ThinkingFormat::" + (.reasoning_control // "none" | variant)
   + ", reasoning_replay: ReasoningReplayMode::" + (.reasoning_replay // "none" | variant)
   + ", max_tokens_field: MaxTokensField::" + (.max_tokens_field // "max_tokens" | variant) + " }"
   + ", anthropic_thinking: AnthropicThinking::"
-  + (if .anthropic_thinking == "budget" then
-      "Budget { min: " + (.reasoning_budget_min | option(int)) + ", max: " + (.reasoning_budget_max | option(int)) + " }"
-     else (.anthropic_thinking // "none" | variant) end)
+  + (.anthropic_thinking | if .kind == "budget" then
+      "Budget { min: " + (.min | option(int)) + ", max: " + (.max | option(int)) + " }"
+     else (.kind // "none" | variant) end)
   + " }";
 
 def model:
   "Model {\n"
   + "id: " + (.id | cow_string) + ",\n"
-  + "upstream_id: " + (.upstream_id | cow_string) + ",\n"
+  + "upstream_id: " + (.id | cow_string) + ",\n"
   + "name: " + (.name | cow_string) + ",\n"
   + "protocol: Protocol::" + (.protocol | variant) + ",\n"
   + "limits: Limits { context_window: " + (.limits.context_window | option(int))
       + ", max_output_tokens: " + (.limits.max_output_tokens | option(int)) + " },\n"
-  + "cost: " + (.cost | map(band) | cow_list) + ",\n"
-  + "caps: Caps { tools: " + (.flags.supports_tools | option(bool))
-      + ", tool_search: " + (.flags.supports_tool_search | option(bool))
-      + ", disable_reasoning: " + (.flags.can_disable_reasoning | option(bool))
-      + ", cache_breakpoint: " + (.flags.supports_cache_breakpoint | option(bool)) + " },\n"
+  + "cost: " + (.prices | map(band) | cow_list) + ",\n"
+  + "caps: Caps { tools: " + (.capabilities.tools | option(bool))
+      + ", tool_search: " + (.capabilities.tool_search | option(bool))
+      + ", disable_reasoning: " + (.capabilities.disable_reasoning | option(bool))
+      + ", cache_breakpoint: " + (.capabilities.cache_breakpoint | option(bool)) + " },\n"
   + "reasoning_levels: " + (.reasoning_levels | map(reasoning_level) | cow_list) + ",\n"
-  + "dialect: " + (.flags | dialect) + ",\n"
+  + "dialect: " + dialect + ",\n"
   + "modalities: Modalities { input: " + (.modalities.input | modalities)
       + ", output: " + (.modalities.output | modalities) + " },\n"
   + "}";
@@ -108,7 +116,7 @@ def provider:
     else "Auth::ApiKey(" + (.auth.env | option(cow_string)) + ")" end) + ",\n"
   + "base_url: " + (.base_url | cow_string) + ",\n"
   + "headers: " + (.headers | map("Header::from_static(" + (.name | rust_string) + ", " + (.value | rust_string) + ")") | cow_list) + ",\n"
-  + "session_header: SessionHeader::" + (.session_header | variant) + ",\n"
+  + "session_header: SessionHeader::" + (.session_header | session_header) + ",\n"
   + "endpoints: " + (.auth as $auth | .endpoints | map(endpoint($auth)) | cow_list) + ",\n"
   + "models: " + (.models | map(model) | cow_list) + ",\n"
   + "}";
