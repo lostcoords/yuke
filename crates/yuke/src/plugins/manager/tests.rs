@@ -173,6 +173,56 @@ async fn a_check_names_a_plugin_that_it_cannot_check_and_checks_the_others() {
 }
 
 #[tokio::test(flavor = "local")]
+async fn a_check_of_all_names_a_locked_plugin_that_is_not_on_disk() {
+    let (root, paths) = place("check_not_on_disk");
+    commit(&root, "first");
+    let source = clock(&root, None);
+    add(&paths, &source.git, &[], None, &|_| {}).await.unwrap();
+    // A new machine gets the lock with the profile, and has no installed plugin.
+    fs::remove_dir_all(&paths.data).unwrap();
+
+    let checked = check(&paths, &PluginTarget::All, &|_| {}).await.unwrap();
+
+    assert_eq!(checked.changes, []);
+    let failed: Vec<(&str, &str)> = checked
+        .failed
+        .iter()
+        .map(|plugin| (plugin.name.as_str(), plugin.error.as_str()))
+        .collect();
+    assert_eq!(
+        failed,
+        [(
+            "clock",
+            "it is not installed · /plugins or `yuke plugin sync` installs it"
+        )]
+    );
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_check_updates_a_plugin_whose_installed_manifest_does_not_read() {
+    let (root, paths) = place("check_bad_manifest");
+    let first = commit(&root, "first");
+    let source = clock(&root, None);
+    add(&paths, &source.git, &[], None, &|_| {}).await.unwrap();
+    fs::write(
+        git_folder(&paths.data, &source.git, &first).join("plugins/clock/plugin.json"),
+        "{",
+    )
+    .unwrap();
+    let second = commit(&root, "second");
+
+    let checked = check(&paths, &PluginTarget::All, &|_| {}).await.unwrap();
+
+    assert_eq!(checked.failed, []);
+    let changes: Vec<(&str, &str)> = checked
+        .changes
+        .iter()
+        .map(|change| (change.name.as_str(), change.new.as_str()))
+        .collect();
+    assert_eq!(changes, [("clock", second.as_str())]);
+}
+
+#[tokio::test(flavor = "local")]
 async fn an_update_by_a_name_that_no_git_plugin_has_fails() {
     let (root, paths) = place("unknown_name");
     commit(&root, "first");

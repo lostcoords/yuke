@@ -422,7 +422,7 @@ async fn plugin(command: PluginCommand) -> Result<ExitCode, String> {
                 say(if all_checked {
                     "Each plugin is at the newest commit of its ref."
                 } else {
-                    "The other plugins are at the newest commit of their ref."
+                    "No other plugin has a new commit."
                 })?;
                 return Ok(code);
             }

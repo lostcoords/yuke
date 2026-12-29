@@ -378,7 +378,7 @@ test("a plugin that fails its check shows below the changes, and enter writes on
   assertEquals(fake.calls, ["list", 'check {"kind":"all"}', "apply https://h/r 8d02e77", "list"]);
 });
 
-test("a check without a change and with a failed plugin says that the other plugins are current", async () => {
+test("a check without a change and with a failed plugin says that no other plugin has a new commit", async () => {
   using frame = createFrame({ width: 100, height: 20 });
   load(frame, manager({ failed: [{ name: "tools", error: "no default branch" }] }).plugins);
 
@@ -386,8 +386,8 @@ test("a check without a change and with a failed plugin says that the other plug
   const reviewed = await press(frame, "c");
 
   assertEquals(
-    [rowOf(reviewed, "Updates"), rowOf(reviewed, "The other")],
-    [" Updates", "The other Git plugins are at the newest commit of their ref"],
+    [rowOf(reviewed, "Updates"), rowOf(reviewed, "No other")],
+    [" Updates", "No other Git plugin has a new commit"],
   );
 });
 

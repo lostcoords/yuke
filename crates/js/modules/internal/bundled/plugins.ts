@@ -366,7 +366,7 @@ async function open(ctx: TuiContext, tui: Tui, plugins: PluginManager): Promise<
 
 /**
  * The review of `checked`: each plugin with its move and the log of the move, then each plugin that the check could
- * not check with the reason. Without a move, one line says that the others are at their newest commit.
+ * not check with the reason. Without a move, one line says that no other plugin has a new commit.
  */
 function reviewOf(checked: CheckPluginsResult | undefined): TextDocument {
   const items: readonly { readonly label: string; readonly log?: string }[] =
@@ -384,7 +384,7 @@ function reviewOf(checked: CheckPluginsResult | undefined): TextDocument {
             ? []
             : checked.failed.length === 0
               ? [{ label: "Each Git plugin is at the newest commit of its ref" }]
-              : [{ label: "The other Git plugins are at the newest commit of their ref" }]),
+              : [{ label: "No other Git plugin has a new commit" }]),
           ...checked.failed.map((plugin) => ({ label: `${plugin.name}  not checked`, log: `  ${plugin.error}` })),
         ];
   return {

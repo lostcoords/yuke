@@ -309,7 +309,8 @@ pub(crate) async fn sync(paths: &Paths, locked: bool, progress: &dyn Fn(&str)) -
 
 /// The new commit of each installed Git plugin of `target` whose ref moved, with the log of the move. Each new commit is
 /// installed, and `plugins.lock` stays as it is until [`apply`]. A plugin that does not check goes into `failed`, and
-/// the others have their check. `progress` gets the check of each plugin.
+/// the others have their check. With [`PluginTarget::All`], a plugin that is not installed is in `failed` too.
+/// `progress` gets the check of each plugin.
 ///
 /// # Errors
 ///
@@ -320,14 +321,25 @@ pub(crate) async fn check(
     progress: &dyn Fn(&str),
 ) -> Result<CheckPluginsResult, Error> {
     let _held = hold(&paths.data).await?;
-    // A plugin that is not installed has no name, so a sync comes before its update.
-    let mut targets: Vec<(PluginSource, String, String)> = outcomes(paths)?
-        .into_iter()
-        .filter_map(|outcome| match (outcome.source, outcome.commit, outcome.name) {
-            (PluginOrigin::Git(source), Some(commit), Some(name)) => Some((source, commit, name)),
-            _ => None,
-        })
-        .collect();
+    let mut result = CheckPluginsResult {
+        changes: Vec::new(),
+        failed: Vec::new(),
+    };
+    let mut targets: Vec<(PluginSource, String, String)> = Vec::new();
+    for outcome in outcomes(paths)? {
+        let PluginOrigin::Git(source) = outcome.source else {
+            continue;
+        };
+        // A manifest that does not read gives no name, and a new commit can fix it.
+        let name = outcome.name.unwrap_or_else(|| git_label(&source).to_owned());
+        match outcome.commit {
+            Some(commit) if outcome.failure != Some(Failure::NotInstalled) => targets.push((source, commit, name)),
+            _ => result.failed.push(FailedPlugin {
+                name,
+                error: "it is not installed · /plugins or `yuke plugin sync` installs it".to_owned(),
+            }),
+        }
+    }
     if let PluginTarget::Names { names } = target {
         if let Some(missing) = names
             .iter()
@@ -338,11 +350,8 @@ pub(crate) async fn check(
             )));
         }
         targets.retain(|(_, _, name)| names.contains(name));
+        result.failed.clear();
     }
-    let mut result = CheckPluginsResult {
-        changes: Vec::new(),
-        failed: Vec::new(),
-    };
     for (source, old, name) in targets {
         progress(&format!("Checking {name}"));
         let checked = async {

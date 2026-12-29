@@ -109,3 +109,39 @@ fn list_shows_why_a_plugin_does_not_load_and_how_to_install_a_missing_one() {
         )
     );
 }
+
+#[test]
+fn update_all_names_a_plugin_that_is_not_installed_and_updates_the_others() {
+    let root = yuke_testing::folder("command", "plugin_update_not_installed");
+    let (url, old) = repository(&root, &["clock"]);
+    assert!(yuke(&root, &["add", &url]).status.success());
+    let config = root.join("config/yuke/config.json");
+    std::fs::write(
+        &config,
+        serde_json::json!({ "plugins": [{ "git": "https://h/tools", "folder": "plugins/sun" }, { "git": url, "folder": "plugins/clock" }] })
+            .to_string(),
+    )
+    .unwrap();
+    let missing = "plugin sun: it is not installed · /plugins or `yuke plugin sync` installs it";
+
+    let unchanged = yuke(&root, &["update", "--all", "--yes"]);
+
+    let (stdout, stderr) = texts(&unchanged);
+    assert!(!unchanged.status.success());
+    assert_eq!(stdout, "No other plugin has a new commit.\n");
+    assert!(stderr.contains(missing), "{stderr}");
+
+    let new = commit_plugin(&root.join("remote"), "clock", "second");
+
+    let updated = yuke(&root, &["update", "--all", "--yes"]);
+
+    let (stdout, stderr) = texts(&updated);
+    assert!(!updated.status.success());
+    assert!(
+        stdout.starts_with(&format!("clock  {} → {}\n", &old[..7], &new[..7])),
+        "{stdout}"
+    );
+    assert!(stderr.contains(missing), "{stderr}");
+    let lock = std::fs::read_to_string(root.join("config/yuke/plugins.lock")).unwrap();
+    assert!(lock.contains(&new), "{lock}");
+}
