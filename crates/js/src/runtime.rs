@@ -327,8 +327,9 @@ impl Runtime {
         }
     }
 
-    /// End the frame loop, and give the snapshot of its handler for the start event of the next runtime. `None` without a
-    /// handler. The JavaScript goes on, so its cleanups run at the stop.
+    /// Wait for the work that the handler of the frame loop has to finish, then end the loop, and give the snapshot of the
+    /// handler for the start event of the next runtime. `None` without a handler. The loop draws and takes inputs during
+    /// the wait. The JavaScript goes on, so its cleanups run at the stop.
     ///
     /// # Errors
     ///
@@ -336,7 +337,13 @@ impl Runtime {
     pub async fn leave(&self) -> Result<Option<String>, Error> {
         let frames = Rc::clone(&self.access.engine.upgrade().ok_or(Error::Stopped)?.frames);
         self.access()
-            .run(async move |ctx: Ctx<'_>, _registry: Rc<Registry>| caught(&ctx, frames.leave(&ctx)))
+            .run(async move |ctx: Ctx<'_>, _registry: Rc<Registry>| {
+                // An input during a wait can start more work. No input comes between the last answer and the snapshot.
+                while let Some(work) = caught(&ctx, frames.wait_for_idle(&ctx))? {
+                    caught(&ctx, work.into_future::<()>().await)?;
+                }
+                caught(&ctx, frames.leave(&ctx))
+            })
             .await
     }
 

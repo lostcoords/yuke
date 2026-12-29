@@ -173,6 +173,7 @@ async fn hidden(name: &str) -> Started {
          native.termRun({
            event: (event) => { seen.push(event); },
            draw: () => { frames += 1; native.termText(0, 0, `frame ${frames}`, undefined, 0, native.termSize()[0]); native.termCursor(globalThis.cursor); },
+           waitForIdle: () => undefined,
            snapshot: () => seen.map((event) => event.type).join(),
          });",
     )

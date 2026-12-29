@@ -11,7 +11,7 @@ use crate::tools::Json;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use rquickjs::function::Opt;
-use rquickjs::{Coerced, Ctx, Function, Object, Persistent, TypedArray, Value};
+use rquickjs::{Coerced, Ctx, Function, Object, Persistent, Promise, TypedArray, Value};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 use yuke_term::{
@@ -59,6 +59,12 @@ impl Frames {
             changed: Notify::new(),
             left: Cell::new(false),
         }
+    }
+
+    /// What the handler waits for before its snapshot. `None` when the snapshot can come now.
+    pub(crate) fn wait_for_idle<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Option<Promise<'js>>> {
+        let handler = self.handler.borrow().clone();
+        handler.map_or(Ok(None), |handler| handler.function(ctx, "waitForIdle")?.call(()))
     }
 
     /// End the loop, and give the snapshot of the handler. No input reaches the handler after its snapshot.

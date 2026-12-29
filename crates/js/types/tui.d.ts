@@ -396,6 +396,12 @@ declare module "yuke:tui" {
      * on the main view.
      */
     readonly snapshot?: (() => JsonValue) | undefined;
+    /**
+     * The end of the work that the next `snapshot` must hold, such as an image that a paste stores, or `undefined`
+     * without such work. A reload waits for it for at most 5 seconds, and the view draws and takes keys meanwhile. The core
+     * calls it only on the main view.
+     */
+    readonly waitForIdle?: (() => Promise<void> | undefined) | undefined;
   }
 
   /** A selection from `anchor`, where it started, to `head`, where the caret is. */

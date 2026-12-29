@@ -943,3 +943,69 @@ test("an image whose store finishes after an edit goes where the caret is then",
   await waitForSettled();
   assertEquals(draft(composerOf(chat).state), ["x\uFFFCab", [[1, 2, "[image 1]"]]]);
 });
+
+/** The draft that a reload of `frame` keeps now, or `undefined` while the reload waits. */
+function keptDraft(frame: ReturnType<typeof createFrame>): string | undefined {
+  return frame.waitForIdle() === undefined ? JSON.parse(frame.snapshot()).main.state.draft.text : undefined;
+}
+
+test("a reload waits for an image paste, and the chat takes keys meanwhile", async () => {
+  const sessions = fakeSessions();
+  using ready = await openChat({ width: 40, height: 6 }, sessions);
+  const { frame } = ready;
+  await waitForSettled();
+  frame.clipboard = PNG;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  sessions.state.store = promise;
+  frame.key("ctrl+v");
+  // The read of the clipboard is a part of the paste.
+  const reading = keptDraft(frame);
+  await waitForSettled();
+  const storing = keptDraft(frame);
+  const wait = frame.waitForIdle();
+  frame.paste("see ");
+  resolve();
+  await wait;
+  assertEquals([reading, storing, keptDraft(frame)], [undefined, undefined, "see \uFFFC"]);
+});
+
+test("a reload waits for a recall, and not for an open picker", async () => {
+  const sessions = fakeSessions();
+  using ready = await openChat({ width: 40, height: 14 }, sessions);
+  const { frame } = ready;
+  await waitForSettled();
+  sessions.push(accepted(5, [{ kind: "userText", text: "one" }]));
+  const { promise, resolve } = Promise.withResolvers<void>();
+  sessions.state.removal = promise;
+  frame.key("up");
+  const recalling = keptDraft(frame);
+  const wait = frame.waitForIdle();
+  resolve();
+  await wait;
+  const recalled = keptDraft(frame);
+  frame.key("ctrl+k m");
+  await waitForSettled();
+  assertEquals([recalling, recalled, keptDraft(frame)], [undefined, "one", "one"]);
+});
+
+test("a reload waits at most 5 seconds for a paste, and its notice tells the loss", async () => {
+  const sessions = fakeSessions();
+  using ready = await openChat({ width: 40, height: 6 }, sessions);
+  const { frame, chat } = ready;
+  await waitForSettled();
+  frame.clipboard = PNG;
+  sessions.state.store = new Promise(() => {});
+  frame.paste("see ");
+  frame.key("ctrl+v");
+  await waitForSettled();
+  const wait = frame.waitForIdle();
+  frame.advance(4999);
+  const before = keptDraft(frame);
+  frame.advance(1);
+  await wait;
+  const kept = keptDraft(frame);
+  const text = "The reload waited 5 seconds and ended the work of the view, such as the paste of an image";
+  assertEquals([before, kept, chat.tui.notices.list().map((notice) => notice.text)], [undefined, "see ", [text]]);
+  // The new interface shows the notice again.
+  assertEquals(JSON.parse(frame.snapshot()).notices.length, 1);
+});

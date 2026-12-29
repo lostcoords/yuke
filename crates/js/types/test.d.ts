@@ -137,6 +137,11 @@ declare module "yuke:test" {
     start: (snapshot?: string) => void;
     /** What a reload gives the start event of the next runtime: the saved value of the main view. */
     snapshot: () => string;
+    /**
+     * The wait of a reload before `snapshot()`, or `undefined` when nothing holds it. A reload asks again after each wait.
+     * See `waitForIdle` of `View`.
+     */
+    waitForIdle: () => Promise<void> | undefined;
     /** Send a notice of the host or of a plugin, as the terminal does. */
     notice: (notice: NoticeParams) => void;
     /**

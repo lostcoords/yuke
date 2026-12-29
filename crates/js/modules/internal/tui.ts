@@ -70,5 +70,6 @@ setSurfaces((owner, signal) => createSurface(core, owner, signal));
 termRun({
   event: (event) => core.event(event as TermEvent),
   draw: () => core.draw(),
+  waitForIdle: () => core.waitForIdle(),
   snapshot: () => core.snapshot(),
 });

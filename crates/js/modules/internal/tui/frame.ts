@@ -167,6 +167,7 @@ export function createFrame(
       draw();
     },
     snapshot: () => core.snapshot(),
+    waitForIdle: () => core.waitForIdle(),
     notice(notice: NoticeParams): void {
       core.event({ type: "notice", ...notice });
       draw();

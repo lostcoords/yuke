@@ -458,15 +458,24 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
 
   const send = (): Promise<void> => exclusive("yuke could not send the message", () => chatComposer.send());
 
+  // The recalls and the image pastes that run. A reload waits for them, because the draft gets what they bring.
+  const drafting = new Set<Promise<void>>();
+  /** `run`, whose work a reload waits for. The work gives its own failure, so it does not reject. */
+  const drafted = (run: () => Promise<void>) => (): Promise<void> => {
+    const work = run().finally(() => drafting.delete(work));
+    drafting.add(work);
+    return work;
+  };
+
   /** Recall a waiting message or show an older message. A failed recall or a message that a turn took gives a notice. */
-  const olderMessage = async (): Promise<void> => {
+  const olderMessage = drafted(async () => {
     try {
       const result = await chatComposer.olderMessage();
       if (result === "taken") ctx.notify("info", "The turn already has the message");
     } catch (error) {
       fail("yuke could not get the message back", error);
     }
-  };
+  });
 
   /** Drop the selection of the transcript, else show the root again, else cancel the running turn of the root. */
   const interrupt = (): boolean => {
@@ -478,7 +487,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
   };
 
   /** Put the image of the clipboard at the caret of the composer. */
-  const pasteImage = (): Promise<void> =>
+  const pasteImage = drafted(() =>
     exclusive("yuke could not attach the image", async () => {
       const image = await tui.clipboard.readImage();
       if (image === undefined) {
@@ -486,7 +495,8 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
         return;
       }
       await chatComposer.attachImage(image);
-    });
+    }),
+  );
 
   /** The row in place of the composer while a child shows. It takes the focus, and no key edits a draft. */
   const childRow: View = {
@@ -773,6 +783,7 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
     get initialFocus(): View {
       return input();
     },
+    waitForIdle: () => (drafting.size === 0 ? undefined : Promise.all(drafting).then(() => {})),
     snapshot: (): JsonValue => {
       // The folds and the place of a shown child do not fit the saved root, so a reload shows the root at the tail.
       const rootShows = child.id === undefined;

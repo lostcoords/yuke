@@ -436,6 +436,8 @@ declare module "yuke:internal/native" {
   export interface TermHandler {
     readonly event: (event: object) => void;
     readonly draw: () => void;
+    /** What a reload waits for before `snapshot`, or `undefined` for no wait. The host asks again after each wait. */
+    readonly waitForIdle: () => Promise<void> | undefined;
     /** Give what the next runtime of a reload keeps. No event and no draw come after it. */
     readonly snapshot: () => string;
   }

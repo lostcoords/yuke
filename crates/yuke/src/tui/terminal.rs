@@ -308,8 +308,8 @@ impl Engines {
         !first
     }
 
-    /// Show the new engine with the snapshot of the old one. The old one draws and takes keys until its snapshot, so no
-    /// typed text is lost.
+    /// Show the new engine with the snapshot of the old one. The old one draws and takes keys until its snapshot, which
+    /// waits for the work of its view, so no typed text and no pasted image is lost.
     async fn switch(&mut self) {
         let snapshot = match &self.current {
             Some(current) => current.leave().await,

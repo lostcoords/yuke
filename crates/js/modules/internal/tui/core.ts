@@ -137,6 +137,9 @@ export const CORE = "core";
 /** The time before a reload of another client whose notices show again after it. They can be those of the reload. */
 const RECENT_MS = 10_000;
 
+/** The time that a reload gives the work of the main view. */
+const IDLE_WAIT_MS = 5000;
+
 /** The status item of the pending keys of a sequence. */
 const KEYS_ITEM = `${CORE}:keys`;
 
@@ -158,6 +161,8 @@ export class Core {
   #early: (KeyEvent | PasteEvent)[] | undefined = [];
   /** The time of the last reload that a command of this core asked for. */
   #reload: number | undefined;
+  /** The end of the time that a reload gives the work of the main view, from the first wait on. */
+  #idleBy: number | undefined;
   /** The main view of the snapshot of a reload. The first main view after the start takes it, or drops it. */
   #saved: SavedMain | undefined;
   readonly #titles = new Stack<() => string>();
@@ -367,6 +372,33 @@ export class Core {
     // A request during the layout comes after the reset, so the next event lays out again.
     this.#stale = false;
     this.scene.layout();
+  }
+
+  /**
+   * The wait of a reload for the work of the main view, or `undefined` when `snapshot` can come now. The reload asks again
+   * after each wait. After 5 seconds, it waits no more, and a notice tells that the work ends.
+   */
+  waitForIdle(): Promise<void> | undefined {
+    const main = this.#main;
+    let work: Promise<void> | undefined;
+    try {
+      work = main?.view?.waitForIdle?.();
+    } catch (error) {
+      this.notices.add("error", main?.slot.owner ?? CORE, `The wait for the view failed: ${failureOf(error)}`);
+    }
+    if (work === undefined) return undefined;
+    const now = this.driver.now();
+    this.#idleBy ??= now + IDLE_WAIT_MS;
+    if (now >= this.#idleBy) {
+      const text = "The reload waited 5 seconds and ended the work of the view, such as the paste of an image";
+      this.notices.add("warn", main?.slot.owner ?? CORE, text);
+      return undefined;
+    }
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const cancel = this.driver.after(this.#idleBy - now, resolve);
+    // The view tells its own failures.
+    work.then(resolve, () => resolve());
+    return promise.finally(cancel);
   }
 
   /** What a reload keeps: the plugin of the main view, the value of its `snapshot`, and the notices. */

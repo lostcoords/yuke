@@ -756,6 +756,47 @@ async fn a_reload_of_the_terminal_parts_needs_no_end_of_a_turn_and_loses_no_type
 }
 
 #[tokio::test(flavor = "local")]
+async fn a_reload_waits_for_the_work_of_the_old_view_which_draws_and_takes_keys_until_then() {
+    let place = Place::new("tui", "reload_waits_for_the_view");
+    place.tui_plugin(
+        "notes",
+        "export function apply(ctx) {
+           ctx.tui.setMain((mount, saved) => {
+             let text = 'new';
+             const { promise, resolve } = Promise.withResolvers();
+             let waits = saved === null;
+             return {
+               focusable: true,
+               draw: (canvas) => canvas.text(0, 0, `${saved === null ? 'first' : `after ${saved}`}: ${text}`),
+               onPaste: (event) => {
+                 text = event.text;
+                 if (text === 'end') { waits = false; resolve(); }
+                 ctx.tui.requestFrame();
+                 return true;
+               },
+               waitForIdle: () => (waits ? promise : undefined),
+               snapshot: () => text,
+             };
+           });
+         }",
+    );
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["notes"] }"#).unwrap();
+    let (display, output) = display();
+    let interface = started(&place, &display).await;
+    output.shows("first: new").await;
+
+    reload(&interface).await;
+    // The new engine is ready long before the text comes, and the old view still draws it.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    display.send(DisplayInput::Event(Event::Paste("typed".to_owned())));
+    output.shows("first: typed").await;
+    display.send(DisplayInput::Event(Event::Paste("end".to_owned())));
+
+    output.shows("after end: new").await;
+    interface.stop().await;
+}
+
+#[tokio::test(flavor = "local")]
 async fn a_reload_during_a_turn_waits_for_its_end_and_then_loads_both_parts() {
     let place = Place::new("tui", "reload_after_a_turn");
     let id = saved_session(&place).await;
