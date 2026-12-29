@@ -192,9 +192,9 @@ shutil.copyfile(os.path.join(os.environ["SERVED_FOLDER"], url[len(prefix):]), sy
                                 text=True, capture_output=True, cwd=self.scratch, timeout=30)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("TS2307", result.stdout + result.stderr)
-        (plugin / "index.ts").write_text('import type { PluginApply, PluginSession } from "yuke:plugins";\n'
+        (plugin / "index.ts").write_text('import type { ServerApply, PluginSession } from "yuke:plugins";\n'
                                          'import { readTextFile } from "yuke:fs";\n'
-                                         'export const apply: PluginApply = async (ctx) => {\n'
+                                         'export const apply: ServerApply = async (ctx) => {\n'
                                          '  await readTextFile("state.json", { folder: ctx.dataDir, signal: ctx.signal });\n'
                                          '};\n'
                                          'export const session: PluginSession = (s) => () => s.notify("info", s.folder);\n')
