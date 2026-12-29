@@ -606,6 +606,28 @@ async fn the_chat_opens_the_session_of_the_startup() {
     interface.stop().await;
 }
 
+#[tokio::test(flavor = "local")]
+async fn a_terminal_part_gets_the_code_of_an_error_so_it_knows_that_a_session_is_gone() {
+    let place = Place::new("tui", "error_code");
+    place.tui_plugin(
+        "reader",
+        &format!(
+            "export function apply(ctx) {{
+               ctx.get('sessions').get('{}').catch((error) => ctx.notify('warn', `${{error instanceof Error}} ${{error.code}}`));
+             }}",
+            SessionId::generate()
+        ),
+    );
+    std::fs::write(place.paths.config.join("config.json"), r#"{ "plugins": ["reader"] }"#).unwrap();
+    let (display, output) = display();
+    let interface = started(&place, &display).await;
+
+    output
+        .contains(&format!("true {}", yuke_protocol::ResponseError::SESSION_NOT_FOUND))
+        .await;
+    interface.stop().await;
+}
+
 /// A test plugin whose root view draws `tui.startup` as JSON.
 const STARTUP: &str = "export function apply(ctx) {
   const tui = ctx.tui;

@@ -16,8 +16,8 @@ use yuke_ai::Block;
 use yuke_engine::chain_text;
 use yuke_protocol::{
     ApplyPluginsParams, CheckPluginsParams, EventNumber, Input, InputId, InputKind, InputSource, InteractionId,
-    InteractionResponse, ListSessionsParams, LoginId, RequestExtensionParams, SessionId, SessionSettings, SessionTitle,
-    SetApiKeyParams,
+    InteractionResponse, ListSessionsParams, LoginId, RequestExtensionParams, ResponseError, SessionId,
+    SessionSettings, SessionTitle, SetApiKeyParams,
 };
 
 use super::delivery::{Delivery, Queue};
@@ -395,9 +395,19 @@ fn joined<T>(ctx: &Ctx<'_>, joined: Result<Result<T, SessionsError>, tokio::task
     }
 }
 
-/// The throw of a failed request.
+/// The throw of a failed request. The error has the `code` of a refusal of the server.
 fn failure(ctx: &Ctx<'_>, error: &SessionsError) -> rquickjs::Error {
-    throw(ctx, ErrorClass::Error, &chain_text(&**error))
+    let thrown = throw(ctx, ErrorClass::Error, &chain_text(&**error));
+    let Some(refusal) = error.downcast_ref::<ResponseError>() else {
+        return thrown;
+    };
+    let value = ctx.catch();
+    if let Some(object) = value.as_object()
+        && let Err(error) = object.set("code", refusal.code)
+    {
+        return error;
+    }
+    ctx.throw(value)
 }
 
 /// Adds the asynchronous requests: each one takes its arguments as one JSON value, runs as a local task, and answers a

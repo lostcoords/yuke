@@ -307,7 +307,7 @@ impl Client {
             self.state.borrow_mut().waiting.remove(&id);
         }
         match answered.await {
-            Ok(result) => result.map_err(|error| error.message.into()),
+            Ok(result) => result.map_err(Into::into),
             Err(_) => Err("the server ended the connection".into()),
         }
     }

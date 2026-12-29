@@ -16,7 +16,8 @@ use yuke_protocol::{
     SessionTitle, SessionUpdate, SetApiKeyParams, StoredEvent, SyncPluginsResult,
 };
 
-/// The failure of a request. The plugin gets its text.
+/// The failure of a request. The plugin gets its text, and also the `code` of a
+/// [`ResponseError`](yuke_protocol::ResponseError).
 pub type SessionsError = Box<dyn Error + Send + Sync>;
 
 /// What a view of a session receives: first its snapshot, then each later update that the snapshot does not hold, and at

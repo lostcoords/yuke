@@ -478,6 +478,14 @@ pub struct ResponseError {
     pub data: Option<serde_json::Value>,
 }
 
+impl fmt::Display for ResponseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ResponseError {}
+
 /// Define the error codes as constants of [`ResponseError`], and list them for the TypeScript constants.
 macro_rules! error_codes {
     ($($(#[doc = $doc:literal])* $name:ident = $code:expr,)*) => {
