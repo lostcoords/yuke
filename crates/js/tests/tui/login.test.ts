@@ -245,7 +245,7 @@ test("each end of a device login closes the dialog with its notice, and esc canc
   assertEquals(login.notices, []);
 });
 
-test("a login that does not start closes the dialog with a notice", async () => {
+test("the provider login dialog closes with a notice when a login does not start", async () => {
   using frame = createFrame({ width: 70, height: 16 });
   const login = load(frame);
   login.failStartWith("no network");

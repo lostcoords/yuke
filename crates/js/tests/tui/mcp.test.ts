@@ -190,7 +190,7 @@ test("each end of a login closes the dialog with its notice, and esc cancels the
   assertEquals(mcp.notices, []);
 });
 
-test("a login that does not start closes the dialog with a notice", async () => {
+test("the mcp login dialog closes with a notice when a login does not start", async () => {
   using frame = frameOf();
   const mcp = await load(frame);
   mcp.failStartWith("the server needs oauth.clientId");
