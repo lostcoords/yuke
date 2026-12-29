@@ -442,8 +442,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_reads_as_none_and_a_bad_file_fails_with_its_path() {
-        let folder = std::env::temp_dir().join(format!("yuke-config-tests-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = yuke_testing::folder("config", "read_json");
         let good = folder.join("good.json");
         std::fs::write(&good, "{\n  // a comment\n  \"plugins\": [\"./a\"]\n}").unwrap();
         let bad = folder.join("bad.json");

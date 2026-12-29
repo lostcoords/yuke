@@ -13,12 +13,8 @@ fn at(source: PluginSource, commit: &str) -> LockedPlugin {
 
 /// A new empty place for the test `name`, with the folders of a profile.
 fn place(name: &str) -> (PathBuf, Paths) {
-    let root = std::env::temp_dir().join(format!("yuke-manager-tests-{}/{name}", std::process::id()));
-    if root.exists() {
-        fs::remove_dir_all(&root).unwrap();
-    }
-    fs::create_dir_all(root.join("config")).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = yuke_testing::folder("manager", name);
+    fs::create_dir(root.join("config")).unwrap();
     let paths = Paths {
         config: root.join("config"),
         data: root.join("data"),

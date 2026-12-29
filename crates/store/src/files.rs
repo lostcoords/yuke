@@ -193,15 +193,13 @@ mod tests {
     // A forked child process holds a copy of the file, as `try_clone` makes one here. The copy must not keep the lock.
     #[test]
     fn a_released_lock_is_free_while_a_copy_of_its_file_lives() {
-        let folder = std::env::temp_dir().join(format!("yuke-store-lock-{}", std::process::id()));
+        let folder = yuke_testing::folder("store", "released_lock");
         let lock = take_lock(&folder).unwrap();
-        let copy = lock.0.try_clone().unwrap();
+        let _copy = lock.0.try_clone().unwrap();
 
         drop(lock);
         let again = take_lock(&folder);
 
         assert!(again.is_ok(), "the copy keeps the lock");
-        drop((again, copy));
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

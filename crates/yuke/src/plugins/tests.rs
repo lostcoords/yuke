@@ -8,12 +8,9 @@ use super::*;
 
 /// A new empty folder for the test `name`, with `config` and `data` folders.
 fn place(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("yuke-plugins-tests-{}/{name}", std::process::id()));
-    if root.exists() {
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-    std::fs::create_dir_all(root.join("config")).unwrap();
-    root.canonicalize().unwrap()
+    let root = yuke_testing::folder("plugins", name);
+    std::fs::create_dir(root.join("config")).unwrap();
+    root
 }
 
 /// Write the plugin folder `folder` below `root` with the manifest text `manifest`.
