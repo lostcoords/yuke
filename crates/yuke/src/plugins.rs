@@ -26,10 +26,55 @@ const EXTENSION: &str = "sh.yuke";
 
 /// The fields of `plugin.json` that yuke reads. It ignores the other portable fields.
 #[derive(Deserialize)]
-struct Manifest {
+pub(crate) struct Manifest {
     name: String,
     #[serde(default)]
     extensions: Map<String, Value>,
+}
+
+impl Manifest {
+    /// Read the manifest of `root` and check its name.
+    pub(crate) fn read(root: &Path) -> Result<Manifest, String> {
+        let path = root.join(MANIFEST);
+        let manifest: Manifest =
+            read_json(&path)?.ok_or_else(|| format!("{}: the file does not exist", path.display()))?;
+        valid_name(&manifest.name)?;
+        Ok(manifest)
+    }
+
+    /// The parts of the plugin of the folder `root` with the `options` of `config.json`. A plugin without code, for
+    /// example with skills only, is one server part without an entry.
+    pub(crate) fn parts(&self, root: &Path, data: &Path, options: &Map<String, Value>) -> Result<Vec<Plugin>, String> {
+        let path = root.join(MANIFEST);
+        let fields: YukeFields = match self.extensions.get(EXTENSION) {
+            Some(value) => YukeFields::deserialize(value)
+                .map_err(|error| format!("{}: extensions.\"{EXTENSION}\": {error}", path.display()))?,
+            None => YukeFields::default(),
+        };
+        let plugin = |part, entry: Option<String>, uses, provides| Plugin {
+            name: self.name.clone(),
+            part,
+            origin: PluginCode::Folder {
+                root: root.to_owned(),
+                entry: entry.map(|entry| root.join(entry)),
+            },
+            data_dir: data.join("plugins").join(&self.name),
+            options: options.clone(),
+            uses,
+            provides,
+        };
+        let mut parts: Vec<Plugin> = [(Part::Server, fields.server), (Part::Tui, fields.tui)]
+            .into_iter()
+            .filter_map(|(part, fields)| {
+                let PartFields { entry, uses, provides } = fields?;
+                Some(plugin(part, Some(entry), uses, provides))
+            })
+            .collect();
+        if parts.is_empty() {
+            parts.push(plugin(Part::Server, None, Vec::new(), Vec::new()));
+        }
+        Ok(parts)
+    }
 }
 
 /// The fields of yuke in `extensions["sh.yuke"]`: the parts of the plugin. Another field, such as `activation`, is an
@@ -351,10 +396,10 @@ fn with_bundled(bundled: &[Bundled], config_folder: &Path, config: &Config, data
         if let Some(root) = root {
             let checked = (root.canonicalize().map_err(|error| error.to_string()))
                 .and_then(|root| {
-                    let manifest = read_manifest(&root)?;
+                    let manifest = Manifest::read(&root)?;
                     // A plugin with bad fields still has a name, so the list and a remove can find it.
                     outcome.name = Some(manifest.name.clone());
-                    parts_of(&root, &manifest, data, options)
+                    manifest.parts(&root, data, options)
                 })
                 .and_then(|parts| {
                     // The parts of one plugin share its name, so each one meets only the plugins before it.
@@ -469,58 +514,6 @@ fn providers_first(plugins: Vec<Plugin>) -> Vec<Plugin> {
     }
     order.extend(waiting);
     order
-}
-
-/// Read the manifest of `root` and check its name.
-fn read_manifest(root: &Path) -> Result<Manifest, String> {
-    let path = root.join(MANIFEST);
-    let manifest: Manifest = read_json(&path)?.ok_or_else(|| format!("{}: the file does not exist", path.display()))?;
-    valid_name(&manifest.name)?;
-    Ok(manifest)
-}
-
-/// The parts of the plugin of the folder `root`, from its manifest, with the `options` of `config.json`.
-pub(crate) fn manifest_parts(root: &Path, data: &Path, options: &Map<String, Value>) -> Result<Vec<Plugin>, String> {
-    parts_of(root, &read_manifest(root)?, data, options)
-}
-
-/// The parts of the plugin of the folder `root` with the manifest `manifest` and the `options` of `config.json`. A
-/// plugin without code, for example with skills only, is one server part without an entry.
-fn parts_of(
-    root: &Path,
-    manifest: &Manifest,
-    data: &Path,
-    options: &Map<String, Value>,
-) -> Result<Vec<Plugin>, String> {
-    let path = root.join(MANIFEST);
-    let fields: YukeFields = match manifest.extensions.get(EXTENSION) {
-        Some(value) => YukeFields::deserialize(value)
-            .map_err(|error| format!("{}: extensions.\"{EXTENSION}\": {error}", path.display()))?,
-        None => YukeFields::default(),
-    };
-    let plugin = |part, entry: Option<String>, uses, provides| Plugin {
-        name: manifest.name.clone(),
-        part,
-        origin: PluginCode::Folder {
-            root: root.to_owned(),
-            entry: entry.map(|entry| root.join(entry)),
-        },
-        data_dir: data.join("plugins").join(&manifest.name),
-        options: options.clone(),
-        uses,
-        provides,
-    };
-    let mut parts: Vec<Plugin> = [(Part::Server, fields.server), (Part::Tui, fields.tui)]
-        .into_iter()
-        .filter_map(|(part, fields)| {
-            let PartFields { entry, uses, provides } = fields?;
-            Some(plugin(part, Some(entry), uses, provides))
-        })
-        .collect();
-    if parts.is_empty() {
-        parts.push(plugin(Part::Server, None, Vec::new(), Vec::new()));
-    }
-    Ok(parts)
 }
 
 /// Check that `name` is one folder name, because the data folder of the plugin is `<data>/plugins/<name>`.
