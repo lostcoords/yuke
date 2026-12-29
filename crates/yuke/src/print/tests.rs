@@ -925,3 +925,33 @@ async fn a_cancel_ends_a_plugin_load_that_hangs_and_the_cleanups_run() {
     assert_eq!(ended.expect("the run did not end"), Ok(None));
     assert!(place.work.join("cleaned").exists());
 }
+
+#[tokio::test(flavor = "local")]
+async fn a_cancel_ends_the_wait_for_a_plugin_whose_session_hangs_and_the_cleanups_run() {
+    let place = Place::new("print", "cancelled_session");
+    place.hanging_plugins();
+    place.plugin(
+        "stuck",
+        &format!(
+            "import {{ writeTextFile }} from 'yuke:fs';
+             export async function session() {{
+               await writeTextFile('{}/session', '');
+               await new Promise(() => {{}});
+             }}",
+            place.work.display()
+        ),
+    );
+    place.use_plugins(&["older", "stuck"]);
+    let cancellation_token = CancellationToken::new();
+    let task = task("Hi.", SessionChoice::New);
+    let ran = run_in(&place, &task, &[], Box::new(with_key), cancellation_token.clone());
+    let cancel = async {
+        place.until_written("session").await;
+        cancellation_token.cancel();
+    };
+
+    let ended = tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(ran, cancel).0 }).await;
+
+    assert_eq!(ended.expect("the run did not end").0.unwrap().end, TurnEnd::Cancelled);
+    assert!(place.work.join("cleaned").exists());
+}

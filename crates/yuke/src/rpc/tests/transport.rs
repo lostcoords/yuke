@@ -394,9 +394,8 @@ async fn the_end_of_stdin_ends_a_plugin_load_that_hangs_and_each_request_gets_an
     assert!(place.work.join("cleaned").exists());
 }
 
-#[tokio::test(flavor = "local")]
-async fn a_client_that_ends_stdin_during_the_plugin_load_still_gets_its_answers() {
-    let place = Place::new("rpc", "answers_after_load");
+/// Write the plugin `slow`. Its load writes the file `loading` of the work folder, and waits for the file `go` there.
+fn slow_plugin(place: &Place) {
     place.plugin(
         "slow",
         &format!(
@@ -410,6 +409,12 @@ async fn a_client_that_ends_stdin_during_the_plugin_load_still_gets_its_answers(
             work = place.work.display()
         ),
     );
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_client_that_ends_stdin_during_the_plugin_load_still_gets_its_answers() {
+    let place = Place::new("rpc", "answers_after_load");
+    slow_plugin(&place);
     place.use_plugins(&["slow"]);
     let mut client = Client::start(&place, Box::new(ScriptedTransport::default()));
     place.until_written("loading").await;
@@ -425,4 +430,61 @@ async fn a_client_that_ends_stdin_during_the_plugin_load_still_gets_its_answers(
     client.end().await;
 
     assert!(answer["result"]["sessions"].is_array(), "{answer}");
+}
+
+/// A plugin whose `session` writes the file `session` of the work folder of `place` and never ends.
+fn hanging_session(place: &Place) -> String {
+    format!(
+        "import {{ writeTextFile }} from 'yuke:fs';
+         export async function session(s) {{
+           await writeTextFile('{}/' + s.sessionId, '');
+           await new Promise(() => {{}});
+         }}",
+        place.work.display()
+    )
+}
+
+#[tokio::test(flavor = "local")]
+async fn the_shutdown_gives_the_plugins_of_all_sessions_one_limit_together() {
+    let place = Place::new("rpc", "shutdown_with_hanging_sessions");
+    place.hanging_plugins();
+    place.plugin("stuck", &hanging_session(&place));
+    place.use_plugins(&["older", "stuck"]);
+    let listening = Listening::start(&place, Box::new(Stalled));
+    let mut client = connected(&listening).await;
+    for _ in 0..3 {
+        let session = client.call("session/new", settings(&place)).await.unwrap()["sessionId"].clone();
+        place.until_written(session.as_str().unwrap()).await;
+        // The first turn waits for the plugins of the session.
+        client.request("session/input", input_params(&session, "hi")).await;
+        client
+            .until(|message| message["params"]["update"]["state"] == "running")
+            .await;
+    }
+
+    // Each plugin has five seconds, and the stop has ten.
+    listening.stop().await;
+
+    assert!(place.work.join("cleaned").exists());
+}
+
+#[tokio::test(flavor = "local")]
+async fn a_socket_client_that_comes_during_the_plugin_load_gets_its_answers_after_the_load() {
+    let place = Place::new("rpc", "socket_client_during_load");
+    slow_plugin(&place);
+    place.use_plugins(&["slow"]);
+    let listening = Listening::start(&place, Box::new(ScriptedTransport::default()));
+    place.until_written("loading").await;
+    let mut client = listening.client().await;
+    let params = json!({ "protocolVersion": 1, "clientInfo": { "name": "test", "version": "1" } });
+    client.request("initialize", params).await;
+    let list = client.request("plugin/list", json!({})).await;
+
+    let early = tokio::time::timeout(Duration::from_millis(100), client.output.next_line()).await;
+    std::fs::write(place.work.join("go"), "").unwrap();
+    let answer = client.until(|message| is_response(message, list)).await.pop().unwrap();
+    listening.stop().await;
+
+    assert!(early.is_err(), "{early:?}");
+    assert_eq!(answer["result"]["plugins"][0]["load"]["kind"], "loaded", "{answer}");
 }

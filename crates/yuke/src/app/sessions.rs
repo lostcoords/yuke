@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::{Notify, oneshot};
+use tokio::task::JoinSet;
 
 use yuke_agent::{EventPage, ListPosition, Session};
 use yuke_engine::{CancellationToken, chain_text};
@@ -318,8 +319,8 @@ impl SessionService {
         *self.runtime.borrow_mut() = Some(runtime);
     }
 
-    /// Refuse each later open, and close each open session. The sessions stop together before the first wait. A call
-    /// that opens or closes a session now ends alone.
+    /// Refuse each later open, and close each open session. The sessions close together, so the plugins of all of them
+    /// have the one limit of a close. A call that opens or closes a session now ends alone.
     pub(super) async fn close_all(&self) {
         let open: Vec<Rc<LiveSession>> = {
             let mut registry = self.registry.borrow_mut();
@@ -333,12 +334,12 @@ impl SessionService {
                 .collect()
         };
         self.settled.notify_waiters();
-        for live in &open {
-            live.stop();
-        }
+        let mut closes = JoinSet::new();
         for live in open {
-            live.close().await;
+            live.stop();
+            closes.spawn_local(async move { live.close().await });
         }
+        closes.join_all().await;
     }
 
     /// Check that the model of `settings` can run: the catalog knows it, and its credential source exists. An API key
