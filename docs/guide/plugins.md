@@ -106,18 +106,15 @@ A plugin with one job needs one part. A theme has only a `tui` part, and a plugi
 
 ## Move an old plugin
 
-An old plugin has one entry module. This version has a server part and a terminal part:
+In `plugin.json`, replace `entry` under `extensions["sh.yuke"]` with `server`, `tui` or both. Move `uses` and `provides` to the part that needs them. See the [manifest example](#plugin-manifest).
 
-| Old | New |
-|---|---|
-| `"sh.yuke": { "entry": "./index.ts", "uses": ["chat"], "provides": ["acme.notes.v1"] }` | `"sh.yuke": { "server": "./server.ts", "tui": { "entry": "./tui.ts", "uses": ["chat"], "provides": ["acme.notes.v1"] } }`. Each part holds its own `entry`, `uses`, and `provides`. Top-level `entry`, `uses`, and `provides` are errors. |
-| `apply(ctx)` with `PluginContext` | Split it: UI in `apply(ctx)` of the terminal part (`TuiContext`), tools and hooks in `session(s)` of the server part (`SessionContext`), and services and process listeners in `apply(ctx)` of the server part (`ServerContext`). See [Entry points](#entry-points). |
-| `ctx.get("tui")` | `ctx.tui`, which a terminal part always has. |
-| A module variable shared by the UI and the session | `ctx.server.request` in the terminal part and `setRequestHandler` in the server part, or `setClientState` and `ctx.server.state`. The parts have separate engines. See [Talk between the parts](#talk-between-the-parts). |
-| `ctx.sendClientEvent` and a listener of every session in one `apply` | `sendClientEvent` and `addListener` of the server part's `apply`. A terminal part hears only the sessions that its terminal opened. |
-| `yuke:ai` and `notifyModel` | Server part only. |
-| `createHost({ frame, plugins: [{ name, apply, session, optionsSchema, uses, provides }] })` | `createHost({ frame, plugins: [{ name, server, tui }] })`, with the exports of each part. See [Test and debug](#test-and-debug). |
-| `yuke -p` and `yuke --rpc` | Run only the server parts. The terminal parts run only in the TUI. |
+Move tools and hooks to `session(s)` in `server.ts`. Register services and process listeners in `apply(ctx)` with `ServerApply`. Only the server can call models with `yuke:ai` or send notifications with `notifyModel`. Both `yuke -p` and `yuke --rpc` load only the server part.
+
+Move the UI to `apply(ctx)` in `tui.ts` with `TuiApply`. Replace `ctx.get("tui")` with `ctx.tui`. A terminal receives events for its sessions and their subagents. To listen across sessions, register the listener on the server.
+
+The two parts run in separate JavaScript engines. Replace shared variables with `ctx.server.request` and `setRequestHandler`, or publish state with `setClientState` and read it with `ctx.server.state`. See [Talk between the parts](#talk-between-the-parts).
+
+In tests, pass the module exports to `createHost({ frame, plugins: [{ name, server, tui }] })`. Both parts share one engine in this test, so it can miss a dependency on shared variables. See [Test and debug](#test-and-debug).
 
 ## Plugin manifest
 

@@ -101,36 +101,36 @@ When you quit, yuke prints `To resume this session, run: yuke -r ID`.
 
 The TUI shows one session and the sessions that work for it, such as subagents. A session of a subagent shows read-only: `esc` goes back, and a question of the main session still shows in place of the composer.
 
-`/new` and a choice in `/sessions` close the old session, so its commands and subagents stop. If a turn or a job runs, yuke asks first: `enter` stops the work and switches, and `esc` stays. The draft clears.
+`/new` and a choice in `/sessions` close the old session, so its commands and subagents stop. With `--connect`, `/quit` disconnects without a prompt. Otherwise, if a turn or job is running, yuke asks first: `enter` stops the work and switches, and `esc` stays. The draft clears.
 
 To work on more sessions at the same time, run yuke in more terminals, for example in tmux.
 
 ## Use one server in many terminals
 
-A plain `yuke` runs its own server, and the server ends with it. To keep the sessions running after a quit, start a server, and join it from each terminal:
+By default, `yuke` stops its server when the terminal exits. To keep a turn running after you disconnect, start a separate server:
 
 ```sh
 yuke --rpc --listen unix://$HOME/.yuke.sock &
 yuke --connect unix://$HOME/.yuke.sock
 ```
 
-- Two terminals can show the same session. Both see each message, answer, and tool, and both can type. A terminal that joins during an answer sees its text so far.
-- `/quit` leaves at once, and the turn and the jobs go on in the server. `ctrl+c` stops a running turn first, as always.
-- `/new` and a choice in `/sessions` leave the old session, and its work goes on. A session that no terminal shows closes by itself after its work.
-- To come back, run the command that yuke prints at the quit, or `yuke --connect unix://PATH -c` for the newest session of the folder.
-- The model requests, the tools, and the server parts of the plugins run in the server, with its environment variables. The terminal reads the terminal parts of the plugins from its own profile, so use the same profile for both.
-- `/reload` in one terminal loads the plugins again in the server and in each terminal.
-- The server and the terminal need the same version of yuke. After an update, start the server again.
-- When the server ends, each terminal quits with a message. The sessions are saved. The draft is not in the session, so yuke prints its unsaved text below the error, without its control characters, for you to copy. A terminal that falls far behind the server, for example after a long `ctrl+z`, quits in the same way: join again.
-- When another client closes the session that a terminal shows, a line above the composer tells it. The next message opens the session again. An empty session is gone after its close, so the message starts a new one.
+To follow the same session in another terminal, run `yuke --connect unix://$HOME/.yuke.sock -c` in the same folder. `-c` selects the most recent session in that folder. Both terminals can send messages. If a turn is running, the second terminal shows the answer and tool output so far.
 
-Only your own user can connect to the socket. The server and the terminal must be on the same computer.
+`/quit` disconnects. If the session has messages, yuke prints a command to resume it. `/new` and `/sessions` switch sessions without stopping the previous turn. `ctrl+c` stops a running turn.
+
+The server runs tools and sends model requests with its own environment. Each terminal loads its own UI plugins. Use the same profile and yuke version on both sides. After an update, restart the server. `/reload` reloads plugins on the server and in all connected terminals.
+
+If another client closes the session, a notice appears above the composer. Sending a message reopens a saved session or starts a new one if the old session was empty.
+
+If the server stops or a terminal falls too far behind, the terminal exits and prints any unsaved draft text. Copy that text before restarting. Check the session before resending: the server might have received the last message.
+
+The socket accepts connections only from the same user on the same computer.
 
 ## Quit
 
 Press `ctrl+c` two times within one second, or type `/quit`. A `ctrl+c` that has other work to do does not count: it clears the draft, closes a dialog, drops the selection, goes back to the main session, or stops the turn.
 
-If a turn or a job runs, yuke asks "Stop everything and quit?". `enter` stops the work and quits. `esc` or `ctrl+c` stays.
+With `--connect`, `/quit` disconnects without a prompt. Otherwise, if a turn or job is running, yuke asks "Stop everything and quit?". `enter` stops the work and quits. `esc` or `ctrl+c` stays.
 
 `ctrl+z` suspends yuke to the shell.
 

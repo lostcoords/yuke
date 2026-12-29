@@ -6,79 +6,63 @@ Each release has one section. The release job publishes the section of each tag 
 
 ### Breaking changes
 
-- A plugin has a server part and a terminal part. The manifest names each one:
-  `"sh.yuke": { "server": "./server.ts", "tui": { "entry": "./tui.ts", "uses": ["chat"] } }`. The fields `entry`, `uses`,
-  and `provides` of `sh.yuke` are errors now: `entry` belongs to each part, and `uses` and `provides` to its object. Each
-  part has its own JavaScript engine, so the parts share no variable. They talk with `ctx.server.request`,
-  `setRequestHandler`, and `setClientState`. See "Move an old plugin" in the guide "Plugins".
-  - `ServerContext` and `TuiContext` replace `PluginContext` in the `apply` of each part. `ctx.tui` replaces
-    `ctx.get("tui")`, and it is always present in a terminal part.
-  - A terminal part hears only the sessions that its terminal opened and the ones that work for them. `notifyModel`
-    and `yuke:ai` work only in a server part. `SessionHandle.respond` returns a promise.
-  - `createHost` of `yuke:test` takes `{ name, server, tui }`, with the exports of each part.
-  - The remover of `setRequestHandler` brings the earlier handler back, instead of removing the handler.
-  - `WaitOptions` replaces `AskOptions` and `ClientRequestOptions` in `yuke:plugins`.
-  - Each row of `wrap` in `yuke:tui` has `from` and `to` in place of `start` and `end`.
-- A cleanup of a plugin has 5 seconds. Then yuke goes on without it, and a notice names the plugin.
-- RPC: many clients can use one socket at the same time. A client gets the updates of the sessions that it subscribes
-  to with `session/new`, `session/fork`, or `session/load`. `session/unsubscribe` leaves a session, and
-  `session/close` closes it for every client. A session that no client subscribes to and no plugin holds closes by
-  itself when it runs no turn: after 30 seconds, or after `sessionIdleMinutes` of `config.json` while a job runs.
-  Before, a client held each session open until `session/close`.
-- RPC: `login/cancel` replaces `auth/cancelLogin` and `mcp/cancelLogin`, and `job/list` and `mcp/list` are gone.
-- RPC: a client answers the requests of a plugin only after `extension/serve`. `request/cancel` replaces
-  `extension/cancel`.
-- RPC: `profile/reload` waits for the running turns. Before, it failed.
-- A model entry of `providers.json` with the ID of an earlier model changes only the fields that it writes, also
-  each field of `limits` and `flags`. Before, it replaced the whole model, so an entry that set `contextWindow` lost the
-  prices, the efforts, and the flags of the model. A `null` model field is now an error.
-- `SessionSnapshot` of `yuke:protocol` has no `settings`. The settings come first in its updates, as a live
-  `{ kind: "settings" }` update. A saved `settings` event after it replaces it.
-- RPC: `session/load` takes `history` in place of `after`: `{ kind: "tail", limit }` for the last saved events, or
-  `{ kind: "after", after }` for the events after the last event that the client has. The load sends a live `settings`
-  update before the saved events.
+- Plugins can run on the server, in the terminal, or both. Replace `sh.yuke.entry` with `sh.yuke.server` or
+  `sh.yuke.tui`. Move `uses` and `provides` into the part that needs them. See [Move an old plugin](docs/guide/plugins.md#move-an-old-plugin).
+- `ServerApply` and `TuiApply` replace `PluginApply`. Their contexts are `ServerContext` and `TuiContext`.
+  Use `ctx.tui` instead of `ctx.get("tui")`. Only server plugins can call models with `yuke:ai` or use `notifyModel`.
+- The two parts cannot share module variables. A terminal plugin receives events only for its sessions and their subagents.
+- `createHost` takes plugin entries with `{ name, server, tui }`. `SessionHandle.respond` returns a promise.
+  `WaitOptions` replaces `AskOptions` and `ClientRequestOptions`.
+- Removing a `setRequestHandler` handler restores the previous handler. `wrap` returns rows with `from` and `to`
+  instead of `start` and `end`.
+- In Rust, `yuke_js::Sessions` now uses `request` and `notify` for protocol messages. The TypeScript `Sessions`
+  methods keep their names.
+- In `providers.json`, a model override changes only the fields it specifies, including individual `limits` and
+  `flags`. For example, changing `contextWindow` preserves the model's prices. A `null` field is an error.
+
+#### RPC clients
+
+- Use matching client and server builds. The protocol version stays at 1.
+- `session/new`, `session/fork` and `session/load` subscribe the client to the session and its subagents.
+  Use `session/unsubscribe` to leave. `session/close` closes the session for everyone.
+- When no client or plugin holds a session and no turn is running, the server closes it after 30 seconds.
+  If a job is running, the server waits `sessionIdleMinutes` instead, then stops the job.
+- `session/load` takes `history` instead of `after`. Pass `{ kind: "tail", limit }` or `{ kind: "after", after }`.
+  Read the initial `settings` update instead of `SessionSnapshot.settings`.
+- `login/cancel` replaces `auth/cancelLogin` and `mcp/cancelLogin`. Read job and MCP server updates instead of
+  calling `job/list` or `mcp/list`.
+- Call `extension/serve` to receive plugin requests. `request/cancel` replaces `extension/cancel`.
 
 ### Features
 
-- `yuke --connect unix://PATH` joins the TUI to a running server of `yuke --rpc --listen`. The sessions go on after a
-  quit, and many terminals can show and use the same session. A terminal that joins during a turn sees the answer and
-  the tool output so far.
-- The TUI runs on its own thread, as a client of the server. The keys and the screen work while a plugin or a session
-  is busy.
-- `/reload` waits for the running turns, and your draft stays. `/reload tui` loads only the terminal parts of the
-  plugins, also during a turn.
-- RPC: `session/waitForIdle`, `extension/request` from a client to a plugin, and the notifications `catalog/changed`
-  and `profile/reloaded`. New updates: `opened` starts each snapshot and `loaded` ends it,
-  `background` tells whether a tool call can move to the background, and `extensionState` holds what a plugin shows for
-  a session. `state` and `toolStarted` have `startedAt`.
-- RPC: `plugin/list` has the `failures` of the plugins, and `loaded` has `ignoresOptions`.
-- RPC: a client also gets the sessions that work for its sessions, such as subagents.
-- RPC: `session/events { sessionId, before?, limit }` gives a page of the saved events, also of a closed session.
-- A command of `yuke:tui` takes `aliases`, more slash words that run it. The list of slash commands shows one row,
-  such as `/new (clear)`, and finds it by each word. `/clear` is an alias of `/new`.
-- The prompt leaves out a skill with `disable-model-invocation: true`, as Claude Code does.
-- A request of a session that the server refuses rejects with the code of the refusal in the error.
+- Start a server with `yuke --rpc --listen unix://PATH`. Run `yuke --connect unix://PATH` in each terminal.
+  Join a session mid-turn to see the answer and tool output so far. `/quit` disconnects without stopping the turn.
+- The terminal runs on its own thread and accepts input while the server is busy.
+- `/reload` and `profile/reload` wait for active turns. `/reload tui` reloads only the terminal plugins, even during a turn.
+- Slash commands accept aliases. `/clear` starts a new session, just like `/new`.
+- Skills with `disable-model-invocation: true` no longer appear in the model prompt.
+- RPC clients can wait for a turn with `session/waitForIdle`, call a plugin with `extension/request` and page
+  through saved events with `session/events`, even after a session closes.
+- `opened` and `loaded` mark the start and end of a snapshot. `background` reports whether a tool can run in the
+  background. `extensionState` carries plugin state. `state` and `toolStarted` include `startedAt`.
+- RPC adds `catalog/changed` and `profile/reloaded` notifications. `plugin/list` reports `failures` and flags
+  unused options with `ignoresOptions`. Session request errors include the protocol error code.
 
 ### Fixes
 
-- A plugin that never ends no longer blocks a quit. `ctrl+c` stops a loop of a terminal part, SIGTERM and SIGHUP reach a
-  yuke whose plugin loops, and a signal or the end of stdin ends a hanging plugin load or reload.
-- At a shutdown, the sessions close together, so the cleanups of their plugins share one 5-second limit, and only the
-  code that blocks a close is stopped.
-- `yuke --connect` starts with a bad local `providers.json`, because its terminal needs no providers.
-- `/new` during a load starts a new session, and the old open does not bring the old session back. An open during the
-  create of a session wins, and a message replaces an empty session that is gone.
-- A quit saves the last message and waits for the running requests.
-- A second view of a session gets each event that the server saves while it opens.
-- When the interface ends with an error, such as at the end of the server of `--connect`, yuke prints the unsaved text
-  of the draft, without its control characters.
-- A cancelled turn waits at most 5 seconds for a tool or a job that ignores the cancel, then goes on.
-- A terminal reload waits up to 5 seconds for a send, a recall, or an image paste. If time runs out, yuke warns
-  you and keeps the message text in the draft. Paste the image again if the paste did not finish.
-- An image of a session that is gone leaves the draft without the image, with a notice; the text stays.
-- A reload frees the images that the old plugins left open.
-- A failed setup of a plugin's session drops the job report and starts no turn.
-- The keys that you type while yuke starts go to the composer.
+- A stuck plugin no longer prevents shutdown. Each plugin cleanup has 5 seconds. A cancelled turn waits
+  up to 5 seconds for a tool or job that ignores cancellation.
+- `--connect` works even if the terminal's `providers.json` is invalid. The server supplies the providers.
+- `/new` takes effect even if the previous session is still loading. Opening a session no longer misses events
+  that arrive during the load.
+- The composer keeps keystrokes typed during startup. On quit, yuke waits for pending requests before it exits.
+- If the terminal loses its connection, yuke prints unsaved text without control characters. Check the session
+  before resending a message: the server might have accepted it before the connection closed.
+- A terminal reload waits up to 5 seconds for a send, recall or image paste. If the wait expires, yuke keeps
+  the text and warns about unfinished work. Paste any missing image again.
+- When a session disappears, the composer removes its images in one step and keeps the text. Reloading plugins
+  releases images that the old plugins left open.
+- If a plugin fails during session setup, its job report no longer starts a turn.
 
 ## 0.5.1
 

@@ -21,12 +21,12 @@ The server parts of the plugins load in this mode, and their terminal parts do n
 | `yuke --rpc --connect unix://PATH` | Join stdin and stdout to the server of a Unix socket. |
 | `yuke --connect unix://PATH` | Join the TUI to the server of a Unix socket. See [Use one server in many terminals](use.md#use-one-server-in-many-terminals). |
 
-- Each message is one line. The end of stdin ends the server. When stdin closes, the server cancels a `profile/reload` that waits for a turn. If a plugin load still blocks requests after 5 seconds, those requests get an error.
+- In stdio mode, closing stdin shuts down the server. When stdin closes, the server cancels a `profile/reload` that waits for a turn. If a plugin load still blocks requests after 5 seconds, those requests get an error.
 - A server on a socket keeps the sessions, turns, and jobs when a client leaves.
 - Many clients can use a socket at the same time. The socket has mode 0600, so each process of the user can connect. The server holds `PATH.lock`, so a second server on the path fails.
 - SIGINT, SIGTERM, and SIGHUP end the server. Each client gets the updates of the shutdown.
 - The end of the input of a client cancels its requests that can wait forever, such as `session/waitForIdle` and a waiting `profile/reload`. Its other requests end, and the client can still read their answers.
-- Each type holds one message. The protocol has no batches: a line that is no JSON object gets -32600.
+- Send one JSON object per line. The server rejects batches and other non-object values with -32600.
 - A notice that no client gets goes to stderr. The server drops the session updates and the extension events that no client gets. The store keeps the saved events, and `session/load` sends them again.
 
 ## Many clients
@@ -74,7 +74,7 @@ Each client chooses what it follows:
 - `session/input` starts a turn when the session is idle. During a turn, an input joins the turn at its next round. A `state` update tells when a turn runs, and its `startedAt` tells since when. `session/load` starts no turn.
 - `session/waitForIdle` answers when the session runs no turn and has handled each input that it accepted before the request, or when it closes. A failed turn counts as handled. The server sets no time limit.
 - A `background` update tells whether `session/background` can move a tool call now. Without one, it cannot.
-- During a turn, a client can add and remove inputs, cancel the turn, move its waiting tool calls to the background, close the session, and list and stop jobs.
+- During a turn, a client can add and remove inputs, cancel the turn, move its waiting tool calls to the background, close the session, and stop jobs with `job/stop`.
 - `session/update` carries a saved event with its event number (`seq`), or a live update of a running turn.
 - The queue: `inputAccepted` and `inputRemoved` are live updates. A queued input leaves the queue when a saved commit names it in `consumed`, or when `inputRemoved` names it.
 - Live model updates belong to a draft and retain native block ids and boundaries. They exclude provider replay state.
