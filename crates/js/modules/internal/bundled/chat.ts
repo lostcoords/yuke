@@ -239,23 +239,25 @@ export async function apply(ctx: TuiContext<Options>): Promise<void> {
     setEmptyView: (create) => repainted(emptyViews.add(create)),
   });
   // The work of each open session, from the events of the host. The chat holds only the root and a shown child, but a
-  // quit and a switch stop the work of each child of the root.
+  // quit and a switch stop the work of each child of the root. With a shared server they stop nothing, so it stays empty.
   const work = new Map<
     SessionId,
     { readonly parent: SessionId | undefined; turn: boolean; readonly jobs: Set<string> }
   >();
-  ctx.addListener("session.opened", (data) => {
-    const jobs = new Set(data.jobs.map((job) => job.id));
-    work.set(data.sessionId, { parent: data.parent, turn: data.state === "running", jobs });
-  });
-  ctx.addListener("session.update", (data) => {
-    const entry = work.get(data.sessionId);
-    if (entry === undefined) return;
-    if (data.update.kind === "state") entry.turn = data.update.state === "running";
-    else if (data.update.kind === "job" && data.update.job.state === "running") entry.jobs.add(data.update.job.id);
-    else if (data.update.kind === "job") entry.jobs.delete(data.update.job.id);
-  });
-  ctx.addListener("session.closed", (data) => work.delete(data.sessionId));
+  if (!shared) {
+    ctx.addListener("session.opened", (data) => {
+      const jobs = new Set(data.jobs.map((job) => job.id));
+      work.set(data.sessionId, { parent: data.parent, turn: data.state === "running", jobs });
+    });
+    ctx.addListener("session.update", (data) => {
+      const entry = work.get(data.sessionId);
+      if (entry === undefined) return;
+      if (data.update.kind === "state") entry.turn = data.update.state === "running";
+      else if (data.update.kind === "job" && data.update.job.state === "running") entry.jobs.add(data.update.job.id);
+      else if (data.update.kind === "job") entry.jobs.delete(data.update.job.id);
+    });
+    ctx.addListener("session.closed", (data) => work.delete(data.sessionId));
+  }
   const chat: Chat = {
     ctx,
     tui,
