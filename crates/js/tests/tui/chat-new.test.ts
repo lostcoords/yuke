@@ -1,16 +1,8 @@
 // The command `new` of the bundled chat: the chat lets go of its session, shows the empty header, and opens a new
 // session in the folder of the session before.
 
-import { writeTextFile } from "yuke:fs";
-import { assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
-import { commit, fakeSessions, loadChat, openChat, replies } from "./chat.ts";
-
-/** Save the pick `p/m` at the level high, so a send needs no picker. */
-async function savedPick(): Promise<void> {
-  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
-    folder: folder(),
-  });
-}
+import { assertEquals, createFrame, test, waitForSettled } from "yuke:test";
+import { commit, fakeSessions, loadChat, openChat, replies, savedPick } from "./chat.ts";
 
 /** The status items of `chat` as key and text. */
 function items(chat: Awaited<ReturnType<typeof loadChat>>): string[][] {

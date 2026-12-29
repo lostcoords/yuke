@@ -1,23 +1,10 @@
 // The rename command: its dialog, save failure, draft preservation, and disabled chat without a session.
 
 import { apply as applySessions } from "yuke:internal/bundled/sessions";
-import type { SessionRow } from "yuke:protocol";
 import { assertEquals, createFrame, test, waitForSettled } from "yuke:test";
 import { TextEditor } from "yuke:tui";
-import { fakeSessions, loadChat, openChat } from "./chat.ts";
+import { fakeSessions, loadChat, openChat, row } from "./chat.ts";
 import { fakeContext } from "./context.ts";
-
-function session(title: string | undefined): SessionRow {
-  return {
-    sessionId: "s1",
-    model: { provider: "p", model: "m" },
-    folder: "/w",
-    ...(title === undefined ? {} : { title }),
-    createdAt: 0,
-    updatedAt: 0,
-    state: "idle",
-  };
-}
 
 function renameEditor(frame: Awaited<ReturnType<typeof loadChat>>["tui"]): TextEditor {
   return frame.widgets.list().findLast((mount) => mount.widget instanceof TextEditor)?.widget as TextEditor;
@@ -25,7 +12,7 @@ function renameEditor(frame: Awaited<ReturnType<typeof loadChat>>["tui"]): TextE
 
 test("Enter renames the fetched title, keeps the draft, and does not cancel", async () => {
   const sessions = fakeSessions();
-  sessions.rows.push(session("old title"));
+  sessions.rows.push(row("s1", { title: "old title" }));
   using ready = await openChat({ width: 50, height: 10 }, sessions, { sessionId: "s1", folder: "/w" });
   const { frame, chat } = ready;
   const composer = chat.tui.widgets.list().find((mount) => mount.widget instanceof TextEditor)?.widget as TextEditor;
@@ -67,7 +54,7 @@ test("Enter renames the fetched title, keeps the draft, and does not cancel", as
 test("a rename failure shows an error and retains the editor", async () => {
   using frame = createFrame({ width: 50, height: 10 }, undefined, { sessionId: "s1", folder: "/w" });
   const sessions = fakeSessions();
-  sessions.rows.push(session("old title"));
+  sessions.rows.push(row("s1", { title: "old title" }));
   sessions.state.renameFails = true;
   const chat = await loadChat(frame, sessions);
   frame.start();
@@ -96,7 +83,7 @@ test("Esc cancels rename, and an chat without a session does not expose the comm
   assertEquals(chat.tui.commands.run("chat:rename"), false);
 
   const sessions = fakeSessions();
-  sessions.rows.push(session("old title"));
+  sessions.rows.push(row("s1", { title: "old title" }));
   using bound = createFrame({ width: 50, height: 10 }, undefined, { sessionId: "s1", folder: "/w" });
   const loaded = await loadChat(bound, sessions);
   bound.start();

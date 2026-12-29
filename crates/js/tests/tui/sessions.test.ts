@@ -3,30 +3,21 @@
 import { apply } from "yuke:internal/bundled/sessions";
 import type { SessionRow, SessionState } from "yuke:protocol";
 import { assert, assertEquals, createFrame, type FrameTest, test, waitForSettled } from "yuke:test";
-import { fakeSessions, loadChat, replies } from "./chat.ts";
+import { fakeSessions, loadChat, replies, row } from "./chat.ts";
 import { fakeContext } from "./context.ts";
 
-/** A saved session `id` of the folder `folder` with the title `title`, `minutes` old. */
-function row(id: string, folder: string, title: string | undefined, state: SessionState, minutes: number): SessionRow {
-  const updatedAt = Date.now() - minutes * 60_000;
-  const model = { provider: "p", model: "m" };
-  return {
-    sessionId: id,
-    model,
-    folder,
-    ...(title === undefined ? {} : { title }),
-    createdAt: updatedAt,
-    updatedAt,
-    state,
-  };
+/** A saved session `id` of the folder `folder` with the title `title`, `state`, and `minutes` old. */
+function savedRow(id: string, folder: string, title: string, state: SessionState, minutes: number): SessionRow {
+  const age = Date.now() - minutes * 60_000;
+  return row(id, { folder, title, state, createdAt: age, updatedAt: age });
 }
 
 /** A chat on session `s1` of `/w` and the plugin `sessions` in `frame`, with three saved sessions. */
 async function load(frame: FrameTest, sessions = fakeSessions(replies(2))) {
   sessions.rows.push(
-    row("s1", "/w", "fix the flaky test", "running", 5),
-    row("s2", "/w", "add the bar", "closed", 180),
-    row("s3", "/home/other", "refactor sqlgen", "idle", 2 * 24 * 60),
+    savedRow("s1", "/w", "fix the flaky test", "running", 5),
+    savedRow("s2", "/w", "add the bar", "closed", 180),
+    savedRow("s3", "/home/other", "refactor sqlgen", "idle", 2 * 24 * 60),
   );
   const chat = await loadChat(frame, sessions);
   const { ctx, notices } = fakeContext({
@@ -127,7 +118,7 @@ test("enter shows the chosen session in the chat and closes the list", async () 
 test("a pick that does not open gives a notice", async () => {
   using frame = createFrame({ width: 60, height: 14 }, undefined, { folder: "/start", sessionId: "s1" });
   const sessions = fakeSessions(replies(2));
-  sessions.rows.push(row("missing", "/w", "gone", "closed", 1));
+  sessions.rows.push(savedRow("missing", "/w", "gone", "closed", 1));
   const loaded = await load(frame, sessions);
   await waitForSettled();
   await openList(frame, loaded.chat);
@@ -140,7 +131,7 @@ test("a pick that does not open gives a notice", async () => {
 test("a match of the first prompt comes before a match of the folder of a newer session", async () => {
   using frame = createFrame({ width: 60, height: 14 }, undefined, { folder: "/start", sessionId: "s1" });
   const sessions = fakeSessions(replies(2));
-  sessions.rows.push(row("s4", "/srv/bar", "deploy notes", "closed", 1));
+  sessions.rows.push(savedRow("s4", "/srv/bar", "deploy notes", "closed", 1));
   const loaded = await load(frame, sessions);
   await waitForSettled();
   await openList(frame, loaded.chat);

@@ -1,12 +1,10 @@
 // The header of an empty chat: the icon, the version, the model and the folder of the first message, and the way
 // to start.
 
-import { writeTextFile } from "yuke:fs";
 import { emptyHeader } from "yuke:internal/bundled/chat/empty";
 import { env } from "yuke:process";
-import type { Block, SessionUpdate } from "yuke:protocol";
-import { assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
-import { CATALOG, fakeSessions, loadChat, openChat, replies } from "./chat.ts";
+import { assertEquals, createFrame, test, waitForSettled } from "yuke:test";
+import { accepted, CATALOG, fakeSessions, loadChat, openChat, replies, savedPick } from "./chat.ts";
 
 /** The first cell row of the icon: the antennae. */
 const ICON_TOP = " 🬂🬀🬋🬱  🬵🬋🬁🬂";
@@ -14,21 +12,6 @@ const ICON_TOP = " 🬂🬀🬋🬱  🬵🬋🬁🬂";
 /** The cells `from` up to `to` of `row`. A sextant is two UTF-16 units, so the cut counts code points. */
 function cells(row: string | undefined, from: number, to?: number): string {
   return [...(row ?? "")].slice(from, to).join("");
-}
-
-/** Save the pick `p/m` at the level high, so a send needs no picker. */
-async function savedPick(): Promise<void> {
-  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
-    folder: folder(),
-  });
-}
-
-function accepted(id: number, content: Block[]): SessionUpdate {
-  return {
-    kind: "inputAccepted",
-    inputId: id,
-    input: { source: { kind: "user" }, kind: "message", content },
-  };
 }
 
 test("a new chat shows the icon and, beside it, the version, the model, the folder, and the way to start", async () => {

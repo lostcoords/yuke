@@ -1,24 +1,14 @@
 // Views of plugins on each side of the composer of the bundled chat: their place, their limit, order, and lifetime.
 
 import { type ChatView, composerRows } from "yuke:chat";
-import type { SessionUpdate } from "yuke:protocol";
 import { assertEquals, createFrame, test, waitForSettled } from "yuke:test";
-import { fakeSessions, loadChat, openChat, replies } from "./chat.ts";
+import { accepted, fakeSessions, loadChat, openChat, replies } from "./chat.ts";
 
 /** A `create` of plain text rows. */
 const plain =
   (...texts: readonly string[]) =>
   () =>
     composerRows(() => texts.map((text) => ({ text })));
-
-/** The update that accepts the waiting message `text` of the user as the input `id`. */
-function waiting(id: number, text: string): SessionUpdate {
-  return {
-    kind: "inputAccepted",
-    inputId: id,
-    input: { source: { kind: "user" }, kind: "message", content: [{ kind: "userText", text: text }] },
-  };
-}
 
 test("views above show below the transcript and above the waiting messages, cut to the width, in add order", async () => {
   using frame = createFrame({ width: 24, height: 11 }, undefined, { folder: "/w", sessionId: "s1" });
@@ -30,7 +20,7 @@ test("views above show below the transcript and above the waiting messages, cut 
   const remove = chat.chat.addComposerView("above", plain("second source"));
   frame.start();
   await waitForSettled();
-  sessions.push(waiting(5, "fix the test"));
+  sessions.push(accepted(5, [{ kind: "userText", text: "fix the test" }]));
   frame.draw();
   const shown = frame.rows().slice(3);
   const bold = frame.frame.cells[4]?.[0]?.style.bold;
@@ -70,7 +60,7 @@ test("views above share at most half the rows above the frame and give way to th
   };
   // Nine rows above the frame give plugins four. A later view gets the rows that remain.
   const half = plugin();
-  for (let id = 1; id <= 8; id++) sessions.push(waiting(id, `m${id}`));
+  for (let id = 1; id <= 8; id++) sessions.push(accepted(id, [{ kind: "userText", text: `m${id}` }]));
   assertEquals([half, plugin()], [["a1", "a2", "a3", "b1"], ["a1"]]);
 });
 

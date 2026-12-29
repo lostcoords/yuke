@@ -1,12 +1,11 @@
 // The status items of the bundled chat: the folder, the model, the token share of the last answer, and the jobs of the
 // shown session.
 
-import { writeTextFile } from "yuke:fs";
 import { env } from "yuke:process";
 import type { Job, ProviderInfo, ProviderState, StoredEvent } from "yuke:protocol";
-import { assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
+import { assertEquals, createFrame, test, waitForSettled } from "yuke:test";
 import type { StatusItem } from "yuke:tui";
-import { CATALOG, commit, fakeSessions, loadChat, openChat, SETTINGS } from "./chat.ts";
+import { CATALOG, commit, fakeSessions, loadChat, openChat, SETTINGS, savedPick } from "./chat.ts";
 
 /** The status items of the chat, without the folder, which a test of its own covers. */
 function listed(chat: Awaited<ReturnType<typeof loadChat>>): readonly StatusItem[] {
@@ -122,9 +121,7 @@ test("an answer without an input count shows no context item", async () => {
 });
 
 test("the first send of a new chat shows the jobs of its session once the handle opens", async () => {
-  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
-    folder: folder(),
-  });
+  await savedPick();
   const sessions = fakeSessions();
   sessions.state.jobs = [JOB];
   using frame = createFrame({ width: 40, height: 6 }, undefined, { folder: "/w" });
@@ -142,9 +139,7 @@ test("the first send of a new chat shows the jobs of its session once the handle
 });
 
 test("a new chat shows the saved pick, and a new pick replaces it", async () => {
-  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
-    folder: folder(),
-  });
+  await savedPick();
   using ready = await openChat({ width: 30, height: 14 }, undefined, { folder: "/w" });
   const { frame, chat } = ready;
   const first = shownItems(chat);
@@ -184,16 +179,14 @@ test("a pick in a new chat without a saved choice opens the session with the pic
 });
 
 test("a saved pick that the catalog no longer has shows nothing", async () => {
-  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"low"}', { folder: folder() });
+  await savedPick("low");
   using ready = await openChat({ width: 30, height: 14 }, undefined, { folder: "/w" });
   const { chat } = ready;
   assertEquals(shownItems(chat), []);
 });
 
 test("a chat whose session does not open shows no saved pick", async () => {
-  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
-    folder: folder(),
-  });
+  await savedPick();
   using ready = await openChat({ width: 30, height: 14 }, undefined, { folder: "/w", sessionId: "missing" });
   const { frame, chat } = ready;
   await waitForSettled();
@@ -221,9 +214,7 @@ test("the bar of a session of a provider that was not ready at the start shows i
 });
 
 test("the bar hides a saved pick of a provider that is not ready, and a new pick after a login shows", async () => {
-  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
-    folder: folder(),
-  });
+  await savedPick();
   using frame = createFrame({ width: 60, height: 12 }, undefined, { folder: "/launch" });
   let state: ProviderState = { kind: "needsLogin" };
   const providers = (): ProviderInfo[] => CATALOG.providers.map((provider) => ({ ...provider, state })) as never;

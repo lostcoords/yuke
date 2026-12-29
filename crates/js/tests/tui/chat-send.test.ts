@@ -2,10 +2,11 @@
 // the user, the strip and the recall of waiting messages, and the keys of a chat.
 
 import { mkdir, readTextFile, writeTextFile } from "yuke:fs";
-import type { Block, ListCatalogResult, SessionUpdate, StoredEvent } from "yuke:protocol";
+import type { ListCatalogResult, StoredEvent } from "yuke:protocol";
 import { assert, assertEquals, createFrame, folder, test, waitForSettled } from "yuke:test";
 import type { EditorState } from "yuke:tui";
 import {
+  accepted,
   CATALOG,
   commit,
   composerOf,
@@ -15,20 +16,9 @@ import {
   replies,
   row,
   SETTINGS,
+  savedPick,
   transcriptRows,
 } from "./chat.ts";
-
-/** The update of the accepted input `id` with `content`, of the user, or a notification of the plugin `ci`. */
-function accepted(id: number, content: Block[], source: "user" | "plugin" = "user"): SessionUpdate {
-  return {
-    kind: "inputAccepted",
-    inputId: id,
-    input:
-      source === "user"
-        ? { source: { kind: "user" }, kind: "message", content }
-        : { source: { kind: "plugin", name: "ci" }, kind: "notification", content },
-  };
-}
 
 /** The text and the spans of `state`. */
 function draft(state: EditorState): [string, [number, number, string][]] {
@@ -36,9 +26,7 @@ function draft(state: EditorState): [string, [number, number, string][]] {
 }
 
 test("a saved choice skips the picker on the first send and sends the draft", async () => {
-  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
-    folder: folder(),
-  });
+  await savedPick();
   const startup = { folder: "/launch" };
   using frame = createFrame({ width: 30, height: 6 }, undefined, startup);
   const sessions = fakeSessions();
@@ -430,7 +418,7 @@ test("a refusal while the user browses the messages ends the browse, so down kee
 });
 
 test("ctrl+k m in a new chat saves a new choice and gives it to the root of the start", async () => {
-  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"off"}', { folder: folder() });
+  await savedPick("off");
   const startup = { folder: "/launch" };
   using frame = createFrame({ width: 30, height: 14 }, undefined, startup);
   const sessions = fakeSessions();
@@ -828,9 +816,7 @@ test("ctrl+v puts the image of the clipboard at the caret with the next number, 
 });
 
 test("ctrl+v without an image gives a notice, a failed store gives a notice, and a new chat creates its session first", async () => {
-  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
-    folder: folder(),
-  });
+  await savedPick();
   const startup = { folder: "/w" };
   using frame = createFrame({ width: 40, height: 6 }, undefined, startup);
   const sessions = fakeSessions();
@@ -881,9 +867,7 @@ test("a cancel of the model picker during ctrl+v puts nothing in the composer", 
 });
 
 test("text typed while the first send sets up the session goes with the message", async () => {
-  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
-    folder: folder(),
-  });
+  await savedPick();
   const startup = { folder: "/w" };
   using frame = createFrame({ width: 40, height: 6 }, undefined, startup);
   const sessions = fakeSessions();
@@ -1077,9 +1061,7 @@ for (const move of ["send", "recall"] as const) {
 }
 
 test("an image whose session is gone leaves the draft with a notice, and the text goes with the next send", async () => {
-  await writeTextFile("choice.json", '{"model":{"provider":"p","model":"m"},"reasoning":"high"}', {
-    folder: folder(),
-  });
+  await savedPick();
   for (const reloaded of [false, true]) {
     using first = createFrame({ width: 40, height: 6 }, undefined, { folder: "/w", sessionId: "s1" });
     const before = fakeSessions();

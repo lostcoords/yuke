@@ -2,6 +2,7 @@
 
 import { assertEquals, createFrame, type FrameTest, test, waitForSettled } from "yuke:test";
 import { type KeyEvent, Picker, strokeOf, TextView, type View } from "yuke:tui";
+import { rowWith } from "./context.ts";
 
 /** A text view with the lines `count` lines. */
 function lines(count: number): TextView {
@@ -18,7 +19,7 @@ function body(text: string, taken: string): View {
   };
 }
 
-const shows = (frame: FrameTest, text: string) => frame.find(text) !== undefined;
+const shows = (frame: FrameTest, text: string) => rowWith(frame, text) !== undefined;
 
 test("a dialog shows its title, its body, and the keys that work now", () => {
   using frame = createFrame({ width: 60, height: 10 });

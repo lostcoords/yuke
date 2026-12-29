@@ -1,6 +1,7 @@
 // The fixtures of the tests of the bundled chat: a fake session store, a chat in a frame, and the rows of a frame.
 
 import type { ChatService } from "yuke:chat";
+import { writeTextFile } from "yuke:fs";
 import { apply } from "yuke:internal/bundled/chat";
 import type { EventsPage, SessionHandle, SessionHandleEvent } from "yuke:plugins";
 import type {
@@ -17,8 +18,9 @@ import type {
   SessionUpdate,
   StoredEvent,
 } from "yuke:protocol";
-import { createFrame, type FrameTest } from "yuke:test";
+import { createFrame, type FrameTest, folder } from "yuke:test";
 import { TextEditor, TextView } from "yuke:tui";
+import { settings } from "../transcript-fixtures.ts";
 import { fakeContext } from "./context.ts";
 
 /** The cell style that the default theme gives to the style group `group`, read from a draw of one cell. */
@@ -39,14 +41,26 @@ interface Opened {
   readonly onEvent: (event: SessionHandleEvent) => void;
 }
 
-export const SETTINGS: SessionSettings = {
-  model: { provider: "p", model: "m" },
-  settings: {
-    reasoning: {},
-    toolChoice: "auto",
-  },
-  folder: "/w",
-};
+export const SETTINGS = settings;
+
+/** Save the pick `p/m` at the reasoning level `reasoning`, so a send needs no picker. */
+export async function savedPick(reasoning: "high" | "off" | "low" = "high"): Promise<void> {
+  await writeTextFile("choice.json", JSON.stringify({ model: { provider: "p", model: "m" }, reasoning }), {
+    folder: folder(),
+  });
+}
+
+/** The update of the accepted input `id` with `content`, of the user, or a notification of the plugin `ci`. */
+export function accepted(id: number, content: Block[], source: "user" | "plugin" = "user"): SessionUpdate {
+  return {
+    kind: "inputAccepted",
+    inputId: id,
+    input:
+      source === "user"
+        ? { source: { kind: "user" }, kind: "message", content }
+        : { source: { kind: "plugin", name: "ci" }, kind: "notification", content },
+  };
+}
 
 /** The saved event `seq` with `blocks` and the other commit fields of `fields`. */
 export function commit(seq: number, blocks: Block[], fields: Partial<Commit> = {}): StoredEvent {
