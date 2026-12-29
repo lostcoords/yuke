@@ -17,6 +17,7 @@ import type {
   ComposerPlace,
   ComposerView,
 } from "yuke:chat";
+import type { ChatCommandName } from "yuke:internal/bundled/chat";
 import type { SavedChoice } from "yuke:internal/bundled/chat/choice";
 import { commandWordLength } from "yuke:internal/chat/commands";
 import { ChatCompletions } from "yuke:internal/chat/completions";
@@ -77,27 +78,8 @@ export interface SavedChat {
   readonly viewport?: Viewport | undefined;
 }
 
-/** The names of the commands of the chat. */
-export type ChatCommandName =
-  | "send"
-  | "older-message"
-  | "newer-message"
-  | "clear"
-  | "background"
-  | "interrupt"
-  | "model"
-  | "new"
-  | "rename"
-  | "paste-image"
-  | "toggle-tools"
-  | "page-up"
-  | "page-down"
-  | "top"
-  | "bottom"
-  | "cancel-question";
-
 /** What one command of the chat does. A disabled command does not run, and `false` lets its key go on. */
-export interface ChatCommand {
+interface ChatCommand {
   readonly run: () => false | void | Promise<void>;
   readonly enabled?: () => boolean;
 }

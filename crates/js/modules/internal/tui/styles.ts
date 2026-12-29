@@ -4,6 +4,7 @@
  * name the palette, which follows the color depth and the background of the terminal.
  */
 import type { TermColor, TermStyle } from "yuke:internal/native";
+import { Stack } from "yuke:internal/stack";
 import { DEFAULT_THEME, type Palette } from "yuke:internal/tui/default-theme";
 import type { CanvasStyle, PaletteColor, Style, StylePatch, Theme, ThemeLook } from "yuke:tui";
 
@@ -35,8 +36,8 @@ export class Styles {
   readonly #changed: () => void;
   readonly #themeChanged: () => void;
   readonly #themes: NamedTheme[] = [];
-  /** The choices of the active theme, the oldest first. The newest one is active, and none means the default theme. */
-  readonly #choices: { readonly name: string }[] = [];
+  /** The choices of the active theme. None means the default theme. */
+  readonly #choices = new Stack<string>();
   readonly #layers: ReadonlyMap<string, StylePatch>[] = [];
   readonly #cache = new Map<string, TermStyle>();
   /** The cell of each group name and of no style, and of each style list or style object by identity. */
@@ -64,7 +65,7 @@ export class Styles {
 
   /** The name of the active theme. A name without a theme gives the default look until that theme comes. */
   get theme(): string {
-    return this.#choices.at(-1)?.name ?? DEFAULT;
+    return this.#choices.top() ?? DEFAULT;
   }
 
   /** The names of the themes, each one once, the default theme first, then in the order they came. */
@@ -74,15 +75,12 @@ export class Styles {
 
   /** Make `name` the active theme. The newest call wins, and the remover brings back the theme before it. */
   setTheme(name: string): () => void {
-    const choice = { name };
     const before = this.theme;
-    this.#choices.push(choice);
+    const remove = this.#choices.add(name);
     if (this.theme !== before) this.#lookChanged();
     return () => {
-      const at = this.#choices.indexOf(choice);
-      if (at < 0) return;
       const active = this.theme;
-      this.#choices.splice(at, 1);
+      remove();
       if (this.theme !== active) this.#lookChanged();
     };
   }

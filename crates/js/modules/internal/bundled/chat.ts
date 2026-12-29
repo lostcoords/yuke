@@ -12,7 +12,6 @@ import { emptyHeader } from "yuke:internal/bundled/chat/empty";
 import {
   type Chat,
   type ChatActions,
-  type ChatCommandName,
   type ComposerViewEntry,
   chatView,
   type SavedChat,
@@ -31,15 +30,17 @@ import { truncate } from "yuke:tui";
 /** The cells of the gauge of the token share of the last answer. */
 const GAUGE = 6;
 
-/** The commands of the chat: the name, the description, the keys, and their context. The chat view gives the action. */
-const COMMANDS: readonly {
+/** A command of the chat: its name, its description, its keys, and their context. The chat view gives the action. */
+interface CommandEntry<N extends string> {
   readonly slash?: string;
   readonly aliases?: readonly string[];
-  readonly name: ChatCommandName;
+  readonly name: N;
   readonly description: string;
   readonly keys: readonly string[];
   readonly in: "chat" | "composer" | "question";
-}[] = [
+}
+
+const COMMANDS = [
   {
     name: "send",
     description: "Send the message",
@@ -135,7 +136,10 @@ const COMMANDS: readonly {
     keys: ["esc", "ctrl+c"],
     in: "question",
   },
-];
+] as const satisfies readonly CommandEntry<string>[];
+
+/** The names of the commands of the chat. */
+export type ChatCommandName = (typeof COMMANDS)[number]["name"];
 
 export const optionsSchema = {
   type: "object",
@@ -482,7 +486,8 @@ export async function apply(ctx: TuiContext<Options>): Promise<void> {
   tui.setMain((mount, saved) =>
     chatView(chat, mount, saved === null ? { session: tui.startup.sessionId } : (saved as SavedChat)),
   );
-  for (const command of COMMANDS) {
+  const commands: readonly CommandEntry<ChatCommandName>[] = COMMANDS;
+  for (const command of commands) {
     const registration = {
       name: command.name,
       slash: command.slash,
