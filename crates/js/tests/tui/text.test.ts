@@ -9,8 +9,8 @@ test("text functions count utf16 units and cells", () => {
   assertEquals(graphemes(text), new Int32Array([0, 1, 1, 1, 1, 2, 2, 2, 1, 4, 2, 1]));
   assertEquals(fit(text, 3), 2);
   assertEquals(wrap("hello world", 5), [
-    { start: 0, end: 6, soft: true },
-    { start: 6, end: 11, soft: false },
+    { from: 0, to: 6, soft: true },
+    { from: 6, to: 11, soft: false },
   ]);
 });
 

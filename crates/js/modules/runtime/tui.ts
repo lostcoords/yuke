@@ -1,4 +1,4 @@
-/** The code of the public module `yuke:tui`. Its declaration is `types/tui.d.ts`, and the check at the end compares the two. */
+/** The code of the public module `yuke:tui`. Its declaration is `types/tui.d.ts`, and `type-tests/modules.ts` compares the two. */
 
 import { TextEditor } from "yuke:internal/tui/editor";
 import { fuzzyMatch } from "yuke:internal/tui/fuzzy";
@@ -8,9 +8,8 @@ import { Markdown } from "yuke:internal/tui/markdown";
 import { Picker } from "yuke:internal/tui/picker";
 import { ScrollList } from "yuke:internal/tui/scroll";
 import { SPINNER_INTERVAL, spinner } from "yuke:internal/tui/spinner";
-import { fit, graphemes, measure, truncate, wrap as wrapPacked } from "yuke:internal/tui/text";
+import { fit, graphemes, measure, truncate, wrapRows } from "yuke:internal/tui/text";
 import { TextView } from "yuke:internal/tui/text-view";
-import type { WrappedRow } from "yuke:tui";
 
 export {
   fit,
@@ -28,14 +27,5 @@ export {
   TextEditor,
   TextView,
   truncate,
+  wrapRows as wrap,
 };
-
-// A plugin wraps a few rows at a time, so objects cost little here. The editor and the text view keep the packed form.
-export function wrap(text: string, width: number, head?: number): WrappedRow[] {
-  const packed = wrapPacked(text, width, head);
-  const rows: WrappedRow[] = [];
-  for (let at = 0; at < packed.length; at += 3) {
-    rows.push({ start: packed[at] as number, end: packed[at + 1] as number, soft: packed[at + 2] === 1 });
-  }
-  return rows;
-}

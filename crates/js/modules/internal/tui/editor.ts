@@ -5,7 +5,7 @@
  */
 import { drawMarked, type Mark } from "yuke:internal/tui/canvas";
 import { strokeOf } from "yuke:internal/tui/keys";
-import { graphemes, measure, offsetAtColumn, wrap } from "yuke:internal/tui/text";
+import { graphemes, measure, offsetAtColumn, wrapRows } from "yuke:internal/tui/text";
 import { registerWidget, TextSupport } from "yuke:internal/tui/widgets";
 import type {
   Bias,
@@ -30,6 +30,7 @@ import type {
   TextEdit,
   TextExtension,
   TextWidget,
+  WrappedRow,
 } from "yuke:tui";
 
 const SELECTION = "editor.selection";
@@ -57,13 +58,6 @@ const UNWRAPPED = 0x7f_ff_ff_ff;
 /** What a masked editor shows for each grapheme and each span. */
 const MASK = "•";
 
-/** A row of the display text: `from` and `to` are display offsets, and `soft` marks a wrap at its end. */
-interface Row {
-  readonly from: number;
-  readonly to: number;
-  readonly soft: boolean;
-}
-
 /** A source range that shows `label` in its place. */
 interface Label {
   readonly from: number;
@@ -78,8 +72,8 @@ interface Layout {
   /** The spans, or in a masked editor each grapheme and each span. */
   readonly labels: readonly Label[];
   readonly shown: string;
-  readonly lines: readonly Row[];
-  readonly rows: readonly Row[];
+  readonly lines: readonly WrappedRow[];
+  readonly rows: readonly WrappedRow[];
 }
 
 export class TextEditor implements TextWidget<number, EditorChange> {
@@ -261,7 +255,7 @@ export class TextEditor implements TextWidget<number, EditorChange> {
     const text = canvas.region(promptWidth, 0, canvas.width - promptWidth, canvas.height);
     const last = Math.min(layout.rows.length, this.#scroll + canvas.height);
     for (let index = this.#scroll; index < last; index += 1) {
-      const row = layout.rows[index] as Row;
+      const row = layout.rows[index] as WrappedRow;
       // A whole-row mark applies to the rows that it overlaps, so the draw sees only those.
       const own = marks.filter((mark) => !mark.wholeRows || overlaps(mark, row));
       drawMarked(text, index - this.#scroll, [{ text: layout.shown.slice(row.from, row.to) }], row.from, own);
@@ -520,15 +514,15 @@ export class TextEditor implements TextWidget<number, EditorChange> {
     }
     shown += state.text.slice(at);
     // No line is as wide as the widest width, so its wrap gives the lines alone.
-    const lines = rowsOf(wrap(shown, UNWRAPPED));
-    const layout = { state, width, labels, shown, lines, rows: rowsOf(wrap(shown, width)) };
+    const lines = wrapRows(shown, UNWRAPPED);
+    const layout = { state, width, labels, shown, lines, rows: wrapRows(shown, width) };
     this.#layout = layout;
     return layout;
   }
 
   /** The rows of `layout`, with the row for a caret after a full last row. */
   #rowCount(layout: Layout): number {
-    const last = layout.rows.at(-1) as Row;
+    const last = layout.rows.at(-1) as WrappedRow;
     return layout.rows.length + (measure(layout.shown.slice(last.from, last.to)) >= layout.width ? 1 : 0);
   }
 
@@ -554,7 +548,7 @@ export class TextEditor implements TextWidget<number, EditorChange> {
   }
 
   /** Coordinates over the rows that `pick` takes from the current layout. */
-  #coordinates(pick: (layout: Layout) => readonly Row[]): TextCoordinates<number> {
+  #coordinates(pick: (layout: Layout) => readonly WrappedRow[]): TextCoordinates<number> {
     const editor = this;
     return Object.freeze({
       get count(): number {
@@ -587,7 +581,7 @@ export class TextEditor implements TextWidget<number, EditorChange> {
         const rows = pick(layout);
         const display = editor.#toDisplay(layout, position, bias);
         const index = rows.indexOf(rowOf(rows, display, bias));
-        const row = rows[index] as Row;
+        const row = rows[index] as WrappedRow;
         const before = layout.shown.slice(row.from, display);
         const column = unit === "cell" ? measure(before) : graphemes(before).length / 3;
         if (rows !== layout.rows || unit !== "cell" || column < layout.width) return { column, row: index };
@@ -711,29 +705,21 @@ function snap(text: string, spans: readonly EditorSpan[], offset: number): numbe
   return offset - low < high - offset ? low : high;
 }
 
-function rowsOf(triples: Int32Array): Row[] {
-  const rows: Row[] = [];
-  for (let at = 0; at < triples.length; at += 3) {
-    rows.push({ from: triples[at] as number, to: triples[at + 1] as number, soft: triples[at + 2] === 1 });
-  }
-  return rows;
-}
-
 /** The row that holds the display offset `display`. At a soft break, `after` takes the next row. */
-function rowOf(rows: readonly Row[], display: number, bias: Bias): Row {
+function rowOf(rows: readonly WrappedRow[], display: number, bias: Bias): WrappedRow {
   for (const [index, row] of rows.entries()) {
     if (display > row.to) continue;
     if (display === row.to && row.soft && bias === "after" && index + 1 < rows.length) continue;
     return row;
   }
-  return rows.at(-1) as Row;
+  return rows.at(-1) as WrappedRow;
 }
 
 /**
  * True when `mark` covers part of `row`. An empty mark covers the row of its offset. A mark that holds the offset of an
  * empty row covers that row.
  */
-function overlaps(mark: Mark, row: Row): boolean {
+function overlaps(mark: Mark, row: WrappedRow): boolean {
   if (mark.from === mark.to)
     return row.from <= mark.from && (mark.from < row.to || (mark.from === row.to && !row.soft));
   if (row.from === row.to) return mark.from <= row.from && mark.to > row.from;

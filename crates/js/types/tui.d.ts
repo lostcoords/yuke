@@ -1297,9 +1297,7 @@ declare module "yuke:tui" {
   /** `text` in at most `width` cells. A cut text ends with `…`, inside `width`. A `width` of 0 or less gives `""`. */
   export function truncate(text: string, width: number): string;
   /** One row of `wrap`: the UTF-16 range of the row in the text, and `soft` when a wrap ends it, not a line end. */
-  export interface WrappedRow {
-    readonly start: number;
-    readonly end: number;
+  export interface WrappedRow extends OffsetRange {
     readonly soft: boolean;
   }
 

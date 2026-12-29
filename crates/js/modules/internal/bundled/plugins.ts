@@ -118,7 +118,7 @@ function render(row: Row, width: number): readonly TextRow[] {
   if (row.kind === "reason") {
     const indent = "      ";
     return wrap(row.text, Math.max(1, width - indent.length)).map((part) => ({
-      segments: [{ text: `${indent}${row.text.slice(part.start, part.end)}`, style: row.style }],
+      segments: [{ text: `${indent}${row.text.slice(part.from, part.to)}`, style: row.style }],
       join: "\n",
     }));
   }

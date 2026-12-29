@@ -71,7 +71,7 @@ export function apply(ctx: TuiContext): undefined {
     const title = `${sourceName(toast.notice.source)}${toast.count > 1 ? ` ×${toast.count}` : ""}`;
     const text = toast.notice.text;
     const rows = wrap(text, room, BODY_ROWS + 1);
-    const body = rows.slice(0, BODY_ROWS).map((row) => text.slice(row.start, row.end));
+    const body = rows.slice(0, BODY_ROWS).map((row) => text.slice(row.from, row.to));
     const last = body.length - 1;
     if (rows.length > BODY_ROWS) {
       const row = body[last] ?? "";

@@ -1,6 +1,6 @@
 /** The text helpers of `yuke:tui`, with the native width rules. Offsets are UTF-16 units. Widths are terminal cells. */
 import { termFit, termGraphemes, termMeasure, termWrap } from "yuke:internal/native";
-import type { Bias, ColumnUnit } from "yuke:tui";
+import type { Bias, ColumnUnit, WrappedRow } from "yuke:tui";
 
 export function measure(text: string): number {
   return termMeasure(text.toWellFormed());
@@ -22,6 +22,16 @@ export function truncate(text: string, width: number): string {
 
 export function wrap(text: string, width: number, head = 0): Int32Array {
   return termWrap(text.toWellFormed(), width, head);
+}
+
+/** The rows of `wrap` as objects. The transcript wraps many rows at a time, so it keeps the packed form. */
+export function wrapRows(text: string, width: number, head?: number): WrappedRow[] {
+  const packed = wrap(text, width, head);
+  const rows: WrappedRow[] = [];
+  for (let at = 0; at < packed.length; at += 3) {
+    rows.push({ from: packed[at] as number, to: packed[at + 1] as number, soft: packed[at + 2] === 1 });
+  }
+  return rows;
 }
 
 /**

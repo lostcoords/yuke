@@ -1,4 +1,4 @@
-/** The code of the public module `yuke:transcript`. Its declaration is `types/transcript.d.ts`, and the check at the end compares the two. */
+/** The code of the public module `yuke:transcript`. Its declaration is `types/transcript.d.ts`, and `type-tests/modules.ts` compares the two. */
 
 import type { EventsPage, Frozen, SessionHandleEvent } from "yuke:plugins";
 import type {

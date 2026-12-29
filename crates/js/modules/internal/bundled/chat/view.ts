@@ -757,10 +757,10 @@ export function chatView(chat: Chat, mount: Mount, state: SavedChat): View {
       if (noticeRow < 0) return;
       const historyError = shown().historyError;
       if (historyError !== undefined) {
-        canvas.text(1, noticeRow, `the history did not load: ${String(historyError)}`, STYLE.error);
+        canvas.text(1, noticeRow, `The history did not load: ${String(historyError)}`, STYLE.error);
       } else if (child.id === undefined && root.closed) {
         canvas.text(1, noticeRow, "The session closed · the next message opens it again", STYLE.hint);
-      } else if (view.scroll.state.changedBelow) canvas.text(1, noticeRow, "new output ↓", STYLE.hint);
+      } else if (view.scroll.state.changedBelow) canvas.text(1, noticeRow, "New output ↓", STYLE.hint);
     },
     get initialFocus(): View {
       return input();

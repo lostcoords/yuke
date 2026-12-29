@@ -245,7 +245,7 @@ test("a failed page shows its error below the transcript and loads no more pages
   frame.draw();
   await waitForSettled();
   frame.draw();
-  assertEquals(frame.rows().at(-4), " the history did not load: Error: disk");
+  assertEquals(frame.rows().at(-4), " The history did not load: Error: disk");
   assertEquals(sessions.pages.length, 1);
 });
 
@@ -256,7 +256,7 @@ test("output below a scrolled transcript shows the hint, and the bottom follows 
   chat.transcript().scroll.scrollBy(-4);
   sessions.push(commit(31, [{ kind: "assistantText", text: "reply 31" }]));
   frame.draw();
-  assertEquals(frame.rows().at(-4), " new output ↓");
+  assertEquals(frame.rows().at(-4), " New output ↓");
   chat.transcript().scroll.followTail();
   frame.draw();
   assertEquals(frame.rows().at(-4), "");
