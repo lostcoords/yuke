@@ -261,7 +261,7 @@ async fn a_fork_keeps_the_token_usage_of_each_copied_commit() {
         .unwrap();
     let (Opened { id: fork, .. }, _) = store.fork_session(source, None).await.unwrap();
 
-    let forked = store.load(fork, EventPage::After(None)).await.unwrap().events;
+    let forked = store.load(fork, EventPage::After(EventNumber(0))).await.unwrap().events;
     let usages: Vec<_> = forked
         .iter()
         .filter_map(|event| match &event.event {
@@ -392,7 +392,7 @@ async fn a_failed_append_to_the_index_returns_no_receipt_and_keeps_the_input() {
     std::fs::rename(&saved, &index).unwrap();
     assert_eq!(
         store
-            .load(id, EventPage::After(None))
+            .load(id, EventPage::After(EventNumber(0)))
             .await
             .map(|loaded| loaded.events)
             .unwrap()
@@ -411,7 +411,7 @@ async fn a_failed_append_to_the_index_returns_no_receipt_and_keeps_the_input() {
     drop(store);
     let reopened = FileStore::open(&folder).await.unwrap();
     let events = reopened
-        .load(id, EventPage::After(None))
+        .load(id, EventPage::After(EventNumber(0)))
         .await
         .map(|loaded| loaded.events)
         .unwrap();
@@ -509,7 +509,7 @@ async fn an_input_that_a_crash_left_in_the_index_after_its_line_is_not_pending_a
     std::fs::write(&index, &saved).unwrap();
 
     assert_eq!(store.pending(id).await.unwrap().len(), 1);
-    let loaded = store.load(id, EventPage::After(None)).await.unwrap();
+    let loaded = store.load(id, EventPage::After(EventNumber(0))).await.unwrap();
     assert_eq!(loaded.pending, []);
     let written = store.open_session(id).await.unwrap();
     assert_eq!(store.pending(id).await.unwrap(), []);

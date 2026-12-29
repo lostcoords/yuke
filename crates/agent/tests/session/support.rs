@@ -38,7 +38,7 @@ pub(crate) async fn created(
 /// The records of the inputs that the commits of session `id` consumed, in event order.
 pub(crate) async fn consumed_inputs(store: &dyn Store, id: SessionId) -> Vec<ConsumedInput> {
     store
-        .load(id, EventPage::After(None))
+        .load(id, EventPage::After(EventNumber(0)))
         .await
         .map(|loaded| loaded.events)
         .unwrap()

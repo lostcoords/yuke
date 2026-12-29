@@ -159,7 +159,7 @@ async fn session_updates_preserve_interleaved_blocks_and_confirm_the_saved_answe
     assert_eq!(
         saved,
         store
-            .load(session.id(), EventPage::After(Some(EventNumber(1))))
+            .load(session.id(), EventPage::After(EventNumber(1)))
             .await
             .map(|loaded| loaded.events)
             .unwrap()
@@ -360,7 +360,7 @@ async fn repeated_provider_ids_use_distinct_saved_execution_positions() {
     drop(session);
     let reopened = Session::open(store.clone(), id).await.unwrap();
     let calls: Vec<_> = store
-        .load(id, EventPage::After(None))
+        .load(id, EventPage::After(EventNumber(0)))
         .await
         .map(|loaded| loaded.events)
         .unwrap()
@@ -558,7 +558,7 @@ async fn an_unconfirmed_answer_save_discards_the_draft_and_starts_no_tool() {
     );
     assert_eq!(
         store
-            .load(session.id(), EventPage::After(None))
+            .load(session.id(), EventPage::After(EventNumber(0)))
             .await
             .map(|loaded| loaded.events)
             .unwrap()

@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::time::Instant;
-use yuke_protocol::StateUpdate;
+use yuke_protocol::{EventNumber, StateUpdate};
 
 use yuke_agent::{EventPage, Store};
 use yuke_ai::transport::{BoxBody, BoxFuture, Fault, Head, Outgoing, Transport};
@@ -434,7 +434,7 @@ async fn an_input_that_a_plugin_handles_starts_no_turn_and_the_run_stops() {
     let pending = place
         .store()
         .await
-        .load(finished.session, EventPage::After(None))
+        .load(finished.session, EventPage::After(EventNumber(0)))
         .await
         .unwrap()
         .pending;
@@ -526,7 +526,7 @@ async fn a_level_or_a_model_on_a_continued_session_saves_new_settings() {
     let events = place
         .store()
         .await
-        .load(first.session, EventPage::After(None))
+        .load(first.session, EventPage::After(EventNumber(0)))
         .await
         .map(|loaded| loaded.events)
         .unwrap();

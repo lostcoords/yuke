@@ -716,7 +716,7 @@ async fn the_first_input_saves_the_settings_that_changed_before_it_with_their_nu
     let events = place
         .store()
         .await
-        .load(id, EventPage::After(None))
+        .load(id, EventPage::After(EventNumber(0)))
         .await
         .unwrap()
         .events;

@@ -83,14 +83,22 @@ async fn a_turn_with_no_waiting_input_asks_the_model_nothing_and_saves_nothing()
     let transport = ScriptedTransport::new([text_reply("two")]);
     let model = model();
     let mut session = created(store.clone(), &settings(), &prompt(), None).await;
-    let before = store.load(session.id(), EventPage::After(None)).await.unwrap().events;
+    let before = store
+        .load(session.id(), EventPage::After(EventNumber(0)))
+        .await
+        .unwrap()
+        .events;
 
     let ran = session.turn(Driver::new(&transport, &model, &NoWait)).run().await;
 
     assert!(matches!(ran, Err(SessionError::NoInput)), "{ran:?}");
     assert_eq!(transport.requests(), Vec::<String>::new());
     assert_eq!(
-        store.load(session.id(), EventPage::After(None)).await.unwrap().events,
+        store
+            .load(session.id(), EventPage::After(EventNumber(0)))
+            .await
+            .unwrap()
+            .events,
         before
     );
 }
@@ -125,7 +133,11 @@ async fn the_save_writes_each_settings_event_with_the_number_that_the_new_sessio
     let unsaved = session.unsaved_events();
     session.save().await.unwrap();
 
-    let saved = store.load(session.id(), EventPage::After(None)).await.unwrap().events;
+    let saved = store
+        .load(session.id(), EventPage::After(EventNumber(0)))
+        .await
+        .unwrap()
+        .events;
     let expected = [
         StoredEvent {
             event_number: EventNumber(1),

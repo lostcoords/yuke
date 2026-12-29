@@ -225,8 +225,8 @@ pub fn blob_of(bytes: &[u8]) -> yuke_ai::Blob {
 /// The saved events that [`Store::load`] reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventPage {
-    /// The events with a number above this one, or each event.
-    After(Option<EventNumber>),
+    /// The events with a number above this one.
+    After(EventNumber),
     /// The last `limit` events with a number below `before`, or the last `limit` events.
     Before {
         /// The number above the page. The page never holds this event.
@@ -243,7 +243,7 @@ impl EventPage {
         // end at index `n - 1`.
         let index = |number: u64| usize::try_from(number).unwrap_or(usize::MAX).min(events.len());
         match self {
-            EventPage::After(after) => &events[after.map_or(0, |after| index(after.0))..],
+            EventPage::After(after) => &events[index(after.0)..],
             EventPage::Before { before, limit } => {
                 let end = before.map_or(events.len(), |before| index(before.0.saturating_sub(1)));
                 &events[end.saturating_sub(limit)..end]

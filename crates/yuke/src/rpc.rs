@@ -594,7 +594,7 @@ impl Server {
                         before: None,
                         limit: limit as usize,
                     },
-                    LoadHistory::After { after } => EventPage::After(Some(after)),
+                    LoadHistory::After { after } => EventPage::After(after),
                 };
                 self.hub.load(client, params.session_id, page).await?;
                 Ok(ServerResult::LoadSession(EmptyResult {}))

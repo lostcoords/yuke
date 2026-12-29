@@ -47,7 +47,7 @@ pub(crate) fn read(folder: &Path) -> io::Result<Log> {
 /// page become events, so a short page of a long log parses few lines.
 pub(crate) fn page(folder: &Path, page: EventPage, pending: bool) -> io::Result<(Vec<StoredEvent>, Vec<InputId>)> {
     let (after, before, limit) = match page {
-        EventPage::After(after) => (after.map_or(0, |number| number.0), u64::MAX, usize::MAX),
+        EventPage::After(after) => (after.0, u64::MAX, usize::MAX),
         EventPage::Before { before, limit } => (0, before.map_or(u64::MAX, |number| number.0), limit),
     };
     let mut lines_of_page: VecDeque<(u64, Vec<u8>)> = VecDeque::new();

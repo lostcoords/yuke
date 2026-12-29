@@ -521,7 +521,7 @@ pub async fn a_commit_of_an_input_that_is_not_pending_saves_nothing(store: &dyn 
         .unwrap();
     let second = store.accept_input(id, user_input("two")).await.unwrap();
     let events = store
-        .load(id, EventPage::After(None))
+        .load(id, EventPage::After(EventNumber(0)))
         .await
         .map(|loaded| loaded.events)
         .unwrap();
@@ -547,7 +547,7 @@ pub async fn a_commit_of_an_input_that_is_not_pending_saves_nothing(store: &dyn 
     );
     assert_eq!(
         store
-            .load(id, EventPage::After(None))
+            .load(id, EventPage::After(EventNumber(0)))
             .await
             .map(|loaded| loaded.events)
             .unwrap(),
@@ -572,7 +572,7 @@ pub async fn a_load_gives_the_events_with_the_inputs_that_are_still_pending(stor
         .await
         .unwrap();
 
-    let loaded = store.load(id, EventPage::After(Some(EventNumber(1)))).await.unwrap();
+    let loaded = store.load(id, EventPage::After(EventNumber(1))).await.unwrap();
 
     assert_eq!(
         loaded.events,
@@ -642,11 +642,7 @@ pub async fn new_settings_give_the_number_of_their_event(store: &dyn Store) {
     let event_number = writer.set_settings(&settings("two")).await.unwrap();
 
     assert_eq!(event_number, EventNumber(3));
-    let events = store
-        .load(id, EventPage::After(Some(EventNumber(2))))
-        .await
-        .unwrap()
-        .events;
+    let events = store.load(id, EventPage::After(EventNumber(2))).await.unwrap().events;
     assert_eq!(
         events,
         [StoredEvent {
@@ -724,7 +720,7 @@ pub async fn an_input_keeps_its_source_and_both_contents_through_its_commit(stor
 
     assert_eq!(pending, [PendingInput { id: input_id, input }]);
     let events = store
-        .load(id, EventPage::After(None))
+        .load(id, EventPage::After(EventNumber(0)))
         .await
         .map(|loaded| loaded.events)
         .unwrap();
@@ -768,7 +764,7 @@ pub async fn an_unknown_session_is_not_found(store: &dyn Store) {
     let delete = store.delete_session(id).await;
     let fork = store.fork_session(id, None).await;
     let fork_at = store.fork_session(id, Some(EventNumber(2))).await;
-    let load = store.load(id, EventPage::After(None)).await;
+    let load = store.load(id, EventPage::After(EventNumber(0))).await;
     let remove = store.remove_input(id, InputId(1)).await;
 
     assert!(matches!(open, Err(StoreError::NotFound)), "{open:?}");
@@ -1027,7 +1023,7 @@ pub async fn a_fork_of_a_source_in_a_running_turn_ends_at_its_newest_completed_t
     assert_eq!(
         kinds(
             &store
-                .load(fork.id, EventPage::After(None))
+                .load(fork.id, EventPage::After(EventNumber(0)))
                 .await
                 .map(|loaded| loaded.events)
                 .unwrap()
@@ -1152,7 +1148,7 @@ pub async fn a_new_session_has_its_settings_as_its_first_event(store: &dyn Store
         .unwrap();
 
     let events = store
-        .load(id, EventPage::After(None))
+        .load(id, EventPage::After(EventNumber(0)))
         .await
         .map(|loaded| loaded.events)
         .unwrap();
@@ -1178,7 +1174,7 @@ pub async fn each_commit_and_each_new_settings_is_the_next_event_and_an_input_is
 
     let input = store.accept_input(id, user_input("one")).await.unwrap();
     let after_input = store
-        .load(id, EventPage::After(None))
+        .load(id, EventPage::After(EventNumber(0)))
         .await
         .map(|loaded| loaded.events)
         .unwrap();
@@ -1186,7 +1182,7 @@ pub async fn each_commit_and_each_new_settings_is_the_next_event_and_an_input_is
     writer.set_settings(&settings("two")).await.unwrap();
 
     let events = store
-        .load(id, EventPage::After(None))
+        .load(id, EventPage::After(EventNumber(0)))
         .await
         .map(|loaded| loaded.events)
         .unwrap();
@@ -1349,7 +1345,7 @@ pub async fn a_saved_commit_reads_back_equal(store: &dyn Store) {
     }
 
     let events = store
-        .load(id, EventPage::After(Some(EventNumber(1))))
+        .load(id, EventPage::After(EventNumber(1)))
         .await
         .map(|loaded| loaded.events)
         .unwrap();
@@ -1382,17 +1378,17 @@ pub async fn events_after_a_number_are_the_newer_events(store: &dyn Store) {
     writer.set_settings(&settings("two")).await.unwrap();
 
     let after_one = store
-        .load(id, EventPage::After(Some(EventNumber(1))))
+        .load(id, EventPage::After(EventNumber(1)))
         .await
         .map(|loaded| loaded.events)
         .unwrap();
     let after_last = store
-        .load(id, EventPage::After(Some(EventNumber(3))))
+        .load(id, EventPage::After(EventNumber(3)))
         .await
         .map(|loaded| loaded.events)
         .unwrap();
     let after_largest = store
-        .load(id, EventPage::After(Some(EventNumber(u64::MAX))))
+        .load(id, EventPage::After(EventNumber(u64::MAX)))
         .await
         .map(|loaded| loaded.events)
         .unwrap();
@@ -1417,7 +1413,7 @@ pub async fn a_fork_has_the_events_of_its_source_and_numbers_on_from_them(store:
     };
     source_writer.commit(&commit, &[]).await.unwrap();
     let source_events = store
-        .load(source, EventPage::After(None))
+        .load(source, EventPage::After(EventNumber(0)))
         .await
         .map(|loaded| loaded.events)
         .unwrap();
@@ -1426,7 +1422,7 @@ pub async fn a_fork_has_the_events_of_its_source_and_numbers_on_from_them(store:
     fork_writer.set_settings(&settings("two")).await.unwrap();
 
     let fork_events = store
-        .load(fork, EventPage::After(None))
+        .load(fork, EventPage::After(EventNumber(0)))
         .await
         .map(|loaded| loaded.events)
         .unwrap();
@@ -1440,7 +1436,7 @@ pub async fn a_fork_has_the_events_of_its_source_and_numbers_on_from_them(store:
     );
     assert_eq!(
         store
-            .load(source, EventPage::After(None))
+            .load(source, EventPage::After(EventNumber(0)))
             .await
             .map(|loaded| loaded.events)
             .unwrap(),
@@ -1822,7 +1818,7 @@ pub async fn a_rename_changes_no_conversation_event_or_activity_time(store: &dyn
         .commit(&step(&[yuke_ai::Block::assistant_text("Working")]), &[])
         .await
         .unwrap();
-    let before = store.load(id, EventPage::After(None)).await.unwrap();
+    let before = store.load(id, EventPage::After(EventNumber(0))).await.unwrap();
     let summary = store.session_summary(id).await.unwrap();
     let other = SessionId::generate();
     store
@@ -1841,7 +1837,7 @@ pub async fn a_rename_changes_no_conversation_event_or_activity_time(store: &dyn
     assert_eq!(renamed.updated_at, summary.updated_at);
     assert_eq!(renamed.model, summary.model);
     assert_eq!(renamed.folder, summary.folder);
-    let after = store.load(id, EventPage::After(None)).await.unwrap();
+    let after = store.load(id, EventPage::After(EventNumber(0))).await.unwrap();
     assert_eq!(after.events, before.events);
     assert_eq!(after.pending, before.pending);
     assert_eq!(
@@ -1965,7 +1961,7 @@ pub async fn a_commit_receipt_names_its_saved_event_after_settings_and_a_fork(st
     assert_eq!(receipt, EventNumber(3));
     assert_eq!(
         store
-            .load(source, EventPage::After(Some(EventNumber(2))))
+            .load(source, EventPage::After(EventNumber(2)))
             .await
             .map(|loaded| loaded.events)
             .unwrap(),
@@ -1986,7 +1982,7 @@ pub async fn a_commit_receipt_names_its_saved_event_after_settings_and_a_fork(st
     assert_eq!(source_receipt, EventNumber(4));
     assert_eq!(
         store
-            .load(fork.id, EventPage::After(Some(receipt)))
+            .load(fork.id, EventPage::After(receipt))
             .await
             .map(|loaded| loaded.events)
             .unwrap(),
