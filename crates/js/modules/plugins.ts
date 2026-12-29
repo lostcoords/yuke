@@ -875,7 +875,6 @@ export interface SessionContext<O = Record<string, never>> {
  * The `apply` export of a server part. It runs once per runtime.
  * - The close of the runtime awaits its cleanup after each session closed, newest plugin first. A cleanup has 5 seconds. Then a
  *   notice names the plugin, and yuke goes on without it.
- * - A plugin that fails to load after its `apply` returned still runs the cleanup.
  */
 export type ServerApply<O = Record<string, never>> = (
   ctx: ServerContext<O>,

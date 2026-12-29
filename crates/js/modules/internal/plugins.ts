@@ -94,7 +94,6 @@ export async function load(spec: PluginSpec): Promise<boolean> {
   const { signal, abort } = hostSignal();
   const pending = new Map<string, unknown>();
   let sessions: Sessions | undefined;
-  let cleanup: Cleanup | undefined;
   try {
     // Each source waits one step, as an entry import does, so a failure of the load rejects after the caller waits.
     const source = await (spec.given
@@ -134,6 +133,7 @@ export async function load(spec: PluginSpec): Promise<boolean> {
         return addListener(spec.part, spec.name, signal, event, listener);
       },
     };
+    let cleanup: Cleanup | undefined;
     if (spec.part === "tui") {
       const start = apply as TuiApply<Options> | undefined;
       const tui = surfaceOf(spec.name, signal);
@@ -156,7 +156,6 @@ export async function load(spec: PluginSpec): Promise<boolean> {
     return optionsSchema !== undefined;
   } catch (error) {
     abort(`Plugin ${spec.name} did not load`);
-    if (cleanup !== undefined) await clean(spec.name, cleanup);
     throw error;
   }
 }
