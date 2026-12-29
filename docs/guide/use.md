@@ -20,7 +20,7 @@ Type in the composer and press `enter`. The model answers in the transcript.
 
 - `shift+enter`, `alt+enter`, or `ctrl+j` adds a new line.
 - A paste of more than 300 characters shows as a label, such as `[Pasted text · 1200 chars]`. yuke sends the whole text.
-- `ctrl+v` puts the image of the clipboard in the message. The composer shows `[image 1]`. yuke scales the image before it stores the image.
+- `ctrl+v` puts the image of the clipboard in the message. The composer shows `[image 1]`. yuke scales the image before it stores the image. If the session of an image in the draft is gone, yuke drops the image and shows a notice; the text stays in the draft.
 - With a saved model choice, the chat opens its session at the start and after `/new`, so the MCP servers start and `/mcp` works before the first message. yuke saves the session at its first message, so a session without a message leaves nothing.
 - If yuke has no saved model choice, it asks for a model and a reasoning level at the first message. It saves the choice for new sessions.
 
@@ -121,7 +121,7 @@ yuke --connect unix://$HOME/.yuke.sock
 - The model requests, the tools, and the server parts of the plugins run in the server, with its environment variables. The terminal reads the terminal parts of the plugins from its own profile, so use the same profile for both.
 - `/reload` in one terminal loads the plugins again in the server and in each terminal.
 - The server and the terminal need the same version of yuke. After an update, start the server again.
-- When the server ends, each terminal quits with a message. The sessions are saved. A terminal that falls far behind the server, for example after a long `ctrl+z`, quits in the same way: join again, and nothing is lost.
+- When the server ends, each terminal quits with a message. The sessions are saved. The draft is not in the session, so yuke prints its unsaved text below the error, without its control characters, for you to copy. A terminal that falls far behind the server, for example after a long `ctrl+z`, quits in the same way: join again.
 - When another client closes the session that a terminal shows, a line above the composer tells it. The next message opens the session again. An empty session is gone after its close, so the message starts a new one.
 
 Only your own user can connect to the socket. The server and the terminal must be on the same computer.

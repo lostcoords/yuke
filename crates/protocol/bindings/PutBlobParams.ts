@@ -6,7 +6,7 @@ import type { SessionId } from "./SessionId.ts";
  */
 export type PutBlobParams = { 
 /**
- * The saved session that keeps the bytes. Only this session reads the blob.
+ * The session that keeps the bytes. Only this session reads the blob.
  */
 sessionId: SessionId, 
 /**

@@ -85,7 +85,7 @@ Use `disable` to turn off a bundled plugin, and `bundled` to give it options:
 
 A name in `disable` or `bundled` must be the name of a bundled plugin. Another name stops the start.
 
-To replace a bundled plugin, disable its name and add your own plugin with the same name. Your plugin must provide the services that other plugins use from the old plugin. The bundled `sessions` and `files` plugins use the `chat` service. If you disable `chat`, provide a `chat` service, or disable `sessions` and `files` too.
+To replace a bundled plugin, disable its name and add your own plugin with the same name. Your plugin must provide the services that other plugins use from the old plugin. The bundled `sessions`, `files`, and `mcp` plugins use the `chat` service. If you disable `chat`, provide a `chat` service, or disable `sessions`, `files`, and `mcp` too.
 
 ## The two parts
 
@@ -103,6 +103,21 @@ Each part has its own JavaScript engine, and the TUI runs on its own thread. A s
 - Put work on files, logins, and programs in the server part. The files of the user are on the machine of the server.
 
 A plugin with one job needs one part. A theme has only a `tui` part, and a plugin with a model tool has only a `server` part.
+
+## Move an old plugin
+
+An old plugin has one entry module. This version has a server part and a terminal part:
+
+| Old | New |
+|---|---|
+| `"sh.yuke": { "entry": "./index.ts", "uses": ["chat"], "provides": ["acme.notes.v1"] }` | `"sh.yuke": { "server": "./server.ts", "tui": { "entry": "./tui.ts", "uses": ["chat"], "provides": ["acme.notes.v1"] } }`. Each part holds its own `entry`, `uses`, and `provides`. Top-level `entry`, `uses`, and `provides` are errors. |
+| `apply(ctx)` with `PluginContext` | Split it: UI in `apply(ctx)` of the terminal part (`TuiContext`), tools and hooks in `session(s)` of the server part (`SessionContext`), and services and process listeners in `apply(ctx)` of the server part (`ServerContext`). See [Entry points](#entry-points). |
+| `ctx.get("tui")` | `ctx.tui`, which a terminal part always has. |
+| A module variable shared by the UI and the session | `ctx.server.request` in the terminal part and `setRequestHandler` in the server part, or `setClientState` and `ctx.server.state`. The parts have separate engines. See [Talk between the parts](#talk-between-the-parts). |
+| `ctx.sendClientEvent` and a listener of every session in one `apply` | `sendClientEvent` and `addListener` of the server part's `apply`. A terminal part hears only the sessions that its terminal opened. |
+| `yuke:ai` and `notifyModel` | Server part only. |
+| `createHost({ frame, plugins: [{ name, apply, session, optionsSchema, uses, provides }] })` | `createHost({ frame, plugins: [{ name, server, tui }] })`, with the exports of each part. See [Test and debug](#test-and-debug). |
+| `yuke -p` and `yuke --rpc` | Run only the server parts. The terminal parts run only in the TUI. |
 
 ## Plugin manifest
 
@@ -254,7 +269,7 @@ The installer puts the public API of your release in `~/.local/lib/yuke`:
 |---|---|
 | `modules/*.ts` | `yuke:plugins` (`ServerContext`, `TuiContext`, `SessionContext`, `SessionHooks`, `HostEvents`, `Sessions`), `yuke:tools`, and `yuke:protocol`. |
 | `types/*.d.ts` | The host modules: `yuke:tui`, `yuke:chat`, `yuke:ai`, `yuke:transcript`, `yuke:fs`, `yuke:net`, `yuke:process`, and `yuke:test`. |
-| `protocol/` | The RPC protocol reference and its types. |
+| `protocol/bindings/` | The TypeScript types of the RPC protocol. See [Embed with RPC](rpc.md) for the reference. |
 | `tsconfig.json` | The configuration that maps each `yuke:*` import to these files. |
 
 The doc comments in these files describe each member. Do not import `yuke:internal/*`.
@@ -291,6 +306,6 @@ Console output becomes a `notice` from the source `console`. The TUI shows it as
 2. The new server parts load, and the open sessions use them from their next turn on.
 3. The new terminal parts load. The old ones draw until the new ones are ready, so the draft in the composer stays.
 
-`/reload tui` loads only the terminal parts again. It waits for nothing, so use it while you work on a view, also during a turn. It reads the files of the plugins that already run. For a change of `config.json`, use `/reload`.
+`/reload tui` loads only the terminal parts again. It does not wait for the running turns, so use it while you work on a view, also during a turn. It reads the files of the plugins that already run. For a change of `config.json`, use `/reload`. A reload of the terminal parts waits for a running send, a recall, and an image paste of the chat, with no time limit, because the draft gets what they bring.
 
 `/reload` starts new JavaScript engines for both parts, so module state resets and plugin jobs stop. `/reload tui` starts a new one only for the terminal parts, so the server parts and their jobs go on. The commands of `exec` in the background go on after each reload. A bad `config.json`, `plugins.lock`, or `providers.json` fails the reload, and yuke keeps the previous plugins and providers.

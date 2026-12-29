@@ -205,8 +205,8 @@ client_requests!(
     /// Write the new commits of changes of `plugin/check` into `plugins.lock`. It fails for a plugin that is not in the
     /// lock. The running plugins keep their commits until `profile/reload`.
     "plugin/apply" => ApplyPlugins(crate::ApplyPluginsParams) -> EmptyResult,
-    /// List the plugins of a Git repository at the commit of a ref: each folder with a `plugin.json`. It fetches the
-    /// commit, and changes no file of the profile.
+    /// List the plugins of a Git repository at the newest commit of its default branch: each folder with a
+    /// `plugin.json`. It fetches the commit, and changes no file of the profile.
     "plugin/find" => FindPlugins(crate::FindPluginsParams) -> FindPluginsResult,
     /// Add plugins of a Git repository to `config.json` by their names, install them, and lock them at the commit of the
     /// ref. The comments and the layout of `config.json` stay. It fails when `config.json` has one of them already.
@@ -223,8 +223,8 @@ client_requests!(
     /// - A plugin that does not load sends a notice, and the other plugins load.
     /// - The next request of an open session can miss the prompt cache when the reload changes the tools of that session.
     "profile/reload" => ReloadProfile(EmptyParams) -> EmptyResult,
-    /// Save bytes in the store of a saved session, as for the image of an input. The same bytes give the same blob.
-    /// The blob stays until `session/remove`.
+    /// Save bytes in the store of the session, as for the image of an input. This saves the session if it is not saved
+    /// yet. The same bytes give the same blob. The blob stays until `session/remove`.
     "blob/put" => PutBlob(PutBlobParams) -> Blob,
     /// The bytes of a blob of a saved session, which can be closed.
     "blob/get" => GetBlob(GetBlobParams) -> GetBlobResult,
@@ -880,7 +880,7 @@ pub struct RemoveInputResult {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PutBlobParams {
-    /// The saved session that keeps the bytes. Only this session reads the blob.
+    /// The session that keeps the bytes. Only this session reads the blob.
     pub session_id: SessionId,
     /// The bytes. JSON holds them as standard base64.
     #[serde(with = "media_bytes")]
@@ -893,7 +893,7 @@ pub struct PutBlobParams {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct GetBlobParams {
-    /// The saved session of the blob.
+    /// The session of the blob.
     pub session_id: SessionId,
     /// The blob of a media block. The server reads it by its digest.
     pub blob: Blob,

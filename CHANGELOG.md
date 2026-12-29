@@ -7,18 +7,25 @@ Each release has one section. The release job publishes the section of each tag 
 ### Breaking changes
 
 - A plugin has a server part and a terminal part. The manifest names each one:
-  `"sh.yuke": { "server": "./server.ts", "tui": { "entry": "./tui.ts", "uses": ["chat"] } }`. The field `entry` of
-  `sh.yuke` is an error now. Each part has its own JavaScript engine, so the parts share no variable. They talk with
-  `ctx.server.request`, `setRequestHandler`, and `setClientState`. See the guide "Plugins" to split a plugin.
+  `"sh.yuke": { "server": "./server.ts", "tui": { "entry": "./tui.ts", "uses": ["chat"] } }`. The fields `entry`, `uses`,
+  and `provides` of `sh.yuke` are errors now: `entry` belongs to each part, and `uses` and `provides` to its object. Each
+  part has its own JavaScript engine, so the parts share no variable. They talk with `ctx.server.request`,
+  `setRequestHandler`, and `setClientState`. See "Move an old plugin" in the guide "Plugins".
   - `ServerContext` and `TuiContext` replace `PluginContext` in the `apply` of each part. `ctx.tui` replaces
     `ctx.get("tui")`, and it is always present in a terminal part.
   - A terminal part hears only the sessions that its terminal opened and the ones that work for them. `notifyModel`
     and `yuke:ai` work only in a server part. `SessionHandle.respond` returns a promise.
   - `createHost` of `yuke:test` takes `{ name, server, tui }`, with the exports of each part.
+  - The remover of `setRequestHandler` brings the earlier handler back, instead of removing the handler.
+  - `WaitOptions` replaces `AskOptions` and `ClientRequestOptions` in `yuke:plugins`.
+  - Each row of `wrap` in `yuke:tui` has `from` and `to` in place of `start` and `end`.
 - A cleanup of a plugin has 5 seconds. Then yuke goes on without it, and a notice names the plugin.
 - RPC: many clients can use one socket at the same time. A client gets the updates of the sessions that it subscribes
   to with `session/new`, `session/fork`, or `session/load`. `session/unsubscribe` leaves a session, and
-  `session/close` closes it for every client.
+  `session/close` closes it for every client. A session that no client subscribes to and no plugin holds closes by
+  itself when it runs no turn: after 30 seconds, or after `sessionIdleMinutes` of `config.json` while a job runs.
+  Before, a client held each session open until `session/close`.
+- RPC: `login/cancel` replaces `auth/cancelLogin` and `mcp/cancelLogin`, and `job/list` and `mcp/list` are gone.
 - RPC: a client answers the requests of a plugin only after `extension/serve`. `request/cancel` replaces
   `extension/cancel`.
 - RPC: `profile/reload` waits for the running turns. Before, it failed.
@@ -49,13 +56,29 @@ Each release has one section. The release job publishes the section of each tag 
 - RPC: `session/events { sessionId, before?, limit }` gives a page of the saved events, also of a closed session.
 - A command of `yuke:tui` takes `aliases`, more slash words that run it. The list of slash commands shows one row,
   such as `/new (clear)`, and finds it by each word. `/clear` is an alias of `/new`.
-- The prompt leaves out a skill with `disable-model-invocation: true`, as Claude Code does. Load such a skill by name,
-  such as with `$name`.
+- The prompt leaves out a skill with `disable-model-invocation: true`, as Claude Code does.
+- A request of a session that the server refuses rejects with the code of the refusal in the error.
 
 ### Fixes
 
-- A plugin that never ends no longer blocks a quit. `ctrl+c` stops a loop of a terminal part, and SIGTERM and
-  SIGHUP reach a yuke whose plugin loops.
+- A plugin that never ends no longer blocks a quit. `ctrl+c` stops a loop of a terminal part, SIGTERM and SIGHUP reach a
+  yuke whose plugin loops, and a signal or the end of stdin ends a hanging plugin load or reload.
+- At a shutdown, the sessions close together, so the cleanups of their plugins share one 5-second limit, and only the
+  code that blocks a close is stopped.
+- `yuke --connect` starts with a bad local `providers.json`, because its terminal needs no providers.
+- `/new` during a load starts a new session, and the old open does not bring the old session back. An open during the
+  create of a session wins, and a message replaces an empty session that is gone.
+- A quit saves the last message and waits for the running requests.
+- A second view of a session gets each event that the server saves while it opens.
+- When the interface ends with an error, such as at the end of the server of `--connect`, yuke prints the unsaved text
+  of the draft, without its control characters.
+- A cancelled turn waits at most 5 seconds for a tool or a job that ignores the cancel, then goes on.
+- A reload of the terminal parts waits for a running send, a recall, and an image paste of the chat, with no time
+  limit, and the draft keeps what they bring. The terminal that reloads does not wait for the cleanups of the old
+  plugins.
+- An image of a session that is gone leaves the draft without the image, with a notice; the text stays.
+- A reload frees the images that the old plugins left open.
+- A failed setup of a plugin's session drops the job report and starts no turn.
 - The keys that you type while yuke starts go to the composer.
 
 ## 0.5.1

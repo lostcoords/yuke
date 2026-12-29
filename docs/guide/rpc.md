@@ -21,7 +21,7 @@ The server parts of the plugins load in this mode, and their terminal parts do n
 | `yuke --rpc --connect unix://PATH` | Join stdin and stdout to the server of a Unix socket. |
 | `yuke --connect unix://PATH` | Join the TUI to the server of a Unix socket. See [Use one server in many terminals](use.md#use-one-server-in-many-terminals). |
 
-- Each message is one line. The end of stdin ends the server.
+- Each message is one line. The end of stdin ends the server. After the end of stdin, a plugin load or a reload has 5 seconds, then the requests that wait for it get an error.
 - A server on a socket keeps the sessions, turns, and jobs when a client leaves.
 - Many clients can use a socket at the same time. The socket has mode 0600, so each process of the user can connect. The server holds `PATH.lock`, so a second server on the path fails.
 - SIGINT, SIGTERM, and SIGHUP end the server. Each client gets the updates of the shutdown.
@@ -61,7 +61,7 @@ Each client chooses what it follows:
 - `session/list` gives the saved sessions in pages, newest event first, of every folder or of one `folder`. A page has 50 rows, or `limit` from 1 to 100. Its `nextCursor` is an opaque text that continues the same list. The pages are no snapshot: a session that moves to the front between two pages comes only in a new list.
 - `session/remove` deletes a saved session with its events, pending inputs, and blobs. Its forks stay. It fails for an open session, so a client closes it first with `session/close`. That method stops the turn and the jobs. A removal fails with -32003 while another writer holds the session.
 - The settings of a session (model, request settings, folder) do not change during a turn: `session/setSettings` fails while a turn runs or input waits.
-- `blob/put { sessionId, data }` decodes the base64 `data` and saves the bytes in a saved session. It answers the blob `{ digest, len }` for a media block of an input. `blob/get { sessionId, blob }` answers the bytes as base64 `{ data }`, also for a closed session. It reads the blob by its digest, and fails with -32007 when the session has no such blob. `session/remove` deletes the blobs.
+- `blob/put { sessionId, data }` decodes the base64 `data` and saves the bytes in the session, and saves the session if it is not saved yet. It answers the blob `{ digest, len }` for a media block of an input. `blob/get { sessionId, blob }` answers the bytes as base64 `{ data }`, also for a closed session. It reads the blob by its digest, and fails with -32007 when the session has no such blob. `session/remove` deletes the blobs.
 - `session/load { sessionId, history }` sends the session as updates: an `opened` update, a live `settings` update, the saved events of `history`, a `state` update, an `inputAccepted` for each pending input, a `job` update for each running job, a `background` update when a tool call can move, an `mcpServer` update for each MCP server, an `extensionState` update for each plugin with a state, an `interactionRequested` for each open question, the unsaved work of the running turn, and `loaded`. Then come the live updates of the load time that these do not hold, and the empty answer. A client applies the updates in order. It drops a saved event that it has (by `seq`), an `inputAccepted` that it has (by `inputId`), and an `interactionRequested` that it has (by `interactionId`). The server disconnects a client that falls far behind. On stdin and stdout, that ends the server. On a socket, the client connects and loads again.
 - An `opened` update starts each snapshot. The client drops what it knows of the live state of that session, because the updates that follow hold it. `parent` names the session that this one works for. A client gets a snapshot without a request too: for each session that starts to work for one of its sessions. `loaded` ends each snapshot.
 - The unsaved work of a running turn is its draft, its running tools, and its last failure, as the same updates that the other clients got: `draftStarted`, one `model` update for the text of each block so far, and `toolStarted`, `toolOutput`, and `toolFinished` for each tool. `toolStarted` has `startedAt`, so a client shows the whole time of the tool. A long tool output holds only its end. A `retryScheduled` holds the rest of the wait in `afterMs`, and a `roundFailed` comes until the next attempt starts.
@@ -112,12 +112,12 @@ The background jobs of a session run while the session is open. `session/load` g
 
 ## Plugins
 
-- `plugin/list` gives each plugin of `config.json` with its `source`, its `state` on disk, and its `load`. The `source` is the folder text of a local plugin, or the `{ git, folder?, ref? }` object of a Git plugin. The `state` kind is `local`, `notInstalled` with the `commit?` of the lock, or `installed` with its `commit`. The `load` kind is `loaded`, `pending` until the next `profile/reload`, or `failed` with its `error`. `ignoresOptions` of `loaded` tells that the server part does not take the options of `config.json`. `failures` has the `name` and the `error` of each plugin that does not load, also of a bundled one. It uses no network.
+- `plugin/list` gives each plugin of `config.json` with its `source`, its `state` on disk, and its `load`. The `source` is the folder text of a local plugin, or the `{ git, folder?, ref? }` object of a Git plugin. The `state` kind is `local`, `notInstalled`, or `installed` with its `commit`. The `load` kind is `loaded`, `pending` until the next `profile/reload`, or `failed` with its `error`. `ignoresOptions` of `loaded` tells that the server part does not take the options of `config.json`. `failures` has the `name` and the `error` of each plugin that does not load, also of a bundled one. It uses no network.
 - `plugin/sync` installs the commits of `plugins.lock` and locks each new Git plugin at the commit of its ref.
 - `plugin/check { target }` takes `{ "kind": "all" }` or `{ "kind": "names", "names": [...] }`. It installs each new commit of an installed Git plugin, and answers the `changes` with their `log`. It checks the others, and answers each plugin that it cannot check in `failed` with its `error`.
 - `plugin/apply { plugins }` writes the `{ source, commit }` of each plugin into `plugins.lock`. It fails for a plugin that the lock does not have.
-- `plugin/find { git, ref? }` answers the `plugins` of a repository: the `name` and the `folder?` of each `plugin.json`.
-- `plugin/add { git, names?, ref? }` adds those plugins to `config.json` by name, installs them, and locks them. It answers each one with its `name`, `source`, and `commit`. Without `names`, the repository must have one plugin.
+- `plugin/find { git }` answers the `plugins` of the default branch of a repository: the `name` and the `folder?` of each `plugin.json`.
+- `plugin/add { git, names?, ref? }` adds those plugins to `config.json` by name, installs them, and locks them. It answers each one with its `name` and `commit`. Without `names`, the repository must have one plugin.
 - `plugin/remove { name }` removes a plugin from `config.json` and `plugins.lock`.
 - Each edit keeps the comments of `config.json`. Git never asks for a password, so a private repository needs a credential helper or an ssh agent. A new commit loads at `profile/reload`.
 
@@ -190,6 +190,5 @@ A request fails with one of these codes. The `message` is text for a person, and
 ## Compatibility
 
 - A client ignores each field, kind, method, notification, and error code that it does not know.
-- A new field, kind, method, notification, or error code does not change `PROTOCOL_VERSION`.
-- A removal, a rename, or a change of the meaning or the type of an existing item increases `PROTOCOL_VERSION`.
+- The protocol is version 1, and it is pre-release: it can change in any release. Use matching builds for the server and its clients.
 - `initialize` gives the version that the server selects. A client that does not speak that version disconnects.

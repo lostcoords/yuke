@@ -7,7 +7,7 @@ import type { SessionId } from "./SessionId.ts";
  */
 export type GetBlobParams = { 
 /**
- * The saved session of the blob.
+ * The session of the blob.
  */
 sessionId: SessionId, 
 /**

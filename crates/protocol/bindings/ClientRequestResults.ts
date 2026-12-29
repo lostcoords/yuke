@@ -190,8 +190,8 @@ initialize: InitializeResult,
  */
 "plugin/apply": EmptyResult, 
 /**
- * List the plugins of a Git repository at the commit of a ref: each folder with a `plugin.json`. It fetches the
- * commit, and changes no file of the profile.
+ * List the plugins of a Git repository at the newest commit of its default branch: each folder with a
+ * `plugin.json`. It fetches the commit, and changes no file of the profile.
  */
 "plugin/find": FindPluginsResult, 
 /**
@@ -216,8 +216,8 @@ initialize: InitializeResult,
  */
 "profile/reload": EmptyResult, 
 /**
- * Save bytes in the store of a saved session, as for the image of an input. The same bytes give the same blob.
- * The blob stays until `session/remove`.
+ * Save bytes in the store of the session, as for the image of an input. This saves the session if it is not saved
+ * yet. The same bytes give the same blob. The blob stays until `session/remove`.
  */
 "blob/put": Blob, 
 /**

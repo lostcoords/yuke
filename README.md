@@ -10,8 +10,8 @@ Any model can run behind it.
 - **Tools and MCP.** Give the model a new tool in a few lines of TypeScript, or connect MCP servers over stdio or HTTP.
 - **Any provider.** Set an API key, or log in with a ChatGPT or Grok account. Add a local server in `providers.json`.
 - **Sessions.** yuke saves each session. Resume it, fork it, or compact it.
-- **Headless.** Run one task with `yuke -p`, or embed yuke in your app with `yuke --rpc`. Your plugins work in each
-  mode.
+- **Headless.** Run one task with `yuke -p`, or embed yuke in your app with `yuke --rpc`. The server parts of your
+  plugins work in each mode.
 
 ## Install
 

@@ -43,7 +43,7 @@ The profile is `$XDG_CONFIG_HOME/$YUKE_APPNAME`, by default `~/.config/yuke`. `d
 
 Use these names. An older name fails the type check.
 
-- A plugin has the parts `server` and `tui`. The field `entry` of `sh.yuke` is gone. The contexts are `ServerContext`, `TuiContext`, and `SessionContext`, and the terminal is `ctx.tui`, not `ctx.get("tui")`.
+- A plugin has the parts `server` and `tui`. The fields `entry`, `uses`, and `provides` of `sh.yuke` are gone: each part object holds them. The contexts are `ServerContext`, `TuiContext`, and `SessionContext`, and the terminal is `ctx.tui`, not `ctx.get("tui")`.
 - `notifyModel` and the module `yuke:ai` work only in a server part. `SessionHandle.respond` returns a promise.
 - A session folder is `folder`, not `cwd`: `s.folder`, `context.folder`, `tui.startup.folder`, the `folder` option of `yuke:fs`, and the `folder` field of the protocol. The exceptions keep the name `cwd`: `Command` of `yuke:process` (as in Deno) and a server entry of `mcp.json`.
 - A session id is `sessionId`: `s.sessionId`, `tui.startup.sessionId`, and the events of `ctx.addListener`.
