@@ -10,8 +10,8 @@ use yuke_engine::CancellationToken;
 use yuke_js::{Display, DisplayInput, Part, PluginCode, ServerParts, Startup};
 use yuke_protocol::{ListPluginsResult, NoticeLevel, NoticeParams, PluginLoad};
 
-use super::Host;
 use super::terminal::{Settings, Terminal};
+use super::{Host, with_unsaved};
 use crate::app::{FailedPlugins, Loaded, Machine, Observer, failed_plugins, failures_notice, host_notice};
 use crate::paths::Paths;
 use crate::plugins;
@@ -171,15 +171,7 @@ pub(super) async fn serve(
     };
     let unsaved = terminal.stop().await;
     remote.finish().await;
-    ended.map_err(|error| with_unsaved(error, unsaved))
-}
-
-/// The text of `error` with the text of the user that ends with the interface, so the user can copy it.
-fn with_unsaved(error: String, unsaved: Option<String>) -> String {
-    match unsaved {
-        Some(text) => format!("{error}\nThe interface had this unsaved text:\n{text}"),
-        None => error,
-    }
+    with_unsaved(ended, unsaved)
 }
 
 #[cfg(test)]

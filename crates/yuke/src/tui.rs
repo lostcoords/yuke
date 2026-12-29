@@ -165,8 +165,18 @@ async fn serve(
     };
     // The host has its thread again, so the cleanups of the plugins run without the interrupt of a quit.
     host.display.interrupt().disarm();
-    interface.stop().await;
-    ended
+    let unsaved = interface.stop().await;
+    with_unsaved(ended, unsaved)
+}
+
+/// `ended`, whose error also gives the text `unsaved` of the user, so the user can copy it. The text can come from another
+/// client, so it goes out without the control characters that a terminal acts on.
+fn with_unsaved(ended: Result<Option<String>, String>, unsaved: Option<String>) -> Result<Option<String>, String> {
+    ended.map_err(|error| {
+        let Some(mut text) = unsaved else { return error };
+        text.retain(|character| !character.is_control() || matches!(character, '\n' | '\t'));
+        format!("{error}\nThe interface had this unsaved text:\n{text}")
+    })
 }
 
 /// The server of this process, and the thread of the terminal parts, which are its client.
@@ -177,11 +187,13 @@ struct Running {
 }
 
 impl Running {
-    /// Stop the terminal parts, then the server. The cleanups of the terminal parts can still use the sessions.
-    async fn stop(self) {
-        self.terminal.stop().await;
+    /// Stop the terminal parts, then the server. The cleanups of the terminal parts can still use the sessions. Give the
+    /// text of [`terminal::Terminal::stop`].
+    async fn stop(self) -> Option<String> {
+        let unsaved = self.terminal.stop().await;
         self.app.shutdown().await;
         drop(self.server);
+        unsaved
     }
 }
 

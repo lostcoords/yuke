@@ -13,7 +13,7 @@ use yuke_js::{Display, DisplayInput, DisplayRequest, Startup};
 use yuke_protocol::{ModelReference, SessionId, SessionSettings, SessionState, SessionTitle};
 use yuke_term::{Capabilities, Code, Event, Key, Modifiers, Size};
 
-use super::{Running, prepare};
+use super::{Running, prepare, with_unsaved};
 use crate::app::Machine;
 use crate::testing::{Place, with_key};
 
@@ -820,23 +820,37 @@ async fn a_lone_surrogate_in_a_drawn_text_a_title_and_a_copy_reaches_the_termina
     interface.stop().await;
 }
 
+#[test]
+fn the_unsaved_text_goes_out_with_an_error_and_without_control_characters() {
+    let text = "a\tb\r\nc \u{1b}[31mred\u{7} \u{9b}2J \u{1b}]52;c;eA==\u{1b}\\ é\u{7f}";
+    let ended = with_unsaved(Err("the terminal input ended".to_owned()), Some(text.to_owned()));
+    assert_eq!(
+        ended,
+        Err(
+            "the terminal input ended\nThe interface had this unsaved text:\na\tb\nc [31mred 2J ]52;c;eA==\\ é"
+                .to_owned()
+        )
+    );
+    assert_eq!(with_unsaved(Err("no".to_owned()), None), Err("no".to_owned()));
+    // A quit of the user drops the draft on purpose.
+    assert_eq!(with_unsaved(Ok(None), Some("draft".to_owned())), Ok(None));
+}
+
 #[tokio::test(flavor = "local")]
-async fn the_stop_of_the_terminal_parts_gives_the_draft_of_the_chat() {
+async fn the_stop_of_the_interface_gives_the_draft_of_the_chat() {
     for draft in [Some("a draft of the user"), None] {
         let place = Place::new("tui", "stop_gives_the_draft");
         let (display, output) = display();
-        let Running { app, terminal, server } = started(&place, &display).await;
+        let interface = started(&place, &display).await;
         output.shows("Message").await;
         if let Some(draft) = draft {
             display.send(DisplayInput::Event(Event::Paste(draft.to_owned())));
             output.contains(draft).await;
         }
 
-        let unsaved = terminal.stop().await;
+        let unsaved = interface.stop().await;
 
         assert_eq!(unsaved.as_deref(), draft);
-        app.shutdown().await;
-        drop(server);
     }
 }
 
