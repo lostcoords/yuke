@@ -551,28 +551,29 @@ async fn logout(id: &str) -> Result<ExitCode, String> {
 /// Serve the protocol on the Unix socket at `listen`, or else on stdin and stdout. A signal ends each server, and the
 /// end of stdin ends the server on stdin and stdout. A signal exits with 128 plus its number.
 async fn serve_rpc(listen: Option<PathBuf>) -> Result<ExitCode, String> {
-    let (shutdown, interrupt) = (CancellationToken::new(), Interrupt::default());
-    let served = async {
-        let machine = machine(interrupt.clone())?;
+    run_to_exit(async |shutdown, interrupt| {
+        let machine = machine(interrupt)?;
         let clients = match listen {
             Some(path) => rpc::Clients::Socket(rpc::Socket::bind(&path)?),
             None => rpc::Clients::One(rpc::Stream::new(tokio::io::stdin(), tokio::io::stdout())),
         };
-        rpc::serve(machine, DRAIN_LIMIT, clients, shutdown.clone().cancelled_owned()).await
-    };
-    match run_until_signal(served, &shutdown, interrupt.clone()).await? {
-        Signaled::Ended(ended, signal_number) => {
-            ended?;
-            Ok(signal_number.map_or(ExitCode::SUCCESS, signal_exit))
-        }
-        Signaled::Stopped(number) => Ok(signal_exit(number)),
-    }
+        rpc::serve(machine, DRAIN_LIMIT, clients, shutdown.cancelled_owned()).await
+    })
+    .await
 }
 
 /// Run the terminal interface until a quit or a signal. Its chat shows the session of `session`.
 async fn run_tui(server: Option<PathBuf>, session: SessionChoice) -> Result<ExitCode, String> {
+    run_to_exit(async |shutdown, interrupt| tui::run(machine(interrupt)?, server, session, shutdown).await).await
+}
+
+/// Run `mode` until its end, and answer the exit status. The first signal cancels the token of `mode`, and a signal
+/// exits with 128 plus its number. The interrupt stops the JavaScript on the thread of `mode`.
+async fn run_to_exit(
+    mode: impl AsyncFnOnce(CancellationToken, Interrupt) -> Result<(), String>,
+) -> Result<ExitCode, String> {
     let (shutdown, interrupt) = (CancellationToken::new(), Interrupt::default());
-    let ran = tui::run(machine(interrupt.clone())?, server, session, shutdown.clone());
+    let ran = mode(shutdown.clone(), interrupt.clone());
     match run_until_signal(ran, &shutdown, interrupt).await? {
         Signaled::Ended(ended, signal_number) => {
             ended?;
