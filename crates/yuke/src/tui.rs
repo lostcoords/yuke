@@ -11,16 +11,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
-use yuke_agent::Store;
+use yuke_agent::{Store, StoreError};
 use yuke_engine::{CancellationToken, chain_text};
 use yuke_js::{Display, DisplayInput, DisplayRequest, Startup};
 use yuke_protocol::{NoticeParams, SessionId};
 use yuke_term::{Input, Terminal};
 
 use crate::app::{App, Machine, Observer, RunMode, TokioTimer, open_store, warn};
-use crate::print::{SessionChoice, newest_session};
 use crate::rpc::local::{LocalTasks, local};
 use crate::rpc::remote::Connection;
+use crate::start::{SessionChoice, newest_session, no_session_with};
 
 /// Gives each notice to the display.
 struct Notices(Arc<Display>);
@@ -31,22 +31,20 @@ impl Observer for Notices {
     }
 }
 
-/// Run the interface on the terminal of the process until a quit or `shutdown`. The chat shows the session of
-/// `choice`. With `server`, the sessions run in the server of the Unix socket at that path, else in this process. The
+/// Run the interface on the terminal of the process until a quit or `shutdown`. The chat starts in the current folder
+/// `cwd` without links, and it shows the session of `choice`. With `server`, the sessions run in the server of the Unix socket at that path, else in this process. The
 /// drop of the terminal restores the device, also after an error. Then each unread notice goes to stderr, and the quit
 /// text goes to stdout.
 pub(crate) async fn run(
     machine: Machine,
     server: Option<PathBuf>,
     choice: SessionChoice,
+    cwd: PathBuf,
     shutdown: CancellationToken,
 ) -> Result<(), String> {
     let failed = |what: &'static str| move |error: io::Error| format!("{what}: {error}");
-    // A bad choice fails before the terminal opens, so its error is the only output.
-    let cwd = std::env::current_dir()
-        .and_then(std::fs::canonicalize)
-        .map_err(failed("the current folder"))?;
     let address = server.as_ref().map(|path| format!("unix://{}", path.display()));
+    // A bad choice fails before the terminal opens, so its error is the only output.
     let (server, session) = if let Some(path) = server {
         // A server that hangs gives no answer, and the user can still stop the wait.
         let (connection, session) = tokio::select! {
@@ -122,8 +120,7 @@ async fn join(path: &Path, choice: SessionChoice, cwd: &Path) -> Result<(Connect
     let session = match choice {
         SessionChoice::New => None,
         SessionChoice::Id(id) => {
-            let checked = connection.check_session(id).await;
-            checked.map_err(|text| format!("--resume {id}: {text}"))?;
+            connection.check_session(id).await?;
             Some(id)
         }
         SessionChoice::Newest => Some(connection.newest_session(cwd).await?),
@@ -137,7 +134,10 @@ async fn start_session(choice: SessionChoice, store: &dyn Store, cwd: &Path) -> 
         SessionChoice::New => Ok(None),
         SessionChoice::Id(id) => {
             let found = store.session_summary(id).await;
-            found.map_err(|error| format!("--resume {id}: {}", chain_text(&error)))?;
+            found.map_err(|error| match error {
+                StoreError::NotFound => no_session_with(id),
+                error => chain_text(&error),
+            })?;
             Ok(Some(id))
         }
         SessionChoice::Newest => newest_session(store, cwd).await.map(Some),

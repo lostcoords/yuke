@@ -14,13 +14,14 @@ use yuke_protocol::{
 
 use serde::Serialize;
 use tokio::sync::Notify;
-use yuke_agent::{Store, StoreError};
+use yuke_agent::StoreError;
 use yuke_ai::Block;
 use yuke_engine::{CancellationToken, TurnEnd, answer_text, chain_text};
 use yuke_js::ViewEvent;
 
 use crate::app::{App, AppError, Machine, Observer, RunMode, SOURCE, TokioTimer, open_store, warn};
 use crate::providers::Providers;
+use crate::start::{SessionChoice, newest_session, no_session_with};
 
 /// What one run of `yuke -p` does.
 #[derive(Debug, PartialEq)]
@@ -34,33 +35,6 @@ pub(crate) struct Task {
     pub(crate) reasoning: Option<ReasoningSelection>,
     /// The session of the turn.
     pub(crate) session: SessionChoice,
-}
-
-/// The session that a run or the terminal interface opens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SessionChoice {
-    /// A new session in the current folder.
-    New,
-    /// The session with this id.
-    Id(SessionId),
-    /// The session without a parent of the current folder with the newest event.
-    Newest,
-}
-
-/// Find the session without a parent of `cwd` with the newest event.
-///
-/// # Errors
-///
-/// Returns a text for the user when `cwd` has no session, or when the store fails.
-pub(crate) async fn newest_session(store: &dyn Store, cwd: &Path) -> Result<SessionId, String> {
-    let page = store
-        .list_sessions(Some(cwd), None, None, 1)
-        .await
-        .map_err(|error| chain_text(&error))?;
-    page.sessions
-        .first()
-        .map(|session| session.session_id)
-        .ok_or_else(|| format!("no session works in {}", cwd.display()))
 }
 
 /// A run that reached its turn. With `--json`, yuke writes this value.
@@ -226,7 +200,7 @@ async fn existing_session(task: &Task, id: SessionId, app: &App) -> Result<Sessi
     };
     match app.sessions().open(id, changed).await {
         Ok(()) => Ok(id),
-        Err(AppError::Store(StoreError::NotFound)) => Err(format!("no session has the id {id}")),
+        Err(AppError::Store(StoreError::NotFound)) => Err(no_session_with(id)),
         Err(error) => Err(chain_text(&error)),
     }
 }

@@ -206,3 +206,17 @@ async fn a_server_of_another_version_and_a_missing_server_are_errors_with_the_ne
     std::fs::remove_file(&path).unwrap();
     assert!(other.contains("it runs yuke 0.0.1"), "{other}");
 }
+
+#[tokio::test(flavor = "local")]
+async fn a_resume_of_an_unknown_session_tells_its_id_and_not_the_error_of_the_server() {
+    let place = Place::new("rpc", "resume_unknown");
+    let listening = Listening::start(&place, Box::new(ScriptedTransport::default()));
+    let unknown = SessionId::generate();
+    let mut connection = Connection::open(&listening.path).await.unwrap();
+
+    let checked = connection.check_session(unknown).await;
+
+    assert_eq!(checked, Err(format!("no session has the id {unknown}")));
+    drop(connection);
+    listening.stop().await;
+}

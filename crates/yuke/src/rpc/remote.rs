@@ -24,6 +24,7 @@ use super::client::ClientEnd;
 use super::error_with;
 use super::wire::{ClientMessage, ServerMessage};
 use crate::app::{Observer, warn};
+use crate::start::{no_session_in, no_session_with};
 use yuke_protocol::ResponseError;
 
 /// The time that the last messages of the client have to go into the socket.
@@ -65,7 +66,7 @@ impl Connection {
             last_request: 0,
         };
         let version = env!("YUKE_VERSION");
-        let ServerResult::Initialize(server) = connection
+        let initialized = connection
             .request(ClientRequest::Initialize(InitializeParams {
                 protocol_version: PROTOCOL_VERSION,
                 client_info: Implementation {
@@ -74,8 +75,8 @@ impl Connection {
                     version: version.to_owned(),
                 },
             }))
-            .await?
-        else {
+            .await?;
+        let ServerResult::Initialize(server) = initialized.map_err(|error| connection.failure(&error.message))? else {
             return Err(connection.failure("it gave the answer of another request"));
         };
         // The two sides are one program, and a release can change the messages of both.
@@ -92,8 +93,8 @@ impl Connection {
         format!("the server at {}: {text}", self.path.display())
     }
 
-    /// Send `call`, and wait for its result.
-    async fn request(&mut self, call: ClientRequest) -> Result<ServerResult, String> {
+    /// Send `call`, and wait for its result or its error. The outer error is a text for the user.
+    async fn request(&mut self, call: ClientRequest) -> Result<Result<ServerResult, ResponseError>, String> {
         self.last_request += 1;
         let id = RequestId::Text(format!("start-{}", self.last_request));
         let read = call.result_reader();
@@ -113,8 +114,10 @@ impl Connection {
             match serde_json::from_str::<Response>(&line) {
                 Ok(response) if response.id.as_ref() == Some(&id) => {
                     return match response.outcome {
-                        ResponseOutcome::Result(value) => read(value).map_err(|error| self.failure(&error.to_string())),
-                        ResponseOutcome::Error(error) => Err(self.failure(&error.message)),
+                        ResponseOutcome::Result(value) => {
+                            read(value).map(Ok).map_err(|error| self.failure(&error.to_string()))
+                        }
+                        ResponseOutcome::Error(error) => Ok(Err(error)),
                     };
                 }
                 _ => self.early.push(line),
@@ -129,7 +132,11 @@ impl Connection {
     /// Returns a text for the user.
     pub(crate) async fn check_session(&mut self, id: SessionId) -> Result<(), String> {
         let call = ClientRequest::GetSession(GetSessionParams { session_id: id });
-        self.request(call).await.map(drop)
+        match self.request(call).await? {
+            Ok(_) => Ok(()),
+            Err(error) if error.code == ResponseError::SESSION_NOT_FOUND => Err(no_session_with(id)),
+            Err(error) => Err(self.failure(&error.message)),
+        }
     }
 
     /// The session of `folder` with the newest event.
@@ -144,8 +151,11 @@ impl Connection {
             ..ListSessionsParams::default()
         });
         match self.request(call).await? {
-            ServerResult::ListSessions(page) if !page.sessions.is_empty() => Ok(page.sessions[0].session.session_id),
-            _ => Err(format!("no session works in {}", folder.display())),
+            Ok(ServerResult::ListSessions(page)) if !page.sessions.is_empty() => {
+                Ok(page.sessions[0].session.session_id)
+            }
+            Ok(_) => Err(no_session_in(folder)),
+            Err(error) => Err(self.failure(&error.message)),
         }
     }
 

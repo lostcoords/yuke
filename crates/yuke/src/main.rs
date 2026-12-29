@@ -16,6 +16,7 @@ mod prompt;
 mod providers;
 mod rpc;
 mod skills;
+mod start;
 mod test_files;
 #[cfg(test)]
 mod testing;
@@ -38,8 +39,9 @@ use yuke_protocol::{CheckPluginsResult, LockedPlugin, PluginLog, PluginTarget, R
 use crate::app::{Machine, progress, say, warn};
 use crate::paths::Paths;
 use crate::plugins::{Failure, manager};
-use crate::print::{Finished, SessionChoice, Task};
+use crate::print::{Finished, Task};
 use crate::providers::Providers;
+use crate::start::SessionChoice;
 use tokio::sync::{mpsc, oneshot};
 use yuke_js::Interrupt;
 
@@ -309,8 +311,11 @@ fn run() -> ExitCode {
 /// Run `task`, write its answer or its `--json` report, and answer the exit status.
 async fn print_task(task: &Task, json: bool) -> Result<ExitCode, String> {
     let (cancellation_token, interrupt) = (CancellationToken::new(), Interrupt::default());
-    let ran = run_here(task, interrupt.clone(), cancellation_token.clone());
-    match run_until_signal(ran, &cancellation_token, interrupt).await? {
+    let ran = async {
+        let machine = machine(interrupt.clone())?;
+        print::run(task, machine, &current_folder()?, cancellation_token.clone()).await
+    };
+    match run_until_signal(ran, &cancellation_token, interrupt.clone()).await? {
         Signaled::Ended(finished, signal_number) => {
             let Some(finished) = finished? else {
                 // Only a signal stops the plugin load.
@@ -361,6 +366,13 @@ fn test(paths: Vec<PathBuf>) -> Result<ExitCode, String> {
 /// The home folder of the user, when it is an absolute path.
 fn home_folder() -> Option<PathBuf> {
     std::env::home_dir().filter(|home| home.is_absolute())
+}
+
+/// The current folder without links.
+fn current_folder() -> Result<PathBuf, String> {
+    std::env::current_dir()
+        .and_then(std::fs::canonicalize)
+        .map_err(|error| format!("the current folder: {error}"))
 }
 
 /// The folders of yuke that the environment names, and the home folder of the user.
@@ -564,7 +576,10 @@ async fn serve_rpc(listen: Option<PathBuf>) -> Result<ExitCode, String> {
 
 /// Run the terminal interface until a quit or a signal. Its chat shows the session of `session`.
 async fn run_tui(server: Option<PathBuf>, session: SessionChoice) -> Result<ExitCode, String> {
-    run_to_exit(async |shutdown, interrupt| tui::run(machine(interrupt)?, server, session, shutdown).await).await
+    run_to_exit(async |shutdown, interrupt| {
+        tui::run(machine(interrupt)?, server, session, current_folder()?, shutdown).await
+    })
+    .await
 }
 
 /// Run `mode` until its end, and answer the exit status. The first signal cancels the token of `mode`, and a signal
@@ -581,19 +596,6 @@ async fn run_to_exit(
         }
         Signaled::Stopped(number) => Ok(signal_exit(number)),
     }
-}
-
-/// Run `task` on this machine, in the current folder.
-async fn run_here(
-    task: &Task,
-    interrupt: Interrupt,
-    cancellation_token: CancellationToken,
-) -> Result<Option<Finished>, String> {
-    let machine = machine(interrupt)?;
-    let cwd = std::env::current_dir()
-        .and_then(std::fs::canonicalize)
-        .map_err(|error| format!("the current folder: {error}"))?;
-    print::run(task, machine, &cwd, cancellation_token).await
 }
 
 /// The facts of this machine: its environment, its folders, and an HTTP transport.
