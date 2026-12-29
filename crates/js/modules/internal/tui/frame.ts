@@ -34,7 +34,7 @@ export function createFrame(
     height: () => height,
     background: () => "dark",
     truecolor: () => true,
-    // As `term.text`, the boundary before the native grid makes the text well formed.
+    // As in the boot, the boundary before the native grid makes the text well formed.
     text: (column, row, text, style, left, right) => screen.text(column, row, text.toWellFormed(), style, left, right),
     fill: (column, row, fillWidth, fillHeight, style) => screen.fill(column, row, fillWidth, fillHeight, style),
     // The grid shows the placeholder cells of an image, as a terminal with kitty images gets them.

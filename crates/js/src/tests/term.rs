@@ -1,4 +1,4 @@
-//! The terminal module `yuke:internal/term`: the frame loop on a test display.
+//! The terminal functions of `yuke:internal/native`: the frame loop on a test display.
 
 use std::io::Write;
 use std::rc::Rc;
@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use base64::Engine;
-use rquickjs::{Ctx, Module, Object, Value};
+use rquickjs::{Ctx, Module, Object};
 use tokio::sync::mpsc;
 use yuke_protocol::{NoticeLevel, NoticeParams, SessionId};
 use yuke_term::{
@@ -112,15 +112,14 @@ impl Output {
     }
 }
 
-/// Put the `term` of `yuke:internal/term` on the global object. Only the host imports an internal module.
-async fn global_term(runtime: &Runtime) {
+/// Put the module `yuke:internal/native` on the global object as `native`. Only the host imports an internal module.
+async fn global_native(runtime: &Runtime) {
     runtime
         .access()
         .run(async move |ctx: Ctx<'_>, _registry| {
-            let promise = caught(&ctx, Module::import(&ctx, "yuke:internal/term"))?;
-            let namespace = caught(&ctx, promise.into_future::<Object<'_>>().await)?;
-            let term = caught(&ctx, namespace.get::<_, Value<'_>>("term"))?;
-            caught(&ctx, ctx.globals().set("term", term))
+            let promise = caught(&ctx, Module::import(&ctx, "yuke:internal/native"))?;
+            let native = caught(&ctx, promise.into_future::<Object<'_>>().await)?;
+            caught(&ctx, ctx.globals().set("native", native))
         })
         .await
         .unwrap();
@@ -139,10 +138,10 @@ fn interface(display: Arc<Display>) -> Interface {
     }
 }
 
-/// Run `body` in a new runtime with no display and the global `term`, as the body of an async function.
+/// Run `body` in a new runtime with no display and the global `native`, as the body of an async function.
 async fn run_without_display(name: &str, body: &str) -> String {
     let (runtime, _reports) = start(&folder(name)).await;
-    global_term(&runtime).await;
+    global_native(&runtime).await;
     evaluate::<String>(&runtime, body).await.unwrap()
 }
 
@@ -155,7 +154,7 @@ type Started = (
     mpsc::UnboundedReceiver<DisplayRequest>,
 );
 
-/// Start a hidden runtime on a 20×3 display, with the global `term`, and run its frame loop. The handler keeps each event
+/// Start a hidden runtime on a 20×3 display, with the global `native`, and run its frame loop. The handler keeps each event
 /// in `seen` and counts the frames in `frames`. Each frame shows `globalThis.cursor`.
 async fn hidden(name: &str) -> Started {
     let folder = folder(name);
@@ -166,14 +165,14 @@ async fn hidden(name: &str) -> Started {
     let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
     options.interface = Some(interface(Arc::clone(&display)));
     let (runtime, reports) = Runtime::start(options).await.unwrap();
-    global_term(&runtime).await;
+    global_native(&runtime).await;
     evaluate::<()>(
         &runtime,
         "globalThis.seen = [];
          globalThis.frames = 0;
-         term.run({
+         native.termRun({
            event: (event) => { seen.push(event); },
-           draw: () => { frames += 1; term.text(0, 0, `frame ${frames}`, undefined, 0, term.width); term.cursor(globalThis.cursor); },
+           draw: () => { frames += 1; native.termText(0, 0, `frame ${frames}`, undefined, 0, native.termSize()[0]); native.termCursor(globalThis.cursor); },
            snapshot: () => seen.map((event) => event.type).join(),
          });",
     )
@@ -224,7 +223,7 @@ async fn a_cursor_shape_reaches_the_terminal_and_an_unknown_shape_throws() {
     output.clear(&display);
     evaluate::<()>(
         &runtime,
-        "globalThis.cursor = { column: 2, row: 1, shape: 'bar' }; term.requestFrame();",
+        "globalThis.cursor = { column: 2, row: 1, shape: 'bar' }; native.termRequestFrame(0);",
     )
     .await
     .unwrap();
@@ -399,7 +398,7 @@ async fn the_frame_after_a_failed_write_writes_every_cell() {
 async fn a_copy_reaches_the_terminal() {
     let (runtime, _reports, display, output, _requests) = started("a_copy_reaches_the_terminal").await;
     output.clear(&display);
-    evaluate::<()>(&runtime, "term.copy('hi');").await.unwrap();
+    evaluate::<()>(&runtime, "native.termCopy('hi');").await.unwrap();
     assert_eq!(output.text(&display), "\x1b]52;c;aGk=\x07");
 }
 
@@ -423,7 +422,7 @@ async fn a_hold_runs_after_the_waiting_frames_reach_the_output() {
 #[tokio::test(flavor = "local")]
 async fn asks_for_frames_give_one_frame() {
     let (runtime, _reports, _display, output, _requests) = started("asks_for_frames_give_one_frame").await;
-    evaluate::<()>(&runtime, "term.requestFrame(); term.requestFrame(5);")
+    evaluate::<()>(&runtime, "native.termRequestFrame(0); native.termRequestFrame(5);")
         .await
         .unwrap();
     output.frames(&runtime, 2).await;
@@ -441,7 +440,7 @@ async fn the_frame_of_an_input_answers_an_ask_of_its_handler() {
     let (runtime, _reports, display, _output, _requests) = started("the_frame_of_an_input_answers_an_ask").await;
     evaluate::<()>(
         &runtime,
-        "const keep = seen.push.bind(seen); seen.push = (event) => { term.requestFrame(); return keep(event); };",
+        "const keep = seen.push.bind(seen); seen.push = (event) => { native.termRequestFrame(0); return keep(event); };",
     )
     .await
     .unwrap();
@@ -461,9 +460,11 @@ async fn an_ask_of_the_draw_gives_the_next_frame() {
     evaluate::<()>(
         &runtime,
         "globalThis.drawn = 0;
-         const keep = term.text;
-         term.text = (...args) => { drawn += 1; if (drawn < 3) term.requestFrame(); return keep(...args); };
-         term.requestFrame();",
+         // Each draw reads the cursor.
+         Object.defineProperty(globalThis, 'cursor', {
+           get: () => { drawn += 1; if (drawn < 3) native.termRequestFrame(0); },
+         });
+         native.termRequestFrame(0);",
     )
     .await
     .unwrap();
@@ -507,7 +508,7 @@ async fn a_motion_with_no_button_reaches_the_handler_and_draws_only_when_it_asks
     evaluate::<()>(
         &runtime,
         "const keep = seen.push.bind(seen);
-         seen.push = (event) => { term.requestFrame(); return keep(event); };",
+         seen.push = (event) => { native.termRequestFrame(0); return keep(event); };",
     )
     .await
     .unwrap();
@@ -577,8 +578,8 @@ async fn each_event_of_a_batch_comes_alone_with_the_state_of_its_time() {
     options.interface = Some(interface(Arc::clone(&display)));
     let (mut runtime, _reports) = Runtime::start(options).await.unwrap();
     runtime.show(None);
-    global_term(&runtime).await;
-    // The inputs wait for `term.run`, so they come in one batch after the start event.
+    global_native(&runtime).await;
+    // The inputs wait for `termRun`, so they come in one batch after the start event.
     for input in [
         wheel(Direction::Up, 1),
         wheel(Direction::Up, 1),
@@ -590,7 +591,7 @@ async fn each_event_of_a_batch_comes_alone_with_the_state_of_its_time() {
     evaluate::<()>(
         &runtime,
         "globalThis.seen = [];
-         term.run({ event: (event) => { seen.push(`${event.type}@${term.width}`); }, draw() {} });",
+         native.termRun({ event: (event) => { seen.push(`${event.type}@${native.termSize()[0]}`); }, draw() {} });",
     )
     .await
     .unwrap();
@@ -603,7 +604,7 @@ async fn each_event_of_a_batch_comes_alone_with_the_state_of_its_time() {
 #[tokio::test(flavor = "local")]
 async fn a_resize_sets_the_size_before_its_event_and_writes_every_cell() {
     let (runtime, _reports, display, output, _requests) = started("a_resize_sets_the_size_before_its_event").await;
-    evaluate::<()>(&runtime, "globalThis.widths = []; const keep = seen.push.bind(seen); seen.push = (event) => { widths.push(term.width); return keep(event); };")
+    evaluate::<()>(&runtime, "globalThis.widths = []; const keep = seen.push.bind(seen); seen.push = (event) => { widths.push(native.termSize()[0]); return keep(event); };")
         .await
         .unwrap();
     output.clear(&display);
@@ -616,7 +617,7 @@ async fn a_resize_sets_the_size_before_its_event_and_writes_every_cell() {
     );
     let text = evaluate::<String>(
         &runtime,
-        "return `${seen[1].w}x${seen[1].h} ${widths[0]} ${term.height}`;",
+        "return `${seen[1].w}x${seen[1].h} ${widths[0]} ${native.termSize()[1]}`;",
     )
     .await
     .unwrap();
@@ -632,7 +633,7 @@ async fn quit_suspend_and_reload_reach_the_host_and_a_scheme_change_asks_for_the
     let (runtime, _reports, display, output, mut requests) = started("quit_and_suspend_reach_the_host").await;
     evaluate::<()>(
         &runtime,
-        "term.quit(); term.quit('bye'); term.suspend(); term.reload();",
+        "native.termQuit(undefined); native.termQuit('bye'); native.termSuspend(); native.termReload(false);",
     )
     .await
     .unwrap();
@@ -684,7 +685,7 @@ async fn a_background_event_comes_only_when_the_class_changes() {
     assert!(evaluate::<bool>(&runtime, "return seen.length === 3;").await.unwrap());
     let text = evaluate::<String>(
         &runtime,
-        "return `${seen[1].background} ${term.background} ${seen[2].type}`;",
+        "return `${seen[1].background} ${native.termBackground()} ${seen[2].type}`;",
     )
     .await
     .unwrap();
@@ -705,12 +706,12 @@ async fn a_frame_asked_before_the_run_waits_for_it() {
     options.interface = Some(interface(display));
     let (mut runtime, _reports) = Runtime::start(options).await.unwrap();
     runtime.show(None);
-    global_term(&runtime).await;
-    evaluate::<()>(&runtime, "term.requestFrame();").await.unwrap();
+    global_native(&runtime).await;
+    evaluate::<()>(&runtime, "native.termRequestFrame(0);").await.unwrap();
     crate::wait_for_settled().await;
     evaluate::<()>(
         &runtime,
-        "globalThis.frames = 0; term.run({ event() {}, draw() { frames += 1; } });",
+        "globalThis.frames = 0; native.termRun({ event() {}, draw() { frames += 1; } });",
     )
     .await
     .unwrap();
@@ -725,10 +726,10 @@ async fn a_runtime_that_leaves_gives_its_snapshot_and_leaves_each_later_input_to
     let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
     options.interface = Some(interface(Arc::clone(&display)));
     let (mut next, _next_reports) = Runtime::start(options).await.unwrap();
-    global_term(&next).await;
+    global_native(&next).await;
     evaluate::<()>(
         &next,
-        "globalThis.seen = []; term.run({ event: (event) => { seen.push(event); }, draw() {} });",
+        "globalThis.seen = []; native.termRun({ event: (event) => { seen.push(event); }, draw() {} });",
     )
     .await
     .unwrap();
@@ -755,7 +756,7 @@ async fn term_run_runs_once_and_draws_need_a_display() {
     let (runtime, _reports, _display, _output, _requests) = started("term_run_runs_once").await;
     let second = evaluate::<String>(
         &runtime,
-        &format!("{NAMES} return names([() => term.run({{ event() {{}}, draw() {{}} }})]);"),
+        &format!("{NAMES} return names([() => native.termRun({{ event() {{}}, draw() {{}} }})]);"),
     )
     .await
     .unwrap();
@@ -765,7 +766,7 @@ async fn term_run_runs_once_and_draws_need_a_display() {
         "draws_need_a_display",
         &format!(
             "{NAMES}
-             return names([() => term.text(0, 0, 'a', undefined, 0, 9), () => term.run({{ event() {{}}, draw() {{}} }}), () => term.width]);"
+             return names([() => native.termText(0, 0, 'a', undefined, 0, 9), () => native.termRun({{ event() {{}}, draw() {{}} }}), () => native.termSize()[0]]);"
         ),
     )
     .await;
@@ -780,12 +781,12 @@ async fn styles_take_indices_hex_colors_and_reset() {
         &format!(
             "{NAMES}
              return names([
-               () => term.text(0, 0, 'a', {{ fg: 256 }}, 0, 9), () => term.text(0, 0, 'a', {{ fg: '#12345' }}, 0, 9),
-               () => term.text(0, 0, 'a', {{ fg: '#12+456' }}, 0, 9), () => term.text(0, 0, 'a', {{ fg: 'red' }}, 0, 9),
-               () => term.text(0, 0, 'a', {{ bold: 1 }}, 0, 9),
-               () => term.text(0, 0, 'a', {{ fg: 3, bg: '#102030', ul: 9, bold: true }}, 0, 9),
-               () => term.text(0, 0, 'a', {{ bg: 'reset' }}, 0, 9), () => term.text(0, 0, 'a', null, 0, 9),
-               () => term.text(0, 0, '\\ud800', undefined, 0, 9),
+               () => native.termText(0, 0, 'a', {{ fg: 256 }}, 0, 9), () => native.termText(0, 0, 'a', {{ fg: '#12345' }}, 0, 9),
+               () => native.termText(0, 0, 'a', {{ fg: '#12+456' }}, 0, 9), () => native.termText(0, 0, 'a', {{ fg: 'red' }}, 0, 9),
+               () => native.termText(0, 0, 'a', {{ bold: 1 }}, 0, 9),
+               () => native.termText(0, 0, 'a', {{ fg: 3, bg: '#102030', ul: 9, bold: true }}, 0, 9),
+               () => native.termText(0, 0, 'a', {{ bg: 'reset' }}, 0, 9), () => native.termText(0, 0, 'a', null, 0, 9),
+               () => native.termText(0, 0, '\\ud800'.toWellFormed(), undefined, 0, 9),
              ]);"
         ),
     )
@@ -818,16 +819,7 @@ async fn image_runtime(name: &str, capabilities: Capabilities) -> (Runtime, Arc<
     let mut options = options(&folder, Rc::new(Processes::new(folder.join("processes"))));
     options.interface = Some(interface(Arc::clone(&display)));
     let (runtime, _reports) = Runtime::start(options).await.unwrap();
-    global_term(&runtime).await;
-    runtime
-        .access()
-        .run(async move |ctx: Ctx<'_>, _registry| {
-            let promise = caught(&ctx, Module::import(&ctx, "yuke:internal/native"))?;
-            let native = caught(&ctx, promise.into_future::<Object<'_>>().await)?;
-            caught(&ctx, ctx.globals().set("native", native))
-        })
-        .await
-        .unwrap();
+    global_native(&runtime).await;
     (runtime, display, output)
 }
 
@@ -846,12 +838,12 @@ async fn only_a_drawn_image_uploads_and_it_gets_a_placement_for_each_new_size_be
              globalThis.image = image;
              globalThis.width = 4;
              globalThis.frames = 0;
-             term.run({{
+             native.termRun({{
                event() {{}},
                // The number makes each frame new, so each one reaches the output.
                draw: () => {{
                  frames += 1;
-                 term.text(0, 2, String(frames), undefined, 0, 20);
+                 native.termText(0, 2, String(frames), undefined, 0, 20);
                  native.termImage(0, 0, image.id, width, 1, [0, 0, 20, 3]);
                }},
              }});
@@ -863,7 +855,7 @@ async fn only_a_drawn_image_uploads_and_it_gets_a_placement_for_each_new_size_be
     runtime.show(None);
     // The first draw decodes the image, and the frame after the decode shows it.
     output.until("\u{10eeee}", 1).await;
-    evaluate::<()>(&runtime, "width = 6; term.requestFrame();")
+    evaluate::<()>(&runtime, "width = 6; native.termRequestFrame(0);")
         .await
         .unwrap();
     output.until("c=6,r=1", 1).await;
@@ -903,7 +895,7 @@ async fn an_image_without_kitty_images_draws_half_blocks_of_two_pixels_for_each_
         &format!(
             "const image = await native.termCreateImage(Uint8Array.from([{PNG}]));
              globalThis.frames = 0;
-             term.run({{
+             native.termRun({{
                event() {{}},
                draw: () => {{ frames += 1; native.termImage(1, 0, image.id, 4, 1, [0, 0, 3, 3]); }},
              }});"
@@ -936,11 +928,11 @@ async fn after_a_suspend_only_a_drawn_kitty_image_uploads_again_before_its_place
              const hidden = await native.termCreateImage(Uint8Array.from([{PNG}]));
              globalThis.both = true;
              globalThis.frames = 0;
-             term.run({{
+             native.termRun({{
                event() {{}},
                draw: () => {{
                  frames += 1;
-                 term.text(0, 2, String(frames), undefined, 0, 20);
+                 native.termText(0, 2, String(frames), undefined, 0, 20);
                  native.termImage(0, 0, shown.id, 4, 1, [0, 0, 20, 3]);
                  if (both) native.termImage(5, 0, hidden.id, 4, 1, [0, 0, 20, 3]);
                }},
@@ -956,7 +948,7 @@ async fn after_a_suspend_only_a_drawn_kitty_image_uploads_again_before_its_place
     evaluate::<()>(&runtime, "both = false;").await.unwrap();
     output.clear(&display);
     display.forget_kitty_images();
-    evaluate::<()>(&runtime, "term.requestFrame();").await.unwrap();
+    evaluate::<()>(&runtime, "native.termRequestFrame(0);").await.unwrap();
     output.until("\x1b_Ga=p,U=1", 1).await;
     let written = output.text(&display);
     // The hidden image does not draw, so it does not upload.
@@ -988,10 +980,10 @@ async fn a_live_image_uploads_each_frame_again_with_its_id_in_a_synchronized_blo
         &runtime,
         "globalThis.id = native.termCreateLiveImage();
          // The grid does not change after the first frame, so no render of the screen closes a synchronized block.
-         term.run({
+         native.termRun({
            event() {},
            draw: () => {
-             term.text(0, 2, 'static', undefined, 0, 20);
+             native.termText(0, 2, 'static', undefined, 0, 20);
              native.termImage(0, 0, id, 4, 1, [0, 0, 20, 3]);
            },
          });
@@ -1033,7 +1025,7 @@ async fn a_live_image_uploads_each_frame_again_with_its_id_in_a_synchronized_blo
 
     // After a suspend, the next draw gives the terminal the frame that shows.
     display.forget_kitty_images();
-    evaluate::<()>(&runtime, "term.requestFrame();").await.unwrap();
+    evaluate::<()>(&runtime, "native.termRequestFrame(0);").await.unwrap();
     output.until(&format!("\x1b_Ga=t,f=100,q=2,i={id},"), 3).await;
 
     evaluate::<()>(&runtime, "native.termDeleteImage(id);").await.unwrap();
@@ -1048,7 +1040,7 @@ async fn a_live_image_shows_only_the_newest_frame_and_the_replaced_updates_resol
     };
     let (mut runtime, display, output) = image_runtime("a_live_image_shows_only_the_newest", images).await;
     runtime.show(None);
-    // No draw runs before `term.run`, so each later update replaces the frame of the update before.
+    // No draw runs before `termRun`, so each later update replaces the frame of the update before.
     let results = evaluate::<String>(
         &runtime,
         &format!(
@@ -1057,7 +1049,7 @@ async fn a_live_image_shows_only_the_newest_frame_and_the_replaced_updates_resol
              const second = native.termUpdateLiveImage(id, Uint8Array.from([{}]));
              const third = native.termUpdateLiveImage(id, Uint8Array.from([{}]));
              const replaced = [await second, await first];
-             term.run({{ event() {{}}, draw: () => native.termImage(0, 0, id, 4, 1, [0, 0, 20, 3]) }});
+             native.termRun({{ event() {{}}, draw: () => native.termImage(0, 0, id, 4, 1, [0, 0, 20, 3]) }});
              return JSON.stringify([...replaced, await third]);",
             png_of(4, 2),
             png_of(2, 4),
@@ -1087,7 +1079,7 @@ async fn a_live_frame_whose_pixels_do_not_decode_resolves_without_a_size_and_a_l
         &runtime,
         &format!(
             "const id = native.termCreateLiveImage();
-             term.run({{ event() {{}}, draw: () => native.termImage(0, 0, id, 4, 1, [0, 0, 20, 3]) }});
+             native.termRun({{ event() {{}}, draw: () => native.termImage(0, 0, id, 4, 1, [0, 0, 20, 3]) }});
              const cut = await native.termUpdateLiveImage(id, Uint8Array.from([{cut}]));
              const good = await native.termUpdateLiveImage(id, Uint8Array.from([{good}]));
              return JSON.stringify([cut, good]);"
@@ -1111,11 +1103,11 @@ async fn a_live_frame_that_shows_already_uploads_after_the_cells_of_its_frame() 
         "globalThis.id = native.termCreateLiveImage();
          globalThis.frames = 0;
          // The number changes each frame, as a key that a frame shows does.
-         term.run({
+         native.termRun({
            event() {},
            draw: () => {
              frames += 1;
-             term.text(0, 2, `frame ${frames}`, undefined, 0, 20);
+             native.termText(0, 2, `frame ${frames}`, undefined, 0, 20);
              native.termImage(0, 0, id, 4, 1, [0, 0, 20, 3]);
            },
          });
@@ -1188,7 +1180,7 @@ async fn an_image_uploads_to_fit_the_cells_of_its_first_draw_but_not_past_the_lo
             "const bytes = Uint8Array.from([{}]);
              const small = await native.termCreateImage(bytes);
              const large = await native.termCreateImage(bytes);
-             term.run({{
+             native.termRun({{
                event() {{}},
                draw: () => {{
                  native.termImage(0, 0, small.id, 2, 1, [0, 0, 20, 3]);
@@ -1225,11 +1217,11 @@ async fn a_live_frame_fits_the_last_draw_with_cells_and_an_empty_draw_does_not_s
         "globalThis.id = native.termCreateLiveImage();
          globalThis.frames = 0;
          globalThis.rows = 0;
-         term.run({
+         native.termRun({
            event() {},
            draw: () => {
              frames += 1;
-             term.text(0, 2, `frame ${frames}`, undefined, 0, 20);
+             native.termText(0, 2, `frame ${frames}`, undefined, 0, 20);
              native.termImage(0, 0, id, 2, rows, [0, 0, 20, 3]);
            },
          });
@@ -1249,7 +1241,7 @@ async fn a_live_frame_fits_the_last_draw_with_cells_and_an_empty_draw_does_not_s
     assert_eq!(last_upload_size(&output.text(&display), id), (100, 50));
 
     // A draw of 2 × 1 cells of 10 × 10 pixels fits the next frame in 20 × 10 pixels.
-    let drawn = evaluate::<i32>(&runtime, "rows = 1; term.requestFrame(); return frames;")
+    let drawn = evaluate::<i32>(&runtime, "rows = 1; native.termRequestFrame(0); return frames;")
         .await
         .unwrap();
     output.frames(&runtime, drawn + 1).await;
@@ -1257,7 +1249,7 @@ async fn a_live_frame_fits_the_last_draw_with_cells_and_an_empty_draw_does_not_s
     assert_eq!(last_upload_size(&output.text(&display), id), (20, 10));
 
     // A draw with no row keeps that fit.
-    let drawn = evaluate::<i32>(&runtime, "rows = 0; term.requestFrame(); return frames;")
+    let drawn = evaluate::<i32>(&runtime, "rows = 0; native.termRequestFrame(0); return frames;")
         .await
         .unwrap();
     output.frames(&runtime, drawn + 1).await;

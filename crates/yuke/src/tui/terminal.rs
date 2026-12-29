@@ -192,7 +192,7 @@ async fn serve(settings: Settings, started: oneshot::Sender<Result<(), String>>,
     engines.stop().await;
 }
 
-/// Load the server parts again at each `term.reloadServer()`. The thread sends the request, because it outlives the engine
+/// Load the server parts again at each `termReload(true)`. The thread sends the request, because it outlives the engine
 /// that asks: a reload of the terminal parts can come while the server still waits for a turn.
 async fn reload_server(client: &Client, observer: &dyn Observer, display: &Display) {
     loop {
@@ -236,7 +236,7 @@ struct Engines {
     has_parts: bool,
 }
 
-/// Wait for the next load of the server parts or for `term.reload()`. It never ends after the end of the app, because the
+/// Wait for the next load of the server parts or for `termReload(false)`. It never ends after the end of the app, because the
 /// stop comes next.
 async fn next_load(loaded: &mut watch::Receiver<Option<Loaded>>, display: &Display) {
     tokio::select! {
@@ -246,7 +246,7 @@ async fn next_load(loaded: &mut watch::Receiver<Option<Loaded>>, display: &Displ
 }
 
 impl Engines {
-    /// Load the terminal parts after each load of the server parts and at each `term.reload()`.
+    /// Load the terminal parts after each load of the server parts and at each `termReload(false)`.
     async fn follow(&mut self, mut loaded: watch::Receiver<Option<Loaded>>, display: &Display) {
         loop {
             next_load(&mut loaded, display).await;

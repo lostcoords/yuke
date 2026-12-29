@@ -432,9 +432,19 @@ declare module "yuke:internal/native" {
     readonly reverse?: boolean;
     readonly underline?: boolean;
   }
-  /** Start the frame loop with `event` and `draw`. A second call throws. Without a display, it and the grid calls throw. */
-  export function termRun(event: (event: object) => void, draw: () => void, snapshot: () => string): void;
-  /** Ask for a frame in `delay` milliseconds. The earliest ask wins. */
+  /** The functions of the frame loop. The host calls each one without a `this`. */
+  export interface TermHandler {
+    readonly event: (event: object) => void;
+    readonly draw: () => void;
+    /** Give what the next runtime of a reload keeps. No event and no draw come after it. */
+    readonly snapshot: () => string;
+  }
+  /**
+   * Start the frame loop with `handler`. The events that came earlier wait for it. A second call throws. Without a
+   * display, it and the grid calls throw.
+   */
+  export function termRun(handler: TermHandler): void;
+  /** Ask for a frame in `delay` milliseconds. The earliest ask wins, and asked frames come at most 60 times a second. */
   export function termRequestFrame(delay: number): void;
   /** Blank a rectangle of the next frame with `style`. */
   export function termFill(x: number, y: number, width: number, height: number, style: TermStyle | undefined): void;

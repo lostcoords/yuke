@@ -39,12 +39,14 @@ pub(crate) struct Frames {
     left: Cell<bool>,
 }
 
-/// The functions of `term.run`.
-#[derive(Debug)]
-struct Handler {
-    event: Persistent<Function<'static>>,
-    draw: Persistent<Function<'static>>,
-    snapshot: Persistent<Function<'static>>,
+/// The object of `termRun` with the functions of the loop.
+#[derive(Debug, Clone)]
+struct Handler(Persistent<Object<'static>>);
+
+impl Handler {
+    fn function<'js>(&self, ctx: &Ctx<'js>, name: &str) -> rquickjs::Result<Function<'js>> {
+        self.0.clone().restore(ctx)?.get(name)
+    }
 }
 
 impl Frames {
@@ -65,7 +67,7 @@ impl Frames {
         self.changed.notify_one();
         let handler = self.handler.take();
         handler
-            .map(|handler| handler.snapshot.restore(ctx)?.call(()))
+            .map(|handler| handler.function(ctx, "snapshot")?.call(()))
             .transpose()
     }
 
@@ -196,20 +198,12 @@ fn add_loop<'js>(ctx: &Ctx<'js>, object: &Object<'js>, frames: &Rc<Frames>) -> r
         "termRun",
         Function::new(
             ctx.clone(),
-            move |ctx: Ctx<'js>,
-                  event: Function<'js>,
-                  draw: Function<'js>,
-                  snapshot: Function<'js>|
-                  -> rquickjs::Result<_> {
+            move |ctx: Ctx<'js>, handler: Object<'js>| -> rquickjs::Result<_> {
                 held.display(&ctx)?;
                 if held.handler.borrow().is_some() {
-                    return Err(throw(&ctx, ErrorClass::TypeError, "term.run runs once in a runtime"));
+                    return Err(throw(&ctx, ErrorClass::TypeError, "termRun runs once in a runtime"));
                 }
-                *held.handler.borrow_mut() = Some(Handler {
-                    event: Persistent::save(&ctx, event),
-                    draw: Persistent::save(&ctx, draw),
-                    snapshot: Persistent::save(&ctx, snapshot),
-                });
+                *held.handler.borrow_mut() = Some(Handler(Persistent::save(&ctx, handler)));
                 held.changed.notify_one();
                 Ok(())
             },
@@ -367,7 +361,7 @@ pub(crate) async fn drive(
     };
     let mut started = false;
     loop {
-        // An asked frame waits for `term.run`, so a deadline that is due cannot wake the loop again and again.
+        // An asked frame waits for `termRun`, so a deadline that is due cannot wake the loop again and again.
         let due = frames.handler.borrow().as_ref().and(frames.due());
         tokio::select! {
             () = display.arrived.notified() => {}
@@ -380,7 +374,7 @@ pub(crate) async fn drive(
             return;
         }
         let Some((event, draw)) = restore(&ctx, &frames) else {
-            // The inputs wait for `term.run`.
+            // The inputs wait for `termRun`.
             continue;
         };
         let mut redraw = false;
@@ -430,8 +424,8 @@ fn restore<'js>(ctx: &Ctx<'js>, frames: &Frames) -> Option<(Function<'js>, Funct
     let handler = frames.handler.borrow();
     let handler = handler.as_ref()?;
     Some((
-        handler.event.clone().restore(ctx).ok()?,
-        handler.draw.clone().restore(ctx).ok()?,
+        handler.function(ctx, "event").ok()?,
+        handler.function(ctx, "draw").ok()?,
     ))
 }
 
@@ -666,7 +660,7 @@ fn cursor_of(value: Option<Value<'_>>) -> rquickjs::Result<Option<Cursor>> {
     })
 }
 
-/// The style of a `term` call: `fg`, `bg`, `ul`, `bold`, `dim`, `italic`, `reverse`, and `underline`. A value that is
+/// The style of a drawing call: `fg`, `bg`, `ul`, `bold`, `dim`, `italic`, `reverse`, and `underline`. A value that is
 /// no object gives the default style, and a flag is on when its value is truthy.
 fn style_of<'js>(ctx: &Ctx<'js>, value: Option<Value<'js>>) -> rquickjs::Result<Style> {
     let Some(object) = value.and_then(Value::into_object) else {

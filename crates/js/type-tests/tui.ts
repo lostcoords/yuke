@@ -1,6 +1,6 @@
 // Type checks of `yuke:tui`. `tsc -p crates/js/tsconfig.json` runs them; nothing executes this file.
 
-import type { TermEvent } from "yuke:internal/term";
+import type { TermEvent } from "yuke:internal/tui/core";
 import type { TuiContext } from "yuke:plugins";
 import type { KeyEvent, Style, StylePatch, Tui } from "yuke:tui";
 import { check, type Equal } from "./equal.ts";

@@ -9,7 +9,6 @@ import { failureOf } from "yuke:internal/failure";
 import { Listeners } from "yuke:internal/listeners";
 import type { TermStyle } from "yuke:internal/native";
 import { Stack } from "yuke:internal/stack";
-import type { TermEvent } from "yuke:internal/term";
 import type { After } from "yuke:internal/tui/clock";
 import { Commands } from "yuke:internal/tui/commands";
 import type { CreatedImage, ImageSize } from "yuke:internal/tui/image";
@@ -22,6 +21,7 @@ import { StatusItems } from "yuke:internal/tui/status";
 import { Styles } from "yuke:internal/tui/styles";
 import { PlacedWidgets } from "yuke:internal/tui/widgets";
 import { frozen } from "yuke:internal/values";
+import type { NoticeParams } from "yuke:protocol";
 import type {
   CanvasStyle,
   ClipboardImage,
@@ -32,6 +32,7 @@ import type {
   KeyEvent,
   MainFactory,
   Mount,
+  MouseEvent,
   PasteEvent,
   Startup,
   View,
@@ -65,7 +66,20 @@ interface Snapshot {
 /** A guard of a quit: it calls `quit` to let the quit go on, later or never. */
 type QuitGuard = (quit: (text?: string) => void) => void;
 
-/** What the core needs from the terminal. The boot passes `term`; a test passes a fake. */
+/** An event of the frame loop. The key and the mouse events are the public ones of `yuke:tui`. */
+export type TermEvent =
+  /** The first event of a runtime. After a reload, `snapshot` is the text of `Core.snapshot` of the old runtime. */
+  | { readonly type: "start"; readonly snapshot?: string }
+  | KeyEvent
+  | MouseEvent
+  | PasteEvent
+  | { readonly type: "resize"; readonly w: number; readonly h: number }
+  | { readonly type: "focus"; readonly focused: boolean }
+  | { readonly type: "background"; readonly background: "dark" | "light" }
+  /** A notice of the host or of a plugin. `source` is the plugin name, `console`, or `host:…`. */
+  | ({ readonly type: "notice" } & Readonly<NoticeParams>);
+
+/** What the core needs from the terminal. The boot passes the natives; a test passes a fake. */
 export interface Driver {
   readonly width: () => number;
   readonly height: () => number;

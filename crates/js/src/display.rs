@@ -62,9 +62,9 @@ pub enum DisplayInput {
 /// What the JavaScript asks of the host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DisplayRequest {
-    /// `term.quit(text)` ran. The host writes the text, when there is one, after it restores the terminal.
+    /// `termQuit(text)` ran. The host writes the text, when there is one, after it restores the terminal.
     Quit(Option<String>),
-    /// `term.suspend()` ran: give the terminal to the shell until the shell resumes yuke.
+    /// `termSuspend()` ran: give the terminal to the shell until the shell resumes yuke.
     Suspend,
 }
 
@@ -88,9 +88,9 @@ pub struct Display {
     /// A new input wakes the frame loop of the runtime.
     pub(crate) arrived: Notify,
     requests: mpsc::UnboundedSender<DisplayRequest>,
-    /// `term.reload()` ran.
+    /// `termReload(false)` ran.
     reload: Notify,
-    /// `term.reloadServer()` ran.
+    /// `termReload(true)` ran.
     server_reload: Notify,
     /// Stops the engine that holds the thread of the host after a quit.
     interrupt: Interrupt,
@@ -303,12 +303,12 @@ impl Display {
         reload.notify_one();
     }
 
-    /// Wait for `term.reloadServer()`. Many calls before the wait count as one.
+    /// Wait for `termReload(true)`. Many calls before the wait count as one.
     pub async fn server_reload_requested(&self) {
         self.server_reload.notified().await;
     }
 
-    /// Wait for `term.reload()`. Many calls before the wait count as one.
+    /// Wait for `termReload(false)`. Many calls before the wait count as one.
     pub async fn reload_requested(&self) {
         self.reload.notified().await;
     }

@@ -1,26 +1,40 @@
 /** The boot of the terminal interface: the core on the terminal and the keys of the core commands. */
 import {
   clipboardReadImage,
+  termBackground,
   termCellPixels,
+  termCopy,
   termCreateImage,
   termCreateLiveImage,
+  termCursor,
   termDeleteImage,
+  termFill,
   termImage,
   termImages,
+  termQuit,
+  termReload,
+  termRequestFrame,
+  termRun,
+  termSize,
+  termStartup,
+  termSuspend,
+  termText,
+  termTitle,
+  termTruecolor,
   termUpdateLiveImage,
 } from "yuke:internal/native";
-import { type TermEvent, term } from "yuke:internal/term";
-import { CORE, Core } from "yuke:internal/tui/core";
+import { CORE, Core, type TermEvent } from "yuke:internal/tui/core";
 import { setSurfaces } from "yuke:internal/tui/host";
 import { createSurface } from "yuke:internal/tui/surface";
+import type { Startup } from "yuke:tui";
 
 const core = new Core({
-  width: () => term.width,
-  height: () => term.height,
-  background: () => term.background,
-  truecolor: () => term.truecolor,
-  text: (column, row, text, style, left, right) => term.text(column, row, text, style, left, right),
-  fill: (column, row, width, height, style) => term.fill(column, row, width, height, style),
+  width: () => termSize()[0],
+  height: () => termSize()[1],
+  background: termBackground,
+  truecolor: termTruecolor,
+  text: (column, row, text, style, left, right) => termText(column, row, text.toWellFormed(), style, left, right),
+  fill: termFill,
   images: termImages,
   cellPixels: termCellPixels,
   createImage: termCreateImage,
@@ -28,37 +42,33 @@ const core = new Core({
   createLiveImage: termCreateLiveImage,
   updateLiveImage: termUpdateLiveImage,
   image: termImage,
-  cursor: (cursor) => term.cursor(cursor),
-  title: (title) => term.title(title),
-  requestFrame: (delay) => term.requestFrame(delay),
+  cursor: termCursor,
+  title: (title) => termTitle(title?.toWellFormed()),
+  requestFrame: (delay = 0) => termRequestFrame(delay),
   after: (delay, callback) => {
     const timer = setTimeout(callback, delay);
     return () => clearTimeout(timer);
   },
   // A monotonic clock, so a change of the system time does not move a duration.
   now: () => performance.now(),
-  copy: (text) => term.copy(text),
+  copy: (text) => termCopy(text.toWellFormed()),
   readImage: async () => {
     const bytes = await clipboardReadImage();
     return bytes === undefined ? undefined : Object.freeze({ bytes, mimeType: "image/png" });
   },
-  quit: (text) => term.quit(text),
-  suspend: () => term.suspend(),
-  reload: () => term.reload(),
-  reloadServer: () => term.reloadServer(),
-  startup: () => term.startup,
+  quit: (text) => termQuit(text),
+  suspend: termSuspend,
+  reload: () => termReload(false),
+  reloadServer: () => termReload(true),
+  startup: () => JSON.parse(termStartup()) as Startup,
 });
 
 core.keymap.add("ctrl+c ctrl+c", `${CORE}:quit`);
 core.keymap.add("ctrl+z", `${CORE}:suspend`);
 setSurfaces((owner, signal) => createSurface(core, owner, signal));
 
-term.run({
-  event(event: TermEvent): void {
-    core.event(event);
-  },
-  draw(): void {
-    core.draw();
-  },
+termRun({
+  event: (event) => core.event(event as TermEvent),
+  draw: () => core.draw(),
   snapshot: () => core.snapshot(),
 });
