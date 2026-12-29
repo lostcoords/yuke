@@ -4,11 +4,10 @@
  * a browser that cannot reach yuke. `/mcp logout <server>` removes the stored login of a server.
  */
 
-import { openBrowser } from "yuke:internal/browser";
-import { mcp as logins, type McpLoginInProgress, type McpLogins } from "yuke:internal/sessions";
+import { openLoginDialog } from "yuke:internal/bundled/login-dialog";
+import { mcp as logins, type McpLogins } from "yuke:internal/sessions";
 import type { TuiContext } from "yuke:plugins";
-import type { LoginOutcome, McpServer, McpServerState, SessionId } from "yuke:protocol";
-import type { Canvas, Tui, View } from "yuke:tui";
+import type { McpServer, McpServerState, SessionId } from "yuke:protocol";
 
 /** The text of a server state in a list. */
 function stateText(state: McpServerState): string {
@@ -40,99 +39,46 @@ async function serversOf(ctx: TuiContext, id: SessionId): Promise<readonly McpSe
   }
 }
 
-/** Run the login of `server` in a dialog. The close of the dialog cancels the login. */
-async function openLoginDialog(
-  ctx: TuiContext,
-  tui: Tui,
-  sessionId: SessionId,
-  server: string,
-  mcp: McpLogins,
-): Promise<void> {
-  let login: McpLoginInProgress | undefined;
-  const running = (): boolean => login !== undefined;
-  const body: View = {
-    draw: (canvas: Canvas) => {
-      if (login === undefined) {
-        canvas.text(0, 0, "The login starts…", "chat.meta");
-        return;
-      }
-      // The URL is long, and a part of it looks like a link that the user can open. So the dialog shows only the host.
-      canvas.text(0, 0, `Press o to open the login page of ${new URL(login.url).host} in the browser,`);
-      canvas.text(0, 1, "or u to copy its URL.");
-    },
-  };
-  const dialog = tui.dialog({
-    title: `Log in · ${server}`,
-    body,
-    rows: 5,
-    keys: [
-      {
-        key: "o",
-        label: "open",
-        when: running,
-        run: () => {
-          if (login === undefined) return;
-          void openBrowser(login.url, ctx.dataDir).then((opened) => {
-            if (!opened) ctx.notify("error", "The browser did not open: copy the URL with u");
-          });
-        },
-      },
-      {
-        key: "u",
-        label: "copy URL",
-        when: running,
-        run: () => {
-          if (login === undefined) return;
-          tui.clipboard.writeText(login.url);
-          ctx.notify("info", "URL copied");
-        },
-      },
-      {
-        key: "p",
-        label: "paste address",
-        when: running,
-        // An address that is not the redirect of the login keeps the field open with the reason.
-        run: () => {
-          void tui.prompt({
-            title: "Address of the redirect",
-            placeholder: "http://127.0.0.1:…/callback?code=…",
-            signal: dialog.signal,
-            onSubmit: async (text) => {
-              const address = text.trim();
-              if (address === "") throw new Error("type the address first");
-              await login?.complete(address);
-            },
-          });
-        },
-      },
+/** Run the login of `server` in a dialog. */
+function openServerDialog(ctx: TuiContext, sessionId: SessionId, server: string, mcp: McpLogins): Promise<void> {
+  return openLoginDialog(ctx, {
+    title: server,
+    name: server,
+    start: (signal) => mcp.login(sessionId, server, { signal }),
+    // The URL is long, and a part of it looks like a link that the user can open. So the dialog shows only the host.
+    rows: (login) => [
+      `Press o to open the login page of ${new URL(login.url).host} in the browser,`,
+      "or u to copy its URL.",
     ],
+    key: {
+      key: "p",
+      label: "paste address",
+      // An address that is not the redirect of the login keeps the field open with the reason.
+      run: (login, signal) => {
+        void ctx.tui.prompt({
+          title: "Address of the redirect",
+          placeholder: "http://127.0.0.1:…/callback?code=…",
+          signal,
+          onSubmit: async (text) => {
+            const address = text.trim();
+            if (address === "") throw new Error("type the address first");
+            await login.complete(address);
+          },
+        });
+      },
+    },
   });
-  let outcome: LoginOutcome;
-  try {
-    login = await mcp.login(sessionId, server, { signal: dialog.signal });
-    tui.requestFrame();
-    outcome = await login.waitForEnd();
-  } catch (error) {
-    dialog.close();
-    ctx.notify("error", `The login failed: ${String(error)}`);
-    return;
-  }
-  const closedByUser = dialog.signal.aborted;
-  if (!closedByUser) dialog.close();
-  if (outcome.kind === "succeeded") ctx.notify("info", `Logged in · ${server}`);
-  else if (outcome.kind === "failed") ctx.notify("error", `The login failed: ${outcome.error}`);
-  else if (!closedByUser) ctx.notify("info", "Login cancelled");
 }
 
 /** Act on the choice of `server`: a login for a server that needs one, else a notice. */
-function choose(ctx: TuiContext, tui: Tui, sessionId: SessionId, server: McpServer, mcp: McpLogins): void {
-  if (server.state.kind === "needsLogin") void openLoginDialog(ctx, tui, sessionId, server.name, mcp);
+function choose(ctx: TuiContext, sessionId: SessionId, server: McpServer, mcp: McpLogins): void {
+  if (server.state.kind === "needsLogin") void openServerDialog(ctx, sessionId, server.name, mcp);
   else if (server.state.kind === "failed") ctx.notify("error", `${server.name} failed: ${server.state.error}`);
   else ctx.notify("info", `${server.name} needs no login`);
 }
 
 /** Run `/mcp`. `args` is the text after the command: empty, a server name, or `logout <server>`. */
-async function run(ctx: TuiContext, tui: Tui, args: unknown, mcp: McpLogins): Promise<void> {
+async function run(ctx: TuiContext, args: unknown, mcp: McpLogins): Promise<void> {
   const sessionId = ctx.get("chat").sessionId();
   if (sessionId === undefined) {
     ctx.notify("info", "No session is shown");
@@ -160,29 +106,28 @@ async function run(ctx: TuiContext, tui: Tui, args: unknown, mcp: McpLogins): Pr
     return;
   }
   if (words === "") {
-    const server = await tui.select({
+    const server = await ctx.tui.select({
       items: servers,
       title: "MCP servers",
       label: (item) => `${item.name} · ${item.source}`,
       detail: (item) => stateText(item.state),
     });
-    if (server !== undefined) choose(ctx, tui, sessionId, server, mcp);
+    if (server !== undefined) choose(ctx, sessionId, server, mcp);
     return;
   }
   const server = servers.find((item) => item.name === words);
   if (server === undefined) ctx.notify("error", `The session has no MCP server ${words}`);
-  else choose(ctx, tui, sessionId, server, mcp);
+  else choose(ctx, sessionId, server, mcp);
 }
 
 /** A test gives fake logins as `mcp`. */
 export function apply(ctx: TuiContext, mcp: McpLogins = logins): undefined {
-  const tui = ctx.tui;
-  tui.commands.add({
+  ctx.tui.commands.add({
     name: "mcp",
     slash: "mcp",
     argumentHint: "[server | logout <server>]",
     description: "List the MCP servers, log in to one, or log out",
-    run: (args) => run(ctx, tui, args, mcp),
+    run: (args) => run(ctx, args, mcp),
   });
   return undefined;
 }

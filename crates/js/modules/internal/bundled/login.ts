@@ -3,11 +3,11 @@
  * takes an API key. A dialog shows the page and the code of a device login. `/logout` removes what yuke stored.
  */
 
-import { openBrowser } from "yuke:internal/browser";
-import { type Auth, auth as credentials, type LoginInProgress } from "yuke:internal/sessions";
+import { openLoginDialog } from "yuke:internal/bundled/login-dialog";
+import { type Auth, auth as credentials } from "yuke:internal/sessions";
 import type { TuiContext } from "yuke:plugins";
-import type { LoginOutcome, ProviderInfo, ProviderState } from "yuke:protocol";
-import type { Canvas, Tui, View } from "yuke:tui";
+import type { ProviderInfo, ProviderState } from "yuke:protocol";
+import type { Tui } from "yuke:tui";
 
 /** A notice must not repeat the text after `/login`, because that text can be a key. */
 const NO_PROVIDER = "No provider with this id: run /login to see the list";
@@ -74,81 +74,24 @@ async function openKeyDialog(ctx: TuiContext, auth: Auth, tui: Tui, provider: Pr
   if (saved !== undefined) ctx.notify("info", `Key saved · ${provider.id}`);
 }
 
-/** Run a device login of `provider` in a dialog. The close of the dialog cancels the login. */
-async function openLoginDialog(ctx: TuiContext, auth: Auth, tui: Tui, provider: ProviderInfo): Promise<void> {
-  let login: LoginInProgress | undefined;
-  const running = (): boolean => login !== undefined;
-  const body: View = {
-    draw: (canvas: Canvas) => {
-      if (login === undefined) {
-        canvas.text(0, 0, "The login starts…", "chat.meta");
-        return;
-      }
-      canvas.text(0, 0, "Open this page, and enter the code.");
-      canvas.text(0, 1, login.verificationUrl);
-      canvas.text(0, 2, `Code: ${login.userCode}`);
+/** Run a device login of `provider` in a dialog. */
+function openDeviceDialog(ctx: TuiContext, auth: Auth, provider: ProviderInfo): Promise<void> {
+  return openLoginDialog(ctx, {
+    title: provider.name,
+    name: provider.id,
+    start: async (signal) => {
+      const login = await auth.login(provider.id, { signal });
+      return { url: login.verificationUrl, code: login.userCode, waitForEnd: login.waitForEnd };
     },
-  };
-  const dialog = tui.dialog({
-    title: `Log in · ${provider.name}`,
-    body,
-    rows: 5,
-    keys: [
-      {
-        key: "o",
-        label: "open",
-        when: running,
-        run: () => {
-          if (login === undefined) return;
-          void openBrowser(login.verificationUrl, ctx.dataDir).then((opened) => {
-            if (!opened) ctx.notify("error", "The browser did not open: copy the URL with u");
-          });
-        },
-      },
-      {
-        key: "c",
-        label: "copy code",
-        when: running,
-        run: () => {
-          if (login === undefined) return;
-          tui.clipboard.writeText(login.userCode);
-          ctx.notify("info", "Code copied");
-        },
-      },
-      {
-        key: "u",
-        label: "copy URL",
-        when: running,
-        run: () => {
-          if (login === undefined) return;
-          tui.clipboard.writeText(login.verificationUrl);
-          ctx.notify("info", "URL copied");
-        },
-      },
-    ],
+    rows: (login) => ["Open this page, and enter the code.", login.url, `Code: ${login.code}`],
   });
-  let outcome: LoginOutcome;
-  try {
-    login = await auth.login(provider.id, { signal: dialog.signal });
-    tui.requestFrame();
-    outcome = await login.waitForEnd();
-  } catch (error) {
-    dialog.close();
-    ctx.notify("error", `The login failed: ${String(error)}`);
-    return;
-  }
-  const closedByUser = dialog.signal.aborted;
-  if (!closedByUser) dialog.close();
-  if (outcome.kind === "succeeded") ctx.notify("info", `Logged in · ${provider.id}`);
-  else if (outcome.kind === "failed") ctx.notify("error", `The login failed: ${outcome.error}`);
-  else if (!closedByUser) ctx.notify("info", "Login cancelled");
 }
 
 /** Run `/login`. `args` is the text after the command. */
 async function runLogin(ctx: TuiContext, auth: Auth, tui: Tui, args: unknown): Promise<void> {
   const provider = await chosen(ctx, tui, "Log in", await providersOf(ctx), args);
   if (provider === undefined) return;
-  if (takesLogin(provider.state)) void openLoginDialog(ctx, auth, tui, provider);
+  if (takesLogin(provider.state)) void openDeviceDialog(ctx, auth, provider);
   else void openKeyDialog(ctx, auth, tui, provider);
 }
 
