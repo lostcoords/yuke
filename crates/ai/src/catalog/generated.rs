@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// The identifier of this catalog snapshot.
-pub const REVISION: &str = "8a1c9117c0636f859f95cf5762e2cf65730a56286cf22285ca463e0f558c8c3e092eb78f3d3e3416e8b125d9204116a99be9c33d84aa10e936d881975de0cbeb";
+pub const REVISION: &str = "cf48538e05b03a96b6ec2fa12485eadde7b3000a8dc705e3917905193f178f5646b7946439f2711251dcd36bdcc8a26bdad3a6afe221aa7bc89642c3d465540e";
 
 /// The provider table. Each row borrows static storage.
 pub static PROVIDERS: &[Provider] = &[
@@ -15340,10 +15340,10 @@ pub static PROVIDERS: &[Provider] = &[
                 },
                 cost: Cow::Borrowed(&[PriceBand {
                     min_prompt_tokens: 0,
-                    input: Some(0.063),
-                    output: Some(0.106),
-                    reasoning: Some(0.106),
-                    cache_read: Some(0.032),
+                    input: Some(0.083),
+                    output: Some(0.139),
+                    reasoning: Some(0.139),
+                    cache_read: Some(0.042),
                     cache_write: None,
                 }]),
                 caps: Caps {
@@ -23967,14 +23967,14 @@ pub static PROVIDERS: &[Provider] = &[
                 protocol: Protocol::OpenaiChat,
                 limits: Limits {
                     context_window: Some(1048576),
-                    max_output_tokens: Some(262144),
+                    max_output_tokens: Some(40960),
                 },
                 cost: Cow::Borrowed(&[PriceBand {
                     min_prompt_tokens: 0,
-                    input: Some(0.15),
-                    output: Some(0.5),
-                    reasoning: Some(0.5),
-                    cache_read: Some(0.03),
+                    input: Some(0.19),
+                    output: Some(1.5),
+                    reasoning: Some(1.5),
+                    cache_read: None,
                     cache_write: None,
                 }]),
                 caps: Caps {
