@@ -1035,22 +1035,30 @@ for (const move of ["send", "recall"] as const) {
     const { frame, chat } = ready;
     await waitForSettled();
     if (move === "send") {
+      frame.clipboard = PNG;
+      frame.paste("see ");
+      frame.key("ctrl+v");
+      await waitForSettled();
       sessions.state.accept = new Promise(() => {});
-      frame.paste("one");
       frame.key("enter");
     } else {
-      sessions.push(accepted(5, [{ kind: "userText", text: "one" }]));
+      sessions.push(
+        accepted(5, [
+          { kind: "userText", text: "see " },
+          { kind: "media", blob: { digest: "d1", len: 3 }, mimeType: "image/png" },
+        ]),
+      );
       sessions.state.removal = new Promise(() => {});
       frame.key("up");
     }
     await waitForSettled();
-    frame.paste("two");
+    frame.paste("newer");
     const unsaved = frame.unsavedText();
     assertEquals(
       [await cutDraft(frame), unsaved, chat.notices, sessions.inputs.length],
       [
-        "one\ntwo",
-        "one\ntwo",
+        "see \uFFFC\nnewer",
+        "see [image 1]\nnewer",
         [
           "warn The server did not answer for a message in time. The draft has the message, and the session can have it too: check it before you send",
         ],
@@ -1072,6 +1080,8 @@ test("an image whose session is gone leaves the draft with a notice, and the tex
     first.paste("see ");
     first.key("ctrl+v");
     await waitForSettled();
+    first.key("ctrl+v");
+    await waitForSettled();
     first.paste("x".repeat(301));
     using second = createFrame({ width: 40, height: 6 }, undefined, { folder: "/w" });
     let frame = first;
@@ -1087,9 +1097,14 @@ test("an image whose session is gone leaves the draft with a notice, and the tex
     }
     // The store has no row of the session, so it is gone after its close.
     sessions.close("s1");
+    const changes: string[] = [];
+    composerOf(chat)
+      .extend(new AbortController().signal)
+      .addChangeListener((change) => changes.push(change.kind));
     sessions.state.openFails = 1;
     frame.key("enter");
     await waitForSettled();
+    assertEquals(changes, ["reset"]);
     const refused = [[...sessions.inputs], draft(composerOf(chat).state), [...chat.notices]];
     frame.key("enter");
     await waitForSettled();

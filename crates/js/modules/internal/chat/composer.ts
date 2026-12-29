@@ -17,7 +17,11 @@ const PASTE_SPAN = 300;
 /** The character that an image span covers: U+FFFC, the object replacement character. */
 const IMAGE = "￼";
 
-export const EMPTY: EditorState = Object.freeze({ text: "", selection: { anchor: 0, head: 0 }, spans: [] });
+function draftAtEnd(text: string, spans: EditorState["spans"]): EditorState {
+  return { text, selection: { anchor: text.length, head: text.length }, spans };
+}
+
+export const EMPTY: EditorState = Object.freeze(draftAtEnd("", []));
 
 /**
  * The blocks of `draft`: its text between its images, each image a media block. The edges of the whole draft trim, and
@@ -53,7 +57,7 @@ export function textOf(draft: EditorState): string | undefined {
   return text.trim() === "" ? undefined : text;
 }
 
-/** `draft` without the images of another session than `id`, or `undefined` when it has no such image. */
+/** Remove stale images in one reset so undo cannot restore them as user edits. */
 function withoutImagesOfOthers(draft: EditorState, id: SessionId): EditorState | undefined {
   let text = "";
   let from = 0;
@@ -62,15 +66,13 @@ function withoutImagesOfOthers(draft: EditorState, id: SessionId): EditorState |
     if (span.kind === "image" && span.sessionId !== undefined && span.sessionId !== id) {
       text += draft.text.slice(from, span.from);
       from = span.to;
-      continue;
+    } else {
+      const removed = from - text.length;
+      spans.push(removed === 0 ? span : { ...span, from: span.from - removed, to: span.to - removed });
     }
-    // The part before `from` lost its images, and the rest keeps its place after them.
-    const shift = text.length - from;
-    spans.push({ ...span, from: span.from + shift, to: span.to + shift });
   }
-  if (spans.length === draft.spans.length) return undefined;
-  text += draft.text.slice(from);
-  return { text, selection: { anchor: text.length, head: text.length }, spans };
+  if (from === 0) return undefined;
+  return draftAtEnd(text + draft.text.slice(from), spans);
 }
 
 /**
@@ -96,19 +98,19 @@ function draftOf(content: Extract<Entry, { kind: "input" }>["content"], id: Sess
       text += IMAGE;
     }
   }
-  return { text, selection: { anchor: text.length, head: text.length }, spans };
+  return draftAtEnd(text, spans);
 }
 
 /** `first` above `second`, a line end between them, each span kept. The caret is at the end. */
 function joined(first: EditorState, second: EditorState): EditorState {
-  if (second.text === "") return { ...first, selection: { anchor: first.text.length, head: first.text.length } };
+  if (second.text === "") return draftAtEnd(first.text, first.spans);
   const shift = first.text.length + 1;
   const text = `${first.text}\n${second.text}`;
   const spans = [
     ...first.spans,
     ...second.spans.map((span) => ({ ...span, from: span.from + shift, to: span.to + shift })),
   ];
-  return { text, selection: { anchor: text.length, head: text.length }, spans };
+  return draftAtEnd(text, spans);
 }
 
 /** The behavior of a composer on a `TextEditor`: send, recall, and history. `yuke:chat` documents its use. */
