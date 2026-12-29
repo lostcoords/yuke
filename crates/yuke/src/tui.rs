@@ -32,9 +32,9 @@ impl Observer for Notices {
 }
 
 /// Run the interface on the terminal of the process until a quit or `shutdown`. The chat starts in the current folder
-/// `cwd` without links, and it shows the session of `choice`. With `server`, the sessions run in the server of the Unix socket at that path, else in this process. The
-/// drop of the terminal restores the device, also after an error. Then each unread notice goes to stderr, and the quit
-/// text goes to stdout.
+/// `cwd` without links, and it shows the session of `choice`. With `server`, the sessions run in the server of the Unix
+/// socket at that path, else in this process. The drop of the terminal restores the device, also after an error. Then
+/// each unread notice goes to stderr, and the quit text goes to stdout.
 pub(crate) async fn run(
     machine: Machine,
     server: Option<PathBuf>,
