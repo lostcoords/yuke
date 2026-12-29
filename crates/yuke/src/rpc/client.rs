@@ -1,5 +1,5 @@
-//! A client of the server in this process. It speaks the protocol with typed messages, and it gives the plugins of the
-//! terminal interface their sessions.
+//! A client of the server in this process or in another one. It speaks the protocol with typed messages, and it gives the
+//! plugins of the terminal interface their sessions.
 //!
 //! The client keeps one [`Mirror`] for each session that the server subscribes it to: the ones that it opened, and the
 //! ones that work for them. Each handle and each listener of a plugin reads from there.
@@ -52,8 +52,8 @@ struct State {
     /// The requests without an answer yet.
     waiting: HashMap<i64, oneshot::Sender<Result<ServerResult, ResponseError>>>,
     sessions: BTreeMap<SessionId, Session>,
-    /// What the server sent of each session that an open loads now.
-    loading: HashMap<SessionId, Loading>,
+    /// The saved events that came for each session during the read of an open.
+    loading: HashMap<SessionId, Vec<StoredEvent>>,
     /// The count of the handles of each session, with the ones that open now.
     users: HashMap<SessionId, usize>,
     /// Keeps each session that the client created until its first handle, or for [`GRACE`].
@@ -63,9 +63,8 @@ struct State {
     last_view: u64,
     watches: Vec<(u64, FactSink)>,
     last_watch: u64,
+    /// The logins that this client started. The end of one stays for [`Sessions::wait_for_login`].
     logins: HashMap<LoginId, Login>,
-    /// The count of the login requests without an answer. The end of a login can come before its answer.
-    starting_logins: usize,
     /// The plugins whose terminal part did not load, each with the text of its failure. The server does not know them.
     failed_parts: HashMap<String, String>,
 }
@@ -76,15 +75,6 @@ struct Session {
     views: Vec<(u64, ViewSink)>,
     /// The client opened the session itself. Else its parent brings it.
     held: bool,
-    /// The mirror knows the number of the last saved event.
-    loaded: bool,
-}
-
-/// The snapshot of a loading session, and the updates after it.
-#[derive(Default)]
-struct Loading {
-    snapshot: Option<SessionSnapshot>,
-    updates: Vec<SessionUpdate>,
 }
 
 /// A login that the client started.
@@ -92,8 +82,6 @@ enum Login {
     Running,
     Waiting(oneshot::Sender<LoginOutcome>),
     Ended(LoginOutcome),
-    /// A login that ended while a login request waits for its answer. It can be the one of another client.
-    Early(LoginOutcome),
 }
 
 /// The events for sinks. They go out after the borrow of the state, because a sink can call the client.
@@ -177,20 +165,6 @@ impl Drop for Waiting<'_> {
                 .notify(ClientNotification::CancelRequest(CancelRequestParams {
                     request_id: RequestId::Number(self.id),
                 }));
-        }
-    }
-}
-
-/// Counts a login request in [`State::starting_logins`] until its drop.
-struct StartingLogin<'a>(&'a Client);
-
-impl Drop for StartingLogin<'_> {
-    fn drop(&mut self) {
-        let mut state = self.0.state.borrow_mut();
-        state.starting_logins -= 1;
-        if state.starting_logins == 0 {
-            // Each login of this client has its answer, so the rest belongs to other clients.
-            state.logins.retain(|_, login| !matches!(login, Login::Early(_)));
         }
     }
 }
@@ -317,7 +291,15 @@ impl Client {
         let mut outbox = Outbox::default();
         match message {
             ServerMessage::Response(Some(RequestId::Number(id)), result) => {
-                if let Some(waiting) = self.state.borrow_mut().waiting.remove(&id) {
+                let mut state = self.state.borrow_mut();
+                if let Some(waiting) = state.waiting.remove(&id) {
+                    // The end of the login can be the next message, before the caller wakes.
+                    let login = match &result {
+                        Ok(ServerResult::Login(started)) => Some(started.login_id),
+                        Ok(ServerResult::McpLogin(started)) => Some(started.login_id),
+                        _ => None,
+                    };
+                    state.logins.extend(login.map(|id| (id, Login::Running)));
                     // The caller stopped its wait.
                     _ = waiting.send(result);
                 }
@@ -352,29 +334,32 @@ impl Client {
         let mut state = self.state.borrow_mut();
         let mirror = Mirror::of(&updates);
         let held = state.loading.contains_key(&session);
-        let last = state.sessions.get(&session).and_then(|known| known.mirror.last);
-        // The snapshot has the events that the server saved since the last update, and no update repeats them.
-        let missed: Vec<Fact> = updates
-            .iter()
-            .filter(|update| matches!(update, SessionUpdate::Saved(event) if last.is_some_and(|last| event.event_number > last)))
-            .map(|update| Fact::Update {
-                session_id: session,
-                update: Box::new(update.clone()),
-            })
-            .collect();
-        for fact in &missed {
-            outbox.fact(&state, fact);
+        let earlier = state.sessions.get(&session).map(|known| &known.mirror);
+        // The snapshot has the events and the state since the last update, and no update repeats them.
+        for update in &updates {
+            let missed = earlier.is_some_and(|earlier| match update {
+                SessionUpdate::Saved(event) => earlier.last.is_some_and(|last| event.event_number > last),
+                SessionUpdate::Live(LiveUpdate::State(state)) => earlier.state != *state,
+                SessionUpdate::Live(_) => false,
+            });
+            if missed {
+                let fact = Fact::Update {
+                    session_id: session,
+                    update: Box::new(update.clone()),
+                };
+                outbox.fact(&state, &fact);
+            }
         }
         if let Some(loading) = state.loading.get_mut(&session) {
-            *loading = Loading {
-                snapshot: Some(SessionSnapshot { updates }),
-                updates: Vec::new(),
-            };
+            let saved = updates.into_iter().filter_map(|update| match update {
+                SessionUpdate::Saved(event) => Some(event),
+                SessionUpdate::Live(_) => None,
+            });
+            *loading = saved.collect();
         }
         if let Some(known) = state.sessions.get_mut(&session) {
             known.mirror = mirror;
             known.held |= held;
-            known.loaded |= held;
             return;
         }
         let opened = mirror.opened(session);
@@ -382,7 +367,6 @@ impl Client {
             mirror,
             views: Vec::new(),
             held,
-            loaded: held,
         };
         state.sessions.insert(session, entry);
         outbox.fact(&state, &opened);
@@ -407,10 +391,10 @@ impl Client {
         outbox
             .views
             .extend(views.map(|(_, sink)| (Rc::clone(sink), ViewEvent::Update(update.clone()))));
-        if let Some(loading) = state.loading.get_mut(&session)
-            && loading.snapshot.is_some()
+        if let SessionUpdate::Saved(event) = &update
+            && let Some(loading) = state.loading.get_mut(&session)
         {
-            loading.updates.push(update.clone());
+            loading.push(event.clone());
         }
         let fact = Fact::Update {
             session_id: session,
@@ -446,7 +430,7 @@ impl Client {
         if !known.held {
             return;
         }
-        (known.held, known.loaded) = (false, false);
+        known.held = false;
         let parent = known.mirror.parent;
         if parent.is_none_or(|parent| !state.sessions.contains_key(&parent)) {
             // As the server does: the sessions that only this one brings go with it.
@@ -492,56 +476,50 @@ impl Client {
         drop(user);
     }
 
-    /// The snapshot of the session `session` for the new view `view`, and the updates that came after it.
+    /// Join the new view `view` to the session `session`, and give its snapshot. The open collects the events that come
+    /// from before its read, so an event that the server saves at any time is in the snapshot or comes after it.
     async fn show(
         &self,
         session: SessionId,
         tail: usize,
         view: (u64, ViewSink),
-    ) -> Result<(SessionSnapshot, Vec<SessionUpdate>), SessionsError> {
-        let closed = || SessionsError::from(format!("the session {session} closed"));
+    ) -> Result<SessionSnapshot, SessionsError> {
         let loaded = self
             .state
             .borrow()
             .sessions
             .get(&session)
-            .is_some_and(|known| known.loaded);
-        if loaded {
-            let mut events = match tail {
-                0 => Vec::new(),
-                _ => self.events_before(session, None, tail).await?,
-            };
-            let mut state = self.state.borrow_mut();
-            let known = state.sessions.get_mut(&session).ok_or_else(closed)?;
-            // The update of a newer event is still on its way.
-            events.retain(|event| Some(event.event_number) <= known.mirror.last);
-            known.views.push(view);
-            return Ok((known.mirror.snapshot(events), Vec::new()));
-        }
-
-        self.state.borrow_mut().loading.insert(session, Loading::default());
-        // The mirror needs the number of the last event, also when the view wants none.
-        let history = LoadHistory::Tail {
-            limit: page_limit(tail.max(1)),
+            .is_some_and(|known| known.held && known.mirror.last.is_some());
+        self.state.borrow_mut().loading.insert(session, Vec::new());
+        let read = match tail {
+            0 if loaded => Ok(Vec::new()),
+            _ if loaded => self.events_before(session, None, tail).await,
+            _ => {
+                let params = LoadSessionParams {
+                    session_id: session,
+                    // The mirror needs the number of the last event, also when the view wants none.
+                    history: LoadHistory::Tail {
+                        limit: page_limit(tail.max(1)),
+                    },
+                };
+                // The events come with the snapshot.
+                let loaded = self.request(ClientRequest::LoadSession(params)).await;
+                loaded.map(|_| Vec::new())
+            }
         };
-        let result = self
-            .request(ClientRequest::LoadSession(LoadSessionParams {
-                session_id: session,
-                history,
-            }))
-            .await;
         let mut state = self.state.borrow_mut();
-        let loading = state.loading.remove(&session).unwrap_or_default();
-        result?;
-        let known = state.sessions.get_mut(&session).ok_or_else(closed)?;
-        let mut snapshot = loading.snapshot.ok_or_else(closed)?;
-        if tail == 0 {
-            snapshot
-                .updates
-                .retain(|update| !matches!(update, SessionUpdate::Saved(_)));
-        }
+        let came = state.loading.remove(&session).unwrap_or_default();
+        let mut events = read?;
+        let known = state
+            .sessions
+            .get_mut(&session)
+            .ok_or_else(|| SessionsError::from(format!("the session {session} closed")))?;
+        let last = events.last().map(|event| event.event_number);
+        events.extend(came.into_iter().filter(|event| Some(event.event_number) > last));
+        // The update of a newer event is still on its way.
+        events.retain(|event| tail > 0 && Some(event.event_number) <= known.mirror.last);
         known.views.push(view);
-        Ok((snapshot, loading.updates))
+        Ok(known.mirror.snapshot(events))
     }
 
     fn login_ended(&self, id: LoginId, outcome: LoginOutcome) {
@@ -550,27 +528,9 @@ impl Client {
             // The caller stopped its wait.
             Some(Login::Waiting(waiting)) => _ = waiting.send(outcome),
             Some(Login::Running | Login::Ended(_)) => drop(state.logins.insert(id, Login::Ended(outcome))),
-            Some(Login::Early(_)) | None if state.starting_logins > 0 => {
-                state.logins.insert(id, Login::Early(outcome));
-            }
             // Another client started the login.
-            Some(Login::Early(_)) | None => {}
+            None => {}
         }
-    }
-
-    fn starting_login(&self) -> StartingLogin<'_> {
-        self.state.borrow_mut().starting_logins += 1;
-        StartingLogin(self)
-    }
-
-    /// Keep the end of the login `id` for [`Sessions::wait_for_login`].
-    fn login_started(&self, id: LoginId) {
-        let mut state = self.state.borrow_mut();
-        let login = match state.logins.remove(&id) {
-            Some(Login::Early(outcome)) => Login::Ended(outcome),
-            _ => Login::Running,
-        };
-        state.logins.insert(id, login);
     }
 }
 
@@ -623,11 +583,8 @@ impl Sessions for Client {
             (Rc::clone(state.turns.entry(id).or_default()), view)
         };
         let _turn = turn.lock().await;
-        let (snapshot, later) = self.show(id, tail, (view, Rc::clone(&sink))).await?;
+        let snapshot = self.show(id, tail, (view, Rc::clone(&sink))).await?;
         sink(ViewEvent::Snapshot(snapshot));
-        for update in later {
-            sink(ViewEvent::Update(update));
-        }
         Ok(Box::new(OpenHandle { view, user }))
     }
 
@@ -759,10 +716,7 @@ impl Sessions for Client {
     }
 
     async fn login(&self, provider: String) -> Result<LoginResult, SessionsError> {
-        let _starting = self.starting_login();
-        let started = answer!(self, Login(LoginParams { provider }))?;
-        self.login_started(started.login_id);
-        Ok(started)
+        answer!(self, Login(LoginParams { provider }))
     }
 
     async fn wait_for_login(&self, id: LoginId) -> Result<LoginOutcome, SessionsError> {
@@ -775,7 +729,7 @@ impl Sessions for Client {
                     state.logins.insert(id, Login::Waiting(end));
                     ended
                 }
-                Some(Login::Waiting(_) | Login::Early(_)) | None => {
+                Some(Login::Waiting(_)) | None => {
                     return Err(format!("no login {} is in progress", id.0).into());
                 }
             }
@@ -789,10 +743,7 @@ impl Sessions for Client {
     }
 
     async fn mcp_login(&self, id: SessionId, server: String) -> Result<McpLoginResult, SessionsError> {
-        let _starting = self.starting_login();
-        let started = answer!(self, McpLogin(McpLoginParams { session_id: id, server }))?;
-        self.login_started(started.login_id);
-        Ok(started)
+        answer!(self, McpLogin(McpLoginParams { session_id: id, server }))
     }
 
     async fn complete_mcp_login(&self, id: LoginId, redirect_url: &str) -> Result<(), SessionsError> {
@@ -801,11 +752,6 @@ impl Sessions for Client {
             redirect_url: redirect_url.to_owned(),
         };
         answer!(self, McpCompleteLogin(params)).map(drop)
-    }
-
-    fn cancel_mcp_login(&self, id: LoginId) {
-        // The login ended, so it has nothing to stop.
-        self.post(ClientRequest::McpCancelLogin(CancelLoginParams { login_id: id }));
     }
 
     async fn mcp_logout(&self, id: SessionId, server: String) -> Result<(), SessionsError> {

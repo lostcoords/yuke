@@ -248,7 +248,6 @@ impl crate::Sessions for NoSessions {
     async fn complete_mcp_login(&self, _: yuke_protocol::LoginId, _: &str) -> Result<(), crate::SessionsError> {
         no_sessions()
     }
-    fn cancel_mcp_login(&self, _: yuke_protocol::LoginId) {}
     async fn mcp_logout(&self, _: yuke_protocol::SessionId, _: String) -> Result<(), crate::SessionsError> {
         no_sessions()
     }

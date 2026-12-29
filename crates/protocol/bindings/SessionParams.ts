@@ -2,7 +2,7 @@
 import type { SessionId } from "./SessionId.ts";
 
 /**
- * The params of a message that names only an open session: `session/unsubscribe`, `session/close`, `job/list`, `mcp/list`,
+ * The params of a message that names only an open session: `session/unsubscribe`, `session/close`,
  * `session/cancel`, and `session/background`.
  */
 export type SessionParams = { 

@@ -13,8 +13,8 @@ use yuke_ai::Blob;
 
 use crate::{
     AddPluginsResult, CheckPluginsResult, EventNumber, FindPluginsResult, InputId, InstanceId,
-    InteractionRespondParams, ListCatalogResult, ListMcpServersResult, ListPluginsResult, LoginResult, McpLoginResult,
-    SessionId, SessionRow, SessionSettings, SessionTitle, SessionUpdateParams, StoredEvent, SyncPluginsResult,
+    InteractionRespondParams, ListCatalogResult, ListPluginsResult, LoginResult, McpLoginResult, SessionId, SessionRow,
+    SessionSettings, SessionTitle, SessionUpdateParams, StoredEvent, SyncPluginsResult,
 };
 
 /// The protocol version that this crate speaks.
@@ -153,9 +153,9 @@ client_requests!(
     /// Start a device login of a provider, and give its code at once. A login in progress of the provider ends as
     /// cancelled first. The server polls the provider, saves the login, and sends `auth/loginFinished`.
     "auth/login" => Login(crate::LoginParams) -> LoginResult,
-    /// Ask a login in progress to stop. Its `auth/loginFinished` tells how it ended: a poll that got the approval
-    /// still saves the login.
-    "auth/cancelLogin" => CancelLogin(crate::CancelLoginParams) -> EmptyResult,
+    /// Ask a login of `auth/login` or `mcp/login` to stop. Its `auth/loginFinished` or `mcp/loginFinished` tells how it
+    /// ended: a login that got its approval already still finishes.
+    "login/cancel" => CancelLogin(crate::CancelLoginParams) -> EmptyResult,
     /// Remove what yuke stored for a provider: its login or its API key in `auth.json`, and the token of
     /// `credential/update`. A login in progress of the provider ends first. yuke revokes no token at the provider.
     "auth/logout" => Logout(crate::LogoutParams) -> EmptyResult,
@@ -164,8 +164,6 @@ client_requests!(
     "auth/setApiKey" => SetApiKey(crate::SetApiKeyParams) -> EmptyResult,
     /// List the providers and their models.
     "catalog/list" => ListCatalog(crate::ListCatalogParams) -> ListCatalogResult,
-    /// List the running background jobs of an open session.
-    "job/list" => ListJobs(SessionParams) -> ListJobsResult,
     /// Stop a running background job, and wait for its end. The `job` update with the end comes before the answer. A
     /// stopped job sends no report.
     "job/stop" => StopJob(StopJobParams) -> EmptyResult,
@@ -183,8 +181,6 @@ client_requests!(
     /// server sets no time limit, and a `request/cancel` of the client ends the wait. A plugin that does not run or
     /// does not know the request gives the error -32601.
     "extension/request" => RequestExtension(RequestExtensionParams) -> ExtensionResult,
-    /// List the MCP servers of an open session.
-    "mcp/list" => ListMcpServers(SessionParams) -> ListMcpServersResult,
     /// Start the login of an MCP server of a session. The MCP server must be in the state `needsLogin`. The result
     /// holds the page where the user approves the login. A login in progress of the same MCP server ends as cancelled
     /// first. The browser then goes to a listener of yuke on 127.0.0.1. yuke stores the tokens and sends
@@ -194,10 +190,6 @@ client_requests!(
     /// Finish a login of `mcp/login` with the address that the browser ended on, for a browser that cannot reach the
     /// listener. An address that is not the redirect of the login is an error, and the login goes on to wait.
     "mcp/completeLogin" => McpCompleteLogin(crate::McpCompleteLoginParams) -> EmptyResult,
-    /// Ask a login of `mcp/login` to stop. Its `mcp/loginFinished` tells how it ended. A cancel ends only the wait for
-    /// the redirect. After the redirect came, the login finishes: yuke stores the tokens, and the outcome is
-    /// `succeeded`.
-    "mcp/cancelLogin" => McpCancelLogin(crate::CancelLoginParams) -> EmptyResult,
     /// Remove the stored login of a remote MCP server of a session. A login in progress of the MCP server ends first.
     /// An MCP server that had a login stops, and it gets the state `needsLogin`. yuke revokes no token.
     "mcp/logout" => McpLogout(crate::McpLogoutParams) -> EmptyResult,
@@ -717,7 +709,7 @@ pub struct RemoveSessionParams {
     pub session_id: SessionId,
 }
 
-/// The params of a message that names only an open session: `session/unsubscribe`, `session/close`, `job/list`, `mcp/list`,
+/// The params of a message that names only an open session: `session/unsubscribe`, `session/close`,
 /// `session/cancel`, and `session/background`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -725,15 +717,6 @@ pub struct RemoveSessionParams {
 pub struct SessionParams {
     /// The open session.
     pub session_id: SessionId,
-}
-
-/// The result of `job/list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct ListJobsResult {
-    /// The running jobs of the session, oldest first.
-    pub jobs: Vec<Job>,
 }
 
 /// A background job.

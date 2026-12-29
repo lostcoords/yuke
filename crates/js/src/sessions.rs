@@ -273,7 +273,7 @@ pub trait Sessions {
     /// Returns why the request failed.
     async fn wait_for_login(&self, id: LoginId) -> Result<LoginOutcome, SessionsError>;
 
-    /// Ask the login `id` to stop, as `auth/cancelLogin` does. A login that ended has nothing to stop.
+    /// Ask the login `id` to stop, as `login/cancel` does. A login that ended has nothing to stop.
     fn cancel_login(&self, id: LoginId);
 
     /// Start the login of the MCP server `server` of the open session `id`, and give its page, as `mcp/login` does.
@@ -290,9 +290,6 @@ pub trait Sessions {
     ///
     /// Returns why the address is not the redirect of the login, or why the login is not in progress.
     async fn complete_mcp_login(&self, id: LoginId, redirect_url: &str) -> Result<(), SessionsError>;
-
-    /// Ask the MCP login `id` to stop, as `mcp/cancelLogin` does. A login that ended has nothing to stop.
-    fn cancel_mcp_login(&self, id: LoginId);
 
     /// Remove the stored login of the MCP server `server` of the open session `id`, as `mcp/logout` does.
     ///

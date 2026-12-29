@@ -3,19 +3,16 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use yuke_protocol::{
-    ExtensionEventParams, ExtensionRequestParams, InstanceId, LoginFinishedParams, McpLoginFinishedParams,
-    NoticeParams, SessionId,
-};
+use yuke_protocol::InstanceId;
 
-pub(crate) use super::client::{Client, ClientEnd};
 use super::hub::{ClientId, Hub};
 use super::wire::Writer;
-use super::{Connection, InFlight, Lanes, Running, Server, Source, read};
-use crate::app::{Answer, App, Observer};
+use super::{ClientEnd, Connection, InFlight, Lanes, Running, Server, Source, read};
+use crate::app::{App, Observer};
 
 /// The server before its app starts. The requests of the client wait for [`LocalServer::start`].
 pub(crate) struct LocalServer {
@@ -30,6 +27,14 @@ pub(crate) struct LocalTasks {
     reader: JoinHandle<()>,
 }
 
+impl LocalTasks {
+    /// Wait for the last requests of the client, which has gone.
+    pub(crate) async fn finish(mut self) {
+        // A reader that panicked has no request that runs.
+        _ = (&mut self.reader).await;
+    }
+}
+
 impl Drop for LocalTasks {
     fn drop(&mut self) {
         // The reader owns the requests that run.
@@ -39,11 +44,11 @@ impl Drop for LocalTasks {
     }
 }
 
-/// The end of a client, and its server.
-pub(crate) fn local() -> (ClientEnd, LocalServer) {
+/// The end of a client, and its server. `host` gets each notification of the server too.
+pub(crate) fn local(host: Rc<dyn Observer>) -> (ClientEnd, LocalServer) {
     let (to_server, requests) = mpsc::unbounded_channel();
     let (to_client, messages) = mpsc::unbounded_channel();
-    let hub = Hub::new();
+    let hub = Hub::new(Some(host));
     let writer = Writer::Local(to_client);
     let connection = Connection {
         client: hub.connect(writer.clone(), None, true),
@@ -62,12 +67,9 @@ pub(crate) fn local() -> (ClientEnd, LocalServer) {
 }
 
 impl LocalServer {
-    /// The observer of the app. The client gets what each client gets, and `host` gets the notices and the events too.
-    pub(crate) fn observer(&self, host: Rc<dyn Observer>) -> Rc<dyn Observer> {
-        Rc::new(Shared {
-            hub: Rc::clone(&self.hub),
-            host,
-        })
+    /// The observer of the app.
+    pub(crate) fn observer(&self) -> Rc<dyn Observer> {
+        Rc::clone(&self.hub) as Rc<dyn Observer>
     }
 
     /// Answer the requests of the client with `app`.
@@ -88,57 +90,10 @@ impl LocalServer {
             hub: self.hub,
             client: self.connection.client,
             reader: tokio::task::spawn_local(async move {
-                let client = read(self.connection, server, tasks, None).await;
+                let client = read(self.connection, server, tasks, Some(Duration::ZERO)).await;
                 // The client dropped, and nothing reads its last messages.
                 _ = hub.remove(client);
             }),
         }
-    }
-}
-
-/// Tells the client and the host of the client what the app tells.
-struct Shared {
-    hub: Rc<Hub>,
-    host: Rc<dyn Observer>,
-}
-
-impl Observer for Shared {
-    fn notice(&self, notice: NoticeParams) {
-        // The host shows each notice, so one that the client does not get is not lost.
-        self.hub.tell(notice.clone());
-        self.host.notice(notice);
-    }
-
-    fn event(&self, event: ExtensionEventParams) {
-        self.hub.event(event.clone());
-        self.host.event(event);
-    }
-
-    fn login_finished(&self, params: LoginFinishedParams) {
-        self.hub.login_finished(params);
-    }
-
-    fn mcp_login_finished(&self, params: McpLoginFinishedParams) {
-        self.hub.mcp_login_finished(params);
-    }
-
-    fn catalog_changed(&self) {
-        self.hub.catalog_changed();
-    }
-
-    fn profile_reloaded(&self) {
-        self.hub.profile_reloaded();
-    }
-
-    fn session_opened(&self, session: SessionId, parent: Option<SessionId>) {
-        self.hub.session_opened(session, parent);
-    }
-
-    fn request(&self, params: ExtensionRequestParams) -> Option<(i64, oneshot::Receiver<Answer>)> {
-        self.hub.request(params)
-    }
-
-    fn cancel_request(&self, id: i64) {
-        self.hub.cancel_request(id);
     }
 }

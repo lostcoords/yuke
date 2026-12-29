@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tokio::sync::{Notify, watch};
 use yuke_engine::CancellationToken;
 use yuke_js::{Display, DisplayInput, Part, PluginCode, ServerParts, Startup};
-use yuke_protocol::{ListPluginsResult, NoticeLevel, NoticeParams, PluginLoad};
+use yuke_protocol::{ListPluginsResult, NoticeLevel, PluginLoad, ServerNotification};
 
 use super::terminal::{Settings, Terminal};
 use super::{Host, with_unsaved};
@@ -24,12 +24,12 @@ struct Follower {
 }
 
 impl Observer for Follower {
-    fn notice(&self, notice: NoticeParams) {
-        self.display.send(DisplayInput::Notice(notice));
-    }
-
-    fn profile_reloaded(&self) {
-        self.reloads.notify_one();
+    fn notify(&self, notification: ServerNotification) {
+        match notification {
+            ServerNotification::Notice(notice) => self.display.send(DisplayInput::Notice(notice)),
+            ServerNotification::ProfileReloaded(_) => self.reloads.notify_one(),
+            _ => {}
+        }
     }
 }
 

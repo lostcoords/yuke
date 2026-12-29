@@ -22,13 +22,14 @@ use yuke_js::{
     Part, Plugin, PluginCode, Report, Runtime, ScriptError, ScriptSession, TERMINAL_COPY, TestError, TestHost,
     TestRuntime,
 };
-use yuke_protocol::{ExtensionEventParams, NoticeParams, SessionId};
+use yuke_protocol::{ExtensionEventParams, NoticeParams, ServerNotification, SessionId};
 
 use super::sessions::SessionService;
 use super::{App, Machine, Observer, Profile, RunMode, Shared};
 use crate::paths::Paths;
 use crate::plugins::{Manifest, bundled_plugin, check_conflicts, create_data_folders, load_order, valid_name};
-use crate::rpc::local::{Client, LocalTasks, local};
+use crate::rpc::Client;
+use crate::rpc::local::{LocalTasks, local};
 
 /// What the app of a test needs beyond production. It holds the TypeScript cache of the run and the internal imports
 /// of the tests of yuke. It also holds the test host of the runtime and the sender of the raw reports to the runner.
@@ -65,12 +66,13 @@ struct Recorded {
 }
 
 impl Observer for AppTestHost {
-    fn notice(&self, notice: NoticeParams) {
-        self.recorded.borrow_mut().notices.push(notice);
-    }
-
-    fn event(&self, event: ExtensionEventParams) {
-        self.recorded.borrow_mut().events.push(event);
+    fn notify(&self, notification: ServerNotification) {
+        let mut recorded = self.recorded.borrow_mut();
+        match notification {
+            ServerNotification::Notice(notice) => recorded.notices.push(notice),
+            ServerNotification::ExtensionEvent(event) => recorded.events.push(event),
+            _ => {}
+        }
     }
 }
 
@@ -483,7 +485,7 @@ impl TestPlace {
         std::fs::write(config.join("providers.json"), include_str!("test_host/providers.json"))?;
         let (reports, report_receiver) = mpsc::unbounded_channel();
         let host = Rc::new(AppTestHost::new(reports.clone()));
-        let (client, server) = local();
+        let (client, server) = local(Rc::clone(&host) as Rc<dyn Observer>);
         let client = Client::start(client);
         let http = Arc::new(yuke_http::Client::new(yuke_http::http::HeaderValue::from_static(
             "yuke-test",
@@ -510,12 +512,11 @@ impl TestPlace {
                 client,
             }),
         };
-        let observer = server.observer(Rc::clone(&host) as Rc<dyn Observer>);
         // The plugins under test come from `createHost`, so the bundled plugins do not load.
         let (app, _bundled) = App::prepare(
             machine,
             RunMode::Server,
-            observer,
+            server.observer(),
             Arc::new(MemoryStore::default()),
             Rc::new(NoWait),
         )

@@ -8,8 +8,8 @@ use std::path::Path;
 use std::rc::Rc;
 use yuke_protocol::{
     CommitEvent, Input, InputKind, InputSource, LiveUpdate, ModelReference, NoticeLevel, NoticeParams,
-    ReasoningSelection, SessionEvent, SessionId, SessionSettings, SessionState, SessionUpdate, StateUpdate,
-    StoredEvent,
+    ReasoningSelection, ServerNotification, SessionEvent, SessionId, SessionSettings, SessionState, SessionUpdate,
+    StateUpdate, StoredEvent,
 };
 
 use serde::Serialize;
@@ -307,7 +307,10 @@ struct Watched {
 }
 
 impl Observer for Watcher {
-    fn notice(&self, notice: NoticeParams) {
+    fn notify(&self, notification: ServerNotification) {
+        let ServerNotification::Notice(notice) = notification else {
+            return;
+        };
         match notice {
             NoticeParams {
                 session_id: Some(session_id),

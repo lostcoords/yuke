@@ -25,7 +25,7 @@ struct Local {
 struct Silent;
 
 impl Observer for Silent {
-    fn notice(&self, _: yuke_protocol::NoticeParams) {}
+    fn notify(&self, _: yuke_protocol::ServerNotification) {}
 }
 
 impl Local {
@@ -38,11 +38,10 @@ impl Local {
             exchange: Arc::new(exchange),
             ..place.machine(Box::new(with_key), Box::new(transport))
         };
-        let (client, server) = local();
+        let (client, server) = local(Rc::new(Silent));
         let client = LocalClient::start(client);
         let store = open_store(&place.paths.data).await.unwrap();
-        let observer = server.observer(Rc::new(Silent));
-        let app = App::start(machine, RunMode::Server, observer, store, Rc::new(TokioTimer))
+        let app = App::start(machine, RunMode::Server, server.observer(), store, Rc::new(TokioTimer))
             .await
             .unwrap();
         let tasks = server.start(&app);
@@ -371,6 +370,39 @@ async fn the_end_of_the_server_fails_each_wait_and_closes_each_session() {
     app.shutdown().await;
 }
 
+#[tokio::test(flavor = "local")]
+async fn a_quit_saves_the_last_message_and_ends_a_reload_that_hangs() {
+    let place = Place::new("rpc", "client_quit");
+    let local = Local::start(&place, ScriptedTransport::default()).await;
+    let session = local.new_session(&place, None).await;
+    place.hanging_plugins();
+    place.use_plugins(&["stuck"]);
+    tokio::select! {
+        _ = local.client.reload_profile() => panic!("the reload ended"),
+        () = place.until_written("loading") => {}
+    }
+    // The message waits for the reload, and the quit comes before its answer.
+    tokio::select! {
+        biased;
+        () = local.say(session, "the last words") => panic!("the answer came"),
+        () = std::future::ready(()) => {}
+    }
+
+    let Local {
+        client,
+        app,
+        _tasks: tasks,
+    } = local;
+    drop(client);
+    tokio::time::timeout(Duration::from_secs(10), tasks.finish())
+        .await
+        .expect("the reload holds the quit");
+    app.shutdown().await;
+
+    // The first message brings the session into the store.
+    assert!(place.store().await.session_summary(session).await.is_ok());
+}
+
 #[tokio::test(flavor = "local", start_paused = true)]
 async fn the_drop_of_the_client_ends_its_holds() {
     let place = Place::new("rpc", "client_drop");
@@ -393,7 +425,7 @@ async fn the_drop_of_the_client_ends_its_holds() {
 }
 
 #[tokio::test(flavor = "local")]
-async fn a_listener_hears_each_saved_event_once_and_before_a_handle_also_while_a_subagent_opens() {
+async fn a_listener_and_each_handle_get_each_event_and_state_once_also_while_a_subagent_opens() {
     let (to_server, mut requests) = mpsc::unbounded_channel();
     let (to_client, messages) = mpsc::unbounded_channel();
     let client = LocalClient::start(ClientEnd {
@@ -423,8 +455,14 @@ async fn a_listener_hears_each_saved_event_once_and_before_a_handle_also_while_a
     let show = |session, updates| {
         assert!(to_client.send(wire::ServerMessage::Snapshot(session, updates)).is_ok());
     };
+    let running = SessionUpdate::Live(LiveUpdate::State(StateUpdate {
+        state: SessionState::Running,
+        started_at: None,
+    }));
+    // The number of an event, and 0 for a state.
     let number = |update: &SessionUpdate| match update {
         SessionUpdate::Saved(event) => Some(event.event_number.0),
+        SessionUpdate::Live(LiveUpdate::State(_)) => Some(0),
         SessionUpdate::Live(_) => None,
     };
     let heard: Kept<(&str, u64)> = Rc::default();
@@ -437,7 +475,7 @@ async fn a_listener_hears_each_saved_event_once_and_before_a_handle_also_while_a
         }
     }));
     show(parent, vec![opened(None)]);
-    show(child, vec![opened(Some(parent))]);
+    show(child, vec![opened(Some(parent)), running]);
     send(child, saved(3));
 
     let handle = Rc::clone(&heard);
@@ -454,16 +492,40 @@ async fn a_listener_hears_each_saved_event_once_and_before_a_handle_also_while_a
     let Some(ClientMessage::Request(id, ClientRequest::LoadSession(_))) = requests.recv().await else {
         panic!("the client loads the session");
     };
-    // The server saved the event 4 during its read, so only the snapshot has it.
-    show(child, vec![opened(Some(parent)), saved(3), saved(4)]);
+    // The server saved the event 4 and ended the turn during its read, so only the snapshot tells them.
+    let idle = SessionUpdate::Live(LiveUpdate::State(StateUpdate::default()));
+    show(child, vec![opened(Some(parent)), saved(3), saved(4), idle]);
     let loaded = Ok(ServerResult::LoadSession(EmptyResult {}));
     assert!(to_client.send(wire::ServerMessage::Response(Some(id), loaded)).is_ok());
     let _handle = open.await.unwrap().unwrap();
+    let (sink, second): (ViewSink, _) = kept();
+    let opens = Rc::clone(&client);
+    let open = tokio::task::spawn_local(async move { opens.open(child, 10, sink).await.is_ok() });
+    let Some(ClientMessage::Request(id, ClientRequest::ListEvents(_))) = requests.recv().await else {
+        panic!("the client reads the events");
+    };
+    // The server saves the event 5 after its read, and the client gets both messages before the open goes on.
+    let events = [saved(3), saved(4)].into_iter().filter_map(|update| match update {
+        SessionUpdate::Saved(event) => Some(event),
+        SessionUpdate::Live(_) => None,
+    });
+    let events = Ok(ServerResult::ListEvents(ListEventsResult {
+        events: events.collect(),
+    }));
+    assert!(to_client.send(wire::ServerMessage::Response(Some(id), events)).is_ok());
     send(child, saved(5));
-    yuke_js::wait_for_settled().await;
+    assert!(open.await.unwrap());
 
     assert_eq!(
         *heard.borrow(),
-        [("listener", 3), ("listener", 4), ("listener", 5), ("handle", 5)]
+        [
+            ("listener", 3),
+            ("listener", 4),
+            ("listener", 0),
+            ("listener", 5),
+            ("handle", 5)
+        ]
     );
+    let second: Vec<u64> = all_updates(&second.borrow()).iter().filter_map(number).collect();
+    assert_eq!(second, [3, 4, 5, 0]);
 }

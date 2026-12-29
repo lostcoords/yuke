@@ -6,11 +6,11 @@ use std::borrow::Cow;
 use yuke_protocol::{
     BlockStarted, CancelRequestParams, ClientNotification, ClientRequest, CommitEvent, ConsumedInput, DraftCommitted,
     DraftModelUpdate, DraftStarted, EventNumber, ExtensionEventParams, ExtensionRequestParams, Input, InputAccepted,
-    InputError, InputId, InputKind, InputRemoved, InputSource, JobId, JobKind, JobState, JobUpdate,
-    ListMcpServersResult, LiveUpdate, LoginId, LoginOutcome, McpLoginFinishedParams, McpServer, McpServerSource,
-    McpServerState, ModelReference, NoticeLevel, NoticeParams, Notification, PendingInput, ReasoningSelection, Request,
-    Response, ServerNotification, ServerRequest, SessionEvent, SessionId, SessionSettings, SessionTitle, SessionUpdate,
-    SessionUpdateParams, StateUpdate, StoredEvent, TextDelta, ToolOutput,
+    InputError, InputId, InputKind, InputRemoved, InputSource, JobId, JobKind, JobState, JobUpdate, LiveUpdate,
+    LoginId, LoginOutcome, McpLoginFinishedParams, McpServer, McpServerSource, McpServerState, ModelReference,
+    NoticeLevel, NoticeParams, Notification, PendingInput, ReasoningSelection, Request, Response, ServerNotification,
+    ServerRequest, SessionEvent, SessionId, SessionSettings, SessionTitle, SessionUpdate, SessionUpdateParams,
+    StateUpdate, StoredEvent, TextDelta, ToolOutput,
 };
 
 use serde::Serialize;
@@ -223,31 +223,19 @@ fn a_rename_request_reads_and_writes_its_json() {
 }
 
 #[test]
-fn each_job_request_reads_and_writes_its_json() {
-    let cases = [
-        (
-            json!({ "jsonrpc": "2.0", "id": 8, "method": "job/list", "params": { "sessionId": SESSION } }),
-            request(
-                8,
-                ClientRequest::ListJobs(yuke_protocol::SessionParams { session_id: session() }),
-            ),
-        ),
-        (
-            json!({ "jsonrpc": "2.0", "id": 9, "method": "job/stop", "params": {
+fn a_job_stop_request_reads_and_writes_its_json() {
+    assert_json(
+        &json!({ "jsonrpc": "2.0", "id": 9, "method": "job/stop", "params": {
                 "sessionId": SESSION, "jobId": "job-1a2b"
             } }),
-            request(
-                9,
-                ClientRequest::StopJob(yuke_protocol::StopJobParams {
-                    session_id: session(),
-                    job_id: JobId("job-1a2b".to_owned()),
-                }),
-            ),
+        &request(
+            9,
+            ClientRequest::StopJob(yuke_protocol::StopJobParams {
+                session_id: session(),
+                job_id: JobId("job-1a2b".to_owned()),
+            }),
         ),
-    ];
-    for (json, message) in cases {
-        assert_json(&json, &message);
-    }
+    );
 }
 
 #[test]
@@ -505,15 +493,6 @@ fn queue_updates_and_an_empty_result_read_and_write_their_json() {
         },
     );
     assert_json(&json!({}), &yuke_protocol::EmptyResult {});
-    assert_json(
-        &json!({ "jobs": [{
-            "id": "job-1a2b", "label": "sleep 30", "state": "running",
-            "kind": "process", "command": "sleep 30", "log": "/tmp/job-1a2b.log"
-        }] }),
-        &yuke_protocol::ListJobsResult {
-            jobs: vec![process_job(JobState::Running, None)],
-        },
-    );
 }
 
 #[test]
@@ -593,7 +572,7 @@ fn the_mcp_login_requests_and_its_end_read_and_write_their_json() {
         json!({ "jsonrpc": "2.0", "id": 2, "method": "mcp/completeLogin", "params": {
             "loginId": 4, "redirectUrl": "http://127.0.0.1:5000/callback?code=c&state=s"
         } }),
-        json!({ "jsonrpc": "2.0", "id": 3, "method": "mcp/cancelLogin", "params": { "loginId": 4 } }),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "login/cancel", "params": { "loginId": 4 } }),
         json!({ "jsonrpc": "2.0", "id": 4, "method": "mcp/logout", "params": {
             "sessionId": SESSION, "server": "linear"
         } }),
@@ -620,36 +599,18 @@ fn the_mcp_login_requests_and_its_end_read_and_write_their_json() {
 }
 
 #[test]
-fn an_mcp_server_update_and_the_server_list_read_and_write_their_json() {
-    let server = |state| McpServer {
-        name: "git".to_owned(),
-        source: McpServerSource::Project,
-        state,
-    };
-
+fn an_mcp_server_update_reads_and_writes_its_json() {
     assert_json(
         &json!({ "sessionId": SESSION, "update": {
             "kind": "mcpServer", "name": "git", "source": "project", "state": { "kind": "connected", "tools": 3 }
         } }),
         &SessionUpdateParams {
             session_id: session(),
-            update: SessionUpdate::Live(LiveUpdate::McpServer(server(McpServerState::Connected { tools: 3 }))),
-        },
-    );
-    assert_json(
-        &json!({ "servers": [
-            { "name": "git", "source": "project", "state": { "kind": "failed", "error": "the server stopped" } },
-            { "name": "git", "source": "project", "state": { "kind": "untrusted" } },
-            { "name": "git", "source": "project", "state": { "kind": "needsLogin" } },
-        ] }),
-        &ListMcpServersResult {
-            servers: vec![
-                server(McpServerState::Failed {
-                    error: "the server stopped".to_owned(),
-                }),
-                server(McpServerState::Untrusted),
-                server(McpServerState::NeedsLogin),
-            ],
+            update: SessionUpdate::Live(LiveUpdate::McpServer(McpServer {
+                name: "git".to_owned(),
+                source: McpServerSource::Project,
+                state: McpServerState::Connected { tools: 3 },
+            })),
         },
     );
 }

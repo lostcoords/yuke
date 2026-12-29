@@ -324,14 +324,12 @@ async fn a_second_login_cancels_the_first_and_a_cancel_ends_a_login_once() {
     if !messages.iter().any(|message| finished(message, &first_id)) {
         messages.extend(client.until(|message| finished(message, &first_id)).await);
     }
-    let cancel = client
-        .request("auth/cancelLogin", json!({ "loginId": second_id }))
-        .await;
+    let cancel = client.request("login/cancel", json!({ "loginId": second_id })).await;
     let mut after = client.until(|message| finished(message, &second_id)).await;
     if !after.iter().any(|message| message["id"] == json!(cancel)) {
         after.extend(client.until(|message| message["id"] == json!(cancel)).await);
     }
-    let again = client.call("auth/cancelLogin", json!({ "loginId": second_id })).await;
+    let again = client.call("login/cancel", json!({ "loginId": second_id })).await;
     client.end().await;
 
     let outcome = |messages: &[Value], id: &Value| {

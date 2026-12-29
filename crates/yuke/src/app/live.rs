@@ -64,20 +64,19 @@ impl LiveSession {
     ) -> Result<LiveSession, AppError> {
         let folder = session.settings().folder.clone();
         let settings = RefCell::new(session.settings().clone());
-        let parent = session.parent();
-        let id = session.id();
         let saved = Cell::new(session.is_saved());
+        let output = Output::new(
+            session.id(),
+            session.parent(),
+            Rc::clone(&shared.observer),
+            Rc::clone(&shared.last_question),
+            Rc::clone(&shared.facts),
+        );
         let session = Arc::new(tokio::sync::Mutex::new(session));
         let host = Rc::new(Host {
             settings,
-            parent,
             saved,
-            output: Rc::new(Output::new(
-                id,
-                Rc::clone(&shared.observer),
-                Rc::clone(&shared.last_question),
-                Rc::clone(&shared.facts),
-            )),
+            output: Rc::new(output),
             shared,
             service,
             wake: Notify::new(),
@@ -140,7 +139,7 @@ impl LiveSession {
             created_at: id.created_at(),
             updated_at: id.created_at(),
             fork_of: None,
-            parent: host.parent,
+            parent: host.output.parent,
         }
     }
 
@@ -238,19 +237,12 @@ impl LiveSession {
 
     /// Tell the watches of the facts, or only the watch `only`, that the session is open.
     pub(super) fn announce(&self, only: Option<u64>) {
-        self.parts
-            .host
-            .output
-            .announce(self.parts.host.parent, &self.jobs(), only);
+        self.parts.host.output.announce(&self.jobs(), only);
     }
 
     /// Whether a turn runs.
     pub(super) fn state(&self) -> SessionState {
-        if self.parts.turn.borrow().is_some() {
-            SessionState::Running
-        } else {
-            SessionState::Idle
-        }
+        self.parts.host.output.sent.borrow().state.state
     }
 
     /// Give `response` to the open question `id`.
@@ -294,17 +286,13 @@ impl LiveSession {
 
     /// Send the listener `id` a snapshot of `settings`, `loaded`, and the live state.
     fn show(&self, id: u64, settings: SessionSettings, loaded: Loaded) {
-        self.parts.host.output.show(id, settings, loaded, || LiveNow {
-            parent: self.parent(),
-            state: self.state(),
-            jobs: self.jobs(),
-            servers: self.mcp_servers(),
-        });
+        let (jobs, servers) = (self.jobs(), self.mcp_servers());
+        self.parts.host.output.show(id, settings, loaded, jobs, servers);
     }
 
     /// The session that this session works for.
     pub(super) fn parent(&self) -> Option<SessionId> {
-        self.parts.host.parent
+        self.parts.host.output.parent
     }
 
     /// Save `settings`. It fails while a turn runs or input waits, and it never waits for a turn. The session keeps its
@@ -396,6 +384,8 @@ impl Drop for LiveSession {
 /// The updates of one session on their way to its views.
 struct Output {
     session: SessionId,
+    /// The session that the session works for.
+    parent: Option<SessionId>,
     observer: Rc<dyn Observer>,
     sent: RefCell<Sent>,
     facts: Rc<Facts>,
@@ -403,20 +393,10 @@ struct Output {
     last_question: Rc<Cell<u64>>,
 }
 
-/// The live state of a session that its output does not keep.
-struct LiveNow {
-    parent: Option<SessionId>,
-    state: SessionState,
-    jobs: Vec<Job>,
-    servers: Vec<McpServer>,
-}
-
 /// The state of the session output.
 struct Sent {
-    /// Whether a turn runs, from the last published state, so a fact of the open agrees with the updates.
-    running: bool,
-    /// The start of the running turn.
-    started_at: Option<u64>,
+    /// Whether a turn runs, and its start.
+    state: StateUpdate,
     /// The work of the running turn that no event holds yet.
     unsaved: Unsaved,
     /// The views and the facts of the session have ended. Nothing announces the session again.
@@ -463,24 +443,22 @@ impl Sent {
         true
     }
 
-    /// The updates that show the session: its open, `settings`, the events and pending inputs of `loaded`, the live state of
-    /// `now`, the open questions, and the unsaved work of the turn.
-    fn snapshot(&self, settings: SessionSettings, loaded: Loaded, now: LiveNow) -> Vec<SessionUpdate> {
-        let LiveNow {
-            parent,
-            state,
-            jobs,
-            servers,
-        } = now;
+    /// The updates that show the session: its open, `settings`, the events and pending inputs of `loaded`, its state, `jobs`,
+    /// `servers`, the open questions, and the unsaved work of the turn.
+    fn snapshot(
+        &self,
+        parent: Option<SessionId>,
+        settings: SessionSettings,
+        loaded: Loaded,
+        jobs: Vec<Job>,
+        servers: Vec<McpServer>,
+    ) -> Vec<SessionUpdate> {
         let mut updates = vec![
             SessionUpdate::Live(LiveUpdate::Opened(SessionOpened { parent })),
             SessionUpdate::Live(LiveUpdate::Settings(settings)),
         ];
         updates.extend(loaded.events.into_iter().map(SessionUpdate::Saved));
-        updates.push(SessionUpdate::Live(LiveUpdate::State(StateUpdate {
-            state,
-            started_at: self.started_at,
-        })));
+        updates.push(SessionUpdate::Live(LiveUpdate::State(self.state.clone())));
         updates.extend(loaded.pending.into_iter().map(|pending| {
             SessionUpdate::Live(LiveUpdate::InputAccepted(InputAccepted {
                 input_id: pending.id,
@@ -588,14 +566,20 @@ struct Question {
 
 impl Output {
     /// The output of the session `session`. The observer gets its notices and the requests of its plugins.
-    fn new(session: SessionId, observer: Rc<dyn Observer>, last_question: Rc<Cell<u64>>, facts: Rc<Facts>) -> Self {
+    fn new(
+        session: SessionId,
+        parent: Option<SessionId>,
+        observer: Rc<dyn Observer>,
+        last_question: Rc<Cell<u64>>,
+        facts: Rc<Facts>,
+    ) -> Self {
         Output {
             session,
+            parent,
             observer,
             facts,
             sent: RefCell::new(Sent {
-                running: false,
-                started_at: None,
+                state: StateUpdate::default(),
                 unsaved: Unsaved::default(),
                 ended: false,
                 gone: HashSet::new(),
@@ -616,9 +600,8 @@ impl Output {
             if !sent.admit(&update) {
                 return;
             }
-            if let SessionUpdate::Live(LiveUpdate::State(StateUpdate { state, started_at })) = &update {
-                sent.running = *state == SessionState::Running;
-                sent.started_at = *started_at;
+            if let SessionUpdate::Live(LiveUpdate::State(state)) = &update {
+                sent.state.clone_from(state);
             }
             sent.unsaved.apply(&update);
             sent.listeners
@@ -659,16 +642,16 @@ impl Output {
         }
     }
 
-    /// Send the listener `id` its snapshot of `settings`, `loaded` and `now`, then the kept updates that add to it.
-    /// `now` gives the live state for the snapshot.
-    fn show(&self, id: u64, settings: SessionSettings, mut loaded: Loaded, now: impl FnOnce() -> LiveNow) {
+    /// Send the listener `id` its snapshot of `settings`, `loaded`, `jobs`, and `servers`, then the kept updates that add
+    /// to it.
+    fn show(&self, id: u64, settings: SessionSettings, mut loaded: Loaded, jobs: Vec<Job>, servers: Vec<McpServer>) {
         let mut sent = self.sent.borrow_mut();
         let Some(listener) = sent.listeners.iter_mut().find(|listener| listener.id == id) else {
             return;
         };
         let (sink, waiting) = (Rc::clone(&listener.sink), listener.waiting.take().unwrap_or_default());
         let kept = after(&mut loaded, waiting);
-        let updates = sent.snapshot(settings, loaded, now());
+        let updates = sent.snapshot(self.parent, settings, loaded, jobs, servers);
         drop(sent);
         sink(ViewEvent::Snapshot(SessionSnapshot { updates }));
         for update in kept {
@@ -701,21 +684,17 @@ impl Output {
         }
     }
 
-    /// Tell the watches of the facts, or only the watch `only`, that the session is open with `parent` and `jobs`.
-    fn announce(&self, parent: Option<SessionId>, jobs: &[Job], only: Option<u64>) {
+    /// Tell the watches of the facts, or only the watch `only`, that the session is open with `jobs`.
+    fn announce(&self, jobs: &[Job], only: Option<u64>) {
         let (state, questions) = {
             let sent = self.sent.borrow();
             if sent.ended {
                 return;
             }
-            let state = if sent.running {
-                SessionState::Running
-            } else {
-                SessionState::Idle
-            };
-            (state, sent.questions.keys().copied().collect::<Vec<_>>())
+            (sent.state.state, sent.questions.keys().copied().collect::<Vec<_>>())
         };
-        self.facts.opened(self.session, parent, state, jobs, &questions, only);
+        self.facts
+            .opened(self.session, self.parent, state, jobs, &questions, only);
     }
 
     /// Tell whether a background request moves a job now. An equal value sends no update.
@@ -1143,8 +1122,6 @@ struct Host {
     session: std::sync::Weak<tokio::sync::Mutex<Session>>,
     /// Whether the store holds the session. Only [`Host::save`] sets it, so a call reads it without the lock.
     saved: Cell<bool>,
-    /// The parent session.
-    parent: Option<SessionId>,
     /// The settings of the session now. A saved change of the settings and each turn set them.
     settings: RefCell<SessionSettings>,
     shared: Rc<Shared>,
@@ -1238,7 +1215,7 @@ impl SessionHost for Host {
     }
 
     fn parent(&self) -> Option<SessionId> {
-        self.parent
+        self.output.parent
     }
 
     fn folder(&self) -> PathBuf {
@@ -1337,24 +1314,25 @@ mod tests {
     use crate::app::{TokioTimer, open_store};
     use yuke_ai::scripted::ScriptedTransport;
     use yuke_protocol::{
-        EventNumber, InputKind, InputSource, JobId, ModelReference, NoticeParams, Question, QuestionAnswer,
-        QuestionOption,
+        EventNumber, InputKind, InputSource, JobId, ModelReference, Question, QuestionAnswer, QuestionOption,
+        ServerNotification,
     };
 
     use super::*;
     use crate::app::App;
     use crate::testing::{Place, with_key};
 
-    /// Drops each notice.
+    /// Drops each notification.
     struct Silent;
 
     impl Observer for Silent {
-        fn notice(&self, _notice: NoticeParams) {}
+        fn notify(&self, _notification: ServerNotification) {}
     }
 
     fn output() -> Rc<Output> {
         Rc::new(Output::new(
             SessionId::generate(),
+            None,
             Rc::new(Silent),
             Rc::default(),
             Rc::default(),
@@ -1379,7 +1357,7 @@ mod tests {
                     }
                 }),
             );
-            output.show(view.id, settings(), nothing(), idle);
+            output.show(view.id, settings(), nothing(), Vec::new(), Vec::new());
             Recorder { updates, _view: view }
         }
     }
@@ -1389,16 +1367,6 @@ mod tests {
         Loaded {
             events: Vec::new(),
             pending: Vec::new(),
-        }
-    }
-
-    /// The live state of an idle session without jobs and MCP servers.
-    fn idle() -> LiveNow {
-        LiveNow {
-            parent: None,
-            state: SessionState::Idle,
-            jobs: Vec::new(),
-            servers: Vec::new(),
         }
     }
 
@@ -1501,7 +1469,7 @@ mod tests {
             }
         });
         let view = output.watch(Audience::Plugin, sink);
-        output.show(view.id, settings(), nothing(), idle);
+        output.show(view.id, settings(), nothing(), Vec::new(), Vec::new());
         let (id, mut answered) = output.open_question("guard", confirm());
         output.end_views();
 
@@ -1545,7 +1513,7 @@ mod tests {
                 input: input(),
             }],
         };
-        output.show(view.id, settings(), loaded, idle);
+        output.show(view.id, settings(), loaded, Vec::new(), Vec::new());
         output.publish(saved(6));
         drop(view);
         output.publish(saved(7));
@@ -1593,11 +1561,7 @@ mod tests {
             events: vec![stored(4), consuming(5, 8)],
             pending: Vec::new(),
         };
-        output.show(view.id, settings(), loaded, || LiveNow {
-            state: SessionState::Running,
-            jobs: vec![running_job()],
-            ..idle()
-        });
+        output.show(view.id, settings(), loaded, vec![running_job()], Vec::new());
 
         assert_eq!(
             *events.borrow_mut(),
@@ -1610,7 +1574,7 @@ mod tests {
                         SessionUpdate::Saved(consuming(5, 8)),
                         saved(6),
                         SessionUpdate::Live(LiveUpdate::State(StateUpdate {
-                            state: SessionState::Running,
+                            state: SessionState::Idle,
                             started_at: None
                         })),
                         job(),
@@ -1657,7 +1621,7 @@ mod tests {
                 input: input(),
             }],
         };
-        output.show(view.id, settings(), loaded, idle);
+        output.show(view.id, settings(), loaded, Vec::new(), Vec::new());
         output.publish(answer("!"));
 
         let events = events.borrow();
@@ -1691,10 +1655,7 @@ mod tests {
         let view = output.watch(Audience::Client, sink);
         output.publish(running.clone());
         output.publish(failed.clone());
-        output.show(view.id, settings(), nothing(), || LiveNow {
-            state: SessionState::Running,
-            ..idle()
-        });
+        output.show(view.id, settings(), nothing(), Vec::new(), Vec::new());
 
         // A state after the snapshot would end the unsaved work that a client keeps of it.
         let events = events.borrow();
@@ -1715,7 +1676,7 @@ mod tests {
         let plugin_view = output.watch(Audience::Plugin, plugin_sink);
         let client_view = output.watch(Audience::Client, client_sink);
         for view in [&plugin_view, &client_view] {
-            output.show(view.id, settings(), nothing(), idle);
+            output.show(view.id, settings(), nothing(), Vec::new(), Vec::new());
         }
         plugin.borrow_mut().clear();
         client.borrow_mut().clear();
@@ -1890,7 +1851,7 @@ mod tests {
         let (_second, _second_answer) = output.open_question("guard", confirm());
         let (third, _third_answer) = output.open_question("guard", confirm());
         output.close_question(third);
-        output.show(view.id, settings(), nothing(), idle);
+        output.show(view.id, settings(), nothing(), Vec::new(), Vec::new());
         output.close_question(first);
 
         assert_eq!(

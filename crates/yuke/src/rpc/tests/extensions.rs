@@ -161,7 +161,7 @@ async fn a_cancel_aborts_the_handler_and_answers_the_request_and_other_requests_
 
     let id = client.request("extension/request", params).await;
     client.until(waits).await;
-    let meanwhile = client.call("job/list", json!({ "sessionId": session })).await;
+    let meanwhile = client.call("session/get", json!({ "sessionId": session })).await;
     client.notify("request/cancel", json!({ "requestId": id })).await;
     let answer = client.until(|message| is_response(message, id)).await.pop().unwrap();
 

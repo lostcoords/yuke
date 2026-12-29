@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use yuke_agent::{Store, StoreError};
 use yuke_engine::{CancellationToken, chain_text};
 use yuke_js::{Display, DisplayInput, DisplayRequest, Startup};
-use yuke_protocol::{NoticeParams, SessionId};
+use yuke_protocol::{ServerNotification, SessionId};
 use yuke_term::{Input, Terminal};
 
 use crate::app::{App, Machine, Observer, RunMode, TokioTimer, open_store, warn};
@@ -26,8 +26,10 @@ use crate::start::{SessionChoice, newest_session, no_session_with};
 struct Notices(Arc<Display>);
 
 impl Observer for Notices {
-    fn notice(&self, notice: NoticeParams) {
-        self.0.send(DisplayInput::Notice(notice));
+    fn notify(&self, notification: ServerNotification) {
+        if let ServerNotification::Notice(notice) = notification {
+            self.0.send(DisplayInput::Notice(notice));
+        }
     }
 }
 
@@ -191,8 +193,8 @@ impl Running {
     /// text of [`terminal::Terminal::stop`].
     async fn stop(self) -> Option<String> {
         let unsaved = self.terminal.stop().await;
+        self.server.finish().await;
         self.app.shutdown().await;
-        drop(self.server);
         unsaved
     }
 }
@@ -205,9 +207,8 @@ async fn prepare(
     store: Arc<dyn Store>,
     startup: Startup,
 ) -> Result<(Running, Vec<yuke_js::Plugin>), String> {
-    let (client, server) = local();
-    let observer = server.observer(Rc::new(Notices(Arc::clone(display))));
-    let (app, plugins) = App::prepare(machine, RunMode::Server, observer, store, Rc::new(TokioTimer)).await?;
+    let (client, server) = local(Rc::new(Notices(Arc::clone(display))));
+    let (app, plugins) = App::prepare(machine, RunMode::Server, server.observer(), store, Rc::new(TokioTimer)).await?;
     let server = server.start(&app);
     let settings = terminal::Settings::new(app.machine(), display, startup, client, app.loaded());
     match terminal::Terminal::start(settings).await {

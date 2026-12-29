@@ -152,16 +152,16 @@ async fn the_shutdown_does_not_wait_for_a_reload_that_waits_for_a_turn() {
         .unwrap();
 }
 
-/// Send a reload whose plugin load hangs, and then the two kinds of requests that wait for it: one for the plugins, and
-/// the first input of a session. The input goes to the empty session of `client`.
+/// Send a reload whose plugin load hangs, and then the first input of a session, which waits for it. A request for the
+/// plugins does not wait.
 async fn hanging_reload(place: &Place, client: &mut Client) {
     let session = client.call("session/new", settings(place)).await.unwrap()["sessionId"].clone();
     place.use_plugins(&["older", "stuck"]);
     client.request("profile/reload", json!({})).await;
     place.until_written("loading").await;
-    client.request("plugin/list", json!({})).await;
+    client.call("plugin/list", json!({})).await.unwrap();
     client.request("session/input", input_params(&session, "hi")).await;
-    // The server answers the later request of another session, so it has the two before it.
+    // The server answers the later request of another session, so it has the input before it.
     client.call("session/list", json!({})).await.unwrap();
 }
 

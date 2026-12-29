@@ -10,8 +10,6 @@ import type { InitializeResult } from "./InitializeResult.ts";
 import type { InputResult } from "./InputResult.ts";
 import type { ListCatalogResult } from "./ListCatalogResult.ts";
 import type { ListEventsResult } from "./ListEventsResult.ts";
-import type { ListJobsResult } from "./ListJobsResult.ts";
-import type { ListMcpServersResult } from "./ListMcpServersResult.ts";
 import type { ListPluginsResult } from "./ListPluginsResult.ts";
 import type { ListSessionsResult } from "./ListSessionsResult.ts";
 import type { LoginResult } from "./LoginResult.ts";
@@ -108,10 +106,10 @@ initialize: InitializeResult,
  */
 "auth/login": LoginResult, 
 /**
- * Ask a login in progress to stop. Its `auth/loginFinished` tells how it ended: a poll that got the approval
- * still saves the login.
+ * Ask a login of `auth/login` or `mcp/login` to stop. Its `auth/loginFinished` or `mcp/loginFinished` tells how it
+ * ended: a login that got its approval already still finishes.
  */
-"auth/cancelLogin": EmptyResult, 
+"login/cancel": EmptyResult, 
 /**
  * Remove what yuke stored for a provider: its login or its API key in `auth.json`, and the token of
  * `credential/update`. A login in progress of the provider ends first. yuke revokes no token at the provider.
@@ -126,10 +124,6 @@ initialize: InitializeResult,
  * List the providers and their models.
  */
 "catalog/list": ListCatalogResult, 
-/**
- * List the running background jobs of an open session.
- */
-"job/list": ListJobsResult, 
 /**
  * Stop a running background job, and wait for its end. The `job` update with the end comes before the answer. A
  * stopped job sends no report.
@@ -158,10 +152,6 @@ initialize: InitializeResult,
  */
 "extension/request": ExtensionResult, 
 /**
- * List the MCP servers of an open session.
- */
-"mcp/list": ListMcpServersResult, 
-/**
  * Start the login of an MCP server of a session. The MCP server must be in the state `needsLogin`. The result
  * holds the page where the user approves the login. A login in progress of the same MCP server ends as cancelled
  * first. The browser then goes to a listener of yuke on 127.0.0.1. yuke stores the tokens and sends
@@ -174,12 +164,6 @@ initialize: InitializeResult,
  * listener. An address that is not the redirect of the login is an error, and the login goes on to wait.
  */
 "mcp/completeLogin": EmptyResult, 
-/**
- * Ask a login of `mcp/login` to stop. Its `mcp/loginFinished` tells how it ended. A cancel ends only the wait for
- * the redirect. After the redirect came, the login finishes: yuke stores the tokens, and the outcome is
- * `succeeded`.
- */
-"mcp/cancelLogin": EmptyResult, 
 /**
  * Remove the stored login of a remote MCP server of a session. A login in progress of the MCP server ends first.
  * An MCP server that had a login stops, and it gets the state `needsLogin`. yuke revokes no token.

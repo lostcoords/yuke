@@ -241,7 +241,7 @@ async fn a_request_that_waits_holds_up_no_other_session_and_no_other_client() {
 
     let close = first.request("session/close", json!({ "sessionId": slow })).await;
     // A later request of the same session waits for its turn.
-    let queued = first.request("job/list", json!({ "sessionId": slow })).await;
+    let queued = first.request("session/get", json!({ "sessionId": slow })).await;
     let same_client = first.request("session/input", input_params(&other, "hi")).await;
     let before = first.until(is_idle).await;
     let other_client = second.call("session/list", json!({})).await;

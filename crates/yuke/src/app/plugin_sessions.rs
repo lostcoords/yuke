@@ -172,11 +172,6 @@ impl Sessions for PluginSessions {
         Ok(self.shared.complete_mcp_login(id, redirect_url)?)
     }
 
-    fn cancel_mcp_login(&self, id: LoginId) {
-        // The login ended, so it has nothing to stop.
-        _ = self.shared.cancel_mcp_login(id);
-    }
-
     async fn mcp_logout(&self, id: SessionId, server: String) -> Result<(), SessionsError> {
         Ok(self.service()?.mcp_logout(id, &server).await?)
     }

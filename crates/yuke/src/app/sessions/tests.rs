@@ -3,7 +3,7 @@ use yuke_ai::scripted::{ScriptedTransport, Stalled, overloaded_reply, text_reply
 use yuke_ai::transport::Transport;
 use yuke_js::ViewEvent;
 use yuke_protocol::{
-    EventNumber, Input, InputKind, InputSource, ListSessionsParams, LiveUpdate, ModelReference, NoticeParams,
+    EventNumber, Input, InputKind, InputSource, ListSessionsParams, LiveUpdate, ModelReference, ServerNotification,
     SessionEvent, SessionSettings, SessionUpdate,
 };
 
@@ -12,11 +12,11 @@ use crate::app::{App, Observer, RunMode, TokioTimer, open_store};
 use crate::testing::{CountedWaits, Place, with_key};
 use yuke_agent::StoreError;
 
-/// Drops each notice.
+/// Drops each notification.
 struct Silent;
 
 impl Observer for Silent {
-    fn notice(&self, _notice: NoticeParams) {}
+    fn notify(&self, _notification: ServerNotification) {}
 }
 
 async fn started(place: &Place) -> Rc<App> {
@@ -210,7 +210,7 @@ async fn after_the_shutdown_starts_no_session_opens() {
     let id = saved_session(&sessions, &place, None).await;
 
     sessions.close_all().await;
-    let closed = sessions.jobs(id);
+    let closed = sessions.live(id).map(drop);
     let create = sessions.create(settings(&place), None).await;
     let load = sessions.hold(id).await;
 
@@ -505,7 +505,7 @@ async fn a_session_with_a_running_job_waits_the_idle_minutes_then_stops_the_job(
     );
     // The shell of the job writes its pid after the turn can end.
     until("the job writes its pid", || pid.exists()).await;
-    assert_eq!(sessions.jobs(id).unwrap().len(), 1);
+    assert_eq!(sessions.live(id).unwrap().jobs().len(), 1);
     let process: u32 = std::fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
     tokio::time::pause();
 

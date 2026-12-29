@@ -2,7 +2,7 @@
 import type { LoginId } from "./LoginId.ts";
 
 /**
- * The params of `auth/cancelLogin`.
+ * The params of `login/cancel`.
  */
 export type CancelLoginParams = { 
 /**

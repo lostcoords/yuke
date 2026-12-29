@@ -123,20 +123,19 @@ fn job_runs(place: &Place) -> bool {
 
 /// The id of the one running job of `session`: the job of [`session_with_a_job`]. Its log file exists.
 async fn the_job(client: &mut Client, session: &Value) -> Value {
-    let listed = client.call("job/list", json!({ "sessionId": session })).await.unwrap();
-    let jobs = listed["jobs"].as_array().unwrap();
-    assert_eq!(jobs.len(), 1, "{listed}");
+    let jobs = client.load(session, all_events()).await.jobs;
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
     assert!(
         jobs[0]["command"].as_str().unwrap().ends_with(" && exec sleep 3600"),
-        "{listed}"
+        "{jobs:?}"
     );
     // The command is long, so its label is a shorter text.
     let shown = jobs[0]["label"].as_str().unwrap();
-    assert!(shown.starts_with("echo $$") && shown.ends_with("..."), "{listed}");
+    assert!(shown.starts_with("echo $$") && shown.ends_with("..."), "{jobs:?}");
     let id = jobs[0]["id"].as_str().unwrap();
     let log = PathBuf::from(jobs[0]["log"].as_str().unwrap());
-    assert_eq!(log.file_name().unwrap(), format!("{id}.log").as_str(), "{listed}");
-    assert!(log.exists(), "{listed}");
+    assert_eq!(log.file_name().unwrap(), format!("{id}.log").as_str(), "{jobs:?}");
+    assert!(log.exists(), "{jobs:?}");
     jobs[0]["id"].clone()
 }
 
@@ -162,9 +161,9 @@ async fn after_a_folder_change_the_tools_work_in_the_new_folder_and_stop_the_old
         .request("session/input", input_params(&session, "stop the job"))
         .await;
     client.until(is_idle).await;
-    let after = client.call("job/list", json!({ "sessionId": session })).await;
+    let after = client.load(&session, all_events()).await;
 
-    assert_eq!(after.unwrap(), json!({ "jobs": [] }));
+    assert_eq!(after.jobs, Vec::<Value>::new());
     assert!(!job_runs(&place));
     let last_request = transport.requests().pop().unwrap();
     assert!(
@@ -257,10 +256,8 @@ async fn a_session_cannot_stop_the_job_of_another_session() {
     let refused = client
         .call("job/stop", json!({ "sessionId": other, "jobId": job }))
         .await;
-    let listed = client.call("job/list", json!({ "sessionId": other })).await;
 
     assert_eq!(refused.unwrap_err()["code"], json!(ResponseError::JOB_NOT_FOUND));
-    assert_eq!(listed.unwrap(), json!({ "jobs": [] }));
     assert!(job_runs(&place));
     assert_eq!(the_job(&mut client, &owner).await, job);
     client.end().await;
@@ -322,14 +319,12 @@ async fn job_stop_of_a_slow_plugin_job_leaves_the_connection_free() {
         .request("job/stop", json!({ "sessionId": session, "jobId": "explorer" }))
         .await;
     // The server answers this request while the stop waits for the plugin.
-    let listed = client.request("job/list", json!({ "sessionId": session })).await;
-    let before = client.until(|message| message["id"] == json!(listed)).await;
+    let loaded = client.load(&session, all_events()).await;
     let after = client.until(|message| message["id"] == json!(stop)).await;
 
-    assert!(!before.iter().any(|message| message["id"] == json!(stop)), "{before:?}");
-    let jobs = &before.last().unwrap()["result"]["jobs"];
+    assert!(!loaded.messages.iter().any(|message| message["id"] == json!(stop)));
     assert_eq!(
-        (&jobs[0]["id"], &jobs[0]["kind"]),
+        (&loaded.jobs[0]["id"], &loaded.jobs[0]["kind"]),
         (&json!("explorer"), &json!("plugin"))
     );
     assert_eq!(after.iter().filter_map(label).collect::<Vec<_>>(), ["job", "response"]);
@@ -347,7 +342,7 @@ async fn a_reload_stops_a_plugin_job() {
 
     let id = client.request("profile/reload", json!({})).await;
     let reloaded = client.until(|message| message["id"] == json!(id)).await;
-    let listed = client.call("job/list", json!({ "sessionId": session })).await.unwrap();
+    let after = client.load(&session, all_events()).await;
 
     let ended = reloaded
         .iter()
@@ -357,7 +352,7 @@ async fn a_reload_stops_a_plugin_job() {
         ended.map(|job| (&job["id"], &job["state"])),
         Some((&json!("explorer"), &json!("stopped")))
     );
-    assert_eq!(listed["jobs"], json!([]));
+    assert_eq!(after.jobs, Vec::<Value>::new());
     client.end().await;
 }
 

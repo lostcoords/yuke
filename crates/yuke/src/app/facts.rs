@@ -6,8 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 use yuke_protocol::{
-    ExtensionEventParams, ExtensionRequestParams, InteractionId, Job, LoginFinishedParams, McpLoginFinishedParams,
-    NoticeParams, SessionId, SessionState,
+    ExtensionRequestParams, InteractionId, Job, NoticeParams, ServerNotification, SessionId, SessionState,
 };
 
 use tokio::sync::oneshot;
@@ -133,30 +132,14 @@ pub(super) struct Noticed {
 }
 
 impl Observer for Noticed {
-    fn notice(&self, notice: NoticeParams) {
-        self.facts.notice(&notice);
-        self.observer.notice(notice);
-    }
-
-    fn event(&self, event: ExtensionEventParams) {
-        self.observer.event(event);
-    }
-
-    fn login_finished(&self, params: LoginFinishedParams) {
-        self.observer.login_finished(params);
-    }
-
-    fn mcp_login_finished(&self, params: McpLoginFinishedParams) {
-        self.observer.mcp_login_finished(params);
-    }
-
-    fn catalog_changed(&self) {
-        self.facts.catalog_changed();
-        self.observer.catalog_changed();
-    }
-
-    fn profile_reloaded(&self) {
-        self.observer.profile_reloaded();
+    fn notify(&self, notification: ServerNotification) {
+        match &notification {
+            ServerNotification::Notice(notice) => self.facts.notice(notice),
+            ServerNotification::CatalogChanged(_) => self.facts.catalog_changed(),
+            // The listeners of the plugins hear no other one.
+            _ => {}
+        }
+        self.observer.notify(notification);
     }
 
     fn session_opened(&self, session: SessionId, parent: Option<SessionId>) {

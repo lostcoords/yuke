@@ -11,10 +11,10 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
 use yuke_engine::chain_text;
 use yuke_js::{Display, DisplayInput, Error, Interface, Interrupt, Options, Processes, Runtime, Sessions, Startup};
-use yuke_protocol::{NoticeLevel, NoticeParams};
+use yuke_protocol::{NoticeLevel, ServerNotification};
 
 use crate::app::{Loaded, Machine, Observer, ServerOnly, failures_notice, host_notice, report};
-use crate::rpc::local::{Client, ClientEnd};
+use crate::rpc::{Client, ClientEnd};
 
 /// What the thread needs.
 pub(super) struct Settings {
@@ -232,9 +232,11 @@ struct Local {
 }
 
 impl Observer for Local {
-    fn notice(&self, notice: NoticeParams) {
-        self.client.tell(notice.clone());
-        self.display.send(DisplayInput::Notice(notice));
+    fn notify(&self, notification: ServerNotification) {
+        if let ServerNotification::Notice(notice) = notification {
+            self.client.tell(notice.clone());
+            self.display.send(DisplayInput::Notice(notice));
+        }
     }
 }
 

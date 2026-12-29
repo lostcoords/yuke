@@ -66,13 +66,14 @@ pub enum DraftDiscardReason {
 
 /// Whether a session is open in the server, and whether a turn runs in it. A `state` update with `closed` is the last
 /// update of a session until it opens again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum SessionState {
     /// The session is not open in this server.
     Closed,
     /// The session is open, and no turn runs.
+    #[default]
     Idle,
     /// A turn runs.
     Running,
@@ -148,7 +149,7 @@ pub struct SessionOpened {
 }
 
 /// A `state` update: the session starts or ends a turn.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct StateUpdate {

@@ -130,11 +130,11 @@ impl Writer {
         }
     }
 
-    /// Wait until the connection ends.
+    /// Wait until a stream ends. A client in this process ends with its last message, so its end loses none.
     pub(super) async fn closed(&self) {
         match self {
             Writer::Stream { sender, .. } => sender.closed().await,
-            Writer::Local(sender) => sender.closed().await,
+            Writer::Local(_) => std::future::pending().await,
         }
     }
 }

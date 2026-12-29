@@ -617,7 +617,6 @@ declare module "yuke:internal/native" {
     readonly mcpCompleteLogin: (request: readonly [id: LoginId, redirectUrl: string]) => Promise<void>;
     readonly pluginsCheck: (params: CheckPluginsParams) => Operation<CheckPluginsResult>;
     readonly pluginsFind: (params: FindPluginsParams) => Operation<FindPluginsResult>;
-    readonly mcpCancelLogin: (id: LoginId) => void;
     readonly pluginsApply: (params: ApplyPluginsParams) => Promise<null>;
     readonly catalogList: (all: boolean) => Promise<ListCatalogResult>;
     /** Send a request to the server part of a plugin. The cancel aborts its handler. */
@@ -626,7 +625,7 @@ declare module "yuke:internal/native" {
     readonly authLogin: (provider: string) => Promise<LoginResult>;
     readonly authWaitForLogin: (id: LoginId) => Promise<LoginOutcome>;
     readonly authSetApiKey: (params: SetApiKeyParams) => Promise<void>;
-    readonly authCancelLogin: (id: LoginId) => void;
+    readonly cancelLogin: (id: LoginId) => void;
     readonly authLogout: (provider: string) => Promise<void>;
   }
   /** The functions of the server parts: they call the app. */

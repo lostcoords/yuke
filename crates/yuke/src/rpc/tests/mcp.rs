@@ -8,7 +8,7 @@ pub(super) fn mcp_state(message: &Value, name: &str, state: &str) -> bool {
 }
 
 // A server of the user config starts with the session: its state reaches the client, its tool reaches the model, and
-// `mcp/list` and a load give its state.
+// a load gives its state.
 #[tokio::test(flavor = "local")]
 async fn a_user_mcp_server_gives_its_tool_to_the_model_and_its_state_to_the_client() {
     let place = Place::new(
@@ -37,26 +37,20 @@ async fn a_user_mcp_server_gives_its_tool_to_the_model_and_its_state_to_the_clie
     };
     client.request("session/input", input_params(&session, "ping it")).await;
     client.until(is_idle).await;
-    let listed = client.call("mcp/list", json!({ "sessionId": session })).await.unwrap();
     let loaded = client.load(&session, all_events()).await;
 
-    let servers = json!([
-        { "name": "off", "source": "user", "state": { "kind": "disabled" } },
-        { "name": "sh", "source": "user", "state": { "kind": "connected", "tools": 1 } },
-    ]);
-    assert_eq!(listed, json!({ "servers": servers }));
     let replayed: Vec<Value> = loaded
         .messages
         .iter()
         .map(|message| &message["params"]["update"])
         .filter(|update| update["kind"] == "mcpServer")
-        .map(|update| json!({ "name": update["name"], "state": update["state"] }))
+        .map(|update| json!({ "name": update["name"], "source": update["source"], "state": update["state"] }))
         .collect();
     assert_eq!(
         replayed,
         [
-            json!({ "name": "off", "state": { "kind": "disabled" } }),
-            json!({ "name": "sh", "state": { "kind": "connected", "tools": 1 } }),
+            json!({ "name": "off", "source": "user", "state": { "kind": "disabled" } }),
+            json!({ "name": "sh", "source": "user", "state": { "kind": "connected", "tools": 1 } }),
         ]
     );
     assert!(
@@ -177,12 +171,14 @@ async fn a_no_leaves_a_project_mcp_server_untrusted_and_the_next_session_asks_ag
         .call("interaction/respond", answer(&session, &question, false))
         .await
         .unwrap();
-    let listed = client.call("mcp/list", json!({ "sessionId": session })).await.unwrap();
+    let loaded = client.load(&session, all_events()).await;
     let (_next, asked_again) = opened_with_question(&mut client, &place).await;
 
-    assert_eq!(
-        listed,
-        json!({ "servers": [{ "name": "proj", "source": "project", "state": { "kind": "untrusted" } }] })
+    assert!(
+        loaded
+            .messages
+            .iter()
+            .any(|message| mcp_state(message, "proj", "untrusted"))
     );
     let text = asked_again["request"]["questions"][0]["question"].as_str().unwrap();
     assert!(text.starts_with("Start the MCP servers of this project?\n"), "{text}");

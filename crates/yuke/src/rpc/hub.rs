@@ -10,9 +10,8 @@ use tokio::task::{JoinHandle, JoinSet};
 use yuke_agent::EventPage;
 use yuke_js::{ViewEvent, ViewSink};
 use yuke_protocol::{
-    CancelRequestParams, EmptyParams, ExtensionEventParams, ExtensionRequestParams, ExtensionTakenParams, LiveUpdate,
-    LoginFinishedParams, McpLoginFinishedParams, NoticeParams, RequestId, Response, ResponseOutcome,
-    ServeExtensionsParams, ServerNotification, ServerRequest, SessionId, SessionState, SessionUpdate,
+    CancelRequestParams, ExtensionRequestParams, ExtensionTakenParams, LiveUpdate, RequestId, Response,
+    ResponseOutcome, ServeExtensionsParams, ServerNotification, ServerRequest, SessionId, SessionState, SessionUpdate,
     SessionUpdateParams, StateUpdate,
 };
 
@@ -30,7 +29,7 @@ pub(super) struct ClientId(u64);
 /// - A notice or an event of a session goes to its subscribers, to the clients that open it now, and to the subscribers
 ///   of the session that it works for. No other client gets it.
 /// - A notice or an event of the whole process goes to every client after its `initialize`.
-/// - A notice that no client gets goes to stderr.
+/// - A notice that no client gets goes to stderr, unless the hub has a host.
 pub(super) struct Hub {
     /// The hub itself, for the sinks and the tasks.
     this: Weak<Hub>,
@@ -38,6 +37,8 @@ pub(super) struct Hub {
     /// The sessions of the app after its start. The first client comes before the app, so it gets the notices of the
     /// start.
     sessions: OnceCell<Weak<SessionService>>,
+    /// The host of a client in this process. It gets each notification too, and it shows each notice.
+    host: Option<Rc<dyn Observer>>,
 }
 
 #[derive(Default)]
@@ -95,11 +96,12 @@ impl Drop for Loading<'_> {
 }
 
 impl Hub {
-    pub(super) fn new() -> Rc<Hub> {
+    pub(super) fn new(host: Option<Rc<dyn Observer>>) -> Rc<Hub> {
         Rc::new_cyclic(|this| Hub {
             this: this.clone(),
             state: RefCell::default(),
             sessions: OnceCell::new(),
+            host,
         })
     }
 
@@ -444,39 +446,41 @@ impl Hub {
     fn sink(&self, client: ClientId, session: SessionId) -> Option<ViewSink> {
         let writer = self.state.borrow().clients.get(&client)?.writer.clone();
         let hub = self.this.clone();
-        let send = move |update: SessionUpdate| {
-            let params = SessionUpdateParams {
-                session_id: session,
-                update,
+        Some(Rc::new(move |event| {
+            let send = |update: SessionUpdate| {
+                let params = SessionUpdateParams {
+                    session_id: session,
+                    update,
+                };
+                writer.send(ServerMessage::Notification(ServerNotification::SessionUpdate(
+                    Box::new(params),
+                )));
             };
-            writer.send(ServerMessage::Notification(ServerNotification::SessionUpdate(
-                Box::new(params),
-            )));
-        };
-        let snapshots = self.state.borrow().clients.get(&client)?.writer.clone();
-        Some(Rc::new(move |event| match event {
-            ViewEvent::Snapshot(snapshot) => snapshots.send(ServerMessage::Snapshot(session, snapshot.updates)),
-            ViewEvent::Update(update) => send(update),
-            ViewEvent::Closed => {
-                send(SessionUpdate::Live(LiveUpdate::State(StateUpdate {
-                    state: SessionState::Closed,
-                    started_at: None,
-                })));
-                if let Some(hub) = hub.upgrade() {
-                    drop(hub.forget(client, session));
+            match event {
+                ViewEvent::Snapshot(snapshot) => writer.send(ServerMessage::Snapshot(session, snapshot.updates)),
+                ViewEvent::Update(update) => send(update),
+                ViewEvent::Closed => {
+                    send(SessionUpdate::Live(LiveUpdate::State(StateUpdate {
+                        state: SessionState::Closed,
+                        started_at: None,
+                    })));
+                    if let Some(hub) = hub.upgrade() {
+                        drop(hub.forget(client, session));
+                    }
                 }
             }
         }))
     }
 
-    /// Send `notice` to its clients. Return whether a client got it.
-    pub(super) fn tell(&self, notice: NoticeParams) -> bool {
-        self.send(notice.session_id, &ServerNotification::Notice(notice))
-    }
-
-    /// Send `notification` to the clients of `session`, or to every client for the whole process. Return whether a client
-    /// got it.
-    fn send(&self, session: Option<SessionId>, notification: &ServerNotification) -> bool {
+    /// Send `notification` to the clients of its session, or to every client for the whole process. Return whether a
+    /// client got it.
+    fn send(&self, notification: &ServerNotification) -> bool {
+        let session = match notification {
+            ServerNotification::Notice(notice) => notice.session_id,
+            ServerNotification::ExtensionEvent(event) => event.session_id,
+            // The end of a login goes to every client, also the end of a login that names a session.
+            _ => None,
+        };
         let parent = session.and_then(|session| self.sessions().ok()?.parent(session));
         let gets = |client: &&Client| match session {
             None => client.initialized,
@@ -497,32 +501,16 @@ impl Hub {
 }
 
 impl Observer for Hub {
-    fn notice(&self, notice: NoticeParams) {
-        let text = format!("{}: {}", notice.source, notice.text);
-        if !self.tell(notice) {
-            warn(&text);
+    fn notify(&self, notification: ServerNotification) {
+        let sent = self.send(&notification);
+        match (&self.host, notification) {
+            (Some(host), notification) => host.notify(notification),
+            (None, ServerNotification::Notice(notice)) if !sent => {
+                warn(&format!("{}: {}", notice.source, notice.text));
+            }
+            // An event is transient, so without a client it goes nowhere.
+            _ => {}
         }
-    }
-
-    fn event(&self, event: ExtensionEventParams) {
-        // An event is transient, so without a client it goes nowhere.
-        self.send(event.session_id, &ServerNotification::ExtensionEvent(event));
-    }
-
-    fn login_finished(&self, params: LoginFinishedParams) {
-        self.send(None, &ServerNotification::LoginFinished(params));
-    }
-
-    fn mcp_login_finished(&self, params: McpLoginFinishedParams) {
-        self.send(None, &ServerNotification::McpLoginFinished(params));
-    }
-
-    fn catalog_changed(&self) {
-        self.send(None, &ServerNotification::CatalogChanged(EmptyParams {}));
-    }
-
-    fn profile_reloaded(&self) {
-        self.send(None, &ServerNotification::ProfileReloaded(EmptyParams {}));
     }
 
     fn session_opened(&self, session: SessionId, parent: Option<SessionId>) {

@@ -6,7 +6,7 @@ use yuke_js::Fact;
 use yuke_protocol::{
     BackgroundUpdate, CommitEvent, EventNumber, ExtensionState, InputAccepted, InputRemoved, InteractionClosed,
     InteractionId, InteractionRequested, Job, JobState, JobUpdate, LiveUpdate, McpServer, SessionEvent, SessionId,
-    SessionOpened, SessionSettings, SessionSnapshot, SessionState, SessionUpdate, StateUpdate, StoredEvent,
+    SessionOpened, SessionSettings, SessionSnapshot, SessionUpdate, StateUpdate, StoredEvent,
 };
 
 use crate::app::Unsaved;
@@ -19,9 +19,8 @@ pub(super) struct Mirror {
     /// The number of the last saved event that came.
     pub(super) last: Option<EventNumber>,
     settings: Option<SessionSettings>,
-    running: bool,
-    /// The start of the running turn.
-    started_at: Option<u64>,
+    /// Whether a turn runs, and its start.
+    pub(super) state: StateUpdate,
     /// The work of the running turn that no event holds yet.
     unsaved: Unsaved,
     /// The pending inputs in the order of their acceptance.
@@ -63,10 +62,7 @@ impl Mirror {
         match live {
             LiveUpdate::Opened(SessionOpened { parent }) => self.parent = *parent,
             LiveUpdate::Settings(settings) => self.settings = Some(settings.clone()),
-            LiveUpdate::State(StateUpdate { state, started_at }) => {
-                self.running = *state == SessionState::Running;
-                self.started_at = *started_at;
-            }
+            LiveUpdate::State(state) => self.state.clone_from(state),
             LiveUpdate::InputAccepted(accepted) => self.pending.push(accepted.clone()),
             LiveUpdate::InputRemoved(InputRemoved { input_id }) => {
                 self.pending.retain(|pending| pending.input_id != *input_id);
@@ -111,14 +107,6 @@ impl Mirror {
         }
     }
 
-    fn state(&self) -> SessionState {
-        if self.running {
-            SessionState::Running
-        } else {
-            SessionState::Idle
-        }
-    }
-
     /// The snapshot of the session now with the saved events `events`, as the server gives one.
     pub(super) fn snapshot(&self, events: Vec<StoredEvent>) -> SessionSnapshot {
         let mut live = vec![LiveUpdate::Opened(SessionOpened { parent: self.parent })];
@@ -126,10 +114,7 @@ impl Mirror {
         let mut updates: Vec<SessionUpdate> = live.into_iter().map(SessionUpdate::Live).collect();
         updates.extend(events.into_iter().map(SessionUpdate::Saved));
 
-        let mut live = vec![LiveUpdate::State(StateUpdate {
-            state: self.state(),
-            started_at: self.started_at,
-        })];
+        let mut live = vec![LiveUpdate::State(self.state.clone())];
         live.extend(self.pending.iter().cloned().map(LiveUpdate::InputAccepted));
         live.extend(self.jobs.iter().cloned().map(|job| LiveUpdate::Job(JobUpdate { job })));
         if self.background {
@@ -154,7 +139,7 @@ impl Mirror {
         Fact::Opened {
             session_id: session,
             parent: self.parent,
-            state: self.state(),
+            state: self.state.state,
             jobs: self.jobs.clone(),
             interactions: self.questions.keys().copied().collect(),
         }

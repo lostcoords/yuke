@@ -339,10 +339,6 @@ impl Sessions for Scripted {
         }
         Ok(())
     }
-    fn cancel_mcp_login(&self, id: LoginId) {
-        self.record(format!("cancel mcp login {}", id.0));
-        self.login_end.notify_one();
-    }
     async fn mcp_logout(&self, id: SessionId, server: String) -> Result<(), SessionsError> {
         self.record(format!("mcp logout {id} {server}"));
         Ok(())
@@ -823,7 +819,7 @@ async fn an_mcp_login_reaches_the_app_with_its_page_its_completion_its_cancel_an
             format!("mcp login {id} linear"),
             "complete mcp login 8 bad".to_owned(),
             "complete mcp login 8 http://127.0.0.1:1/callback?code=c".to_owned(),
-            "cancel mcp login 8".to_owned(),
+            "cancel login 8".to_owned(),
             "wait for login 8".to_owned(),
             format!("mcp logout {id} linear"),
         ]

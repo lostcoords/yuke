@@ -110,7 +110,7 @@ async fn a_cancelled_plugin_request_sends_a_cancel_and_drops_the_late_answer() {
     }
     let late = json!({ "jsonrpc": "2.0", "id": request["id"], "result": { "title": "too late" } });
     client.write(&late.to_string()).await;
-    let id = client.request("job/list", json!({ "sessionId": session })).await;
+    let id = client.request("session/get", json!({ "sessionId": session })).await;
     let after = client.until(|message| is_response(message, id)).await;
 
     let cancels: Vec<&Value> = ended
@@ -120,7 +120,6 @@ async fn a_cancelled_plugin_request_sends_a_cancel_and_drops_the_late_answer() {
     assert_eq!(cancels.len(), 1, "{ended:?}");
     assert_eq!(cancels[0]["params"], json!({ "requestId": request["id"] }));
     assert_eq!(after.len(), 1, "{after:?}");
-    assert_eq!(after[0]["result"], json!({ "jobs": [] }));
     // The cancelled turn sends no second model request.
     assert_eq!(transport.requests().len(), 1);
     client.end().await;
@@ -336,7 +335,7 @@ async fn a_wait_for_idle_answers_after_the_turn_of_an_earlier_input_and_holds_up
     // Both requests go out before the answer of the first one.
     client.request("session/input", input_params(&session, "hi")).await;
     let wait = client.request("session/waitForIdle", params.clone()).await;
-    let later = client.request("job/list", params.clone()).await;
+    let later = client.request("session/get", params.clone()).await;
     let before = client.until(|message| is_response(message, later)).await;
     std::fs::write(place.work.join("go"), "").unwrap();
     let after = client.until(|message| is_response(message, wait)).await;

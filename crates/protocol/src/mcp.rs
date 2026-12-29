@@ -53,15 +53,6 @@ pub struct McpServer {
     pub state: McpServerState,
 }
 
-/// The result of `mcp/list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct ListMcpServersResult {
-    /// The MCP servers of the session, in config order.
-    pub servers: Vec<McpServer>,
-}
-
 /// The params of `mcp/login`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -69,7 +60,7 @@ pub struct ListMcpServersResult {
 pub struct McpLoginParams {
     /// The open session.
     pub session_id: SessionId,
-    /// The name of an MCP server of the session, as `mcp/list` gives it. The server is in the state `needsLogin`.
+    /// The name of an MCP server of the session, as its `mcpServer` update gives it. The server is in the state `needsLogin`.
     pub server: String,
 }
 
@@ -102,7 +93,7 @@ pub struct McpCompleteLoginParams {
 pub struct McpLogoutParams {
     /// The open session.
     pub session_id: SessionId,
-    /// The name of a remote MCP server of the session, as `mcp/list` gives it.
+    /// The name of a remote MCP server of the session, as its `mcpServer` update gives it.
     pub server: String,
 }
 

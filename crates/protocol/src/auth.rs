@@ -59,7 +59,7 @@ impl fmt::Debug for SetApiKeyParams {
     }
 }
 
-/// The params of `auth/cancelLogin`.
+/// The params of `login/cancel`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]

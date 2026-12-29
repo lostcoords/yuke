@@ -163,7 +163,7 @@ fn type_reload(display: &Display, argument: &str) {
 
 /// Load the plugins of `interface` again, as `/reload` does.
 async fn reload(interface: &Running) {
-    interface.app.reload(&CancellationToken::new(), || {}).await.unwrap();
+    interface.app.reload(&CancellationToken::new()).await.unwrap();
 }
 
 /// A test plugin whose root view draws the newest notice on the first row and the root below it. The views of yuke

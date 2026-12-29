@@ -1,7 +1,7 @@
 //! The client of the terminal interface on the server of another process: the connection of `yuke --connect`.
 
 use yuke_js::{Sessions, ViewEvent};
-use yuke_protocol::{LiveUpdate, ModelUpdate, NoticeParams, PluginLoad, SessionUpdate};
+use yuke_protocol::{LiveUpdate, ModelUpdate, PluginLoad, ServerNotification, SessionUpdate};
 
 use super::*;
 use crate::rpc::client::Client as LocalClient;
@@ -15,12 +15,12 @@ struct Host {
 }
 
 impl Observer for Host {
-    fn notice(&self, notice: NoticeParams) {
-        self.notices.borrow_mut().push(notice.text);
-    }
-
-    fn profile_reloaded(&self) {
-        self.reloads.set(self.reloads.get() + 1);
+    fn notify(&self, notification: ServerNotification) {
+        match notification {
+            ServerNotification::Notice(notice) => self.notices.borrow_mut().push(notice.text),
+            ServerNotification::ProfileReloaded(_) => self.reloads.set(self.reloads.get() + 1),
+            _ => {}
+        }
     }
 }
 

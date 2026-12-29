@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 use yuke_protocol::{
     ClientRequest, EmptyParams, GetSessionParams, Implementation, InitializeParams, JsonRpc, ListPluginsResult,
     ListSessionsParams, LiveUpdate, Notification, PROTOCOL_VERSION, Request, RequestId, Response, ResponseOutcome,
-    ServerNotification, ServerRequest, ServerResult, SessionId, SessionUpdate, SessionUpdateParams,
+    ServerNotification, ServerResult, SessionId, SessionUpdate, SessionUpdateParams,
 };
 
 use super::client::ClientEnd;
@@ -159,7 +159,7 @@ impl Connection {
         }
     }
 
-    /// Join the connection to a client. `host` gets each notice, and each reload of the profile.
+    /// Join the connection to a client. `host` gets each notification too, but no update of a session.
     pub(crate) fn start(self, host: Rc<dyn Observer>) -> (ClientEnd, Remote) {
         let (to_server, requests) = mpsc::unbounded_channel();
         let (to_client, messages) = mpsc::unbounded_channel();
@@ -367,13 +367,6 @@ impl Reader {
             }
             return;
         }
-        if value.get("id").is_some() {
-            // The client answers no request, and it knows each one that the server sends.
-            if let Ok(request) = serde_json::from_value::<Request<ServerRequest>>(value) {
-                self.send(ServerMessage::Request(request.id, request.call));
-            }
-            return;
-        }
         match serde_json::from_value::<Notification<ServerNotification>>(value) {
             Ok(notification) => self.notification(notification.message),
             Err(error) => warn(&format!("a notification of the server does not read: {error}")),
@@ -416,16 +409,12 @@ impl Reader {
     }
 
     fn notification(&mut self, notification: ServerNotification) {
-        match notification {
-            ServerNotification::SessionUpdate(params) => {
-                let SessionUpdateParams { session_id, update } = *params;
-                self.update(session_id, update);
-                return;
-            }
-            ServerNotification::Notice(ref notice) => self.host.notice(notice.clone()),
-            ServerNotification::ProfileReloaded(EmptyParams {}) => self.host.profile_reloaded(),
-            _ => {}
+        if let ServerNotification::SessionUpdate(params) = notification {
+            let SessionUpdateParams { session_id, update } = *params;
+            self.update(session_id, update);
+            return;
         }
+        self.host.notify(notification.clone());
         self.send(ServerMessage::Notification(notification));
     }
 

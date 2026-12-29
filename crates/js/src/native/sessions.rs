@@ -329,13 +329,8 @@ fn add_calls<'js>(ctx: &Ctx<'js>, object: &Object<'js>, sessions: &Rc<dyn Sessio
     )?;
     let calls = Rc::clone(sessions);
     object.set(
-        "authCancelLogin",
+        "cancelLogin",
         Function::new(ctx.clone(), move |id: Json<LoginId>| calls.cancel_login(id.0))?,
-    )?;
-    let calls = Rc::clone(sessions);
-    object.set(
-        "mcpCancelLogin",
-        Function::new(ctx.clone(), move |id: Json<LoginId>| calls.cancel_mcp_login(id.0))?,
     )?;
     let calls = Rc::clone(sessions);
     object.set(

@@ -10,6 +10,6 @@ export type McpLoginParams = {
  */
 sessionId: SessionId, 
 /**
- * The name of an MCP server of the session, as `mcp/list` gives it. The server is in the state `needsLogin`.
+ * The name of an MCP server of the session, as its `mcpServer` update gives it. The server is in the state `needsLogin`.
  */
 server: string, };

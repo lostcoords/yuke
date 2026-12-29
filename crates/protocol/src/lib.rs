@@ -29,19 +29,18 @@ pub use interaction::{
     InteractionRequest, InteractionRespondParams, InteractionResponse, Question, QuestionAnswer, QuestionOption,
 };
 pub use mcp::{
-    ListMcpServersResult, McpCompleteLoginParams, McpLoginFinishedParams, McpLoginParams, McpLoginResult,
-    McpLogoutParams, McpServer, McpServerSource, McpServerState,
+    McpCompleteLoginParams, McpLoginFinishedParams, McpLoginParams, McpLoginResult, McpLogoutParams, McpServer,
+    McpServerSource, McpServerState,
 };
 pub use message::{
     CancelRequestParams, ClientNotification, ClientRequest, EmptyParams, EmptyResult, ExtensionEventParams,
     ExtensionRequestParams, ExtensionResult, ExtensionTakenParams, ForkSessionParams, GetBlobParams, GetBlobResult,
     GetSessionParams, Implementation, InitializeParams, InitializeResult, InputParams, InputResult, Job, JobKind,
-    JobState, JsonRpc, ListEventsParams, ListEventsResult, ListJobsResult, ListSessionsParams, ListSessionsResult,
-    LoadHistory, LoadSessionParams, NewSessionParams, NoticeLevel, NoticeParams, Notification, PROTOCOL_VERSION,
-    PutBlobParams, RemoveInputParams, RemoveInputResult, RemoveSessionParams, RenameSessionParams, Request,
-    RequestExtensionParams, RequestId, Response, ResponseError, ResponseOutcome, ServeExtensionsParams,
-    ServerNotification, ServerRequest, ServerResult, SessionParams, SessionResult, SetSettingsParams, StopJobParams,
-    UpdateCredentialParams,
+    JobState, JsonRpc, ListEventsParams, ListEventsResult, ListSessionsParams, ListSessionsResult, LoadHistory,
+    LoadSessionParams, NewSessionParams, NoticeLevel, NoticeParams, Notification, PROTOCOL_VERSION, PutBlobParams,
+    RemoveInputParams, RemoveInputResult, RemoveSessionParams, RenameSessionParams, Request, RequestExtensionParams,
+    RequestId, Response, ResponseError, ResponseOutcome, ServeExtensionsParams, ServerNotification, ServerRequest,
+    ServerResult, SessionParams, SessionResult, SetSettingsParams, StopJobParams, UpdateCredentialParams,
 };
 pub use plugin::{
     AddPluginsParams, AddPluginsResult, AddedPlugin, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult,

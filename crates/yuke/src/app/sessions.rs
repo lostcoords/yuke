@@ -14,9 +14,9 @@ use yuke_agent::{EventPage, ListPosition, Session};
 use yuke_engine::{CancellationToken, chain_text};
 use yuke_js::{ExtensionAnswer, FactSink, Handle, ViewSink};
 use yuke_protocol::{
-    EventNumber, Input, InputId, InteractionId, InteractionResponse, Job, JobId, ListSessionsParams,
-    ListSessionsResult, LoginOutcome, McpLoginResult, NoticeLevel, RequestExtensionParams, SessionId, SessionRow,
-    SessionSettings, SessionState, SessionSummary, SessionTitle, StoredEvent,
+    EventNumber, Input, InputId, InteractionId, InteractionResponse, JobId, ListSessionsParams, ListSessionsResult,
+    LoginOutcome, McpLoginResult, NoticeLevel, RequestExtensionParams, SessionId, SessionRow, SessionSettings,
+    SessionState, SessionSummary, SessionTitle, StoredEvent,
 };
 
 use super::facts::Watch;
@@ -795,15 +795,6 @@ impl SessionService {
         self.live(id)?.set_settings(settings).await
     }
 
-    /// The running background jobs of session `id`, oldest first.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AppError::NotOpen`].
-    pub(crate) fn jobs(&self, id: SessionId) -> Result<Vec<Job>, AppError> {
-        Ok(self.live(id)?.jobs())
-    }
-
     /// Stop the job `job_id` of session `id`, and wait for its end. The `job` update with the end comes first.
     ///
     /// # Errors
@@ -816,15 +807,6 @@ impl SessionService {
         } else {
             Err(AppError::NoJob(job_id.clone()))
         }
-    }
-
-    /// The MCP servers of session `id` and their states, in config order.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AppError::NotOpen`].
-    pub(crate) fn mcp_servers(&self, id: SessionId) -> Result<Vec<yuke_protocol::McpServer>, AppError> {
-        Ok(self.live(id)?.mcp_servers())
     }
 
     /// Start the login of the MCP server `server` of session `id`, and give its page and a receiver of its end. See

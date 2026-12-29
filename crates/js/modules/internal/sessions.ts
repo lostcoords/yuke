@@ -398,10 +398,11 @@ export interface PluginManager {
 const natives = clientSessions;
 
 /**
- * Call `cancel` when `signal` aborts, or at once when it aborted already. Give the memoized wait for the end of the
- * login `loginId`. The ids of the logins of providers and of MCP servers come from one counter, so one wait serves both.
+ * Cancel the login `loginId` when `signal` aborts, or at once when it aborted already. Give the memoized wait for its end.
+ * The ids of the logins of providers and of MCP servers come from one counter, so one cancel and one wait serve both.
  */
-function watchLogin(signal: AbortSignal | undefined, loginId: number, cancel: () => void): () => Promise<LoginOutcome> {
+function watchLogin(signal: AbortSignal | undefined, loginId: number): () => Promise<LoginOutcome> {
+  const cancel = () => natives.cancelLogin(loginId);
   if (signal?.aborted) cancel();
   else signal?.addEventListener("abort", cancel, { once: true });
   let end: Promise<LoginOutcome> | undefined;
@@ -420,7 +421,7 @@ export const auth: Auth = {
     return {
       verificationUrl: started.verificationUrl,
       userCode: started.userCode,
-      waitForEnd: watchLogin(signal, started.loginId, () => natives.authCancelLogin(started.loginId)),
+      waitForEnd: watchLogin(signal, started.loginId),
     };
   },
   setApiKey: (provider, apiKey) => natives.authSetApiKey({ provider, apiKey }),
@@ -436,7 +437,7 @@ export const mcp: McpLogins = {
     return {
       url: started.url,
       complete: (redirectUrl) => natives.mcpCompleteLogin([started.loginId, redirectUrl]),
-      waitForEnd: watchLogin(signal, started.loginId, () => natives.mcpCancelLogin(started.loginId)),
+      waitForEnd: watchLogin(signal, started.loginId),
     };
   },
   logout: (sessionId, server) => natives.mcpLogout([sessionId, server]),

@@ -10,6 +10,6 @@ export type McpLogoutParams = {
  */
 sessionId: SessionId, 
 /**
- * The name of a remote MCP server of the session, as `mcp/list` gives it.
+ * The name of a remote MCP server of the session, as its `mcpServer` update gives it.
  */
 server: string, };

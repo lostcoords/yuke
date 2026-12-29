@@ -1,6 +1,6 @@
-//! The core that the modes of yuke share: the store, the JavaScript runtime, the jobs, and the open sessions. `yuke -p`
-//! and `yuke --rpc` drive their sessions through an [`App`]. The views of a session give its updates, and an [`Observer`]
-//! gets the rest.
+//! The core that the modes of yuke share: the store, the JavaScript runtime, the jobs, and the open sessions. `yuke -p`,
+//! `yuke --rpc`, and the terminal interface drive their sessions through an [`App`]. The views of a session give its
+//! updates, and an [`Observer`] gets the rest.
 
 mod catalog;
 mod facts;
@@ -36,12 +36,12 @@ use yuke_engine::{CancellationToken, CredentialSource, ModelAccess, Timer, chain
 use yuke_js::{Options, PluginCode, PluginFailure, Processes, Report, Runtime, ServerLoad, ServerParts};
 use yuke_mcp::{LoginError, PendingLogin, Servers};
 use yuke_protocol::{
-    AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult,
-    ExtensionEventParams, ExtensionRequestParams, FailedPlugin, FindPluginsParams, FindPluginsResult, InteractionId,
-    JobId, ListCatalogResult, ListPluginsResult, LoginFinishedParams, LoginId, LoginOutcome, LoginResult,
+    AddPluginsParams, AddPluginsResult, ApplyPluginsParams, CheckPluginsParams, CheckPluginsResult, EmptyParams,
+    ExtensionRequestParams, FailedPlugin, FindPluginsParams, FindPluginsResult, InteractionId, JobId,
+    ListCatalogResult, ListPluginsResult, LoginFinishedParams, LoginId, LoginOutcome, LoginResult,
     McpLoginFinishedParams, McpLoginResult, ModelReference, NoticeLevel, NoticeParams, ProviderCredential,
-    ProviderState, ResponseError, SessionEvent, SessionId, SessionSettings, StoredEvent, SyncPluginsResult,
-    UpdateCredentialParams,
+    ProviderState, ResponseError, ServerNotification, SessionEvent, SessionId, SessionSettings, StoredEvent,
+    SyncPluginsResult, UpdateCredentialParams,
 };
 use yuke_store::FileStore;
 
@@ -100,7 +100,8 @@ pub(crate) struct Machine {
     pub(crate) test: Option<TestSetup>,
 }
 
-/// How the app runs: as a server that clients come to (`yuke --rpc`), or for one task with no client (`yuke -p`).
+/// How the app runs: as a server that clients come to (`yuke --rpc` and the terminal interface), or for one task with no
+/// client (`yuke -p`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RunMode {
     /// A background job runs until it ends, until a stop, or until the close of its session. A question waits for an
@@ -113,23 +114,14 @@ pub(crate) enum RunMode {
 /// Receives what the app tells outside the updates of a session, which go to the views of [`SessionService`]. It also
 /// sends the requests of the plugins to their clients. A call must not block, because a turn can wait for it.
 pub(crate) trait Observer {
+    /// Receive `notification` for the clients: a notice, an event of a plugin, the end of a login, or a change of the
+    /// catalog or of the profile.
+    fn notify(&self, notification: ServerNotification);
+
     /// Receive a notice of yuke or of a plugin.
-    fn notice(&self, notice: NoticeParams);
-
-    /// Receive an event of a plugin for the clients.
-    fn event(&self, _event: ExtensionEventParams) {}
-
-    /// Receive the end of a login of `auth/login`.
-    fn login_finished(&self, _params: LoginFinishedParams) {}
-
-    /// Receive the end of a login of `mcp/login`.
-    fn mcp_login_finished(&self, _params: McpLoginFinishedParams) {}
-
-    /// The providers that are ready changed, so the catalog can list other models.
-    fn catalog_changed(&self) {}
-
-    /// A reload replaced the providers and the server parts of the plugins.
-    fn profile_reloaded(&self) {}
+    fn notice(&self, notice: NoticeParams) {
+        self.notify(ServerNotification::Notice(notice));
+    }
 
     /// The session `session` is open now, and no update of it went out. `parent` is the session that it works for.
     fn session_opened(&self, _session: SessionId, _parent: Option<SessionId>) {}
@@ -288,6 +280,11 @@ impl Shared {
         self.observer.notice(host_notice(None, NoticeLevel::Warn, text));
     }
 
+    /// Tell the clients that the ready providers changed, so the catalog can list other models.
+    fn catalog_changed(&self) {
+        self.observer.notify(ServerNotification::CatalogChanged(EmptyParams {}));
+    }
+
     /// The providers now.
     fn providers(&self) -> Rc<Providers> {
         Rc::clone(&self.profile.borrow().providers)
@@ -373,7 +370,7 @@ impl Shared {
         };
         let source = login_source(self, &provider.id, flow);
         source.push(Pushed::new(params).map_err(AppError::Invalid)?);
-        self.observer.catalog_changed();
+        self.catalog_changed();
         Ok(())
     }
 
@@ -424,7 +421,7 @@ impl Shared {
                 Some(Ok(grant)) => {
                     match crate::auth::save_login(&provider, grant, shared.machine.paths.data.clone()).await {
                         Ok(()) => {
-                            shared.observer.catalog_changed();
+                            shared.catalog_changed();
                             LoginOutcome::Succeeded
                         }
                         Err(error) => LoginOutcome::Failed {
@@ -445,11 +442,13 @@ impl Shared {
                     pending.remove(&provider);
                 }
             }
-            shared.observer.login_finished(LoginFinishedParams {
-                login_id,
-                provider,
-                outcome,
-            });
+            shared
+                .observer
+                .notify(ServerNotification::LoginFinished(LoginFinishedParams {
+                    login_id,
+                    provider,
+                    outcome,
+                }));
         });
         // The first poll waits one interval, so the task cannot end before its entry is there.
         let in_progress = InProgress {
@@ -461,18 +460,19 @@ impl Shared {
         Ok((result, ended))
     }
 
-    /// Ask the login `id` in progress to stop. Its `auth/loginFinished` tells how it ended.
+    /// Ask the login `id` in progress of a provider or of an MCP server to stop. Its notification tells how it ended: a
+    /// login that got its approval already still finishes.
     ///
     /// # Errors
     ///
     /// Returns [`AppError::NoLogin`] when no login with this id is in progress.
     pub(crate) fn cancel_login(&self, id: LoginId) -> Result<(), AppError> {
-        let pending = self.pending_logins.borrow();
-        let in_progress = pending
-            .values()
-            .find(|in_progress| in_progress.id == id)
-            .ok_or(AppError::NoLogin(id))?;
-        in_progress.stop.cancel();
+        if let Some(login) = self.pending_logins.borrow().values().find(|login| login.id == id) {
+            login.stop.cancel();
+        } else {
+            let logins = self.mcp_logins.borrow();
+            logins.get(&id).ok_or(AppError::NoLogin(id))?.login.cancel();
+        }
         Ok(())
     }
 
@@ -512,12 +512,13 @@ impl Shared {
             // A plugin learns the end from the receiver, and a client from the notification.
             _ = end.send(outcome.clone());
             shared.mcp_logins.borrow_mut().remove(&login_id);
-            shared.observer.mcp_login_finished(McpLoginFinishedParams {
+            let finished = McpLoginFinishedParams {
                 login_id,
                 session_id: session,
                 server: finished_server,
                 outcome,
-            });
+            };
+            shared.observer.notify(ServerNotification::McpLoginFinished(finished));
         });
         // No await lies between the spawn and the insert, so the task cannot end before its entry is there.
         self.mcp_logins.borrow_mut().insert(
@@ -544,22 +545,6 @@ impl Shared {
             .ok_or(AppError::NoLogin(id))?
             .login
             .complete(redirect_url)?)
-    }
-
-    /// Ask the MCP login `id` in progress to stop. Its `mcp/loginFinished` tells how it ended: a login whose redirect
-    /// came already still finishes.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AppError::NoLogin`] when no MCP login with this id is in progress.
-    pub(crate) fn cancel_mcp_login(&self, id: LoginId) -> Result<(), AppError> {
-        self.mcp_logins
-            .borrow()
-            .get(&id)
-            .ok_or(AppError::NoLogin(id))?
-            .login
-            .cancel();
-        Ok(())
     }
 
     /// Ask each MCP login of session `session` to stop, or only the logins of `server` when it is `Some`. Each login
@@ -597,7 +582,7 @@ impl Shared {
         crate::auth::logout(provider, self.machine.paths.data.clone())
             .await
             .map_err(|error| AppError::Internal(error.to_string()))?;
-        self.observer.catalog_changed();
+        self.catalog_changed();
         Ok(())
     }
 
@@ -624,7 +609,7 @@ impl Shared {
         crate::auth::set_api_key(provider, api_key, self.machine.paths.data.clone())
             .await
             .map_err(|error| AppError::Internal(error.to_string()))?;
-        self.observer.catalog_changed();
+        self.catalog_changed();
         Ok(())
     }
 
@@ -813,7 +798,7 @@ impl App {
         // It ends with the last credential source.
         tokio::task::spawn_local(async move {
             while removals.recv().await.is_some() {
-                told.catalog_changed();
+                told.notify(ServerNotification::CatalogChanged(EmptyParams {}));
             }
         });
         let shared = Rc::new(Shared {
@@ -906,8 +891,8 @@ impl App {
     }
 
     /// Load the server parts of `config.json` and the providers of `providers.json` again. The reload waits until no
-    /// turn runs and no session opens or closes. It calls `waits` before its first wait, and `cancel` ends only the wait.
-    /// The shutdown ends the reload at any time.
+    /// turn runs and no session opens or closes, and `cancel` ends only this wait. The shutdown ends the reload at any
+    /// time.
     ///
     /// Each open session stays open. Its process jobs go on, and its plugin jobs stop. Its next turn takes the tools and
     /// hooks of the new plugins. A new session scans the skill folders of the new plugin list.
@@ -921,28 +906,20 @@ impl App {
     ///
     /// Each error keeps the old plugins and providers. A plugin that does not load is no error: the other plugins load,
     /// and a notice tells which one failed.
-    pub(crate) async fn reload(&self, cancel: &CancellationToken, waits: impl FnOnce()) -> Result<(), AppError> {
+    pub(crate) async fn reload(&self, cancel: &CancellationToken) -> Result<(), AppError> {
         tokio::select! {
             biased;
             () = self.stopping.cancelled() => Err(AppError::Stopped),
-            reloaded = self.reload_when_idle(cancel, waits) => reloaded,
+            reloaded = self.reload_when_idle(cancel) => reloaded,
         }
     }
 
-    async fn reload_when_idle(&self, cancel: &CancellationToken, waits: impl FnOnce()) -> Result<(), AppError> {
-        let mut waits = Some(waits);
-        let mut server = if let Ok(server) = self.server.try_lock() {
-            server
-        } else {
-            // Another load or reload runs.
-            if let Some(waits) = waits.take() {
-                waits();
-            }
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => return Err(AppError::Cancelled),
-                server = self.server.lock() => server,
-            }
+    async fn reload_when_idle(&self, cancel: &CancellationToken) -> Result<(), AppError> {
+        let mut server = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(AppError::Cancelled),
+            // Another load or reload can run.
+            server = self.server.lock() => server,
         };
         let slot = server.as_mut().ok_or(AppError::Stopped)?;
         let mut told = false;
@@ -967,9 +944,6 @@ impl App {
                 Err(AppError::Changing(_)) => None,
                 Err(error) => return Err(error),
             };
-            if let Some(waits) = waits.take() {
-                waits();
-            }
             if busy.is_some() && !told {
                 told = true;
                 let text = "The reload waits for the running turns";
@@ -995,7 +969,9 @@ impl App {
         let (plugins, load) = replaced?;
         // The new server parts answer from now on, so the clients follow them before the cleanups of the old ones.
         self.finish_load(plugins, load);
-        self.shared.observer.profile_reloaded();
+        self.shared
+            .observer
+            .notify(ServerNotification::ProfileReloaded(EmptyParams {}));
         slot.stop_other(&self.shared).await;
         Ok(())
     }
@@ -1396,7 +1372,7 @@ pub(crate) async fn report(
                 ));
             }
             Report::Notice(notice) => observer.notice(notice),
-            Report::Event(event) => observer.event(event),
+            Report::Event(event) => observer.notify(ServerNotification::ExtensionEvent(event)),
             Report::Console { level, text } => observer.notice(NoticeParams {
                 session_id: None,
                 level,
@@ -1472,8 +1448,10 @@ mod tests {
     struct Recorder(RefCell<Vec<NoticeParams>>);
 
     impl Observer for Recorder {
-        fn notice(&self, notice: NoticeParams) {
-            self.0.borrow_mut().push(notice);
+        fn notify(&self, notification: ServerNotification) {
+            if let ServerNotification::Notice(notice) = notification {
+                self.0.borrow_mut().push(notice);
+            }
         }
     }
 

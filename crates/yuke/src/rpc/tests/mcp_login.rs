@@ -191,17 +191,11 @@ impl Setup {
         setup
     }
 
-    /// Wait until the server `name` has the state `kind`: its list says so, or its update comes. Gives the messages
+    /// Wait until the server `name` has the state `kind`: a load says so, or its update comes. Gives the messages
     /// that the wait read.
     async fn until_state(&mut self, name: &str, kind: &str) -> Vec<Value> {
-        let (_, mut messages) = self.call("mcp/list", json!({ "sessionId": self.session })).await;
-        let listed = messages.last().unwrap()["result"]["servers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|server| server["name"] == name && server["state"]["kind"] == kind);
-        // An update that came before the list lies in the messages of the call.
-        if !listed && !messages.iter().any(|message| mcp_state(message, name, kind)) {
+        let mut messages = self.client.load(&self.session, all_events()).await.messages;
+        if !messages.iter().any(|message| mcp_state(message, name, kind)) {
             messages.extend(self.client.until(|message| mcp_state(message, name, kind)).await);
         }
         messages
@@ -222,7 +216,7 @@ impl Setup {
     /// Ask the login `login` to stop.
     async fn cancel(&mut self, login: &Value) -> Result<Value, Value> {
         self.client
-            .call("mcp/cancelLogin", json!({ "loginId": login["loginId"] }))
+            .call("login/cancel", json!({ "loginId": login["loginId"] }))
             .await
     }
 

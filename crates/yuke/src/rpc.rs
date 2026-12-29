@@ -33,11 +33,11 @@ use tokio::task::JoinSet;
 use yuke_agent::{EventPage, StoreError};
 use yuke_protocol::{
     ClientNotification, ClientRequest, EmptyParams, EmptyResult, ExtensionResult, GetBlobResult, Implementation,
-    InitializeResult, Input, InputKind, InputResult, InputSource, InstanceId, ListEventsResult, ListJobsResult,
-    ListMcpServersResult, LoadHistory, PROTOCOL_VERSION, RemoveInputResult, RequestId, ResponseError, ServerResult,
-    SessionId, SessionResult,
+    InitializeResult, Input, InputKind, InputResult, InputSource, InstanceId, ListEventsResult, LoadHistory,
+    PROTOCOL_VERSION, RemoveInputResult, RequestId, ResponseError, ServerResult, SessionId, SessionResult,
 };
 
+pub(crate) use self::client::{Client, ClientEnd};
 use self::hub::{ClientId, Hub};
 use self::wire::{ClientMessage, Unread, Writer};
 use crate::app::{App, AppError, Machine, Observer, RunMode, SessionService, Shared, TokioTimer, open_store, warn};
@@ -154,7 +154,7 @@ pub(crate) async fn serve(
     clients: Clients,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
-    let hub = Hub::new();
+    let hub = Hub::new(None);
     // The one client connects before the start, so it gets the notices of the start.
     let (only, socket) = match clients {
         Clients::One(stream) => (Some(Connection::open(stream, &hub, true)), None),
@@ -547,13 +547,15 @@ impl Server {
             ClientRequest::ReloadProfile(EmptyParams {}) => self.reload(connection, id, reply),
             call => {
                 let turn = lane_of(&call).map(|lane| connection.lanes.enter(lane));
-                // A drop of these stops the Git process, and it leaves the files whole.
+                // A drop of these stops the Git process or the request to the login server, and it leaves the files whole.
                 let cancel = matches!(
                     call,
                     ClientRequest::SyncPlugins(_)
                         | ClientRequest::CheckPlugins(_)
                         | ClientRequest::FindPlugins(_)
                         | ClientRequest::AddPlugins(_)
+                        | ClientRequest::Login(_)
+                        | ClientRequest::McpLogin(_)
                 )
                 .then(|| connection.cancellable(id, false));
                 let (server, client) = (Rc::clone(self), connection.client);
@@ -581,9 +583,9 @@ impl Server {
         let counted = connection.in_flight.enter();
         tokio::task::spawn_local(async move {
             let _counted = counted;
-            let turn = turn.wait().await;
-            // The later plugin requests of the client do not wait for the turns of the sessions.
-            let reloaded = app.reload(&token, || drop(turn)).await;
+            // The later requests of the client do not wait for a reload, as the requests of the other clients do not.
+            drop(turn.wait().await);
+            let reloaded = app.reload(&token).await;
             drop(ends);
             reply.send(reloaded.map(|()| ServerResult::ReloadProfile(EmptyResult {})));
         });
@@ -682,9 +684,6 @@ impl Server {
                 sessions.remove(params.session_id).await?;
                 Ok(ServerResult::RemoveSession(EmptyResult {}))
             }
-            ClientRequest::ListJobs(params) => Ok(ServerResult::ListJobs(ListJobsResult {
-                jobs: sessions.jobs(params.session_id)?,
-            })),
             ClientRequest::Input(params) => {
                 let input = Input::new(InputSource::User, InputKind::Message, params.content);
                 let input = match params.model_content {
@@ -696,9 +695,6 @@ impl Server {
                     input_id: sessions.input(params.session_id, input).await?,
                 }))
             }
-            ClientRequest::ListMcpServers(params) => Ok(ServerResult::ListMcpServers(ListMcpServersResult {
-                servers: sessions.mcp_servers(params.session_id)?,
-            })),
             // The discovery of the OAuth metadata makes this future large.
             ClientRequest::McpLogin(params) => Ok(ServerResult::McpLogin(
                 Box::pin(sessions.mcp_login(params.session_id, &params.server)).await?.0,
@@ -706,10 +702,6 @@ impl Server {
             ClientRequest::McpCompleteLogin(params) => {
                 shared.complete_mcp_login(params.login_id, &params.redirect_url)?;
                 Ok(ServerResult::McpCompleteLogin(EmptyResult {}))
-            }
-            ClientRequest::McpCancelLogin(params) => {
-                shared.cancel_mcp_login(params.login_id)?;
-                Ok(ServerResult::McpCancelLogin(EmptyResult {}))
             }
             ClientRequest::McpLogout(params) => {
                 sessions.mcp_logout(params.session_id, &params.server).await?;
@@ -786,10 +778,7 @@ fn lane_of(call: &ClientRequest) -> Option<Lane> {
         ClientRequest::ForkSession(params) => params.session_id,
         ClientRequest::LoadSession(params) => params.session_id,
         ClientRequest::ListEvents(params) => params.session_id,
-        ClientRequest::UnsubscribeSession(params)
-        | ClientRequest::CloseSession(params)
-        | ClientRequest::ListJobs(params)
-        | ClientRequest::ListMcpServers(params) => params.session_id,
+        ClientRequest::UnsubscribeSession(params) | ClientRequest::CloseSession(params) => params.session_id,
         ClientRequest::Input(params) => params.session_id,
         ClientRequest::RemoveInput(params) => params.session_id,
         ClientRequest::SetSettings(params) => params.session_id,
@@ -809,7 +798,6 @@ fn lane_of(call: &ClientRequest) -> Option<Lane> {
         | ClientRequest::UpdateCredential(_)
         | ClientRequest::InteractionRespond(_)
         | ClientRequest::McpCompleteLogin(_)
-        | ClientRequest::McpCancelLogin(_)
         | ClientRequest::CancelLogin(_) => return None,
     };
     Some(Lane::Session(session))
